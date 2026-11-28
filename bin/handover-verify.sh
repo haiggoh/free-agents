@@ -83,18 +83,28 @@ rdir="${rundir:-${LA_REMOTE_RUNDIR:-${TMPDIR:-/tmp}/local-agents-remote}}"
 
 # 0.67.0: a port-wait record with a LIVE launcher_pid means the launch is queued for a free
 # proxy port — report WAITING_FOR_PORT, not a trust-dialog failure. Liveness = kill -0 plus
-# a zombie check (a SIGKILLed launcher stays a zombie until its reaper runs).
+# a zombie check (a SIGKILLed launcher stays a zombie until its reaper runs) plus a
+# start-time compare: a REUSED launcher pid must not make a dead launcher's record read as
+# live (the record carries launcher_start for exactly this).
 _wait_record_line() { # -> the WAITING_FOR_PORT line for the first live record, empty if none
-    local f fields lpid rest since held total backstop
+    local f fields lpid lstart rest since held total backstop
     for f in "$rdir"/port-wait-*.json; do
         [[ -f "$f" ]] || continue
         fields="$(python3 -c 'import json,sys
 d = json.load(open(sys.argv[1]))
-print(d.get("launcher_pid",""), d.get("since",0), d.get("held",0), d.get("total",0), d.get("backstop_s",0))' "$f" 2>/dev/null || true)"
+print(d.get("launcher_pid",""), d.get("launcher_start",""), d.get("since",0), d.get("held",0), d.get("total",0), d.get("backstop_s",0))' "$f" 2>/dev/null || true)"
         lpid="${fields%% *}"; rest="${fields#* }"
         [[ -n "$lpid" ]] || continue
         kill -0 "$lpid" 2>/dev/null || continue
         [[ "$(ps -o stat= -p "$lpid" 2>/dev/null)" == *Z* ]] && continue
+        lstart="${rest%% *}"; rest="${rest#* }"
+        # pid reuse guard: the live process's start must match the record's launcher_start.
+        # ps's lstart format is locale-dependent ("Sat Nov 28…" under LC_ALL=C vs "Sa. 28
+        # Nov.…" otherwise), and the record was written by a launcher under ITS locale, so
+        # accept a match under either — never a bare pid match.
+        live_c="$(LC_ALL=C ps -o lstart= -p "$lpid" 2>/dev/null | tr -s ' ' '_')"
+        live_d="$(ps -o lstart= -p "$lpid" 2>/dev/null | tr -s ' ' '_')"
+        [[ "$live_c" == "$lstart" || "$live_d" == "$lstart" ]] || continue
         since="${rest%% *}"; rest="${rest#* }"; held="${rest%% *}"; rest="${rest#* }"
         total="${rest%% *}"; backstop="${rest#* }"
         echo "WAITING_FOR_PORT since $(date -r "$since" +%H:%M 2>/dev/null || echo '?') ($held/$total in use; waiting while its launcher lives, backstop ${backstop}s)"

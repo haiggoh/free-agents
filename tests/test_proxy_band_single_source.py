@@ -85,6 +85,13 @@ class BandSingleSourceTests(unittest.TestCase):
             r = bash(f'bin/la-evict.sh --port {port} 2>&1; echo "rc=$?"', env2)
             self.assertIn("rc=2", r.stdout)
             self.assertIn(f"refusing --port {port}: 4141-5010 is the LiteLLM proxy band", r.stdout)
+        # NARROWER override (4150-4160): the hull must still protect the full shipped band —
+        # 4141 and 4190 are outside the configured band but inside the default 4141-4190
+        env3 = dict(env, LA_REMOTE_PROXY_PORT_MIN="4150", LA_REMOTE_PROXY_PORT_MAX="4160")
+        for port in ("4141", "4190"):
+            r = bash(f'bin/la-evict.sh --port {port} 2>&1; echo "rc=$?"', env3)
+            self.assertIn("rc=2", r.stdout)
+            self.assertIn(f"refusing --port {port}: 4141-4190 is the LiteLLM proxy band", r.stdout)
 
     def test_evict_scan_excludes_configured_band_listeners(self):
         tmp = tempfile.mkdtemp(prefix="fa-evict-scan-")

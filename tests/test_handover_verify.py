@@ -301,8 +301,18 @@ class HandoverVerifyWaitingForPort(unittest.TestCase):
              "--projects-dir", str(self.pdir.parent), "--rundir", str(self.rundir)],
             capture_output=True, text=True, env=env, timeout=30)
 
-    def _record(self, launcher_pid, held=2, total=50, backstop=43200):
-        rec = {"launcher_pid": launcher_pid, "parent_pid": os.getpid(), "parent_start": "x",
+    def _record(self, launcher_pid, held=2, total=50, backstop=43200, launcher_start=None):
+        if launcher_start is None:
+            # match _proc_start's format EXACTLY: `ps -o lstart= | tr -s ' ' '_'` — tr
+            # squeezes runs of spaces (including the trailing padding) to single
+            # underscores and leaves the newline, which $() strips. Compute it the same
+            # way, via the shell, so the comparison cannot drift.
+            launcher_start = subprocess.run(
+                ["bash", "-c", "LC_ALL=C ps -o lstart= -p \"$1\" 2>/dev/null | tr -s ' ' '_'",
+                 "x", str(launcher_pid)],
+                capture_output=True, text=True).stdout.rstrip("\n")
+        rec = {"launcher_pid": launcher_pid, "launcher_start": launcher_start,
+               "parent_pid": os.getpid(), "parent_start": "x",
                "since": int(time.time()), "held": held, "total": total,
                "holders": ["live-session:4141"], "backstop_s": backstop}
         p = self.rundir / f"port-wait-{launcher_pid}.json"
@@ -330,6 +340,14 @@ class HandoverVerifyWaitingForPort(unittest.TestCase):
         self.assertNotIn("WAITING_FOR_PORT", r.stdout)
 
     def test_no_record_keeps_old_behaviour(self):
+        r = self._run()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("WAITING_FOR_PORT", r.stdout)
+
+    def test_reused_launcher_pid_record_is_stale(self):
+        # live launcher pid but a WRONG launcher_start (pid was reused after a SIGKILLed
+        # launcher left its record behind) -> the record must not read as a live wait
+        self._record(self.proc.pid, launcher_start="bogus-start")
         r = self._run()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertNotIn("WAITING_FOR_PORT", r.stdout)

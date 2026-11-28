@@ -655,45 +655,66 @@ swap_scratch_port() {
 # and claiming now happen under one lock, so a concurrent launcher sees the claim and moves on.
 _alloc_lock() { # the lock is a FILE created with noclobber (O_EXCL) — the create itself is
     # the atomic acquire; its content ("pid start") lets a waiter break a dead holder's lock
-    local lock="$RUNDIR/.port-alloc.lock" holder="" now="" stale="" h="" wait="${LA_PORT_LOCK_WAIT_S:-60}" deadline
+    local lock="$RUNDIR/.port-alloc.lock" holder="" now="" stale="" h="" ch="" wait="${LA_PORT_LOCK_WAIT_S:-60}" deadline
     [[ "$wait" =~ ^[0-9]+$ ]] || { echo "remote-session: LA_PORT_LOCK_WAIT_S must be whole seconds, got '$wait'" >&2; return 1; }
     [[ -d "$RUNDIR" ]] || { echo "remote-session: runtime dir $RUNDIR missing — cannot allocate a port" >&2; return 1; }
-    # migration shim: a pre-0.67.0 DIR lock (never shipped) — drop it if empty or dead-held
-    if [[ -d "$lock" ]]; then
-        h="$(cat "$lock/holder" 2>/dev/null)"
-        [[ -z "$h" ]] || _owner_alive "$h" || rm -rf "$lock"
-    fi
+    # Migration: 0.64.2-0.66.2 shipped a DIR lock (mkdir + holder file). Old and new
+    # launchers coexist on the same path for days (older plugin caches, --swap-model), so
+    # both lock kinds are live at once — the loop handles both, and never deletes a live
+    # holder's lock of either kind.
     # WALL-CLOCK cap (SECONDS): one liveness check can take over a second on a loaded box
     # (ps measured 0.3-0.6 s each, 2026-11-27), so an iteration count is not a time limit.
     deadline=$(( SECONDS + wait ))
     while :; do
-        if ( set -o noclobber; printf '%s %s\n' "$$" "$(_proc_start $$)" > "$lock" ) 2>/dev/null; then
-            return 0
-        fi
-        holder="$(cat "$lock" 2>/dev/null)"
-        if [[ -n "$holder" ]] && ! _owner_alive "$holder"; then
-            # 0.67.0 (M1): break a dead holder's lock by ATOMIC RENAME of the lock file —
-            # only one waiter's mv can win, and a crash after the mv leaves NO lock file
-            # behind (the next waiter simply creates a fresh one). Re-read immediately
-            # before the mv: if the content changed since the liveness check, a fresh
-            # holder appeared — bail and re-loop instead of stealing it. (The old
-            # rm+rmdir deleted fresh holders and let two waiters hold the lock at once.)
-            now="$(cat "$lock" 2>/dev/null)"
-            if [[ "$now" != "$holder" ]]; then sleep 0.1; continue; fi
-            stale="$RUNDIR/.port-alloc.lock.stale.$$.$RANDOM"
-            if mv "$lock" "$stale" 2>/dev/null; then
-                # post-claim verify: we may only drop the stale file if its content is the
-                # dead holder we verified; if a fresh holder's file was stolen in the
-                # re-read->mv gap, restore it atomically (only while no one re-created)
-                if [[ "$(cat "$stale" 2>/dev/null)" == "$holder" ]]; then
-                    rm -f "$stale"
-                elif [[ ! -e "$lock" ]]; then
-                    mv "$stale" "$lock"
-                else
-                    rm -f "$stale"
+        if [[ -d "$lock" ]]; then
+            # old-style DIR lock: wait while its holder lives; break it atomically when dead
+            h="$(cat "$lock/holder" 2>/dev/null)"
+            if [[ -n "$h" ]] && _owner_alive "$h"; then
+                :
+            else
+                stale="$RUNDIR/.port-alloc.lock.stale.$$.$RANDOM"
+                if mv "$lock" "$stale" 2>/dev/null; then
+                    if [[ -d "$stale" ]]; then
+                        ch="$(cat "$stale/holder" 2>/dev/null)"
+                        if [[ -z "$ch" ]] || ! _owner_alive "$ch"; then
+                            rm -rf "$stale"
+                        elif [[ ! -e "$lock" ]]; then
+                            mv "$stale" "$lock"
+                        else
+                            rm -rf "$stale"
+                        fi
+                    else
+                        # the mv took a FILE: a new launcher's fresh lock — restore it
+                        # atomically when the path is absent, else drop our copy
+                        [[ ! -e "$lock" ]] && mv "$stale" "$lock" || rm -f "$stale"
+                    fi
                 fi
+                continue
             fi
-            continue
+        elif ( set -o noclobber; printf '%s %s\n' "$$" "$(_proc_start $$)" > "$lock" ) 2>/dev/null; then
+            return 0
+        else
+            holder="$(cat "$lock" 2>/dev/null)"
+            if [[ -n "$holder" ]] && ! _owner_alive "$holder"; then
+                # 0.67.0 (M1): break a dead holder's FILE lock by ATOMIC RENAME — only one
+                # waiter's mv can win, and a crash after the mv leaves NO lock behind.
+                # Re-read immediately before the mv: if the content changed since the
+                # liveness check, a fresh holder appeared — bail and re-loop instead of
+                # stealing it. (The old rm+rmdir deleted fresh holders → double hold.)
+                now="$(cat "$lock" 2>/dev/null)"
+                if [[ "$now" != "$holder" ]]; then sleep 0.1; continue; fi
+                stale="$RUNDIR/.port-alloc.lock.stale.$$.$RANDOM"
+                if mv "$lock" "$stale" 2>/dev/null; then
+                    if [[ "$(cat "$stale" 2>/dev/null)" == "$holder" ]]; then
+                        rm -f "$stale"
+                    elif [[ ! -e "$lock" ]]; then
+                        mv "$stale" "$lock"
+                    else
+                        rm -f "$stale"
+                    fi
+                fi
+                continue
+            fi
         fi
         (( SECONDS >= deadline )) && break
         sleep 0.1
@@ -738,6 +759,7 @@ _port_wait_record_write() { # <held> <total> "<parent pid> <parent start>" <hold
     tmp="$RUNDIR/.port-wait-$$.json.tmp"
     {   printf '{\n'
         printf '  "launcher_pid": %s,\n' "$$"
+        printf '  "launcher_start": "%s",\n' "$(_proc_start $$)"
         printf '  "parent_pid": %s,\n' "$ppid"
         printf '  "parent_start": "%s",\n' "$pstart"
         printf '  "since": %s,\n' "$(date +%s)"

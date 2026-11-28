@@ -151,8 +151,10 @@ class PortQueueWaitTests(unittest.TestCase):
                 time.sleep(0.1)
             self.assertEqual(len(recs), 1, "the wait record must appear after NOTICE_S=1")
             data = json.loads(recs[0].read_text())
-            self.assertEqual(set(data), {"launcher_pid", "parent_pid", "parent_start", "since",
-                                         "held", "total", "holders", "backstop_s"})
+            self.assertEqual(set(data), {"launcher_pid", "launcher_start", "parent_pid",
+                                         "parent_start", "since", "held", "total", "holders",
+                                         "backstop_s"})
+            self.assertTrue(data["launcher_start"], "launcher_start must be recorded")
             self.assertEqual(data["held"], 2)
             self.assertEqual(data["total"], 2)
             self.assertEqual(data["backstop_s"], 30)

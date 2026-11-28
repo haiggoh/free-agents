@@ -201,5 +201,107 @@ class AllocLockEdgeTests(unittest.TestCase):
             self.assertEqual(got, want, label)
 
 
+class AllocLockMigrationTests(unittest.TestCase):
+    """0.67.0 release-review: 0.64.2-0.66.2 shipped a DIR lock, and old/new launchers coexist
+    on the same path for days, so both lock kinds are live at once.
+    (a) dead-holder DIR lock + two barrier-released new waiters -> exactly one holder;
+    (b) a DIR lock held by a LIVE pid is never broken; the waiter acquires after release;
+    (c) a live FILE lock is not damaged by an old-style mkdir attempt."""
+
+    def _lib_dirbarrier(self):
+        lib = _library()
+        anchor = '                stale="$RUNDIR/.port-alloc.lock.stale.$$.$RANDOM"'
+        assert lib.count(anchor) >= 1
+        # barrier at the DIR-lock break (first stale= occurrence is the dir path)
+        return lib.replace(anchor,
+                           '                while [ ! -e "$RUNDIR/at-mv-go" ]; do sleep 0.01; done   # TEST barrier\n'
+                           + anchor, 1)
+
+    def test_dead_dir_lock_two_waiters_never_double_hold(self):
+        lib = self._lib_dirbarrier()
+        for _ in range(20):
+            rundir = tempfile.mkdtemp(prefix="fa-allocdir-")
+            try:
+                (Path(rundir) / "lib.sh").write_text(lib)
+                lock = Path(rundir) / ".port-alloc.lock"
+                lock.mkdir()                       # old-style DIR lock
+                dead = subprocess.Popen(["sleep", "0"])
+                dead.wait()
+                (lock / "holder").write_text(f"{dead.pid} whatever\n")
+                go = Path(rundir) / "go"
+                env = dict(os.environ, LA_PORT_LOCK_WAIT_S="5")
+                procs = [subprocess.Popen(["bash", "-c", WORKER, "w", str(Path(rundir) / "lib.sh"),
+                                           rundir, str(go)],
+                                          env=env, text=True, stdout=subprocess.PIPE,
+                                          stderr=subprocess.DEVNULL) for _ in range(2)]
+                go.touch()
+                time.sleep(0.5)
+                (Path(rundir) / "at-mv-go").touch()
+                wons = 0
+                for p in procs:
+                    out, _ = p.communicate(timeout=30)
+                    wons += out.count("WON")
+                log = (Path(rundir) / "holds.log").read_text().splitlines()
+                active = 0
+                for line in log:
+                    if line.startswith("HOLD"):
+                        active += 1
+                        self.assertLessEqual(active, 1, "two holders inside at once (dir lock)")
+                    elif line.startswith("REL"):
+                        active -= 1
+                self.assertEqual(wons, 2, "both waiters must acquire after the dir lock breaks")
+                self.assertFalse(Path(rundir, ".port-alloc.lock").exists())
+            finally:
+                shutil.rmtree(rundir, ignore_errors=True)
+
+    def test_live_dir_holder_is_never_broken_and_waiter_acquires_after_release(self):
+        lib = _library()
+        rundir = tempfile.mkdtemp(prefix="fa-allocdir-live-")
+        self.addCleanup(shutil.rmtree, rundir, ignore_errors=True)
+        (Path(rundir) / "lib.sh").write_text(lib)
+        holder = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(holder.kill)
+        start = subprocess.run(["bash", "-c", 'source "$1"; _proc_start "$2"', "x",
+                                str(Path(rundir) / "lib.sh"), str(holder.pid)],
+                               text=True, capture_output=True).stdout.strip()
+        lock = Path(rundir) / ".port-alloc.lock"
+        lock.mkdir()
+        (lock / "holder").write_text(f"{holder.pid} {start}\n")
+        env = dict(os.environ, LA_PORT_LOCK_WAIT_S="8")
+        p = subprocess.Popen(["bash", "-c", WORKER, "w", str(Path(rundir) / "lib.sh"), rundir,
+                              str(Path(rundir) / "go")],
+                             env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        (Path(rundir) / "go").touch()
+        try:
+            time.sleep(1.5)
+            self.assertFalse((Path(rundir) / "holds.log").exists(),
+                             "a live old-style holder must never be broken")
+            self.assertTrue(lock.exists() and (lock / "holder").exists())
+            # the old holder releases (rm holder; rmdir) — the new waiter must acquire
+            (lock / "holder").unlink()
+            lock.rmdir()
+            out, _ = p.communicate(timeout=15)
+            self.assertIn("WON", out, "the new waiter must acquire after the old holder releases")
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.communicate()
+
+    def test_live_file_lock_survives_old_style_mkdir_attempt(self):
+        rundir = tempfile.mkdtemp(prefix="fa-allocfile-")
+        self.addCleanup(shutil.rmtree, rundir, ignore_errors=True)
+        lock = Path(rundir) / ".port-alloc.lock"
+        holder = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(holder.kill)
+        lock.write_text(f"{holder.pid} some-start\n")     # new-style FILE lock, live holder
+        # the v0.66.2 _alloc_lock body's acquire primitive: mkdir — must fail, no damage
+        r = subprocess.run(["bash", "-c",
+                            'if mkdir "$1" 2>/dev/null; then echo ACQUIRED; else echo WAIT; fi',
+                            "x", str(lock)], text=True, capture_output=True)
+        self.assertIn("WAIT", r.stdout)
+        self.assertTrue(lock.is_file(), "the file lock must be untouched")
+        self.assertEqual(lock.read_text().strip(), f"{holder.pid} some-start")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
