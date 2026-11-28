@@ -31,7 +31,7 @@ hermetic_env() {
   local -a base=("PATH=${PATH:-/usr/bin:/bin}" "HOME=${HOME:-/tmp}")
   local v val
   for v in LA_NVIDIA_THROTTLE_STATE LA_HF_PARAMS_CACHE LA_QUOTA_LEDGER_DIR \
-           FA_NOTIFY_SINK FA_NOTIFY_SHIM_DIR; do
+           LA_PORT_QUEUE_WAIT_S FA_NOTIFY_SINK FA_NOTIFY_SHIM_DIR; do
     val=$(printenv "$v" 2>/dev/null || true)
     if [ -n "$val" ]; then
       base+=("$v=$val")

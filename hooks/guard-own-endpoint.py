@@ -47,7 +47,7 @@ Environment:
 """
 
 # SessionStart primer (injected by hooks/offload-nudge.py's guards_section): one line, <= 140 chars.
-PRIMER = "Never kill or restart the endpoint behind this session (the proxy band, default 4141-4190 via LA_REMOTE_PROXY_PORT_MIN/MAX, and 8000-8010 run live sessions)."
+PRIMER = "Never kill or restart the endpoint behind this session (proxy band default 4141-4190, and 8000-8010 run live sessions)."
 
 import json
 import os
