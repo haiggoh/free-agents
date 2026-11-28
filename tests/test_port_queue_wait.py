@@ -110,10 +110,15 @@ class PortQueueWaitTests(unittest.TestCase):
 
     def _spawn(self, extra_env=None):
         env = dict(self.env, **(extra_env or {}))
-        # own session/process group so a test can signal the whole group like a terminal Ctrl-C
+        # own session/process group so a test can signal the whole group like a terminal Ctrl-C.
+        # SIGINT reset to default in the child: a suite started from a background job inherits
+        # SIGINT IGNORED, and POSIX shells cannot trap a signal ignored at entry — the waiter then
+        # never sees the Ctrl-C (measured 2026-11-29: the rtc-ship gate run from a background task
+        # failed the SIGINT test, 34 s; same test with SIGINT default in the parent: 1.7 s pass).
         return subprocess.Popen(["bash", "-c", WORKER, "w", str(self.lib), str(self.rundir)],
                                 env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                start_new_session=True)
+                                start_new_session=True,
+                                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
 
     def _wait_records(self):
         return list(self.rundir.glob("port-wait-*.json"))
