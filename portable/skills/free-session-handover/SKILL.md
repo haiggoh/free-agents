@@ -56,7 +56,7 @@ for the whole session, then continue autonomously from its Next action."*
 1. Ending session: stop at a task seam, commit by path, amend the handoff, secret-scan.
 2. **Launch the successor FIRST — WITH its first prompt, in its own INTERACTIVE Terminal window.**
    A handover is interactive by definition; a headless Bash-tool launch is for offloading (see the
-   `offload` skill), never for a handover. The launcher takes its own free port in 4141–4151;
+   `offload` skill), never for a handover. The launcher takes its own free port in the proxy band (default 4141–4190, LA_REMOTE_PROXY_PORT_MIN/MAX);
    nothing needs stopping beforehand. A launch without its first prompt yields an IDLE session
    (measured twice, 2026-10-25): pass the handoff as the initial prompt — in the LINK form,
    `--prompt "Read <handoff.md> first and follow it exactly…"` (0.50.8; the prompt TEXT names
@@ -66,7 +66,7 @@ for the whole session, then continue autonomously from its Next action."*
      real window opens when run in Terminal.app and it REFUSES headless from an agent Bash tool;
    - when the agent shell has no TTY, drive a REAL window via
      `~/.claude/scripts/sudo-in-terminal.sh --command "launch-remote-window.sh <alias>
-     --prompt 'Read <handoff.md> first…' --effort <level>" --verify "curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:<port>/health/liveliness" --label '<t>'` (verify = HTTP 200 on a NEW port in 4141-4151; never a listener listing);
+     --prompt 'Read <handoff.md> first…' --effort <level>" --verify "curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:<port>/health/liveliness" --label '<t>'` (verify = HTTP 200 on a NEW port in the proxy band, default 4141-4190; never a listener listing);
    - omitting `--effort` uses the saved lane default — never an unset default when the
      saved one is higher;
    - **invoking this skill IS the launch authorization** — name concerns (blind-trust, branch
@@ -125,7 +125,7 @@ A running successor can be messaged directly: `ToolSearch select:SendMessage` �
    finding against the real code: reviewers hallucinate file names.
 6. Resolve model and roster facts when you need them, from the catalog, never from memory.
 7. Never run `remote-session.sh --stop`, never start another remote session, never kill anything
-   listening on 4141–4151: one of them is the proxy you run on.
+   listening on the proxy band (default 4141–4190, LA_REMOTE_PROXY_PORT_MIN/MAX): one of them is the proxy you run on.
 8. Record progress in the handoff doc at each milestone, in the same commit.
 9. A dying session's "hand off to a new session" instruction is consumed by the successor it
    launched — that is YOU. Continue the original handoff directly; never launch yet another

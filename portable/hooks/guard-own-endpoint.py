@@ -15,7 +15,7 @@ reached the same pkill, and died the same way - a resume loop that burned four
 sessions and left 56 unanswered prompts.
 
 The system prompt ALREADY told those sessions not to do this, naming the exact
-port ("Never kill, restart, or otherwise disturb processes on ports 4141-4151").
+port ("Never kill, restart, or otherwise disturb processes on the proxy band (default 4141-4190, LA_REMOTE_PROXY_PORT_MIN/MAX)").
 It rendered correctly and they did it anyway. Prose in a system prompt is not a
 guard; a PreToolUse deny is. This hook is the mechanical half.
 
@@ -47,7 +47,7 @@ Environment:
 """
 
 # SessionStart primer (injected by hooks/offload-nudge.py's guards_section): one line, <= 140 chars.
-PRIMER = "Never kill or restart the endpoint behind this session (ports 4141-4151, 8000-8010 run live sessions)."
+PRIMER = "Never kill or restart the endpoint behind this session (proxy band default 4141-4190, and 8000-8010 run live sessions)."
 
 import json
 import os
@@ -352,7 +352,7 @@ SELF_TESTS = [
     # so quoted contents are masked before matching (the port search stays on the raw
     # command: pkill -f "litellm.*4141" carries the port inside quotes and must still deny).
     ("http://localhost:4141",
-     'waypoints.py add --point "never touch ports 4141-4151 or remote-session.sh --stop"', True),
+     'waypoints.py add --point "never touch the proxy band (default 4141-4190) or remote-session.sh --stop"', True),
     ("http://localhost:4141", 'echo "pkill -f 4141"', True),
     ("http://localhost:4141", "echo 'remote-session.sh --stop 4141'", True),
     ("http://localhost:4141", "remote-session.sh --stop 4141", False),  # unquoted: still denied
