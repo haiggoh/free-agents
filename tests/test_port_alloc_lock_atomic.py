@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -26,19 +27,26 @@ def _library():
     functions are self-contained (RUNDIR is exported by the worker)."""
     src = (ROOT / "bin/remote-session.sh").read_text()
     parts = []
-    for name in ("_proc_start", "_owner_alive", "_alloc_lock", "_alloc_unlock"):
+    for name in ("_proc_start", "_owner_alive", "_alloc_lock", "_alloc_unlock",
+                 "_alloc_unlock_ours"):
         i = src.index(f"\n{name}() {{")
-        j = src.index("\n}\n", i)
-        parts.append(src[i + 1 : j + 2])
+        first = src[i + 1 : src.index("\n", i + 1)]
+        if first.rstrip().endswith("}"):          # one-line function (M1 F6)
+            parts.append(first)
+        else:
+            j = src.index("\n}\n", i)
+            parts.append(src[i + 1 : j + 2])
     lib = "\n".join(parts)
-    # TEST-ONLY injection: model the loaded-box ps latency the shipped code itself documents
-    # ("one liveness check can take over a second on a loaded box", 0.3-0.6 s measured
-    # 2026-11-27). It widens the window between a waiter READING the stale holder and its
-    # break attempt — exactly the window the dead-holder race lives in. The invariant under
-    # test (never two holders inside at once) is unchanged.
-    assert lib.count("_owner_alive() {") == 1
-    return lib.replace("_owner_alive() {",
-                       "_owner_alive() { sleep 0.2;   # test-only loaded-box ps latency", 1)
+    # TEST-ONLY injection: a deterministic barrier at the break point. Both waiters stop
+    # right before the atomic claim and are released together, so the race is exercised
+    # every trial instead of depending on process-scheduling luck (the shipped code's own
+    # docs measure 0.3-0.6 s ps latency on a loaded box — far too wide to leave to chance).
+    # With the shipped mv-based break the loser's mv fails (file gone) and it re-loops;
+    # with the old rm-based break the loser's rm deletes the winner's FRESH lock file and
+    # both create -> double hold, deterministically.
+    anchor = '            now="$(cat "$lock" 2>/dev/null)"'
+    assert lib.count(anchor) == 1
+    return lib.replace(anchor, anchor + '\n            while [ ! -e "$RUNDIR/at-mv-go" ]; do sleep 0.01; done   # TEST barrier', 1)
 
 WORKER = r'''
 source "$1"
@@ -48,7 +56,7 @@ if _alloc_lock; then
     echo "HOLD $$" >> "$RUNDIR/holds.log"
     sleep 0.15
     echo "REL $$" >> "$RUNDIR/holds.log"
-    _alloc_unlock
+    _alloc_unlock_ours
     echo WON
 else
     echo LOST
@@ -75,7 +83,9 @@ class AllocLockAtomicTests(unittest.TestCase):
                 procs = [subprocess.Popen(["bash", "-c", WORKER, "w", str(lib), rundir, str(go)],
                                           env=env, text=True, stdout=subprocess.PIPE,
                                           stderr=subprocess.PIPE) for _ in range(2)]
-                go.touch()  # release the barrier
+                go.touch()   # release the start barrier
+                time.sleep(0.5)                     # both waiters are now parked at the break
+                (Path(rundir) / "at-mv-go").touch()  # release the break-point barrier together
                 wons = 0
                 for p in procs:
                     out, err = p.communicate(timeout=30)
@@ -93,12 +103,102 @@ class AllocLockAtomicTests(unittest.TestCase):
                         active -= 1
                 if double:
                     trials_with_double_hold += 1
-                self.assertGreaterEqual(wons, 1, "at least one waiter must win the lock")
+                self.assertEqual(wons, 2, "BOTH waiters must eventually acquire (sequential "
+                                        "is fine; the loser re-acquires after the break)")
+                self.assertFalse((Path(rundir) / ".port-alloc.lock").exists(),
+                                 "the lock dir must be gone after both waiters released")
             finally:
                 shutil.rmtree(rundir, ignore_errors=True)
         self.assertEqual(trials_with_double_hold, 0,
                          f"{trials_with_double_hold}/50 trials had two holders inside the "
                          "critical section — the dead-holder break is not atomic")
+
+
+class AllocLockEdgeTests(unittest.TestCase):
+    """M1 follow-ups: a third mid-race waiter, a non-holder must not release the lock,
+    and _owner_alive's zombie / start-time guards."""
+
+    def _lib(self):
+        return _library()
+
+    def test_third_waiter_mid_race_still_never_double_holds(self):
+        lib = self._lib()
+        for _ in range(10):
+            rundir = tempfile.mkdtemp(prefix="fa-alloc3-")
+            try:
+                (Path(rundir) / "lib.sh").write_text(lib)
+                lock = Path(rundir) / ".port-alloc.lock"
+                lock.mkdir()
+                dead = subprocess.Popen(["sleep", "0"])
+                dead.wait()
+                (lock / "holder").write_text(f"{dead.pid} whatever\n")
+                go = Path(rundir) / "go"
+                env = dict(os.environ, LA_PORT_LOCK_WAIT_S="5")
+                procs = [subprocess.Popen(["bash", "-c", WORKER, "w", str(Path(rundir) / "lib.sh"),
+                                           rundir, str(go)],
+                                          env=env, text=True, stdout=subprocess.PIPE,
+                                          stderr=subprocess.DEVNULL) for _ in range(3)]
+                go.touch()
+                time.sleep(0.5)
+                (Path(rundir) / "at-mv-go").touch()
+                wons = 0
+                for p in procs:
+                    out, _ = p.communicate(timeout=30)
+                    wons += out.count("WON")
+                log = (Path(rundir) / "holds.log").read_text().splitlines()
+                active = 0
+                for line in log:
+                    if line.startswith("HOLD"):
+                        active += 1
+                        self.assertLessEqual(active, 1, "two holders inside at once")
+                    elif line.startswith("REL"):
+                        active -= 1
+                self.assertEqual(wons, 3, "all three waiters must eventually acquire")
+            finally:
+                shutil.rmtree(rundir, ignore_errors=True)
+
+    def test_non_holder_cannot_release_the_lock(self):
+        lib = self._lib()
+        rundir = tempfile.mkdtemp(prefix="fa-allocnh-")
+        self.addCleanup(shutil.rmtree, rundir, ignore_errors=True)
+        holder = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(holder.kill)
+        (Path(rundir) / "lib.sh").write_text(lib)
+        lock = Path(rundir) / ".port-alloc.lock"
+        lock.mkdir()
+        (lock / "holder").write_text(f"{holder.pid} whatever\n")
+        r = subprocess.run(["bash", "-c",
+                            'source "$1"; export RUNDIR="$2"; _alloc_unlock_ours; echo rc=$?',
+                            "x", str(Path(rundir) / "lib.sh"), rundir],
+                           text=True, capture_output=True)
+        self.assertIn("rc=0", r.stdout)
+        self.assertTrue(lock.exists(), "a non-holder's _alloc_unlock_ours must NOT remove the lock")
+        self.assertEqual((lock / "holder").read_text().strip(), f"{holder.pid} whatever")
+
+    def test_owner_alive_zombie_and_pid_reuse_guards(self):
+        lib = self._lib()
+        rundir = tempfile.mkdtemp(prefix="fa-allocza-")
+        self.addCleanup(shutil.rmtree, rundir, ignore_errors=True)
+        (Path(rundir) / "lib.sh").write_text(lib)
+        zombie = subprocess.Popen(["sleep", "30"])
+        zombie.kill()                       # NOT reaped -> zombie while we live
+        self.addCleanup(lambda: zombie.poll() or zombie.wait())
+        live = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(live.kill)
+        start = subprocess.run(["bash", "-c", 'source "$1"; _proc_start "$2"', "x",
+                                str(Path(rundir) / "lib.sh"), str(live.pid)],
+                               text=True, capture_output=True).stdout.strip()
+        cases = [
+            (f"{zombie.pid} {start}", 1, "zombie must read as dead"),
+            (f"{live.pid} bogus-start", 1, "pid-reuse (start mismatch) must read as dead"),
+            (f"{live.pid} {start}", 0, "live pid with matching start must read as alive"),
+        ]
+        for rec, want, label in cases:
+            r = subprocess.run(["bash", "-c", 'source "$1"; _owner_alive "$2"; echo rc=$?',
+                                "x", str(Path(rundir) / "lib.sh"), rec],
+                               text=True, capture_output=True)
+            got = int(r.stdout.strip().removeprefix("rc="))
+            self.assertEqual(got, want, label)
 
 
 if __name__ == "__main__":

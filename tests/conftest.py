@@ -71,6 +71,10 @@ _HF_ROUTER_FENCE = os.environ["LA_HF_ROUTER_URL"]
 # FORCED to a per-worker sandbox, never the real dir.
 os.environ["FA_LIMITER_DIR"] = str(
     Path(_tempfile.mkdtemp(prefix="fa-limiterdir-test-")) / f"limiter{_worker}")
+# 0.67.0 (proxy port band): gates/tests that launch a real proxy wait when the band is full,
+# capped BELOW pytest's 900 s per-test timeout. FORCED like the fences above (an inherited
+# override could set 0 = hard fail or 43200 = hang the gate).
+os.environ["LA_PORT_QUEUE_WAIT_S"] = "600"
 
 # F1 (2026-11-25 followups): fence the two remaining live-state writers. bin/last-effort.py
 # defaults its state file to <repo>/config/remote-last-effort.local.json when

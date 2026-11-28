@@ -598,6 +598,18 @@ previous venv until the new one has proven itself → `remove` the old one only 
 If the new runtime misbehaves, `promote <previous>` is the whole rollback. Full reference:
 [`docs/RAPID_RUNTIME_MANAGER.md`](docs/RAPID_RUNTIME_MANAGER.md).
 
+### Proxy port band (0.67.0)
+
+A free remote session gets its own LiteLLM proxy on a port in the band
+`LA_REMOTE_PROXY_PORT_MIN..MAX` (default **4141–4190**, defined once in
+`config/remote-agents.sh` via `la_in_proxy_band`). When the band is full, the launcher
+waits visibly instead of failing: it prints a status line, writes
+`$LA_REMOTE_RUNDIR/port-wait-<pid>.json` after 5 min (read by `handover-verify.sh`, which
+then reports `WAITING_FOR_PORT`, exit 3), and gives up only at the 12 h backstop
+(`LA_PORT_QUEUE_WAIT_S`, 0 = immediate fail) or when its launching process is gone.
+Scratch ports for `--swap-model` pre-flights are `MAX+1..MAX+20` (4191–4210). Gates and
+tests cap the wait at `LA_PORT_QUEUE_WAIT_S=600`.
+
 ## Roadmap
 
 What shipped is in [`CHANGELOG.md`](CHANGELOG.md). What is **specced but not shipped** — the

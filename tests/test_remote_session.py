@@ -799,8 +799,7 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         start = subprocess.run(['bash', '-c', 'source "$1"; _proc_start "$2"', 'x', lib, str(holder.pid)],
                                env=self.env, text=True, capture_output=True).stdout.strip()
         lock = rundir / '.port-alloc.lock'
-        lock.mkdir()
-        (lock / 'holder').write_text(f'{holder.pid} {start}\n')
+        lock.write_text(f'{holder.pid} {start}\n')   # 0.67.0: the lock is a FILE (noclobber create)
         def free_port(wait):
             t0 = time.monotonic()
             r = subprocess.run(['bash', '-c', 'source "$1"; free_port', 'x', lib],
@@ -816,7 +815,7 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('LA_PORT_LOCK_WAIT_S', r.stderr, 'a set-but-invalid override fails loudly, naming it')
         # planted positive: a lock whose holder DIED is broken and allocation proceeds
-        (lock / 'holder').write_text('999999 x\n')
+        lock.write_text('999999 x\n')
         r, _ = free_port('2')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertRegex(r.stdout.strip(), r'^41\d\d$')

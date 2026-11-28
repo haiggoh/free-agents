@@ -160,5 +160,61 @@ class BandSingleSourceTests(unittest.TestCase):
         self.assertEqual(hits, [], f"hard-coded old-band glob arms survive: {hits}")
 
 
+PROSE_PATTERN = re.compile(r"4141-4151|4141–4151")
+
+
+class BandExportAndProseTests(unittest.TestCase):
+    """0.67.0 Task 7: the launcher exports the band into the session (dry-run shows it),
+    no old-band prose literal survives under bin/ hooks/ config/ skills/, and the hermetic
+    test env passes the LA_PORT_QUEUE_WAIT_S cap through."""
+
+    def test_dry_run_shows_exported_band(self):
+        tmp = tempfile.mkdtemp(prefix="fa-dryrun-")
+        keys = os.path.join(tmp, "keys")
+        os.mkdir(keys)
+        open(os.path.join(keys, "nvidia"), "w").write("fixture-not-a-real-key")
+        env = dict(os.environ, HOME=tmp, TMPDIR=tmp, LA_API_KEYS_DIR=keys)
+        env.pop("LA_REMOTE_PROXY_PORT_MIN", None)
+        env.pop("LA_REMOTE_PROXY_PORT_MAX", None)
+        r = subprocess.run(["bash", str(ROOT / "bin/remote-session.sh"), "--dry-run",
+                            "nvidia-nemotron-ultra"],
+                           env=env, text=True, capture_output=True, timeout=60, cwd=str(ROOT))
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        self.assertIn("4141-4190", r.stdout)
+        self.assertIn("LA_REMOTE_PROXY_PORT_MIN", r.stdout)
+        # the export must actually exist on the launch path, not just in prose
+        src = (ROOT / "bin/remote-session.sh").read_text()
+        self.assertIn("export LA_REMOTE_PROXY_PORT_MIN LA_REMOTE_PROXY_PORT_MAX", src)
+
+    def test_no_old_band_prose_literal_survives(self):
+        def matches(f):
+            if not f.is_file() or f.suffix not in (".sh", ".py", ".md", ".txt", ".json"):
+                return False
+            try:
+                return bool(PROSE_PATTERN.search(f.read_bytes().decode("utf-8", "ignore")))
+            except OSError:
+                return False
+
+        hits = [str(f.relative_to(ROOT)) for sub in ("bin", "hooks", "config", "skills")
+                for f in (ROOT / sub).rglob("*") if matches(f)]
+        probe = ROOT / "skills" / "__prose_probe.md"
+        probe.write_text("never touch 4141-4151\n")
+        try:
+            probe_hits = [str(f.relative_to(ROOT)) for f in (ROOT / "skills").rglob("*") if matches(f)]
+            self.assertIn("skills/__prose_probe.md", probe_hits, "scan did not fire on the planted positive")
+        finally:
+            probe.unlink()
+        self.assertEqual(hits, [], f"old-band prose literals survive: {hits}")
+
+    def test_hermetic_env_passes_the_queue_wait_cap(self):
+        env = dict(os.environ, LA_PORT_QUEUE_WAIT_S="600")
+        r = subprocess.run(["python3", "-c",
+                            "import sys; sys.path.insert(0, 'tests/lib'); "
+                            "import hermetic_env as h; print(h.hermetic_env().get('LA_PORT_QUEUE_WAIT_S'))"],
+                           env=env, text=True, capture_output=True, cwd=str(ROOT))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "600")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -653,34 +653,44 @@ swap_scratch_port() {
 # written by start_proxy seconds later, after the proxy spawned. Three same-second launches all
 # picked 4144, two proxies failed to bind, and two sessions ran the third one's model. Picking
 # and claiming now happen under one lock, so a concurrent launcher sees the claim and moves on.
-_alloc_lock() { # mkdir is atomic; the holder record lets a waiter break a lock whose holder died
-    local lock="$RUNDIR/.port-alloc.lock" holder="" claimed="" stale="" wait="${LA_PORT_LOCK_WAIT_S:-60}" deadline
+_alloc_lock() { # the lock is a FILE created with noclobber (O_EXCL) — the create itself is
+    # the atomic acquire; its content ("pid start") lets a waiter break a dead holder's lock
+    local lock="$RUNDIR/.port-alloc.lock" holder="" now="" stale="" h="" wait="${LA_PORT_LOCK_WAIT_S:-60}" deadline
     [[ "$wait" =~ ^[0-9]+$ ]] || { echo "remote-session: LA_PORT_LOCK_WAIT_S must be whole seconds, got '$wait'" >&2; return 1; }
     [[ -d "$RUNDIR" ]] || { echo "remote-session: runtime dir $RUNDIR missing — cannot allocate a port" >&2; return 1; }
+    # migration shim: a pre-0.67.0 DIR lock (never shipped) — drop it if empty or dead-held
+    if [[ -d "$lock" ]]; then
+        h="$(cat "$lock/holder" 2>/dev/null)"
+        [[ -z "$h" ]] || _owner_alive "$h" || rm -rf "$lock"
+    fi
     # WALL-CLOCK cap (SECONDS): one liveness check can take over a second on a loaded box
     # (ps measured 0.3-0.6 s each, 2026-11-27), so an iteration count is not a time limit.
     deadline=$(( SECONDS + wait ))
     while :; do
-        if mkdir "$lock" 2>/dev/null; then
-            echo "$$ $(_proc_start $$)" > "$lock/holder"; return 0
+        if ( set -o noclobber; printf '%s %s\n' "$$" "$(_proc_start $$)" > "$lock" ) 2>/dev/null; then
+            return 0
         fi
-        holder="$(cat "$lock/holder" 2>/dev/null)"
+        holder="$(cat "$lock" 2>/dev/null)"
         if [[ -n "$holder" ]] && ! _owner_alive "$holder"; then
-            # 0.67.0: break a dead holder's lock by ATOMIC RENAME of the holder FILE out of
-            # the lock — only one waiter's mv can win (the file is gone for the others).
-            # The winner re-checks the CLAIMED holder: if it raced a FRESH (alive) holder
-            # in, it restores it instead of breaking. (The old rm -f holder + rmdir lock
-            # could delete a fresh holder another waiter had just written, letting two
-            # waiters hold the lock at once; renaming the lock DIR has the same hole.)
-            stale="$RUNDIR/.port-alloc.holder.stale.$$.$RANDOM"
-            if mv "$lock/holder" "$stale" 2>/dev/null; then
-                claimed="$(cat "$stale" 2>/dev/null)"
-                rm -f "$stale"
-                if [[ -n "$claimed" ]] && _owner_alive "$claimed"; then
-                    mkdir -p "$lock" 2>/dev/null
-                    echo "$claimed" > "$lock/holder"   # raced a live holder — put it back
+            # 0.67.0 (M1): break a dead holder's lock by ATOMIC RENAME of the lock file —
+            # only one waiter's mv can win, and a crash after the mv leaves NO lock file
+            # behind (the next waiter simply creates a fresh one). Re-read immediately
+            # before the mv: if the content changed since the liveness check, a fresh
+            # holder appeared — bail and re-loop instead of stealing it. (The old
+            # rm+rmdir deleted fresh holders and let two waiters hold the lock at once.)
+            now="$(cat "$lock" 2>/dev/null)"
+            if [[ "$now" != "$holder" ]]; then sleep 0.1; continue; fi
+            stale="$RUNDIR/.port-alloc.lock.stale.$$.$RANDOM"
+            if mv "$lock" "$stale" 2>/dev/null; then
+                # post-claim verify: we may only drop the stale file if its content is the
+                # dead holder we verified; if a fresh holder's file was stolen in the
+                # re-read->mv gap, restore it atomically (only while no one re-created)
+                if [[ "$(cat "$stale" 2>/dev/null)" == "$holder" ]]; then
+                    rm -f "$stale"
+                elif [[ ! -e "$lock" ]]; then
+                    mv "$stale" "$lock"
                 else
-                    rmdir "$lock" 2>/dev/null          # genuinely stale — drop the lock
+                    rm -f "$stale"
                 fi
             fi
             continue
@@ -691,7 +701,7 @@ _alloc_lock() { # mkdir is atomic; the holder record lets a waiter break a lock 
     echo "remote-session: port-allocation lock $lock still held after ${wait}s (holder: ${holder:-unknown}); remove it only if no launcher is running" >&2
     return 1
 }
-_alloc_unlock() { rm -f "$RUNDIR/.port-alloc.lock/holder"; rmdir "$RUNDIR/.port-alloc.lock" 2>/dev/null; return 0; }
+_alloc_unlock() { rm -f "$RUNDIR/.port-alloc.lock"; return 0; }
 
 _scan_free_port() { # called UNDER the alloc lock: echo a free port (claimed) or return 1
     local p
@@ -712,7 +722,7 @@ _scan_free_port() { # called UNDER the alloc lock: echo a free port (claimed) or
 
 _alloc_unlock_ours() { # release the alloc lock only if THIS process holds it
     local h
-    h="$(cat "$RUNDIR/.port-alloc.lock/holder" 2>/dev/null)"
+    h="$(cat "$RUNDIR/.port-alloc.lock" 2>/dev/null)"
     [[ "${h%% *}" == "$$" ]] && _alloc_unlock
     return 0
 }
@@ -826,7 +836,7 @@ free_port() {
 }
 
 # 0.59.9: when the band is full, say WHICH ports are held by WHAT — the 2026-11-19 report had a
-# bare 'no free port in 4141-4151' and no way to tell a live session from an idle proxy. It only
+# bare 'no free port in <band>' and no way to tell a live session from an idle proxy. It only
 # PRINTS candidates (port, pid, log age) and never kills or reaps anything itself: an idle session
 # writes nothing to its proxy log, so log mtime is not liveness (handoff addendum 2026-11-19 —
 # the 4146 kill cost a user an in-flight task). Stale-looking = dead/absent owner + log older
@@ -2514,6 +2524,9 @@ if [[ $DRY_RUN -eq 1 ]]; then
         echo "     telemetry      : OFF (CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1)"
     fi
     echo "     effort         : ${EFFORT_CHOICE:-<provider default>}"
+    # 0.67.0: the band the launched session (and its statusline) will see — exported before
+    # claude starts; shown here so a dry run verifies the export by outcome
+    echo "     proxy band   : $LA_REMOTE_PROXY_PORT_MIN-$LA_REMOTE_PROXY_PORT_MAX (exported as LA_REMOTE_PROXY_PORT_MIN/MAX)"
     echo "     thinking       : $THINKING${THINKING_NOTICE:+ — $THINKING_NOTICE}"
     [[ -n "${LA_AUTO_COMPACT_WINDOW:-}" ]] && echo "     autocompact    : --autocompact $LA_AUTO_COMPACT_WINDOW"
     # 0.59.0: a dry run with a first prompt also reports what pre-trust WOULD do (writes nothing)
@@ -2973,6 +2986,11 @@ if [[ "${LA_SESSION_KIND:-}" == "free_api" && "${LA_RTK_IN_FREE_API:-0}" != "1" 
     export LA_RTK_HOOK=off
     export PATH="$SCRIPT_DIR/rtk-lane-shim:$PATH"
 fi
+
+# 0.67.0: export the proxy band into the session, so its statusline (cost-tracker) and
+# identity resolver classify by range with the shipped fallback. Env is the only channel —
+# portability: cost-tracker must not require free-agents installed.
+export LA_REMOTE_PROXY_PORT_MIN LA_REMOTE_PROXY_PORT_MAX
 
 # For free_api sessions, wrap claude with telemetry wrapper to capture streaming token rate
 if [[ "${LA_SESSION_KIND:-}" == "free_api" && -x "$SCRIPT_DIR/la-remote-telemetry-wrapper.sh" ]]; then
