@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""0.67.0 Task 5 — queue-and-wait in free_port() when the proxy band is full.
+
+Drives the REAL free_port (extracted from bin/remote-session.sh like the alloc-lock test)
+in a sandbox RUNDIR with a 2-port band derived from a free range at setUp (never a fixed
+range — concurrent suites must not collide). Stub listeners hold the ports.
+
+Covers: backstop hard-fail with status line + full report; a freed port is won and the
+wait record removed; the wait record appears after LA_PORT_WAIT_NOTICE_S with all keys and
+held==total; parent death ends the wait within one poll; SIGINT leaves no record and no
+lock dir; two waiters + one freed port -> exactly one winner; invalid knobs abort naming
+the variable without touching a port; QUEUE_WAIT_S=0 is the pre-0.67.0 immediate hard fail;
+production defaults pinned in config/remote-agents.sh (43200/300/5).
+"""
+import json
+import os
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+FUNCS = ("_proc_start", "_owner_alive", "_alloc_lock", "_alloc_unlock", "_alloc_unlock_ours",
+         "_scan_free_port", "_band_held_summary", "_band_full_report",
+         "_port_wait_record_path", "_port_wait_record_write", "_port_wait_record_rm",
+         "free_port")
+
+
+def _library():
+    src = (ROOT / "bin/remote-session.sh").read_text()
+    parts = []
+    for name in FUNCS:
+        i = src.index(f"\n{name}() {{")
+        j = src.index("\n}\n", i)
+        parts.append(src[i + 1 : j + 2])
+    return "\n".join(parts)
+
+
+WORKER = r'''
+source "$1"
+export RUNDIR="$2"
+# a real launcher stays alive after winning a port (it starts the proxy next); the
+# winner must not exit instantly or its owner claim reads dead and the port is re-claimed
+port="$(free_port)" && { echo "PORT=$port"; sleep 10; } || echo "FAIL rc=$?"
+'''
+
+
+def free_ports(count, floor=20000):
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    lo = max(floor, s.getsockname()[1])
+    s.close()
+    while True:
+        held = []
+        blocked = None
+        for p in range(lo, lo + count):
+            sk = socket.socket()
+            try:
+                sk.bind(("127.0.0.1", p))
+                held.append(sk)
+            except OSError:
+                sk.close()
+                blocked = p
+                break
+        for sk in held:
+            sk.close()
+        if blocked is None:
+            return lo
+        lo = blocked + 1
+
+
+class PortQueueWaitTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="fa-queue-test-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.rundir = Path(self.tmp) / "rundir"
+        self.rundir.mkdir()
+        self.lib = Path(self.tmp) / "lib.sh"
+        self.lib.write_text(_library())
+        self.band_lo = free_ports(2)
+        self.listeners = []
+        for p in (self.band_lo, self.band_lo + 1):
+            sk = socket.socket()
+            sk.bind(("127.0.0.1", p))
+            sk.listen(1)
+            self.listeners.append(sk)
+        self.addCleanup(self._close_listeners)
+        self.env = dict(os.environ,
+                        LA_REMOTE_PROXY_PORT_MIN=str(self.band_lo),
+                        LA_REMOTE_PROXY_PORT_MAX=str(self.band_lo + 1),
+                        LA_PORT_POLL_S="0.2", LA_PORT_WAIT_NOTICE_S="1")
+
+    def _close_listeners(self):
+        for sk in self.listeners:
+            try:
+                sk.close()
+            except OSError:
+                pass
+
+    def _run(self, extra_env=None, timeout=30):
+        env = dict(self.env, **(extra_env or {}))
+        return subprocess.run(["bash", "-c", WORKER, "w", str(self.lib), str(self.rundir)],
+                              env=env, text=True, capture_output=True, timeout=timeout)
+
+    def _spawn(self, extra_env=None):
+        env = dict(self.env, **(extra_env or {}))
+        # own session/process group so a test can signal the whole group like a terminal Ctrl-C
+        return subprocess.Popen(["bash", "-c", WORKER, "w", str(self.lib), str(self.rundir)],
+                                env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                start_new_session=True)
+
+    def _wait_records(self):
+        return list(self.rundir.glob("port-wait-*.json"))
+
+    def test_full_band_fails_at_backstop_with_status_line_and_report(self):
+        t0 = time.time()
+        r = self._run({"LA_PORT_QUEUE_WAIT_S": "2"})
+        elapsed = time.time() - t0
+        self.assertIn("FAIL rc=1", r.stdout)
+        self.assertIn("waiting for a LiteLLM port", r.stderr)
+        self.assertIn(f"no free port in {self.band_lo}-{self.band_lo + 1}", r.stderr)
+        self.assertGreater(elapsed, 1.5, "must actually wait ~2 s, not fail instantly")
+        self.assertLess(elapsed, 15)
+        self.assertEqual(self._wait_records(), [], "the wait record is removed when the wait ends")
+
+    def test_freed_port_is_won_and_record_removed(self):
+        p = self._spawn({"LA_PORT_QUEUE_WAIT_S": "30"})
+        try:
+            time.sleep(1.5)
+            self.listeners[0].close()          # free one port
+            out, err = p.communicate(timeout=15)
+            self.assertIn(f"PORT={self.band_lo}", out, err)
+            self.assertEqual(self._wait_records(), [])
+        finally:
+            if p.poll() is None:
+                p.kill()
+
+    def test_wait_record_written_after_notice_with_all_keys(self):
+        p = self._spawn({"LA_PORT_QUEUE_WAIT_S": "30"})
+        try:
+            deadline = time.time() + 5
+            recs = []
+            while time.time() < deadline and not recs:
+                recs = self._wait_records()
+                time.sleep(0.1)
+            self.assertEqual(len(recs), 1, "the wait record must appear after NOTICE_S=1")
+            data = json.loads(recs[0].read_text())
+            self.assertEqual(set(data), {"launcher_pid", "parent_pid", "parent_start", "since",
+                                         "held", "total", "holders", "backstop_s"})
+            self.assertEqual(data["held"], 2)
+            self.assertEqual(data["total"], 2)
+            self.assertEqual(data["backstop_s"], 30)
+            self.assertTrue(data["holders"], "holders must be named")
+            self.assertEqual(data["launcher_pid"], p.pid)
+        finally:
+            p.kill()
+            p.communicate()
+
+    def test_parent_death_ends_wait_within_one_poll(self):
+        worker_cmd = f"bash -c {shlex.quote(WORKER)} w {shlex.quote(str(self.lib))} {shlex.quote(str(self.rundir))}"
+        # the parent script plays the launcher and exports ITS OWN pid+start as the record
+        # the waiter polls (what remote-session.sh does at startup via LA_LAUNCH_PARENT_REC)
+        parent_script = (f'export LA_LAUNCH_PARENT_REC="$$ $(ps -o lstart= -p $$ | tr -s \' \' \'_\')"; '
+                         f"{worker_cmd} & WPID=$!; echo $WPID > {self.rundir}/wpid; "
+                         f"wait $WPID; echo $? > {self.rundir}/rc")
+        env = dict(self.env, LA_PORT_QUEUE_WAIT_S="30")
+        parent = subprocess.Popen(["bash", "-c", parent_script], env=env,
+                                  text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  start_new_session=True)
+        try:
+            deadline = time.time() + 5
+            wpid = None
+            while time.time() < deadline and wpid is None:
+                f = self.rundir / "wpid"
+                if f.exists():
+                    wpid = int(f.read_text().strip())
+                time.sleep(0.05)
+            self.assertIsNotNone(wpid)
+            time.sleep(1.0)                     # let the waiter settle into the wait
+            os.kill(parent.pid, signal.SIGKILL)  # the launcher's parent dies
+            gone = time.time() + 8
+            alive = True
+            while time.time() < gone:
+                try:
+                    os.kill(wpid, 0)
+                    time.sleep(0.1)
+                except OSError:
+                    alive = False
+                    break
+            self.assertFalse(alive, "the waiter must exit within one poll after its parent dies")
+            self.assertEqual(self._wait_records(), [], "record must be gone after parent death")
+        finally:
+            parent.kill()
+            parent.wait()
+    def test_sigint_during_wait_removes_record_and_lock(self):
+        p = self._spawn({"LA_PORT_QUEUE_WAIT_S": "30"})
+        try:
+            deadline = time.time() + 5
+            while time.time() < deadline and not self._wait_records():
+                time.sleep(0.1)
+            self.assertTrue(self._wait_records(), "record must exist while waiting")
+            # a terminal Ctrl-C signals the whole foreground process GROUP (launcher and the
+            # free_port subshell alike) — signal the group, not just the top pid
+            os.killpg(p.pid, signal.SIGINT)
+            p.communicate(timeout=10)
+            self.assertEqual(self._wait_records(), [], "SIGINT must remove the wait record")
+            self.assertFalse((self.rundir / ".port-alloc.lock").exists(),
+                             "SIGINT must leave no alloc lock dir behind")
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.communicate()
+
+    def test_two_waiters_one_freed_port_exactly_one_wins(self):
+        import select
+
+        def first_line(w, deadline):
+            """Read one stdout line, or None at the deadline (winner prints PORT at once;
+            a loser prints nothing while it waits)."""
+            while time.time() < deadline:
+                r, _, _ = select.select([w.stdout], [], [], 0.2)
+                if r:
+                    line = w.stdout.readline()
+                    return line if line else ""
+            return None
+
+        env = {"LA_PORT_QUEUE_WAIT_S": "30"}
+        a = self._spawn(env)
+        b = self._spawn(env)
+        try:
+            time.sleep(1.5)
+            self.listeners[0].close()
+            # the winner stays alive (sleep 30) for the whole observation window, so the
+            # loser cannot re-claim the port after the winner exits — read with a deadline
+            # well under that
+            lines = [first_line(w, time.time() + 8) for w in (a, b)]
+            winners = [l for l in lines if l and l.startswith("PORT=")]
+            self.assertEqual(len(winners), 1, f"exactly one waiter must win, got: {lines}")
+        finally:
+            for w in (a, b):
+                if w.poll() is None:
+                    w.kill()
+                    w.communicate()
+
+    def test_invalid_knobs_abort_naming_the_variable_without_touching_ports(self):
+        for var, val in (("LA_PORT_QUEUE_WAIT_S", "abc"),
+                         ("LA_PORT_WAIT_NOTICE_S", "x"),
+                         ("LA_PORT_POLL_S", "-1")):
+            r = self._run({var: val, "LA_PORT_QUEUE_WAIT_S": "2" if var != "LA_PORT_QUEUE_WAIT_S" else val})
+            self.assertIn("FAIL", r.stdout)
+            self.assertIn(var, r.stderr, f"the error must name {var}")
+            self.assertEqual(list(self.rundir.glob("proxy-*.owner")), [],
+                             f"no port may be claimed when {var} is invalid")
+
+    def test_zero_queue_wait_is_the_immediate_hard_fail(self):
+        t0 = time.time()
+        r = self._run({"LA_PORT_QUEUE_WAIT_S": "0"})
+        elapsed = time.time() - t0
+        self.assertIn("FAIL rc=1", r.stdout)
+        self.assertIn(f"no free port in {self.band_lo}-{self.band_lo + 1}", r.stderr)
+        self.assertLess(elapsed, 2, "QUEUE_WAIT_S=0 must fail immediately (pre-0.67.0 behaviour)")
+        self.assertNotIn("waiting for a LiteLLM port", r.stderr)
+
+    def test_production_defaults_pinned_in_config(self):
+        cfg = (ROOT / "config/remote-agents.sh").read_text()
+        self.assertIn('LA_PORT_QUEUE_WAIT_S="${LA_PORT_QUEUE_WAIT_S:-43200}"', cfg)
+        self.assertIn('LA_PORT_WAIT_NOTICE_S="${LA_PORT_WAIT_NOTICE_S:-300}"', cfg)
+        self.assertIn('LA_PORT_POLL_S="${LA_PORT_POLL_S:-5}"', cfg)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

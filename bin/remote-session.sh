@@ -34,7 +34,7 @@
 #
 # Environment:
 #   LA_API_KEYS_DIR             credential dir (default ~/.api_keys)
-#   LA_REMOTE_PROXY_PORT_MIN/MAX  proxy port scan range (default 4141-4151)
+#   LA_REMOTE_PROXY_PORT_MIN/MAX  proxy port scan range (default 4141-4190)
 #   LA_REMOTE_MAX_OUTPUT_TOKENS   CLAUDE_CODE_MAX_OUTPUT_TOKENS (default 128000 = Claude Code's own
 #                                 ceiling for the spoofed model; the proxy clamps per provider)
 #   LA_REMOTE_KEEP_PROXY=1        leave the proxy running after the session exits
@@ -78,6 +78,10 @@ KEYS="$SCRIPT_DIR/remote-keys.sh"
 # routing prefixes, and availability checks. Sourced, not executed.
 source "$SCRIPT_DIR/remote-provider-registry.sh"
 RUNDIR="${TMPDIR:-/tmp}/local-agents-remote"
+# 0.67.0: record the launching process's parent (pid+start) once at startup — free_port's
+# queue-and-wait polls _owner_alive on it, so an orphaned waiter exits instead of polling
+# forever (pid reuse guarded by the start time). Exported so free_port's subshell sees it.
+export LA_LAUNCH_PARENT_REC="$PPID $(ps -o lstart= -p "$PPID" 2>/dev/null | tr -s ' ' '_')"
 
 # Corporate wifi runs a TLS-inspecting proxy, so Python's certifi bundle rejects every
 # HTTPS call while the macOS Keychain accepts it. The repo already ships the fix as a
@@ -632,7 +636,7 @@ _prepare_runtime_file() {
 }
 
 # The swap pre-flight's scratch port: a band PAST the live session range (user 2026-10-24,
-# Phase-4 dogfood: the scratch landed on 4144, inside 4141-4151, where the next live session
+# Phase-4 dogfood: the scratch landed on 4144, inside the proxy band (default 4141-4190), where the next live session
 # could pick it). A rescue must never occupy a port a live session may be about to launch on.
 swap_scratch_port() {
     local p
@@ -687,9 +691,8 @@ _alloc_lock() { # mkdir is atomic; the holder record lets a waiter break a lock 
 }
 _alloc_unlock() { rm -f "$RUNDIR/.port-alloc.lock/holder"; rmdir "$RUNDIR/.port-alloc.lock" 2>/dev/null; return 0; }
 
-free_port() {
+_scan_free_port() { # called UNDER the alloc lock: echo a free port (claimed) or return 1
     local p
-    _alloc_lock || return 1
     for ((p=LA_REMOTE_PROXY_PORT_MIN; p<=LA_REMOTE_PROXY_PORT_MAX; p++)); do
         # A port is NOT free while the session that owned it still runs, even if its proxy died:
         # that session's ANTHROPIC_BASE_URL still points here, and a new proxy for another
@@ -699,10 +702,121 @@ free_port() {
         fi
         if ! lsof -ti tcp:"$p" >/dev/null 2>&1; then
             echo "$$ $(_proc_start $$)" > "$RUNDIR/proxy-$p.owner"   # the CLAIM, still inside the lock
-            _alloc_unlock; echo "$p"; return 0
+            echo "$p"; return 0
         fi
     done
-    _alloc_unlock
+    return 1
+}
+
+_alloc_unlock_ours() { # release the alloc lock only if THIS process holds it
+    local h
+    h="$(cat "$RUNDIR/.port-alloc.lock/holder" 2>/dev/null)"
+    [[ "${h%% *}" == "$$" ]] && _alloc_unlock
+    return 0
+}
+
+_port_wait_record_path() { echo "$RUNDIR/port-wait-$$.json"; }
+
+_port_wait_record_write() { # <held> <total> "<parent pid> <parent start>" <holder...> — atomic temp+mv
+    local held="$1" total="$2" parent="$3"; shift 3
+    local ppid pstart h hjson="" tmp
+    ppid="${parent%% *}"; pstart="${parent#* }"
+    for h in "$@"; do hjson="$hjson\"$h\","; done
+    hjson="[${hjson%,}]"
+    tmp="$RUNDIR/.port-wait-$$.json.tmp"
+    {   printf '{\n'
+        printf '  "launcher_pid": %s,\n' "$$"
+        printf '  "parent_pid": %s,\n' "$ppid"
+        printf '  "parent_start": "%s",\n' "$pstart"
+        printf '  "since": %s,\n' "$(date +%s)"
+        printf '  "held": %s,\n' "$held"
+        printf '  "total": %s,\n' "$total"
+        printf '  "holders": %s,\n' "$hjson"
+        printf '  "backstop_s": %s\n' "${LA_PORT_QUEUE_WAIT_S:-43200}"
+        printf '}\n'
+    } > "$tmp" && mv "$tmp" "$(_port_wait_record_path)"
+}
+
+_port_wait_record_rm() { rm -f "$(_port_wait_record_path)" "$RUNDIR/.port-wait-$$.json.tmp"; return 0; }
+
+_band_held_summary() { # "<held> <total> <condensed holders>" — one line for the status line/record
+    local p held=0 total=0 out="" listener owner opid
+    for ((p=LA_REMOTE_PROXY_PORT_MIN; p<=LA_REMOTE_PROXY_PORT_MAX; p++)); do
+        total=$((total+1))
+        listener="$(lsof -ti tcp:"$p" 2>/dev/null | head -1)"
+        owner="$(head -1 "$RUNDIR/proxy-$p.owner" 2>/dev/null)"
+        opid="${owner%% *}"
+        if [[ -r "$RUNDIR/proxy-$p.owner" ]] && [[ -n "$opid" ]] && _owner_alive "$owner"; then
+            held=$((held+1)); out="$out live-session:$p"
+        elif [[ -n "$listener" ]]; then
+            held=$((held+1))
+            if [[ -n "$opid" ]] && ! _owner_alive "$owner"; then
+                # kept proxy (LA_REMOTE_KEEP_PROXY=1, owner gone): held, never reclaimed;
+                # the hard-fail report below names it with: $0 --stop <port> (text only)
+                out="$out kept-proxy-owner-gone:$p"
+            else
+                out="$out listener:$p"
+            fi
+        fi
+    done
+    echo "$held $total $out"
+}
+
+free_port() {
+    local p queue_wait notice_s poll_s parent since deadline last_note summary rest held total holders
+    # 0.67.0 queue-and-wait knobs — validated BEFORE any port is touched; a set-but-invalid
+    # value aborts naming the variable (never a silent fallback).
+    queue_wait="${LA_PORT_QUEUE_WAIT_S:-43200}"
+    notice_s="${LA_PORT_WAIT_NOTICE_S:-300}"
+    poll_s="${LA_PORT_POLL_S:-5}"
+    [[ "$queue_wait" =~ ^[0-9]+$ ]] || { echo "remote-session: LA_PORT_QUEUE_WAIT_S must be whole seconds, got '$queue_wait'" >&2; return 1; }
+    [[ "$notice_s" =~ ^[0-9]+$ ]] || { echo "remote-session: LA_PORT_WAIT_NOTICE_S must be whole seconds, got '$notice_s'" >&2; return 1; }
+    awk -v s="$poll_s" 'BEGIN { exit !(s + 0 >= 0.1) }' || { echo "remote-session: LA_PORT_POLL_S must be a decimal >= 0.1, got '$poll_s'" >&2; return 1; }
+    _alloc_lock || return 1
+    if p="$(_scan_free_port)"; then
+        _alloc_unlock; echo "$p"; return 0
+    fi
+    # band full — 0.67.0 queue-and-wait (QUEUE_WAIT_S=0 keeps the pre-0.67.0 hard fail)
+    if (( queue_wait > 0 )); then
+        # captured once at launch start (exported by the main script); pid+start guards reuse
+        parent="${LA_LAUNCH_PARENT_REC:-$PPID $(_proc_start "$PPID")}"
+        since=$SECONDS
+        deadline=$(( SECONDS + queue_wait ))
+        last_note=$(( SECONDS - 30 ))          # print the status line on the FIRST poll
+        # Ctrl-C / SIGTERM during the wait: remove the wait record and leave no lock dir
+        trap '_port_wait_record_rm; _alloc_unlock_ours; trap - INT TERM; exit 130' INT
+        trap '_port_wait_record_rm; _alloc_unlock_ours; trap - INT TERM; exit 143' TERM
+        _port_wait_record_rm
+        while :; do
+            # _alloc_unlock_ours: a waiter that does NOT hold the lock must never rm another
+            # holder's holder file — plain _alloc_unlock here let two waiters both hold the
+            # lock and double-claim the freed port
+            _alloc_unlock_ours                 # release the alloc lock while sleeping
+            sleep "$poll_s"
+            _alloc_lock || return 1
+            if p="$(_scan_free_port)"; then
+                _alloc_unlock_ours
+                trap - INT TERM
+                _port_wait_record_rm
+                echo "$p"; return 0
+            fi
+            _owner_alive "$parent" || break   # the launcher's parent is gone — stop waiting
+            (( SECONDS >= deadline )) && break
+            summary="$(_band_held_summary)"
+            held="${summary%% *}"; rest="${summary#* }"; total="${rest%% *}"; holders="${rest#* }"
+            if (( SECONDS - last_note >= 30 )); then
+                last_note=$SECONDS
+                echo "remote-session: waiting for a LiteLLM port ($held/$total in use) — $(( SECONDS - since ))s; waiting while the launcher lives (backstop ${queue_wait}s); holders:$holders" >&2
+            fi
+            # shellcheck disable=SC2086  # $holders is a deliberate word-split list
+            (( SECONDS - since >= notice_s )) && _port_wait_record_write "$held" "$total" "$parent" $holders
+        done
+        trap - INT TERM
+        _port_wait_record_rm
+        _alloc_unlock_ours
+    else
+        _alloc_unlock_ours
+    fi
     _band_full_report
     echo "remote-session: no free port in ${LA_REMOTE_PROXY_PORT_MIN}-${LA_REMOTE_PROXY_PORT_MAX}" >&2
     echo "remote-session: LA_REMOTE_KEEP_PROXY=1 proxies stay after their session ends; free a port with: $0 --stop <port> (see the per-port report above)" >&2
@@ -806,8 +920,12 @@ _write_pidf() { # _write_pidf <pidfile> <pid> — 0.50.0 F5: store "pid start" s
 }
 
 _owner_alive() { # _owner_alive "<pid> <start>" -> 0 only if THAT process (not a recycled pid) runs
-    local pid="${1%% *}" start="${1#* }"
+    local pid="${1%% *}" start="${1#* }" stat
     [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null || return 1
+    # A zombie is dead even though kill -0 succeeds on it (its reaper has not run yet —
+    # e.g. the waiter's own test harness); treat stat Z as gone.
+    stat="$(ps -o stat= -p "$pid" 2>/dev/null)"
+    [[ "$stat" == *Z* ]] && return 1
     # Hours after a session ends macOS may reuse its pid for an unrelated process; the start time
     # tells them apart. An owner line without a start time (pid only) falls back to kill -0.
     [[ "$start" == "$1" || -z "$start" ]] && return 0
@@ -2674,6 +2792,8 @@ fi
 _teardown() {
     local rc=$?
     trap - EXIT INT TERM HUP
+    _port_wait_record_rm      # 0.67.0: a port-wait record must not outlive its launcher
+    _alloc_unlock_ours        # ...and neither may a lock dir this process still holds
     if [[ "${LA_REMOTE_KEEP_PROXY:-0}" == "1" ]]; then
         echo
         echo "   proxy    : left running on port $PORT (LA_REMOTE_KEEP_PROXY=1)"

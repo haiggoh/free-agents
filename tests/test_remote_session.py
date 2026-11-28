@@ -2086,7 +2086,11 @@ class BandFullReportTests(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(self.root / 'home'), TMPDIR=str(self.root),
                         LA_API_KEYS_DIR=str(self.root / 'keys'),
                         PATH=str(self.root / 'stubs') + ':' + os.environ['PATH'],
-                        LSOF_BUSY='1')
+                        LSOF_BUSY='1',
+                        # 0.67.0: these tests plant a full 4141-4151 band, so pin the band to
+                        # that range (env wins over the config default 4190) and keep the
+                        # pre-0.67.0 hard fail instead of queue-and-wait
+                        LA_REMOTE_PROXY_PORT_MAX='4151', LA_PORT_QUEUE_WAIT_S='0')
         self.rundir = self.root / 'local-agents-remote'
         self.rundir.mkdir()
         self.stub('lsof', '#!/bin/sh\nif [ "${LSOF_BUSY:-0}" = 1 ]; then echo 424242; exit 0; fi\nexit 1\n')
