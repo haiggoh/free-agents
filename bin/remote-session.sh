@@ -77,7 +77,8 @@ KEYS="$SCRIPT_DIR/remote-keys.sh"
 # Load the provider registry — single source of truth for endpoints,
 # routing prefixes, and availability checks. Sourced, not executed.
 source "$SCRIPT_DIR/remote-provider-registry.sh"
-RUNDIR="${TMPDIR:-/tmp}/local-agents-remote"
+# RUNDIR is assigned just after the roster source below, from LA_REMOTE_RUNDIR (the ONE
+# definition in config/remote-agents.sh) — kept off this line so the default lives in config.
 # 0.67.0: record the launching process's parent (pid+start) once at startup — free_port's
 # queue-and-wait polls _owner_alive on it, so an orphaned waiter exits instead of polling
 # forever (pid reuse guarded by the start time). Exported so free_port's subshell sees it.
@@ -96,6 +97,7 @@ fi
 [[ -r "$ROSTER" ]] || { echo "remote-session: missing roster: $ROSTER" >&2; exit 2; }
 # shellcheck source=/dev/null
 source "$ROSTER"
+RUNDIR="${LA_REMOTE_RUNDIR:-${TMPDIR:-/tmp}/local-agents-remote}"   # 0.67.0: one definition (config)
 # Load shared emoji constants (single source of truth)
 # shellcheck source=../config/emoji.sh
 source "$SCRIPT_DIR/../config/emoji.sh"

@@ -167,3 +167,7 @@ la_in_proxy_band() {
 LA_PORT_QUEUE_WAIT_S="${LA_PORT_QUEUE_WAIT_S:-43200}"   # 12 h backstop; 0 = pre-0.67.0 hard fail
 LA_PORT_WAIT_NOTICE_S="${LA_PORT_WAIT_NOTICE_S:-300}"    # after this, write the port-wait record
 LA_PORT_POLL_S="${LA_PORT_POLL_S:-5}"
+
+# The launcher runtime dir (proxy pid/owner/log files, alloc lock, port-wait records) — ONE
+# definition; remote-session.sh and handover-verify.sh both read it.
+LA_REMOTE_RUNDIR="${LA_REMOTE_RUNDIR:-${TMPDIR:-/tmp}/local-agents-remote}"

@@ -14,10 +14,12 @@
 #
 # Usage:
 #   handover-verify.sh --expect SUBSTRING [--session-id ID | --pid PID]
-#                      [--timeout S] [--sessions-dir D] [--projects-dir D]
+#                      [--timeout S] [--sessions-dir D] [--projects-dir D] [--rundir D]
 #   handover-verify.sh --help
 # Prints VERIFIED (exit 0) once the transcript exists AND contains the substring;
-# NOT_VERIFIED (exit 1) when the timeout expires without that. Read-only.
+# NOT_VERIFIED (exit 1) when the timeout expires without that; WAITING_FOR_PORT (exit 3)
+# when the timeout expires while the launcher is still waiting for a free proxy port
+# (0.67.0 — a live port-wait-*.json record in the rundir). Read-only.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 usage() {
@@ -36,6 +38,8 @@ Usage:
   --timeout S          seconds to poll before giving up (default 60).
   --sessions-dir D     registry directory override (tests; default ~/.claude/sessions).
   --projects-dir D     transcript root override (tests; default ~/.claude/projects).
+  --rundir D           launcher runtime dir override (tests; default LA_REMOTE_RUNDIR,
+                       i.e. ${TMPDIR:-/tmp}/local-agents-remote).
 
 Environment:
   FA_PRE_TRUST_TARGET  folder the handover was launched into (exported by the launcher
@@ -43,12 +47,14 @@ Environment:
                        Default: this script's cwd.
 
 Prints VERIFIED (exit 0) once the transcript exists AND contains the substring;
-NOT_VERIFIED (exit 1) when the timeout expires without that. Read-only, except: at the
-first timeout with no registered session, ONE macOS notification is sent via fa_notify
+NOT_VERIFIED (exit 1) when the timeout expires without that; WAITING_FOR_PORT (exit 3)
+when the timeout expires while the launcher is still waiting for a free proxy port
+(0.67.0). Read-only, except: at the first timeout with no registered session AND no live
+port-wait record, ONE macOS notification is sent via fa_notify
 ("free-agents handover waiting", naming the target folder) — the pre-trust fallback.
 USAGE
 }
-expect=""; sid=""; pid=""; tmo=60; sdir=""; pdir=""
+expect=""; sid=""; pid=""; tmo=60; sdir=""; pdir=""; rundir=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --help|-h)      usage; exit 0 ;;
@@ -64,6 +70,8 @@ while [[ $# -gt 0 ]]; do
                         sdir="$2"; shift 2 ;;
         --projects-dir) [[ $# -ge 2 ]] || { echo 'handover-verify: --projects-dir needs a path' >&2; exit 2; }
                         pdir="$2"; shift 2 ;;
+        --rundir)       [[ $# -ge 2 ]] || { echo 'handover-verify: --rundir needs a path' >&2; exit 2; }
+                        rundir="$2"; shift 2 ;;
         *)              echo "handover-verify: unknown argument: $1 (try --help)" >&2; exit 2 ;;
     esac
 done
@@ -71,6 +79,29 @@ done
 [[ -n "$sid" || -n "$pid" ]] || { echo 'handover-verify: one of --session-id / --pid is required' >&2; exit 2; }
 sdir="${sdir:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions}"
 pdir="${pdir:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects}"
+rdir="${rundir:-${LA_REMOTE_RUNDIR:-${TMPDIR:-/tmp}/local-agents-remote}}"
+
+# 0.67.0: a port-wait record with a LIVE launcher_pid means the launch is queued for a free
+# proxy port — report WAITING_FOR_PORT, not a trust-dialog failure. Liveness = kill -0 plus
+# a zombie check (a SIGKILLed launcher stays a zombie until its reaper runs).
+_wait_record_line() { # -> the WAITING_FOR_PORT line for the first live record, empty if none
+    local f fields lpid rest since held total backstop
+    for f in "$rdir"/port-wait-*.json; do
+        [[ -f "$f" ]] || continue
+        fields="$(python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+print(d.get("launcher_pid",""), d.get("since",0), d.get("held",0), d.get("total",0), d.get("backstop_s",0))' "$f" 2>/dev/null || true)"
+        lpid="${fields%% *}"; rest="${fields#* }"
+        [[ -n "$lpid" ]] || continue
+        kill -0 "$lpid" 2>/dev/null || continue
+        [[ "$(ps -o stat= -p "$lpid" 2>/dev/null)" == *Z* ]] && continue
+        since="${rest%% *}"; rest="${rest#* }"; held="${rest%% *}"; rest="${rest#* }"
+        total="${rest%% *}"; backstop="${rest#* }"
+        echo "WAITING_FOR_PORT since $(date -r "$since" +%H:%M 2>/dev/null || echo '?') ($held/$total in use; waiting while its launcher lives, backstop ${backstop}s)"
+        return 0
+    done
+    return 1
+}
 if [[ -z "$sid" ]]; then
     regf="$sdir/$pid.json"
     if [[ ! -r "$regf" ]]; then
@@ -132,6 +163,7 @@ PY
 fi
 deadline=$(( $(date +%s) + tmo ))
 seen_any=0
+last_wait=""
 while :; do
     for f in "$pdir"/*/"$sid.jsonl"; do
         if [[ -f "$f" ]]; then
@@ -142,7 +174,18 @@ while :; do
             fi
         fi
     done
+    # 0.67.0: print WAITING_FOR_PORT once per change while a launcher is queued for a port
+    wait_line="$(_wait_record_line || true)"
+    if [[ -n "$wait_line" && "$wait_line" != "$last_wait" ]]; then
+        echo "$wait_line"
+        last_wait="$wait_line"
+    fi
     [[ $(date +%s) -lt $deadline ]] || {
+        if [[ -n "$wait_line" ]]; then
+            echo "$wait_line"
+            echo "  (the launch is waiting for a free proxy port, not for a trust dialog — it proceeds when one frees)"
+            exit 3
+        fi
         echo "NOT_VERIFIED: no transcript for session $sid containing the expected text within ${tmo}s"
         echo "  hint: if NO session registered at all, the launched window is probably sitting at the"
         echo "  workspace trust dialog (accept it in that window), or claude exited at startup —"
