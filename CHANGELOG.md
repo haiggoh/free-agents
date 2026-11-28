@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.67.0] — 2026-11-29
+
+### Added — a full proxy band waits instead of failing
+- `free_port()` no longer hard-fails when every LiteLLM proxy port is held: the launch WAITS,
+  printing `remote-session: waiting for a LiteLLM port (<held>/<total> in use) — …; holders: …`
+  on stderr, for as long as the process that launched it lives (an orphaned waiter exits within
+  one poll; liveness = pid + start time), with a 12 h backstop. Knobs: `LA_PORT_QUEUE_WAIT_S`
+  (default 43200; `0` = the old immediate hard fail), `LA_PORT_WAIT_NOTICE_S` (300),
+  `LA_PORT_POLL_S` (5); an invalid value aborts naming the variable before any port is touched.
+  Kept proxies (`LA_REMOTE_KEEP_PROXY=1`) whose owner is gone stay held and are named, never
+  stopped. Tests and gates run with `LA_PORT_QUEUE_WAIT_S=600` (under pytest's 900 s timeout).
+- After 5 min of waiting the launcher writes `$RUNDIR/port-wait-<pid>.json`;
+  `bin/handover-verify.sh` reports `WAITING_FOR_PORT since HH:MM (…)` and exits **3** at its
+  `--timeout` instead of the misleading trust-dialog hint — a parent session that launched a
+  free session in a Terminal window now learns why it has not started. New `--rundir`.
+
+### Changed — one band definition, 50 ports
+- `config/remote-agents.sh` is the ONE definition of the band (default **4141–4190**, was
+  4141–4151) and of `RUNDIR` (`LA_REMOTE_RUNDIR`), with `la_in_proxy_band <port>`. `la-evict.sh`
+  protects the hull of the shipped default and the configured band (never fewer ports than
+  before); identity and telemetry classify by loopback host + band port; the launcher exports
+  `LA_REMOTE_PROXY_PORT_MIN/MAX` into the session (cost-tracker ≥ 0.25.1 reads them). A scan test
+  fails on any `4141-4151` literal left outside the definition. `--swap-model` scratch ports
+  follow the band (4191–4210).
+- Migration: if you set `LA_REMOTE_PROXY_PORT_MAX` yourself, it still wins; eviction protection
+  now also covers the default band.
+
+### Fixed — the port-allocation lock can no longer have two holders
+- The dead-holder break was read-then-delete, so two waiters could both hold the lock
+  (ponytail audit must-fix #2). The lock is now a noclobber-created FILE broken by an atomic
+  rename with a post-claim check; old directory locks from 0.64.2–0.66.2 launchers (which keep
+  running side by side after an update) are migrated by the same rename-and-verify, never by a
+  bare `rm -rf`. `_owner_alive` treats zombies as dead.
+- Tests: `test_port_alloc_lock_atomic.py`, `test_port_queue_wait.py`,
+  `test_proxy_band_single_source.py`, handover-verify WAITING suite — red first, deterministic
+  barriers at the break point, mutation-checked; out-of-family QC at milestones M1/M3.
+
 ## [0.66.2] — 2026-11-28
 
 ### Fixed — swap pre-flight tests no longer collide with concurrent suite runs (test-only)
