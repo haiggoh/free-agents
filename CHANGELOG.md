@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.66.2] — 2026-11-28
+
+### Fixed — swap pre-flight tests no longer collide with concurrent suite runs (test-only)
+- `tests/test_swap_preflight_bucket.py` used a FIXED sandbox band (47100–47220). Suite runs
+  started at the same time from different worktrees probed each other's stub proxies; the
+  file ran 11–35 min (rising with the number of concurrent gates) and in the full gate
+  (`--timeout=900`) its xdist worker was killed, failing several free-agents ships on
+  2026-11-28. Each run now derives its band from a free, claimed range at setUp
+  (bind-checked, wrap-around below 65535, flock-guarded claim files).
+- Stub cleanup survives a timeout-killed worker: stubs record `<pid>;<lstart>;<owner pid>;<owner
+  lstart>`, and a later run reaps only stubs whose OWNER (the pytest worker) is dead or its pid
+  reused — never by port, never a concurrent run's live stubs (an out-of-family review caught
+  the first version killing those).
+- Receipts: alone 19 passed in 524 s; two concurrent copies 19 passed in 527 s and 526 s
+  (same wall time — no cross-talk); helper tests 9 green, mutations M1–M8 red then green.
+- Behaviour of `remote-session.sh` is unchanged (the `--swap-model` pre-flight bug these tests
+  pin is still waypoint `swap-model-preflight-rate`).
+
 ## [0.66.1] — 2026-11-28
 
 ### Fixed — free-agent-tool dispatch hygiene
