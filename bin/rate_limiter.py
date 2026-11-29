@@ -1818,6 +1818,17 @@ def provider_headroom(provider: str, clock=time.time) -> float:
         return 1.0
     if lim is None or all(v is None for v in (lim.rpm, lim.tpm, lim.rpd, lim.rpw, lim.tpd)):
         return 1.0
+    # E1 finding 5: read-only probe — resolve the state path WITHOUT creating it
+    # (load_detected's guard). No state file means nothing was recorded: headroom 1.0.
+    env = os.environ
+    if provider == "nvidia":
+        state_path = Path(env.get("LA_NVIDIA_THROTTLE_STATE") or DEFAULT_STATE)
+    else:
+        d = env.get("FA_LIMITER_DIR") or str(
+            Path.home() / ".claude" / "free-agents" / "limiter")
+        state_path = Path(d) / f"{provider}.state"
+    if not state_path.is_file():
+        return 1.0
     try:
         b = get_limiter(provider=provider, clock=clock)
         if b is None:
@@ -1830,7 +1841,7 @@ def provider_headroom(provider: str, clock=time.time) -> float:
                 in_window = len(st.get("grants", []))
             parts.append(max(0.0, 1.0 - float(in_window) / float(lim.rpm)))
         if b.quota is not None:
-            snap = b.quota.snapshot(clock())
+            snap = b.quota.snapshot_readonly(clock()) or {}
             # 0.62.3 review fix: units matter per dimension — requests compare against
             # rpd/rpw, tokens against tpm/tpd. 0.62.0 compared day/week TOKENS against the
             # rpd/rpw REQUEST limits and read a tpm "tokens" key the snapshot never has.

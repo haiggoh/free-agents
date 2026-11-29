@@ -99,9 +99,15 @@ class QuotaLedger:
         self._clock = clock
 
     # -- io -------------------------------------------------------------------
-    def _locked(self) -> int:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+    def _locked(self, create: bool = True) -> int:
+        if create:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        else:
+            try:
+                fd = os.open(self.path, os.O_RDWR, 0o600)
+            except FileNotFoundError:
+                return -1
         fcntl.flock(fd, fcntl.LOCK_EX)   # lock order: caller holds main, ledger takes sidecar
         return fd
 
@@ -345,28 +351,47 @@ class QuotaLedger:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
+    def _snapshot_from(self, st: dict, now: float) -> dict:
+        L = self.limits
+        stamps = [s for s in st["tpm"]["stamps"]
+                  if now - float(s.get("t", 0.0)) < WINDOW_SECONDS]
+        tpm_used = sum(int(s.get("n", 0)) for s in stamps)
+        return {
+            "tpm": {"used": tpm_used, "limit": L.tpm},
+            "day": {"key": st["day"]["key"], "requests": st["day"]["requests"],
+                    "tokens": st["day"]["tokens"], "limit_rpd": L.rpd,
+                    "limit_tpd": L.tpd,
+                    "remaining_rpd": (st["day"]["remaining_requests"]
+                                      if st["day"]["remaining_requests"] is not None
+                                      else (L.rpd - st["day"]["requests"]
+                                            if L.rpd is not None else None))},
+            "week": {"key": st["week"]["key"], "requests": st["week"]["requests"],
+                     "tokens": st["week"]["tokens"], "limit_rpw": L.rpw},
+            "exhausted": dict(st["exhausted"]),
+        }
+
     def snapshot(self, now: float) -> dict:
         fd = self._locked()
         try:
             st = self._load(fd)
             self._rollover(st, now)
-            L = self.limits
-            stamps = [s for s in st["tpm"]["stamps"]
-                      if now - float(s.get("t", 0.0)) < WINDOW_SECONDS]
-            tpm_used = sum(int(s.get("n", 0)) for s in stamps)
-            return {
-                "tpm": {"used": tpm_used, "limit": L.tpm},
-                "day": {"key": st["day"]["key"], "requests": st["day"]["requests"],
-                        "tokens": st["day"]["tokens"], "limit_rpd": L.rpd,
-                        "limit_tpd": L.tpd,
-                        "remaining_rpd": (st["day"]["remaining_requests"]
-                                          if st["day"]["remaining_requests"] is not None
-                                          else (L.rpd - st["day"]["requests"]
-                                                if L.rpd is not None else None))},
-                "week": {"key": st["week"]["key"], "requests": st["week"]["requests"],
-                         "tokens": st["week"]["tokens"], "limit_rpw": L.rpw},
-                "exhausted": dict(st["exhausted"]),
-            }
+            return self._snapshot_from(st, now)
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+    def snapshot_readonly(self, now: float):
+        """Read-only peek (E1 finding 5): None when no sidecar file exists — creates
+        nothing, unlike snapshot()."""
+        if not self.path.is_file():
+            return None
+        fd = self._locked(create=False)
+        if fd == -1:
+            return None
+        try:
+            st = self._load(fd)
+            self._rollover(st, now)
+            return self._snapshot_from(st, now)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
