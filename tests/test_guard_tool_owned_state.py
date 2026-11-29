@@ -153,5 +153,35 @@ class GuardToolOwnedState(unittest.TestCase):
         self.assertTrue({"Bash", "Write", "Edit", "MultiEdit", "NotebookEdit"} <= tools)
 
 
+    def test_read_of_cache_is_allowed_every_write_target_blocked(self):
+        # The rule: block only when a cache/registry path is the TARGET of a write. Reads and
+        # mere mentions (including running a cached script after writing an unrelated /tmp
+        # file) are allowed; every write shape is denied. The literal incident repro:
+        cache_file = os.path.expanduser("~/.claude/plugins/cache/o/p/1.0/bin/s.py")
+        registry = os.path.expanduser("~/.claude/plugins/installed_plugins.json")
+        allowed = [
+            "cat > /tmp/x.sh <<'EOF'\necho hi\nEOF\nbash " + cache_file,
+            "cat " + cache_file,
+            "ls ~/.claude/plugins/cache/o/p/1.0/bin",
+            "grep -n x " + cache_file,
+            "diff " + cache_file + " /tmp/y",
+            "bash " + cache_file,
+        ]
+        for cmd in allowed:
+            _, out = run("Bash", {"command": cmd})
+            self.assertIsNone(out, f"wrongly denied a read: {cmd!r}")
+        blocked = [
+            "echo x > " + registry,
+            "sed -i '' s/a/b/ " + cache_file,
+            "cp /tmp/a " + cache_file,
+            "rm -rf ~/.claude/plugins/cache/o/p/1.0",
+            "echo x | tee " + os.path.expanduser("~/.claude/plugins/known_marketplaces.json"),
+            'python3 -c "open(\'' + registry + "','w')\"",
+        ]
+        for cmd in blocked:
+            _, out = run("Bash", {"command": cmd})
+            self.assertTrue(denied(out), f"not denied a write: {cmd!r}")
+
+
 if __name__ == "__main__":
     unittest.main()
