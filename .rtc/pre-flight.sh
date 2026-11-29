@@ -125,6 +125,10 @@ run_live_gate() {  # run_live_gate — serial, NO -m filter: the delivery proofs
   else
     echo "✖ live_proxy gate FAILED: $(grep -E 'passed|failed|error' "$d/out" | tail -1)" >&2
     grep -E '^(FAILED|ERROR) ' "$d/out" | head -10 >&2
+    # E2 (waypoint free-agents-live-proxy-test): the ship log must carry the failure
+    # DETAIL, not just the 6-line summary — print the FAILURES section's first
+    # traceback so the timing assumption is visible without opening $d.
+    sed -n '/FAILURES/,/short test summary/p' "$d/out" | head -60 >&2
     echo "  full log kept in $d" >&2
   fi
   return 1

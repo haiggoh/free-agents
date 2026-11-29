@@ -69,6 +69,31 @@ ARGS_FILE="$TMP/args2" STUB_RC=1 FA_LITELLM_PY="$stub" FA_PICKER_PY="$stub" \
 is "pre-flight FAILS when a gate fails" "1" "$?"
 has "and says the gate failed" "$(cat "$TMP/pre-bad")" "FAILED"
 
+# --- E2 (waypoint free-agents-live-proxy-test): a failing live_proxy gate must put the
+# failure DETAIL in the ship log, not just the 6-line summary. The stub passes the venv
+# gates (their args never name tests/live_proxy) and fails only the live gate with a
+# realistic FAILURES block.
+livestub="$TMP/live-python"; cat > "$livestub" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in
+  *"tests/live_proxy"* )
+    echo "============================= FAILURES ============================="
+    echo "____ test_time_queued_in_the_limiter_is_not_counted_as_a_hang ____"
+    echo "AssertionError: 4.2 != 0.0  # timing assumption under gate load — FAILURES block only"
+    echo "========================= short test summary info ======================="
+    echo "FAILED tests/live_proxy/test_x.py::test_time_queued"
+    echo "1 failed, 22 passed in 180.00s"
+    exit 1 ;;
+  * ) echo "3 passed in 0.01s"; exit 0 ;;
+esac
+STUB
+chmod +x "$livestub"
+ARGS_FILE="$TMP/args3" FA_LITELLM_PY="$livestub" FA_PICKER_PY="$stub" \
+  "$ROOT/.rtc/pre-flight.sh" >"$TMP/pre-live-fail" 2>&1
+is "pre-flight FAILS when the live_proxy gate fails" "1" "$?"
+has "and prints the failure DETAIL (the traceback line), not just the summary" "$(cat "$TMP/pre-live-fail")" "AssertionError: 4.2 != 0.0"
+has "and still names the full-log path" "$(cat "$TMP/pre-live-fail")" "full log kept in"
+
 # --- pre-package: it must confirm the assets exist before rtc-ship.sh globs them. Run in a scratch
 #     copy with a stub package-release.sh, so no real tarball is built.
 PD="$TMP/pkg"; mkdir -p "$PD/scripts" "$PD/dist"
