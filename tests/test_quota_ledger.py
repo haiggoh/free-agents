@@ -81,6 +81,25 @@ class LedgerTests(unittest.TestCase):
         led.book(1, self.clock.now)
         self.assertGreater(led.room(1, self.clock.now), 0.0, "header budget exhausted")
 
+    def test_malformed_remaining_header_is_logged_and_local_kept(self):
+        # E1 finding 7: an unparseable x-ratelimit-remaining-requests must not be swallowed
+        # silently — the local figure stays and stderr names the header and the value's TYPE
+        # (never the value).
+        import contextlib
+        import io
+        led = self.led(rpm=None, tpm=None, rpd=10, rpw=None, tpd=None)
+        led.adopt_headers({"x-ratelimit-remaining-requests": "3"}, self.clock.now)
+        before = led.snapshot(self.clock.now)["day"]["remaining_rpd"]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            led.adopt_headers({"x-ratelimit-remaining-requests": "soon"}, self.clock.now)
+        after = led.snapshot(self.clock.now)["day"]["remaining_rpd"]
+        self.assertEqual(after, before, "malformed header must keep the local figure")
+        self.assertIn("x-ratelimit-remaining-requests", err.getvalue(),
+                      "stderr must name the header")
+        self.assertIn("str", err.getvalue(), "stderr must name the value's type")
+        self.assertNotIn("soon", err.getvalue(), "never print the value itself")
+
     def test_refusal_marks_exhausted_until_reset(self):
         led = self.led(rpm=None)
         led.mark_exhausted("day", self.clock.now + 3600)

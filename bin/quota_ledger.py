@@ -326,7 +326,10 @@ class QuotaLedger:
                 try:
                     st["day"]["remaining_requests"] = int(float(rem_req))
                 except (TypeError, ValueError):
-                    pass
+                    # E1 finding 7: never swallow — name the header and the value's TYPE
+                    # (never the value itself) so a drifting provider stays visible.
+                    print("quota_ledger: x-ratelimit-remaining-requests unparseable "
+                          f"({type(rem_req).__name__}); keeping the local figure", file=sys.stderr)
             self._save(fd, st)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
