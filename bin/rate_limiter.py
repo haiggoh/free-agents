@@ -476,11 +476,23 @@ def _fail_safe_state(now: float, base_cooldown: float) -> dict:
             "deficit": {}, "grants": []}
 
 
+def _cool_key(model) -> str:
+    """Canonical per-model cooldown key (E1 finding 4): the failure event books the
+    deployment string ('groq/openai/x') while the success event only knows the resolved
+    model ('openai/x') — one key for both sides. Rule: drop the leading segment when the
+    rest still contains a '/', so 'groq/openai/x' -> 'openai/x' but 2-segment names
+    ('nvidia_nim/x', 'openai/x') stay verbatim. Applied at every _models touch point, so
+    raw callers cannot desynchronise booking, lookup and settle."""
+    m = str(model or "")
+    head, sep, rest = m.partition("/")
+    return rest if sep and "/" in rest else m
+
+
 def _model_wait(models: dict, model: str | None, now: float) -> float:
     """Seconds the model still cools (0.0 = free to try). Shared by both limiter classes."""
     if not model:
         return 0.0
-    entry = models.get(model)
+    entry = models.get(_cool_key(model))
     if not entry:
         return 0.0
     return max(0.0, float(entry.get("until", 0.0)) - now)
@@ -517,6 +529,7 @@ def _cool_model(models: dict, model: str, now: float, retry_after: float | None,
     """Book one per-model 429 into `models` (mutated): backoff base * mult^(n-1), capped,
     n reset only after a quiet period longer than `cap`. Shared by both limiter modes so
     their per-model behaviour cannot drift. Returns (pause, backoff_cooldown, n)."""
+    model = _cool_key(model)
     entry = models.get(model, {"until": 0.0, "n": 0, "last": 0.0})
     entry["n"] = int(entry.get("n", 0)) + 1
     if now - float(entry.get("last", 0.0)) > cap:
@@ -945,7 +958,7 @@ class SmoothTokenBucket:
             now = self._clock()
             self._load_state(fd, now)
             if model:
-                self._models.pop(model, None)
+                self._models.pop(_cool_key(model), None)
             self._consecutive_429s = 0
             self._last_429_time = 0.0
             self._save_state(fd)
@@ -976,7 +989,7 @@ class SmoothTokenBucket:
         try:
             now = self._clock()
             self._load_state(fd, now)
-            entry = self._models.get(model)
+            entry = self._models.get(_cool_key(model))
             return max(0.0, float(entry.get("until", 0.0)) - now) if entry else 0.0
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -1430,8 +1443,8 @@ class SlidingWindowLimiter:
         try:
             now = self._clock()
             stamps, cooldown_until, consecutive_429s, last_429_time, models, waiters = self._read(fd, now)
-            if model and model in models:
-                models.pop(model)
+            if model and _cool_key(model) in models:
+                models.pop(_cool_key(model))
             self._write(fd, stamps, cooldown_until, 0, 0.0, models)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -1460,7 +1473,7 @@ class SlidingWindowLimiter:
         try:
             now = self._clock()
             _, _, _, _, models, _w = self._read(fd, now)
-            entry = models.get(model)
+            entry = models.get(_cool_key(model))
             return max(0.0, float(entry.get("until", 0.0)) - now) if entry else 0.0
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)

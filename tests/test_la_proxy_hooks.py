@@ -237,6 +237,39 @@ class Upstream429Tests(unittest.TestCase):
         self._fail(self._rate_limit_error({"retry-after": "30"}))
         self.assertGreater(self.hooks._bucket.model_cooling("nvidia_nim/x"), 29.0)
 
+    def _fail_kwargs(self, kwargs, exc):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            asyncio.run(self.hooks.async_log_failure_event(
+                dict(kwargs, exception=exc), None, None, None))
+        return err.getvalue()
+
+    def _success_kwargs(self, kwargs):
+        asyncio.run(self.hooks.async_log_success_event(
+            kwargs, {"usage": {"prompt_tokens": 1, "completion_tokens": 1}}, None, None))
+
+    def test_success_settles_the_entry_booked_under_the_precall_string(self):
+        # E1 finding 4: the failure event books the PRE-CALL string ("groq/openai/x"),
+        # the success event only knows the RESOLVED model ("openai/x"). The bucket
+        # canonicalises the key at every _models touch point, so one entry serves all
+        # three sides — otherwise it survives and the pre-call fast-fail rejects a
+        # healthy model for the whole cooldown. Assertions use the RAW strings, exactly
+        # like the pre-call hook passes them.
+        pre = {"model": "groq/openai/x", "custom_llm_provider": "nvidia_nim"}
+        self._fail_kwargs(pre, self._rate_limit_error())
+        self.assertGreater(self.hooks._bucket.model_cooling("groq/openai/x"), 0.0,
+                           "the pre-call string must see the booking (canonical key)")
+        # the success event reports the RESOLVED model only:
+        self._success_kwargs({"model": "openai/x", "custom_llm_provider": "nvidia_nim"})
+        self.assertEqual(self.hooks._bucket.model_cooling("groq/openai/x"), 0.0,
+                         "success under the resolved string must settle the pre-call entry")
+        # control: a DIFFERENT model's cooldown is not cleared by that success
+        other = {"model": "groq/openai/y", "custom_llm_provider": "nvidia_nim"}
+        self._fail_kwargs(other, self._rate_limit_error())
+        self._success_kwargs({"model": "openai/x", "custom_llm_provider": "nvidia_nim"})
+        self.assertGreater(self.hooks._bucket.model_cooling("groq/openai/y"), 0.0,
+                           "another model's cooldown must survive")
+
     def test_non_429_and_non_nvidia_do_not_pause(self):
         import litellm
         self._fail(litellm.BadRequestError(message="bad", model="x", llm_provider="nvidia_nim"))
