@@ -752,23 +752,36 @@ _port_wait_record_path() { echo "$RUNDIR/port-wait-$$.json"; }
 
 _port_wait_record_write() { # <held> <total> "<parent pid> <parent start>" <holder...> — atomic temp+mv
     local held="$1" total="$2" parent="$3"; shift 3
-    local ppid pstart h hjson="" tmp
+    local ppid pstart tmp
     ppid="${parent%% *}"; pstart="${parent#* }"
-    for h in "$@"; do hjson="$hjson\"$h\","; done
-    hjson="[${hjson%,}]"
     tmp="$RUNDIR/.port-wait-$$.json.tmp"
-    {   printf '{\n'
-        printf '  "launcher_pid": %s,\n' "$$"
-        printf '  "launcher_start": "%s",\n' "$(_proc_start $$)"
-        printf '  "parent_pid": %s,\n' "$ppid"
-        printf '  "parent_start": "%s",\n' "$pstart"
-        printf '  "since": %s,\n' "$(date +%s)"
-        printf '  "held": %s,\n' "$held"
-        printf '  "total": %s,\n' "$total"
-        printf '  "holders": %s,\n' "$hjson"
-        printf '  "backstop_s": %s\n' "${LA_PORT_QUEUE_WAIT_S:-43200}"
-        printf '}\n'
-    } > "$tmp" && mv "$tmp" "$(_port_wait_record_path)"
+    # J (0.67.1): emit real JSON — every value reaches json.dumps through the environment,
+    # never interpolated into the JSON text (a `"` or `\` in a holder made the old
+    # concatenation write an unparseable record).
+    PW_TMP="$tmp" PW_PID="$$" PW_PSTART="$(_proc_start $$)" PW_PPID="$ppid" PW_PARENT_START="$pstart" \
+    PW_SINCE="$(date +%s)" PW_HELD="$held" PW_TOTAL="$total" \
+    PW_BACKSTOP="${LA_PORT_QUEUE_WAIT_S:-43200}" PW_HOLDERS="$(printf '%s\n' "$@")" \
+    python3 -c '
+import json, os
+def num(v):
+    s = str(v).strip()
+    return int(s) if s.lstrip("-").isdigit() else v
+holders = [l for l in os.environ["PW_HOLDERS"].split("\n") if l != ""]
+rec = {"launcher_pid": num(os.environ["PW_PID"]),
+       "launcher_start": os.environ["PW_PSTART"],
+       "parent_pid": num(os.environ["PW_PPID"]),
+       "parent_start": os.environ["PW_PARENT_START"],
+       "since": num(os.environ["PW_SINCE"]),
+       "held": num(os.environ["PW_HELD"]),
+       "total": num(os.environ["PW_TOTAL"]),
+       "holders": holders,
+       "backstop_s": num(os.environ["PW_BACKSTOP"])}
+with open(os.environ["PW_TMP"], "w") as f:
+    json.dump(rec, f, indent=2)
+    f.write("\n")
+' && mv "$tmp" "$(_port_wait_record_path)"
+    rm -f "$tmp" 2>/dev/null
+    return 0
 }
 
 _port_wait_record_rm() { rm -f "$(_port_wait_record_path)" "$RUNDIR/.port-wait-$$.json.tmp"; return 0; }

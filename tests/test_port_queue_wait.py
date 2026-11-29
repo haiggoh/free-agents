@@ -172,6 +172,34 @@ class PortQueueWaitTests(unittest.TestCase):
             p.kill()
             p.communicate()
 
+    def test_wait_record_survives_hostile_holder_json(self):
+        # J (0.67.1): the record is written by a real JSON encoder — a holder containing
+        # a quote AND a backslash must round-trip through json.load. The old string
+        # concatenation produced an unparseable record here (mutation -> RED).
+        hostile = 'weird "quoted" \\ backslash'
+        r = subprocess.run(
+            ["bash", "-c",
+             'source "$1"; export RUNDIR="$2"; '
+             '_port_wait_record_write 2 2 "123 start" "$3" plain',
+             "w", str(self.lib), str(self.rundir), hostile],
+            env=self.env, text=True, capture_output=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        recs = self._wait_records()
+        try:
+            self.assertEqual(len(recs), 1)
+            data = json.loads(recs[0].read_text())      # old concatenation: decode error
+            self.assertEqual(data["holders"], [hostile, "plain"],
+                             "the hostile holder must round-trip verbatim")
+            self.assertEqual((data["held"], data["total"], data["parent_pid"]), (2, 2, 123))
+            self.assertEqual(set(data), {"launcher_pid", "launcher_start", "parent_pid",
+                                         "parent_start", "since", "held", "total", "holders",
+                                         "backstop_s"}, "field names unchanged for readers")
+        finally:
+            for rec in recs:
+                rec.unlink(missing_ok=True)
+            for tmp in self.rundir.glob(".port-wait-*.tmp"):
+                tmp.unlink(missing_ok=True)
+
     def test_parent_death_ends_wait_within_one_poll(self):
         worker_cmd = f"bash -c {shlex.quote(WORKER)} w {shlex.quote(str(self.lib))} {shlex.quote(str(self.rundir))}"
         # the parent script plays the launcher and exports ITS OWN pid+start as the record
