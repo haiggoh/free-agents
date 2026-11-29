@@ -12,6 +12,7 @@ test. RED before the conftest fix, GREEN after.
 """
 import os
 import unittest
+from pathlib import Path
 
 _FENCED_KEYS = ("LA_HF_PARAMS_CACHE", "LA_HF_API_BASE", "LA_HF_ROUTER_URL")
 
@@ -21,6 +22,12 @@ class _Popper(unittest.TestCase):
         for k in _FENCED_KEYS:
             os.environ.pop(k, None)
 
+    def test_00b_pop_the_user_state_fence_like_a_registry_test_cleanup_does(self):
+        # Train-2 E3: a registry test overrides LA_USER_STATE_DIR and cleans up with a plain
+        # pop; the next test in this worker must still see the fenced sandbox, not the real
+        # machine roster (~/.local/share/free-agents/config/config.local.sh).
+        os.environ.pop("LA_USER_STATE_DIR", None)
+
 
 class _FenceCheck(unittest.TestCase):
     def test_01_hf_fences_are_reasserted_for_the_next_test(self):
@@ -29,6 +36,13 @@ class _FenceCheck(unittest.TestCase):
         cache = os.environ.get("LA_HF_PARAMS_CACHE", "")
         self.assertIn("fa-hfparams-test-", cache,
                       "LA_HF_PARAMS_CACHE must be the fenced per-worker file, not unset/real")
+
+    def test_01b_user_state_fence_is_reasserted_for_the_next_test(self):
+        state = os.environ.get("LA_USER_STATE_DIR", "")
+        self.assertIn("fa-state-config-", state,
+                      "LA_USER_STATE_DIR must be the fenced per-worker sandbox, not unset/real")
+        self.assertTrue((Path(state) / "config" / "config.local.sh").is_file(),
+                        "the fenced sandbox must hold the seeded empty config.local.sh")
 
 
 if __name__ == "__main__":

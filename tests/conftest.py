@@ -102,6 +102,18 @@ _BACKEND_UPGRADES_FENCE = os.environ["LA_BACKEND_UPGRADES_STATE"]
 os.environ["FREE_AGENTS_CONFIG_DIR"] = str(
     Path(_tempfile.mkdtemp(prefix="fa-configdir-test-")) / f"session-menu{_worker}")
 
+# Train-2 E3 (2026-11-29): free-agent-tool's local fallback (local_registry_roles AND
+# local_on_disk) resolves the model registry through config-lib.sh, whose precedence ends at
+# the state dir $LA_USER_STATE_DIR/config/config.local.sh — the REAL machine roster without a
+# fence. FORCED to a per-worker sandbox SEEDED WITH AN EMPTY config.local.sh, so the resolved
+# registry is empty and deterministic (unseeded, la_load_config would fall back to the shipped
+# example roster and local_on_disk would stat the real ~/.models). The installed-layout
+# delivery test (tests/test_local_fallback_installed_layout.py) overrides this per test.
+_USER_STATE_FENCE = Path(_tempfile.mkdtemp(prefix="fa-state-config-")) / f"state{_worker}"
+(_USER_STATE_FENCE / "config").mkdir(parents=True, exist_ok=True)
+(_USER_STATE_FENCE / "config" / "config.local.sh").write_text("")
+os.environ["LA_USER_STATE_DIR"] = str(_USER_STATE_FENCE)
+
 # 0.55.8 Task 0 (R1, 0541 plan Item H): no test may post a real notification or open a
 # window. One shim dir with no-op osascript/terminal-notifier/afplay/say/open stubs + a
 # session FA_NOTIFY_SINK; the CONTROLLER creates them once (pytest_configure, not a worker)
@@ -203,6 +215,10 @@ def _reassert_live_state_fences(monkeypatch):
     monkeypatch.setenv("LA_HF_PARAMS_CACHE", _HF_PARAMS_FENCE)
     monkeypatch.setenv("LA_HF_API_BASE", _HF_API_BASE_FENCE)
     monkeypatch.setenv("LA_HF_ROUTER_URL", _HF_ROUTER_FENCE)
+    # Train-2 E3: the registry-resolution fence (see the run-level block above) — a test that
+    # overrides LA_USER_STATE_DIR and cleans up with a plain pop must not strip it for every
+    # later test in the same worker (the gw0 fence-loss shape this fixture exists for).
+    monkeypatch.setenv("LA_USER_STATE_DIR", str(_USER_STATE_FENCE))
 
 
 def _snapshot():

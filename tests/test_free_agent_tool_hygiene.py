@@ -1,8 +1,8 @@
 """free-agent-tool.py hygiene fixes (waypoints fa-local-fallback-inert, free-agent-tool-local-only,
 free-agent-tool-an-invalid, fa-lane-id-groq-qwen32-stale-name).
 
-1. (local fallback: deferred — its registry reads config.example.sh in an installed plugin;
-   waypoint fa-local-fallback-inert)
+1. (local fallback: FIXED 2026-11-29, train-2 E3 — the registry now comes from the config
+   la_load_config resolves; see tests/test_local_fallback_installed_layout.py)
 2. The 'only local agents' opt-in must be read from the session-menu config dir, not CLAUDE_CONFIG_DIR.
 3. An unknown role name is a caller typo: refuse it, never silently reorder the dispatch chain.
 4. A dispatch id must not name a model family its display label does not serve.
