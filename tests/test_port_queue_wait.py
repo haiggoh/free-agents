@@ -282,6 +282,33 @@ class PortQueueWaitTests(unittest.TestCase):
         self.assertLess(elapsed, 20, "QUEUE_WAIT_S=0 must not enter the wait loop (pre-0.67.0 behaviour)")
         self.assertNotIn("waiting for a LiteLLM port", r.stderr)
 
+    def test_first_status_line_arrives_before_the_first_poll_sleep(self):
+        # With the band fully held and POLL_S=30, the first "waiting for a LiteLLM port"
+        # line must arrive within 3 s of launch — before the loop's first sleep. The old
+        # order printed only AFTER the first sleep, i.e. not before ~30 s here.
+        import select
+        p = self._spawn({"LA_PORT_QUEUE_WAIT_S": "60", "LA_PORT_POLL_S": "30"})
+        err = p.stderr
+        self.assertIsNotNone(err)
+        try:
+            t0 = time.time()
+            found = -1.0
+            deadline = t0 + 3
+            while time.time() < deadline and found < 0:
+                r, _, _ = select.select([err], [], [], max(0.0, deadline - time.time()))
+                if r:
+                    line = err.readline()
+                    if "waiting for a LiteLLM port" in line:
+                        found = time.time() - t0
+            self.assertGreaterEqual(found, 0.0, "first status line must arrive within 3 s (POLL_S=30)")
+            self.assertLess(found, 3.0)
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)   # the group: the $(free_port) subshell holds the pipe
+            except OSError:
+                pass
+            p.communicate()
+
     def test_production_defaults_pinned_in_config(self):
         cfg = (ROOT / "config/remote-agents.sh").read_text()
         self.assertIn('LA_PORT_QUEUE_WAIT_S="${LA_PORT_QUEUE_WAIT_S:-43200}"', cfg)

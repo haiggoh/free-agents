@@ -816,11 +816,16 @@ free_port() {
         parent="${LA_LAUNCH_PARENT_REC:-$PPID $(_proc_start "$PPID")}"
         since=$SECONDS
         deadline=$(( SECONDS + queue_wait ))
-        last_note=$(( SECONDS - 30 ))          # print the status line on the FIRST poll
         # Ctrl-C / SIGTERM during the wait: remove the wait record and leave no lock dir
         trap '_port_wait_record_rm; _alloc_unlock_ours; trap - INT TERM; exit 130' INT
         trap '_port_wait_record_rm; _alloc_unlock_ours; trap - INT TERM; exit 143' TERM
         _port_wait_record_rm
+        # first status line at t=0, BEFORE the loop's first sleep — a waiting launch must not
+        # stay silent for a whole LA_PORT_POLL_S (default 5 s)
+        summary="$(_band_held_summary)"
+        held="${summary%% *}"; rest="${summary#* }"; total="${rest%% *}"; holders="${rest#* }"
+        echo "remote-session: waiting for a LiteLLM port ($held/$total in use) — $(( SECONDS - since ))s; waiting while the launcher lives (backstop ${queue_wait}s); holders:$holders" >&2
+        last_note=$SECONDS
         while :; do
             # _alloc_unlock_ours: a waiter that does NOT hold the lock must never rm another
             # holder's holder file — plain _alloc_unlock here let two waiters both hold the
