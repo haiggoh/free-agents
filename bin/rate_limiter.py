@@ -627,26 +627,9 @@ class SmoothTokenBucket:
                 self._deficit = {}
                 self._grants = []
 
-    def _save(self):
-        data = {
-            'tokens': self._tokens,
-            'last_refill': self._last_refill,
-            'capacity': self.capacity,
-            'rate': self.rate,
-            'cooldown_until': self._cooldown_until,
-            'consecutive_429s': self._consecutive_429s,
-            'last_429_time': self._last_429_time,
-            'owners': self._owners,
-            'waiters': self._waiters,
-            'deficit': self._deficit,
-            'grants': self._grants
-        }
-        # Atomic write
-        tmp = self.path.with_suffix('.tmp')
-        with open(tmp, 'w') as f:
-            json.dump(data, f)
-        os.replace(tmp, self.path)
-        os.chmod(self.path, 0o600)
+    # E1 finding 8: the old unlocked _save() writer was deleted — zero callers
+    # (grep 'self._save()' over bin/ and tests/ is empty); _save_state(fd) under the
+    # flock is the only writer.
 
     def _refill(self, now: float):
         elapsed = now - self._last_refill
