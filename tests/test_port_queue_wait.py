@@ -51,7 +51,11 @@ port="$(free_port)" && { echo "PORT=$port"; sleep 10; } || echo "FAIL rc=$?"
 '''
 
 
-def free_ports(count, floor=20000):
+def hold_free_ports(count, floor=20000):
+    """-> (lo, sockets): `count` contiguous ports, STILL BOUND. The bind is the claim: a
+    check-then-close probe let two xdist workers derive the same range and the second's
+    re-bind failed EADDRINUSE (measured 2026-11-29, -n 4). Callers listen() on the sockets
+    they need and close the rest."""
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
     lo = max(floor, s.getsockname()[1])
@@ -68,10 +72,10 @@ def free_ports(count, floor=20000):
                 sk.close()
                 blocked = p
                 break
+        if blocked is None:
+            return lo, held
         for sk in held:
             sk.close()
-        if blocked is None:
-            return lo
         lo = blocked + 1
 
 
@@ -83,13 +87,9 @@ class PortQueueWaitTests(unittest.TestCase):
         self.rundir.mkdir()
         self.lib = Path(self.tmp) / "lib.sh"
         self.lib.write_text(_library())
-        self.band_lo = free_ports(2)
-        self.listeners = []
-        for p in (self.band_lo, self.band_lo + 1):
-            sk = socket.socket()
-            sk.bind(("127.0.0.1", p))
+        self.band_lo, self.listeners = hold_free_ports(2)
+        for sk in self.listeners:
             sk.listen(1)
-            self.listeners.append(sk)
         self.addCleanup(self._close_listeners)
         self.env = dict(os.environ,
                         LA_REMOTE_PROXY_PORT_MIN=str(self.band_lo),
@@ -152,7 +152,7 @@ class PortQueueWaitTests(unittest.TestCase):
     def test_wait_record_written_after_notice_with_all_keys(self):
         p = self._spawn({"LA_PORT_QUEUE_WAIT_S": "30"})
         try:
-            deadline = time.time() + 5
+            deadline = time.time() + 15   # poll-for-a-positive: generous under gate load
             recs = []
             while time.time() < deadline and not recs:
                 recs = self._wait_records()
@@ -184,7 +184,7 @@ class PortQueueWaitTests(unittest.TestCase):
                                   text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   start_new_session=True)
         try:
-            deadline = time.time() + 5
+            deadline = time.time() + 15   # poll-for-a-positive: generous under gate load
             wpid = None
             while time.time() < deadline and wpid is None:
                 f = self.rundir / "wpid"
@@ -211,7 +211,7 @@ class PortQueueWaitTests(unittest.TestCase):
     def test_sigint_during_wait_removes_record_and_lock(self):
         p = self._spawn({"LA_PORT_QUEUE_WAIT_S": "30"})
         try:
-            deadline = time.time() + 5
+            deadline = time.time() + 15   # poll-for-a-positive: generous under gate load
             while time.time() < deadline and not self._wait_records():
                 time.sleep(0.1)
             self.assertTrue(self._wait_records(), "record must exist while waiting")
@@ -270,11 +270,16 @@ class PortQueueWaitTests(unittest.TestCase):
 
     def test_zero_queue_wait_is_the_immediate_hard_fail(self):
         t0 = time.time()
-        r = self._run({"LA_PORT_QUEUE_WAIT_S": "0"})
+        # POLL_S=30 makes the discriminant LARGE: the hard-fail path never sleeps, but a
+        # run that wrongly enters the wait loop sleeps a full 30 s poll before its first
+        # deadline check. A < 20 s cap then has margin on both sides even on a loaded gate.
+        r = self._run({"LA_PORT_QUEUE_WAIT_S": "0", "LA_PORT_POLL_S": "30"}, timeout=90)
         elapsed = time.time() - t0
         self.assertIn("FAIL rc=1", r.stdout)
         self.assertIn(f"no free port in {self.band_lo}-{self.band_lo + 1}", r.stderr)
-        self.assertLess(elapsed, 2, "QUEUE_WAIT_S=0 must fail immediately (pre-0.67.0 behaviour)")
+        # < 2 s failed on correct behaviour under a loaded -n 12 gate (2.2 s startup); the
+        # wrong path costs >= 30 s here (POLL_S above), so 20 s separates them robustly.
+        self.assertLess(elapsed, 20, "QUEUE_WAIT_S=0 must not enter the wait loop (pre-0.67.0 behaviour)")
         self.assertNotIn("waiting for a LiteLLM port", r.stderr)
 
     def test_production_defaults_pinned_in_config(self):

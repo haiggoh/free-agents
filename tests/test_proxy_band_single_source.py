@@ -28,10 +28,14 @@ def bash(script, env=None):
                           capture_output=True, cwd=str(ROOT))
 
 
-def free_ports(count):
+def hold_free_ports(count, floor=20000):
+    """-> (lo, sockets): `count` contiguous ports, STILL BOUND. The bind is the claim: a
+    check-then-close probe let two xdist workers derive the same range and the second's
+    re-bind failed EADDRINUSE (measured 2026-11-29, -n 4). Callers listen() on the sockets
+    they need and close the rest."""
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
-    lo = max(20000, s.getsockname()[1])
+    lo = max(floor, s.getsockname()[1])
     s.close()
     while True:
         held = []
@@ -45,10 +49,10 @@ def free_ports(count):
                 sk.close()
                 blocked = p
                 break
+        if blocked is None:
+            return lo, held
         for sk in held:
             sk.close()
-        if blocked is None:
-            return lo
         lo = blocked + 1
 
 
@@ -97,17 +101,17 @@ class BandSingleSourceTests(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="fa-evict-scan-")
         env = dict(os.environ, LA_EVICT_STATE=os.path.join(tmp, "state"),
                    LA_EVICT_LOG_DIR=tmp)
-        lo = free_ports(60)
+        lo, held = hold_free_ports(60)
         band_lo, band_hi = lo + 10, lo + 19          # configured proxy band (derived)
         scan_lo, scan_hi = lo, lo + 49               # scan range covers both
         in_band = lo + 12
         outside = lo + 40
-        listeners = []
-        for p in (in_band, outside):
-            sk = socket.socket()
-            sk.bind(("127.0.0.1", p))
+        listeners = [held[in_band - lo], held[outside - lo]]   # keep the two planted ports bound
+        for sk in held:
+            if sk not in listeners:
+                sk.close()
+        for sk in listeners:
             sk.listen(1)
-            listeners.append(sk)
         try:
             env2 = dict(env, LA_PORT_START=str(scan_lo), LA_PORT_MAX=str(scan_hi),
                         LA_REMOTE_PROXY_PORT_MIN=str(band_lo), LA_REMOTE_PROXY_PORT_MAX=str(band_hi),
