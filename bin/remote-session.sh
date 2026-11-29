@@ -1960,7 +1960,7 @@ while [[ $# -gt 0 ]]; do
         --show-broken)    SHOW_BROKEN_MODELS=1; shift ;;
         --show-old)       SHOW_OLD_MODELS=1; shift ;;
         --enable-mcp)     export LA_REMOTE_ENABLE_MCP=1; shift ;;
-        --priority)       eval "$("$SCRIPT_DIR/rl-lane-env.sh" --priority)"; shift ;;
+        --priority)       eval "$("$SCRIPT_DIR/rl-lane-env.sh" --priority)"; LA_PRIORITY_REQUESTED=1; shift ;;
         --prompt-file)    [[ $# -ge 2 ]] || { echo 'remote-session: --prompt-file needs a path' >&2; exit 2; }
                           PROMPT_FILE="$2"; shift 2 ;;
         --prompt)         [[ $# -ge 2 ]] || { echo 'remote-session: --prompt needs text' >&2; exit 2; }
@@ -2688,6 +2688,14 @@ if [ -x "$SCRIPT_DIR/la-session-identity.sh" ]; then
         LA_SESSION_KIND_EMOJI=$(printf '%s' "$SESSION_IDENTITY" | grep -o '"session_emoji":"[^"]*"' | cut -d'"' -f4); export LA_SESSION_KIND_EMOJI
         LA_SESSION_ID=$(printf '%s' "$SESSION_IDENTITY" | grep -o '"session_id":"[^"]*"' | cut -d'"' -f4); export LA_SESSION_ID
     fi
+fi
+
+# F3 (0.67.1): --priority must not self-approve through the env alone — also write the
+# user-approved owners entry through the limiter's CLI. Runs only after LA_SESSION_ID is
+# final (the identity block above may have replaced it); the env var alone grants nothing
+# (bin/rate_limiter.py _owner_opts). Fail open: a limiter hiccup must not block the launch.
+if [ "${LA_PRIORITY_REQUESTED:-0}" = "1" ]; then
+    "$SCRIPT_DIR/rl-lane-owner-write.sh" || true
 fi
 
 # SESSION-IDENTITY MOD — model-weighted spinner words (mods/session-identity); see the same

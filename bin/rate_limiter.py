@@ -85,7 +85,9 @@ Environment:
   LA_NVIDIA_DISPATCH_BOOST    "on" (default): dispatch/background rank ahead within tier 0 only
   LA_LIMITER_KIND             this caller's kind: interactive (default) | dispatch | background
   LA_LIMITER_LANE_APPROVAL    agent-initiated lane gate: ask (default) | agent
-  LA_LIMITER_PRIORITY         "1" = register this process in the priority lane
+  LA_LIMITER_PRIORITY         "1" = priority lane ONLY together with a user-approved owners
+                              entry for this owner (`set-owner <owner> --priority --user-approved`);
+                              the env var alone grants nothing (0.67.1, F3)
 
 Exit codes: 0 ok; 2 usage error; 3 timed out waiting for a slot.
 """
@@ -429,7 +431,14 @@ def _owner_opts(owners: dict, owner: str) -> dict:
         scale = float(o.get("rpm_scale", 1.0))
     except (TypeError, ValueError):
         scale = 1.0
-    return {"priority": bool(o.get("priority", False)) or os.environ.get("LA_LIMITER_PRIORITY") == "1",
+    # F3 (0.67.1): the env var alone grants nothing — it only counts when the owners map
+    # holds a user-approved entry for this owner, i.e. one written through the gated CLI
+    # (`set-owner <owner> --priority --user-approved`; the launchers' --priority arm via
+    # bin/rl-lane-owner-write.sh and the picker's lane-toggle do this — they are the user
+    # acting). An agent that merely exports LA_LIMITER_PRIORITY=1 stays "normal".
+    env_prio = (os.environ.get("LA_LIMITER_PRIORITY") == "1"
+                and bool(o.get("approved_by_user", False)))
+    return {"priority": bool(o.get("priority", False)) or env_prio,
             "rpm_scale": min(8.0, max(0.05, scale)),
             "kind": o.get("kind")}
 
