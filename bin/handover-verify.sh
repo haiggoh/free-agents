@@ -30,8 +30,10 @@ Usage:
   handover-verify.sh --expect SUBSTRING [--session-id ID | --pid PID]
                      [--timeout S] [--sessions-dir D] [--projects-dir D]
 
-  --expect SUBSTRING   text the new session's transcript must contain (the
-                       handoff path is the usual choice). Required.
+  --expect SUBSTRING   text the new session's transcript must contain. Required. Prefer a
+                       string unique to the handoff doc body (e.g. its H1 title): the
+                       handoff path also appears in the link-form first prompt, so a path
+                       match proves prompt delivery only, not that the doc was read.
   --session-id ID      the session id to look up directly.
   --pid PID            resolve the session id from ~/.claude/sessions/<pid>.json
                        (the launcher's registry entry for the new process).

@@ -64,10 +64,12 @@ CANNOT_START); report it in your visible reply. Predicates are proven by
 ## Handover-verify gotchas (moved out of SKILL.md, 2026-11-25)
 
 With the LINK form (`--prompt "Read <path> first…"`) the handoff PATH lands in the successor's
-transcript as the prompt text, so `handover-verify.sh --expect '<handoff path>'` works (since
-0.50.8; with the old `--prompt-file` the file's CONTENTS were sent and the path never appeared —
-expecting it reported NOT_VERIFIED on a correct handover, 2026-10-31). A LISTEN alone proves
-nothing (measured: LISTEN over an idle session).
+transcript as the prompt text (since 0.50.8; with the old `--prompt-file` the file's CONTENTS
+were sent and the path never appeared — expecting it reported NOT_VERIFIED on a correct handover,
+2026-10-31). But that makes a PATH `--expect` match prove prompt DELIVERY only — the prompt
+contains the path before the doc is read — so verify with a string unique to the doc body
+(e.g. its H1 title), or check the transcript for a Read tool call on the doc. A LISTEN alone
+proves nothing (measured: LISTEN over an idle session).
 
 ## Spawning is not offloading — rationale and the measured failure
 
