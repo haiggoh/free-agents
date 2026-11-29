@@ -53,10 +53,17 @@ def test_time_queued_in_the_limiter_is_not_counted_as_a_hang(fake_upstream, live
     primary = fake_upstream("ok")
     state = tmp_path / "cooling-state"
     cooldown = 6.0
-    seeded_at = time.time()
-    _seed_cooling(state, ["nvidia_nim/fake-primary", "fake-primary"], cooldown=cooldown)
     proxy = live_proxy(two_tier_config(primary.port, None, hooks=True, stream_timeout=2),
                        env={"LA_NVIDIA_THROTTLE_STATE": str(state)})
+    # Seed only once the proxy is READY: the bucket re-reads the state file on every
+    # acquire, so the request below then waits out the FULL cooldown in the queue.
+    # Seeding before startup let startup eat the cooldown (measured ready in 5.6-63 s),
+    # so the real queue was cooldown - startup -- usually < stream_timeout=2 and 0 s
+    # under gate load -- making both the "6 s queue > 2 s timeout" discriminant and the
+    # "did actually queue" assert below vacuous (a hook that fired without queueing
+    # still passed whenever startup > cooldown - 1.5).
+    seeded_at = time.time()
+    _seed_cooling(state, ["nvidia_nim/fake-primary", "fake-primary"], cooldown=cooldown)
     status, events, _ = anthropic_stream(proxy.port, TEST_MODEL, timeout=60)
     assert status == 200, ("queue time was counted as a hang", status, events,
                            proxy.log_text()[-1200:])
