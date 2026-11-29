@@ -752,23 +752,36 @@ _port_wait_record_path() { echo "$RUNDIR/port-wait-$$.json"; }
 
 _port_wait_record_write() { # <held> <total> "<parent pid> <parent start>" <holder...> — atomic temp+mv
     local held="$1" total="$2" parent="$3"; shift 3
-    local ppid pstart h hjson="" tmp
+    local ppid pstart tmp
     ppid="${parent%% *}"; pstart="${parent#* }"
-    for h in "$@"; do hjson="$hjson\"$h\","; done
-    hjson="[${hjson%,}]"
     tmp="$RUNDIR/.port-wait-$$.json.tmp"
-    {   printf '{\n'
-        printf '  "launcher_pid": %s,\n' "$$"
-        printf '  "launcher_start": "%s",\n' "$(_proc_start $$)"
-        printf '  "parent_pid": %s,\n' "$ppid"
-        printf '  "parent_start": "%s",\n' "$pstart"
-        printf '  "since": %s,\n' "$(date +%s)"
-        printf '  "held": %s,\n' "$held"
-        printf '  "total": %s,\n' "$total"
-        printf '  "holders": %s,\n' "$hjson"
-        printf '  "backstop_s": %s\n' "${LA_PORT_QUEUE_WAIT_S:-43200}"
-        printf '}\n'
-    } > "$tmp" && mv "$tmp" "$(_port_wait_record_path)"
+    # J (0.67.1): emit real JSON — every value reaches json.dumps through the environment,
+    # never interpolated into the JSON text (a `"` or `\` in a holder made the old
+    # concatenation write an unparseable record).
+    PW_TMP="$tmp" PW_PID="$$" PW_PSTART="$(_proc_start $$)" PW_PPID="$ppid" PW_PARENT_START="$pstart" \
+    PW_SINCE="$(date +%s)" PW_HELD="$held" PW_TOTAL="$total" \
+    PW_BACKSTOP="${LA_PORT_QUEUE_WAIT_S:-43200}" PW_HOLDERS="$(printf '%s\n' "$@")" \
+    python3 -c '
+import json, os
+def num(v):
+    s = str(v).strip()
+    return int(s) if s.lstrip("-").isdigit() else v
+holders = [l for l in os.environ["PW_HOLDERS"].split("\n") if l != ""]
+rec = {"launcher_pid": num(os.environ["PW_PID"]),
+       "launcher_start": os.environ["PW_PSTART"],
+       "parent_pid": num(os.environ["PW_PPID"]),
+       "parent_start": os.environ["PW_PARENT_START"],
+       "since": num(os.environ["PW_SINCE"]),
+       "held": num(os.environ["PW_HELD"]),
+       "total": num(os.environ["PW_TOTAL"]),
+       "holders": holders,
+       "backstop_s": num(os.environ["PW_BACKSTOP"])}
+with open(os.environ["PW_TMP"], "w") as f:
+    json.dump(rec, f, indent=2)
+    f.write("\n")
+' && mv "$tmp" "$(_port_wait_record_path)"
+    rm -f "$tmp" 2>/dev/null
+    return 0
 }
 
 _port_wait_record_rm() { rm -f "$(_port_wait_record_path)" "$RUNDIR/.port-wait-$$.json.tmp"; return 0; }
@@ -816,11 +829,16 @@ free_port() {
         parent="${LA_LAUNCH_PARENT_REC:-$PPID $(_proc_start "$PPID")}"
         since=$SECONDS
         deadline=$(( SECONDS + queue_wait ))
-        last_note=$(( SECONDS - 30 ))          # print the status line on the FIRST poll
         # Ctrl-C / SIGTERM during the wait: remove the wait record and leave no lock dir
         trap '_port_wait_record_rm; _alloc_unlock_ours; trap - INT TERM; exit 130' INT
         trap '_port_wait_record_rm; _alloc_unlock_ours; trap - INT TERM; exit 143' TERM
         _port_wait_record_rm
+        # first status line at t=0, BEFORE the loop's first sleep — a waiting launch must not
+        # stay silent for a whole LA_PORT_POLL_S (default 5 s)
+        summary="$(_band_held_summary)"
+        held="${summary%% *}"; rest="${summary#* }"; total="${rest%% *}"; holders="${rest#* }"
+        echo "remote-session: waiting for a LiteLLM port ($held/$total in use) — $(( SECONDS - since ))s; waiting while the launcher lives (backstop ${queue_wait}s); holders:$holders" >&2
+        last_note=$SECONDS
         while :; do
             # _alloc_unlock_ours: a waiter that does NOT hold the lock must never rm another
             # holder's holder file — plain _alloc_unlock here let two waiters both hold the
@@ -1955,7 +1973,7 @@ while [[ $# -gt 0 ]]; do
         --show-broken)    SHOW_BROKEN_MODELS=1; shift ;;
         --show-old)       SHOW_OLD_MODELS=1; shift ;;
         --enable-mcp)     export LA_REMOTE_ENABLE_MCP=1; shift ;;
-        --priority)       eval "$("$SCRIPT_DIR/rl-lane-env.sh" --priority)"; shift ;;
+        --priority)       eval "$("$SCRIPT_DIR/rl-lane-env.sh" --priority)"; LA_PRIORITY_REQUESTED=1; shift ;;
         --prompt-file)    [[ $# -ge 2 ]] || { echo 'remote-session: --prompt-file needs a path' >&2; exit 2; }
                           PROMPT_FILE="$2"; shift 2 ;;
         --prompt)         [[ $# -ge 2 ]] || { echo 'remote-session: --prompt needs text' >&2; exit 2; }
@@ -2683,6 +2701,14 @@ if [ -x "$SCRIPT_DIR/la-session-identity.sh" ]; then
         LA_SESSION_KIND_EMOJI=$(printf '%s' "$SESSION_IDENTITY" | grep -o '"session_emoji":"[^"]*"' | cut -d'"' -f4); export LA_SESSION_KIND_EMOJI
         LA_SESSION_ID=$(printf '%s' "$SESSION_IDENTITY" | grep -o '"session_id":"[^"]*"' | cut -d'"' -f4); export LA_SESSION_ID
     fi
+fi
+
+# F3 (0.67.1): --priority must not self-approve through the env alone — also write the
+# user-approved owners entry through the limiter's CLI. Runs only after LA_SESSION_ID is
+# final (the identity block above may have replaced it); the env var alone grants nothing
+# (bin/rate_limiter.py _owner_opts). Fail open: a limiter hiccup must not block the launch.
+if [ "${LA_PRIORITY_REQUESTED:-0}" = "1" ]; then
+    "$SCRIPT_DIR/rl-lane-owner-write.sh" || true
 fi
 
 # SESSION-IDENTITY MOD — model-weighted spinner words (mods/session-identity); see the same

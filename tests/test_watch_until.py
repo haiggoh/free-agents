@@ -175,6 +175,45 @@ class FileRegex(unittest.TestCase):
             self.assertTrue(out.startswith("DETECTED"), out)
 
 
+class FileRegexAnchors(unittest.TestCase):
+    """--file-regex compiles with re.MULTILINE: ^ and $ anchor at LINE boundaries, not only at
+    file start. Verified repro that used to TIMEOUT: file 'line one\\nREADY: x' with pattern
+    '^READY: ' must be DETECTED."""
+
+    def test_caret_anchor_matches_mid_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "state.txt"
+            f.write_text("line one\nREADY: x")
+            r = run_watch(["--file-regex", str(f), "^READY: ", "--deadline", "2"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(r.stdout.startswith("DETECTED"), r.stdout)
+
+    def test_caret_anchor_control_stays_silent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "state.txt"
+            f.write_text("line one\nREADY: x")
+            r = run_watch(["--file-regex", str(f), "^NOTHERE: ", "--deadline", "1",
+                           "--min-interval", "0.2"])
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertTrue(r.stdout.startswith("TIMEOUT"), r.stdout)
+
+    def test_inline_multiline_flag_still_works(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "state.txt"
+            f.write_text("line one\nREADY: x")
+            r = run_watch(["--file-regex", str(f), "(?m)^READY: ", "--deadline", "2"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(r.stdout.startswith("DETECTED"), r.stdout)
+
+    def test_probe_level_mid_file_anchor_and_control(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "f.txt"
+            f.write_text("line one\nREADY: x")
+            self.assertTrue(mod.make_file_regex_probe(str(f), "^READY: ")(time.time()).detected)
+            self.assertFalse(mod.make_file_regex_probe(str(f), "^absent")(time.time()).detected)
+
+
 class PortListen(unittest.TestCase):
     def test_port_listen(self):
         s = socket.socket()

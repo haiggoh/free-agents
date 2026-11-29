@@ -85,7 +85,9 @@ Environment:
   LA_NVIDIA_DISPATCH_BOOST    "on" (default): dispatch/background rank ahead within tier 0 only
   LA_LIMITER_KIND             this caller's kind: interactive (default) | dispatch | background
   LA_LIMITER_LANE_APPROVAL    agent-initiated lane gate: ask (default) | agent
-  LA_LIMITER_PRIORITY         "1" = register this process in the priority lane
+  LA_LIMITER_PRIORITY         "1" = priority lane ONLY together with a user-approved owners
+                              entry for this owner (`set-owner <owner> --priority --user-approved`);
+                              the env var alone grants nothing (0.67.1, F3)
 
 Exit codes: 0 ok; 2 usage error; 3 timed out waiting for a slot.
 """
@@ -429,7 +431,14 @@ def _owner_opts(owners: dict, owner: str) -> dict:
         scale = float(o.get("rpm_scale", 1.0))
     except (TypeError, ValueError):
         scale = 1.0
-    return {"priority": bool(o.get("priority", False)) or os.environ.get("LA_LIMITER_PRIORITY") == "1",
+    # F3 (0.67.1): the env var alone grants nothing — it only counts when the owners map
+    # holds a user-approved entry for this owner, i.e. one written through the gated CLI
+    # (`set-owner <owner> --priority --user-approved`; the launchers' --priority arm via
+    # bin/rl-lane-owner-write.sh and the picker's lane-toggle do this — they are the user
+    # acting). An agent that merely exports LA_LIMITER_PRIORITY=1 stays "normal".
+    env_prio = (os.environ.get("LA_LIMITER_PRIORITY") == "1"
+                and bool(o.get("approved_by_user", False)))
+    return {"priority": bool(o.get("priority", False)) or env_prio,
             "rpm_scale": min(8.0, max(0.05, scale)),
             "kind": o.get("kind")}
 
@@ -476,11 +485,23 @@ def _fail_safe_state(now: float, base_cooldown: float) -> dict:
             "deficit": {}, "grants": []}
 
 
+def _cool_key(model) -> str:
+    """Canonical per-model cooldown key (E1 finding 4): the failure event books the
+    deployment string ('groq/openai/x') while the success event only knows the resolved
+    model ('openai/x') — one key for both sides. Rule: drop the leading segment when the
+    rest still contains a '/', so 'groq/openai/x' -> 'openai/x' but 2-segment names
+    ('nvidia_nim/x', 'openai/x') stay verbatim. Applied at every _models touch point, so
+    raw callers cannot desynchronise booking, lookup and settle."""
+    m = str(model or "")
+    head, sep, rest = m.partition("/")
+    return rest if sep and "/" in rest else m
+
+
 def _model_wait(models: dict, model: str | None, now: float) -> float:
     """Seconds the model still cools (0.0 = free to try). Shared by both limiter classes."""
     if not model:
         return 0.0
-    entry = models.get(model)
+    entry = models.get(_cool_key(model))
     if not entry:
         return 0.0
     return max(0.0, float(entry.get("until", 0.0)) - now)
@@ -517,6 +538,7 @@ def _cool_model(models: dict, model: str, now: float, retry_after: float | None,
     """Book one per-model 429 into `models` (mutated): backoff base * mult^(n-1), capped,
     n reset only after a quiet period longer than `cap`. Shared by both limiter modes so
     their per-model behaviour cannot drift. Returns (pause, backoff_cooldown, n)."""
+    model = _cool_key(model)
     entry = models.get(model, {"until": 0.0, "n": 0, "last": 0.0})
     entry["n"] = int(entry.get("n", 0)) + 1
     if now - float(entry.get("last", 0.0)) > cap:
@@ -614,26 +636,9 @@ class SmoothTokenBucket:
                 self._deficit = {}
                 self._grants = []
 
-    def _save(self):
-        data = {
-            'tokens': self._tokens,
-            'last_refill': self._last_refill,
-            'capacity': self.capacity,
-            'rate': self.rate,
-            'cooldown_until': self._cooldown_until,
-            'consecutive_429s': self._consecutive_429s,
-            'last_429_time': self._last_429_time,
-            'owners': self._owners,
-            'waiters': self._waiters,
-            'deficit': self._deficit,
-            'grants': self._grants
-        }
-        # Atomic write
-        tmp = self.path.with_suffix('.tmp')
-        with open(tmp, 'w') as f:
-            json.dump(data, f)
-        os.replace(tmp, self.path)
-        os.chmod(self.path, 0o600)
+    # E1 finding 8: the old unlocked _save() writer was deleted — zero callers
+    # (grep 'self._save()' over bin/ and tests/ is empty); _save_state(fd) under the
+    # flock is the only writer.
 
     def _refill(self, now: float):
         elapsed = now - self._last_refill
@@ -945,7 +950,7 @@ class SmoothTokenBucket:
             now = self._clock()
             self._load_state(fd, now)
             if model:
-                self._models.pop(model, None)
+                self._models.pop(_cool_key(model), None)
             self._consecutive_429s = 0
             self._last_429_time = 0.0
             self._save_state(fd)
@@ -976,7 +981,7 @@ class SmoothTokenBucket:
         try:
             now = self._clock()
             self._load_state(fd, now)
-            entry = self._models.get(model)
+            entry = self._models.get(_cool_key(model))
             return max(0.0, float(entry.get("until", 0.0)) - now) if entry else 0.0
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -1430,8 +1435,8 @@ class SlidingWindowLimiter:
         try:
             now = self._clock()
             stamps, cooldown_until, consecutive_429s, last_429_time, models, waiters = self._read(fd, now)
-            if model and model in models:
-                models.pop(model)
+            if model and _cool_key(model) in models:
+                models.pop(_cool_key(model))
             self._write(fd, stamps, cooldown_until, 0, 0.0, models)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -1460,7 +1465,7 @@ class SlidingWindowLimiter:
         try:
             now = self._clock()
             _, _, _, _, models, _w = self._read(fd, now)
-            entry = models.get(model)
+            entry = models.get(_cool_key(model))
             return max(0.0, float(entry.get("until", 0.0)) - now) if entry else 0.0
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -1818,6 +1823,17 @@ def provider_headroom(provider: str, clock=time.time) -> float:
         return 1.0
     if lim is None or all(v is None for v in (lim.rpm, lim.tpm, lim.rpd, lim.rpw, lim.tpd)):
         return 1.0
+    # E1 finding 5: read-only probe — resolve the state path WITHOUT creating it
+    # (load_detected's guard). No state file means nothing was recorded: headroom 1.0.
+    env = os.environ
+    if provider == "nvidia":
+        state_path = Path(env.get("LA_NVIDIA_THROTTLE_STATE") or DEFAULT_STATE)
+    else:
+        d = env.get("FA_LIMITER_DIR") or str(
+            Path.home() / ".claude" / "free-agents" / "limiter")
+        state_path = Path(d) / f"{provider}.state"
+    if not state_path.is_file():
+        return 1.0
     try:
         b = get_limiter(provider=provider, clock=clock)
         if b is None:
@@ -1830,7 +1846,7 @@ def provider_headroom(provider: str, clock=time.time) -> float:
                 in_window = len(st.get("grants", []))
             parts.append(max(0.0, 1.0 - float(in_window) / float(lim.rpm)))
         if b.quota is not None:
-            snap = b.quota.snapshot(clock())
+            snap = b.quota.snapshot_readonly(clock()) or {}
             # 0.62.3 review fix: units matter per dimension — requests compare against
             # rpd/rpw, tokens against tpm/tpd. 0.62.0 compared day/week TOKENS against the
             # rpd/rpw REQUEST limits and read a tpm "tokens" key the snapshot never has.

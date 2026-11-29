@@ -99,6 +99,9 @@ CHAINING = re.compile(r"[;&|`\n]|\$\(")
 # Redirects that write nowhere protected: fd dups (2>&1) and /dev/null. Stripped before the
 # write check so `cat installed_plugins.json 2>/dev/null` stays a read.
 HARMLESS_REDIRECT = re.compile(r"\d*>>?\s*(&\d+|/dev/null)")
+# Any redirect with its target (`> t`, `>> t`, `2> t`, `&> t`) — used to strip the ones whose
+# target is NOT protected state before judging a heredoc body.
+REDIRECT_TOKEN = re.compile(r"&?\d*>>?\s*([^\s;&|]+)")
 
 REASON = (
     "{mark} free-agents: BLOCKED — {what} is Claude Code's tool-owned plugin "
@@ -267,13 +270,27 @@ def _split_heredocs(cmd):
     return "\n".join(shell), bodies
 
 
+def _strip_unprotected_redirects(text):
+    """Remove `> t` / `>> t` / `2> t` / `&> t` whose target is NOT protected plugin state
+    (fd dups and /dev/null too). A redirect to a PROTECTED path stays, so the write check
+    still sees it."""
+    def repl(m):
+        tgt = m.group(1)
+        if tgt.startswith("&") or tgt == "/dev/null" or not _protected(tgt):
+            return " "
+        return m.group(0)
+    return REDIRECT_TOKEN.sub(repl, text)
+
+
 def bash_writes_state(cmd):
     if not MENTIONS_STATE.search(cmd):
         return False
     shell, bodies = _split_heredocs(cmd)
-    # A heredoc body is typically code fed to an interpreter: judge it like `python -c`.
+    # A heredoc body is typically code fed to an interpreter: judge it like `python -c`, but
+    # only after stripping redirects that write somewhere UNprotected — a body that merely
+    # mentions a cache path and redirects to /tmp is a read, not a write.
     for body in bodies:
-        if _protected(body) and INLINE_WRITE.search(body):
+        if _protected(body) and INLINE_WRITE.search(_strip_unprotected_redirects(body)):
             return True
     segs = _segments(shell)
     if segs is None:
@@ -360,6 +377,23 @@ SELF_TESTS = [
     ("Bash", {"command": "python3 - <<'PY'\n# it's\nopen('/Users/u/.claude/plugins/installed_plugins.json','w').write('{}')\nPY"}, False),
     ("Bash", {"command": "cat > ~/.claude/plugins/installed_plugins.json <<'EOF'\n{\"it's\": 1}\nEOF"}, False),
     ("Bash", {"command": "echo it's > ~/.claude/plugins/installed_plugins.json"}, False),
+    # Read side of the rule: a command may NAME the cache/registry freely (run a cached
+    # script, read a file) as long as no write TARGET is protected state.
+    ("Bash", {"command": "cat > /tmp/x.sh <<'EOF'\necho hi\nEOF\nbash ~/.claude/plugins/cache/o/p/1.0/bin/s.py"}, True),
+    ("Bash", {"command": "cat ~/.claude/plugins/cache/o/p/1.0/bin/s.py"}, True),
+    ("Bash", {"command": "ls ~/.claude/plugins/cache/o/p/1.0/bin"}, True),
+    ("Bash", {"command": "grep -n x ~/.claude/plugins/cache/o/p/1.0/bin/s.py"}, True),
+    ("Bash", {"command": "diff ~/.claude/plugins/cache/o/p/1.0/bin/s.py /tmp/y"}, True),
+    ("Bash", {"command": "bash ~/.claude/plugins/cache/o/p/1.0/bin/s.py"}, True),
+    # a heredoc BODY may mention a cache path and still only write /tmp
+    ("Bash", {"command": "cat > /tmp/x.sh <<'EOF'\necho run ~/.claude/plugins/cache/o/p/1.0/bin/s.py > /tmp/log\nEOF\nbash /tmp/x.sh"}, True),
+    # ...while every write TARGET on protected state stays denied
+    ("Bash", {"command": "echo x > ~/.claude/plugins/installed_plugins.json"}, False),
+    ("Bash", {"command": "sed -i '' s/a/b/ ~/.claude/plugins/cache/o/p/1.0/bin/s.py"}, False),
+    ("Bash", {"command": "cp /tmp/a ~/.claude/plugins/cache/o/p/1.0/bin/s.py"}, False),
+    ("Bash", {"command": "rm -rf ~/.claude/plugins/cache/o/p/1.0"}, False),
+    ("Bash", {"command": "echo x | tee ~/.claude/plugins/known_marketplaces.json"}, False),
+    ("Bash", {"command": "python3 -c \"open('/Users/u/.claude/plugins/known_marketplaces.json','w')\""}, False),
 ]
 
 

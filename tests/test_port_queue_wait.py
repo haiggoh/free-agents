@@ -172,6 +172,34 @@ class PortQueueWaitTests(unittest.TestCase):
             p.kill()
             p.communicate()
 
+    def test_wait_record_survives_hostile_holder_json(self):
+        # J (0.67.1): the record is written by a real JSON encoder — a holder containing
+        # a quote AND a backslash must round-trip through json.load. The old string
+        # concatenation produced an unparseable record here (mutation -> RED).
+        hostile = 'weird "quoted" \\ backslash'
+        r = subprocess.run(
+            ["bash", "-c",
+             'source "$1"; export RUNDIR="$2"; '
+             '_port_wait_record_write 2 2 "123 start" "$3" plain',
+             "w", str(self.lib), str(self.rundir), hostile],
+            env=self.env, text=True, capture_output=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        recs = self._wait_records()
+        try:
+            self.assertEqual(len(recs), 1)
+            data = json.loads(recs[0].read_text())      # old concatenation: decode error
+            self.assertEqual(data["holders"], [hostile, "plain"],
+                             "the hostile holder must round-trip verbatim")
+            self.assertEqual((data["held"], data["total"], data["parent_pid"]), (2, 2, 123))
+            self.assertEqual(set(data), {"launcher_pid", "launcher_start", "parent_pid",
+                                         "parent_start", "since", "held", "total", "holders",
+                                         "backstop_s"}, "field names unchanged for readers")
+        finally:
+            for rec in recs:
+                rec.unlink(missing_ok=True)
+            for tmp in self.rundir.glob(".port-wait-*.tmp"):
+                tmp.unlink(missing_ok=True)
+
     def test_parent_death_ends_wait_within_one_poll(self):
         worker_cmd = f"bash -c {shlex.quote(WORKER)} w {shlex.quote(str(self.lib))} {shlex.quote(str(self.rundir))}"
         # the parent script plays the launcher and exports ITS OWN pid+start as the record
@@ -281,6 +309,33 @@ class PortQueueWaitTests(unittest.TestCase):
         # wrong path costs >= 30 s here (POLL_S above), so 20 s separates them robustly.
         self.assertLess(elapsed, 20, "QUEUE_WAIT_S=0 must not enter the wait loop (pre-0.67.0 behaviour)")
         self.assertNotIn("waiting for a LiteLLM port", r.stderr)
+
+    def test_first_status_line_arrives_before_the_first_poll_sleep(self):
+        # With the band fully held and POLL_S=30, the first "waiting for a LiteLLM port"
+        # line must arrive within 3 s of launch — before the loop's first sleep. The old
+        # order printed only AFTER the first sleep, i.e. not before ~30 s here.
+        import select
+        p = self._spawn({"LA_PORT_QUEUE_WAIT_S": "60", "LA_PORT_POLL_S": "30"})
+        err = p.stderr
+        self.assertIsNotNone(err)
+        try:
+            t0 = time.time()
+            found = -1.0
+            deadline = t0 + 3
+            while time.time() < deadline and found < 0:
+                r, _, _ = select.select([err], [], [], max(0.0, deadline - time.time()))
+                if r:
+                    line = err.readline()
+                    if "waiting for a LiteLLM port" in line:
+                        found = time.time() - t0
+            self.assertGreaterEqual(found, 0.0, "first status line must arrive within 3 s (POLL_S=30)")
+            self.assertLess(found, 3.0)
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)   # the group: the $(free_port) subshell holds the pipe
+            except OSError:
+                pass
+            p.communicate()
 
     def test_production_defaults_pinned_in_config(self):
         cfg = (ROOT / "config/remote-agents.sh").read_text()

@@ -78,6 +78,7 @@ HELP
   --priority)
     _d="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     eval "$("$_d/rl-lane-env.sh" --priority)"
+    LA_PRIORITY_REQUESTED=1
     shift
     ;;
   --temperature)
@@ -675,6 +676,14 @@ if [ -x "$LAUNCH_DIR/la-session-identity.sh" ]; then
         LA_SESSION_KIND_EMOJI=$(printf '%s' "$SESSION_IDENTITY" | grep -o '"session_emoji":"[^"]*"' | cut -d'"' -f4); export LA_SESSION_KIND_EMOJI
         LA_SESSION_ID=$(printf '%s' "$SESSION_IDENTITY" | grep -o '"session_id":"[^"]*"' | cut -d'"' -f4); export LA_SESSION_ID
     fi
+fi
+
+# F3 (0.67.1): --priority must not self-approve through the env alone — also write the
+# user-approved owners entry through the limiter's CLI. Runs only after LA_SESSION_ID is
+# final (the identity block above may have replaced it); the env var alone grants nothing
+# (bin/rate_limiter.py _owner_opts). Fail open: a limiter hiccup must not block the launch.
+if [ "${LA_PRIORITY_REQUESTED:-0}" = "1" ]; then
+    "$LAUNCH_DIR/rl-lane-owner-write.sh" || true
 fi
 
 # SESSION-IDENTITY MOD — model-weighted spinner words (mods/session-identity). The helper

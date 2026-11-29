@@ -99,20 +99,25 @@ class QuotaLedger:
         self._clock = clock
 
     # -- io -------------------------------------------------------------------
-    def _locked(self) -> int:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+    def _locked(self, create: bool = True) -> int:
+        if create:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        else:
+            try:
+                fd = os.open(self.path, os.O_RDWR, 0o600)
+            except FileNotFoundError:
+                return -1
         fcntl.flock(fd, fcntl.LOCK_EX)   # lock order: caller holds main, ledger takes sidecar
         return fd
 
     def _load(self, fd) -> dict:
         os.lseek(fd, 0, os.SEEK_SET)
-        raw = b""
-        while True:
-            b = os.read(fd, 65536)
-            if not b:
-                break
-            raw += b
+        # E1 finding 11: one read-to-EOF loop, not two copies that cannot inherit a fix.
+        # Import INSIDE _load: bin/ scripts are loaded by path and `quota_ledger.py demo`
+        # runs standalone, so a module-level import of rate_limiter would break that CLI.
+        from rate_limiter import _read_all
+        raw = _read_all(fd)
         try:
             st = json.loads(raw) if raw else {}
         except ValueError:
@@ -290,28 +295,8 @@ class QuotaLedger:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
-    def refund(self, n: int, now: float) -> None:
-        """DEPRECATED (0.63.4): refunds the NEWEST stamp — the exact defect receipts
-        replace. Kept for the existing ledger tests and external callers; a call
-        from rate_limiter is a regression and raises."""
-        import inspect
-        caller = inspect.stack()[1].frame.f_globals.get("__name__", "")
-        if caller.split(".")[-1] == "rate_limiter":
-            raise RuntimeError(
-                "quota_ledger.refund() is deprecated: settle(receipt, used) instead")
-        fd = self._locked()
-        try:
-            st = self._load(fd)
-            self._rollover(st, now)
-            st["day"]["tokens"] = max(0, st["day"]["tokens"] - int(n))
-            st["week"]["tokens"] = max(0, st["week"]["tokens"] - int(n))
-            stamps = st["tpm"]["stamps"]
-            if stamps:
-                stamps[-1]["n"] = max(0, int(stamps[-1].get("n", 0)) - int(n))
-            self._save(fd, st)
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            os.close(fd)
+    # E1 finding 10: refund() deleted — it refunded the NEWEST stamp (usually not the
+    # caller's) and had zero production callers; settle(receipt, used) replaces it.
 
     def adopt_headers(self, headers, now: float) -> None:
         """x-ratelimit-* headers (when the provider sends them) override the local remaining
@@ -326,7 +311,10 @@ class QuotaLedger:
                 try:
                     st["day"]["remaining_requests"] = int(float(rem_req))
                 except (TypeError, ValueError):
-                    pass
+                    # E1 finding 7: never swallow — name the header and the value's TYPE
+                    # (never the value itself) so a drifting provider stays visible.
+                    print("quota_ledger: x-ratelimit-remaining-requests unparseable "
+                          f"({type(rem_req).__name__}); keeping the local figure", file=sys.stderr)
             self._save(fd, st)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -342,28 +330,47 @@ class QuotaLedger:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
+    def _snapshot_from(self, st: dict, now: float) -> dict:
+        L = self.limits
+        stamps = [s for s in st["tpm"]["stamps"]
+                  if now - float(s.get("t", 0.0)) < WINDOW_SECONDS]
+        tpm_used = sum(int(s.get("n", 0)) for s in stamps)
+        return {
+            "tpm": {"used": tpm_used, "limit": L.tpm},
+            "day": {"key": st["day"]["key"], "requests": st["day"]["requests"],
+                    "tokens": st["day"]["tokens"], "limit_rpd": L.rpd,
+                    "limit_tpd": L.tpd,
+                    "remaining_rpd": (st["day"]["remaining_requests"]
+                                      if st["day"]["remaining_requests"] is not None
+                                      else (L.rpd - st["day"]["requests"]
+                                            if L.rpd is not None else None))},
+            "week": {"key": st["week"]["key"], "requests": st["week"]["requests"],
+                     "tokens": st["week"]["tokens"], "limit_rpw": L.rpw},
+            "exhausted": dict(st["exhausted"]),
+        }
+
     def snapshot(self, now: float) -> dict:
         fd = self._locked()
         try:
             st = self._load(fd)
             self._rollover(st, now)
-            L = self.limits
-            stamps = [s for s in st["tpm"]["stamps"]
-                      if now - float(s.get("t", 0.0)) < WINDOW_SECONDS]
-            tpm_used = sum(int(s.get("n", 0)) for s in stamps)
-            return {
-                "tpm": {"used": tpm_used, "limit": L.tpm},
-                "day": {"key": st["day"]["key"], "requests": st["day"]["requests"],
-                        "tokens": st["day"]["tokens"], "limit_rpd": L.rpd,
-                        "limit_tpd": L.tpd,
-                        "remaining_rpd": (st["day"]["remaining_requests"]
-                                          if st["day"]["remaining_requests"] is not None
-                                          else (L.rpd - st["day"]["requests"]
-                                                if L.rpd is not None else None))},
-                "week": {"key": st["week"]["key"], "requests": st["week"]["requests"],
-                         "tokens": st["week"]["tokens"], "limit_rpw": L.rpw},
-                "exhausted": dict(st["exhausted"]),
-            }
+            return self._snapshot_from(st, now)
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+    def snapshot_readonly(self, now: float):
+        """Read-only peek (E1 finding 5): None when no sidecar file exists — creates
+        nothing, unlike snapshot()."""
+        if not self.path.is_file():
+            return None
+        fd = self._locked(create=False)
+        if fd == -1:
+            return None
+        try:
+            st = self._load(fd)
+            self._rollover(st, now)
+            return self._snapshot_from(st, now)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)

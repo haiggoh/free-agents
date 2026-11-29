@@ -81,6 +81,25 @@ class LedgerTests(unittest.TestCase):
         led.book(1, self.clock.now)
         self.assertGreater(led.room(1, self.clock.now), 0.0, "header budget exhausted")
 
+    def test_malformed_remaining_header_is_logged_and_local_kept(self):
+        # E1 finding 7: an unparseable x-ratelimit-remaining-requests must not be swallowed
+        # silently — the local figure stays and stderr names the header and the value's TYPE
+        # (never the value).
+        import contextlib
+        import io
+        led = self.led(rpm=None, tpm=None, rpd=10, rpw=None, tpd=None)
+        led.adopt_headers({"x-ratelimit-remaining-requests": "3"}, self.clock.now)
+        before = led.snapshot(self.clock.now)["day"]["remaining_rpd"]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            led.adopt_headers({"x-ratelimit-remaining-requests": "soon"}, self.clock.now)
+        after = led.snapshot(self.clock.now)["day"]["remaining_rpd"]
+        self.assertEqual(after, before, "malformed header must keep the local figure")
+        self.assertIn("x-ratelimit-remaining-requests", err.getvalue(),
+                      "stderr must name the header")
+        self.assertIn("str", err.getvalue(), "stderr must name the value's type")
+        self.assertNotIn("soon", err.getvalue(), "never print the value itself")
+
     def test_refusal_marks_exhausted_until_reset(self):
         led = self.led(rpm=None)
         led.mark_exhausted("day", self.clock.now + 3600)
@@ -105,11 +124,14 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(led.room(9000, self.clock.now), float("inf"),
                          "a request over tpm can never fit — ineligible at once")
 
-    def test_booking_is_refundable(self):
+    def test_booking_is_settleable(self):
+        # F10: refund() is deleted; the receipt-based settle() replaces it (Policy U).
         led = self.led(tpm=8000)
-        led.book(6000, self.clock.now)
-        led.refund(5000, self.clock.now)          # only 1000 were really used
-        self.assertEqual(led.room(2000, self.clock.now), 0.0, "refund makes room")
+        rec = led.book(6000, self.clock.now)
+        self.assertGreater(led.room(3000, self.clock.now), 0.0,
+                           "6000 of 8000 booked: a 3000 request waits")
+        self.assertEqual(led.settle(rec, 1000, self.clock.now), "settled")  # only 1000 used
+        self.assertEqual(led.room(3000, self.clock.now), 0.0, "settle refunds the over-estimate")
 
     def test_sidecar_takes_its_own_exclusive_lock(self):
         # lock order main -> sidecar: while a ledger op holds the sidecar lock, another

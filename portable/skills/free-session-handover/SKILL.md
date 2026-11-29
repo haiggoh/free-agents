@@ -73,11 +73,11 @@ for the whole session, then continue autonomously from its Next action."*
      pushes) but launch; defer only on the user's explicit doc-only request;
    - if `--prompt` is unavailable, make "paste this first prompt" the top-line action to the
      user — never type into an existing session's terminal.
-3. Confirm it STARTED WORK, not that its port listens: `bin/handover-verify.sh --expect '<a text
-   line from the doc, e.g. its title or the handoff PATH>' --pid <pid> --timeout 120` — VERIFIED
-   only when the new session's transcript contains that text (sessionId from
-   `~/.claude/sessions/<pid>.json`; transcript found by globbing); the link-form vs
-   `--prompt-file` gotcha and "LISTEN proves nothing" are in `references/operational-notes.md`.
+3. Confirm it STARTED WORK, not that its port listens: `bin/handover-verify.sh --expect '<a
+   string only INSIDE the handoff doc — its H1 title, never the handoff PATH>' --pid <pid>
+   --timeout 120` — VERIFIED only when the transcript contains that text (transcript by
+   globbing). A PATH match proves prompt DELIVERY alone, not that the doc was read — see
+   `references/operational-notes.md`.
    Never print process argv, which can contain keys.
    For the long wait, arm the transient watcher once via `run_in_background` (commands and
    the QC-before-claiming-done rules in `references/operational-notes.md`); never a

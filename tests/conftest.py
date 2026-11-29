@@ -367,8 +367,9 @@ def pytest_configure(config):
     # Throttle-bucket tripwire (0.54.0 Task 1 Step 0): with LA_NVIDIA_THROTTLE_STATE forced
     # above, limiter instances point at the per-run temp file; any open/write that still
     # resolves to the REAL shared bucket (shared with live sessions and this very session's
-    # proxy) fails the test. _locked is the choke point every acquire goes through; _save is
-    # SmoothTokenBucket's separate atomic write.
+    # proxy) fails the test. _locked is the choke point every acquire goes through; _save_state
+    # is SmoothTokenBucket's atomic write under the flock (the old unlocked _save was deleted,
+    # E1 finding 8).
     import rate_limiter as _rl
     _real_throttle = _rl.DEFAULT_STATE.resolve()
     _real_limiter_dir = (Path.home() / ".claude" / "free-agents" / "limiter").resolve()
@@ -388,13 +389,13 @@ def pytest_configure(config):
             return _orig(self)
 
         _cls._locked = _guarded_locked
-    _orig_save = _rl.SmoothTokenBucket._save
+    _orig_save = _rl.SmoothTokenBucket._save_state
 
-    def _guarded_save(self):
+    def _guarded_save(self, fd, _orig=_orig_save):
         _guard_path(self)
-        return _orig_save(self)
+        return _orig(self, fd)
 
-    _rl.SmoothTokenBucket._save = _guarded_save
+    _rl.SmoothTokenBucket._save_state = _guarded_save
 
     # F1.3 tripwire: any in-process write that still resolves to the REAL
     # ~/.claude/free-agents/backend-upgrades.json (or its .tmp) fails the test BEFORE the
