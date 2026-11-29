@@ -649,6 +649,54 @@ class RetiredModelTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_LITELLM, "run under the LiteLLM pipx interpreter")
+class RetiredSkipBookingTests(unittest.TestCase):
+    """Audit finding 1 (L8 on the fix-8 path): the retired-model skip raises a RateLimitError
+    without la_self_raised, so its failure event is classified as a real upstream 429 and books
+    a machine-wide cooldown the skip never caused. The skip must book NOTHING -- asserted on the
+    bucket state the booking path (note_429) writes."""
+
+    GONE_ID = "deepseek-ai/deepseek-v4.1-flash"
+
+    def setUp(self):
+        import json
+        self.tmp = Path(tempfile.mkdtemp())
+        self.broken = self.tmp / "broken.json"
+        self.broken.write_text(json.dumps(
+            {"models": [{"model_id": self.GONE_ID, "status": "retired"}]}))
+        self.env = unittest.mock.patch.dict(os.environ, {"LA_BROKEN_MODELS_FILE": str(self.broken)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.mod = load_hooks()
+        self.dir = tempfile.TemporaryDirectory()
+        from rate_limiter import SlidingWindowLimiter
+        self.hooks = self.mod.LAProxyHooks()
+        self.hooks._bucket = SlidingWindowLimiter(os.path.join(self.dir.name, "s"), rpm=40, cooldown=10)
+        self.addCleanup(self.dir.cleanup)
+
+    def test_retired_skip_books_no_cooldown(self):
+        import litellm
+        # Window at least half full: without the self-raised flag the failure event classifies
+        # this as OUR rpm overrun and pauses every proxy on the machine (audit finding 1).
+        for _ in range(20):
+            self.hooks._bucket.try_acquire()
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(litellm.RateLimitError) as cm:
+                asyncio.run(self.hooks.async_pre_call_deployment_hook(
+                    {"model": f"nvidia_nim/{self.GONE_ID}", "custom_llm_provider": "nvidia_nim"},
+                    None))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            asyncio.run(self.hooks.async_log_failure_event(
+                {"model": f"nvidia_nim/{self.GONE_ID}", "custom_llm_provider": "nvidia_nim",
+                 "litellm_call_id": "skip1", "exception": cm.exception}, None, None, None))
+        self.assertIn("not booked", err.getvalue(), "the L8 self-raised branch must run")
+        st = self.hooks._bucket.status()
+        self.assertEqual(st["cooldown_remaining"], 0.0, "a self-inflicted skip books no pause")
+        self.assertEqual(self.hooks._bucket.model_cooling(f"nvidia_nim/{self.GONE_ID}"), 0.0)
+        self.assertEqual(st["in_window"], 20, "the skip itself took no RPM slot")
+
+
+@unittest.skipUnless(HAVE_LITELLM, "run under the LiteLLM pipx interpreter")
 class NativeLaneTests(unittest.TestCase):
     """Fix 7: on the native Anthropic lane, Claude Code's PER-TURN effort (output_config on a
     mid-conversation role:system message, beta per-turn-control-2026-07-01) is folded into the
