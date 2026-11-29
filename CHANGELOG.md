@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.67.1] — 2026-11-29
+
+### Fixed — rate limiter and quota ledger (ponytail audit 2026-11-28, each finding verified against the code first)
+- A retired-model skip is now raised with `la_self_raised`, so the proxy's own refusal no longer books a
+  machine-wide cooldown it never caused (audit #1).
+- **Priority lane needs approval (#3, user decision).** `LA_LIMITER_PRIORITY=1` alone grants nothing any more:
+  it counts only when the owners map holds a user-approved entry for that owner. The launchers' `--priority`
+  arm writes that entry through `rate_limiter.py set-owner … --priority --user-approved`
+  (new helper `bin/rl-lane-owner-write.sh`). Accepted trade-off: an agent that calls a launcher with
+  `--priority` can still approve itself.
+- A per-model cooldown is keyed by one canonical model string, so a success under the resolved name
+  (`openai/x`) clears the cooldown booked under the deployment name (`groq/openai/x`) (#4).
+- `provider_headroom()` is read-only again: probing a provider never creates its `.state` / `.quota` sidecars (#5).
+- An unparseable `x-ratelimit-remaining-requests` header is logged (header name and value type, never the
+  value) instead of being dropped silently (#7).
+- Removed dead or deprecated code: the unlocked `SmoothTokenBucket._save` writer (#8) and `QuotaLedger.refund`
+  (#10, receipts + `settle` replace it); the ledger's loader reuses `rate_limiter._read_all` (#11).
+
+### Fixed — launchers and tools
+- The first "waiting for a LiteLLM port" status line prints at t=0, before the first poll sleep.
+- The port-wait record is written with a real JSON encoder: a holder string containing a quote or backslash no
+  longer produces an invalid record.
+- `watch-until --file-regex` compiles with `re.MULTILINE`, so `^`/`$` anchor per line (a `^READY:` wait on an
+  appended line used to time out); `--self-test` now plants its positive mid-file.
+- The plugin-registry guard blocks a command only when the cache/registry path is the TARGET of a write;
+  reading an installed copy while writing an unrelated `/tmp` file is allowed. Paths inside `python -c`,
+  `bash -c`, `eval` and similar strings stay blocked.
+- Removed the dead dispatch lane `openrouter-nemotron-lightning-free` (HTTP 404 "unavailable for free").
+- `free-session-handover` / `handover-verify`: a match on the handoff PATH proves only that the first prompt was
+  delivered; the guidance now asks for a string found only inside the doc (e.g. its H1 title).
+- The release pre-flight prints the live_proxy suite's FAILURES detail when that gate fails.
+
 ## [0.67.0] — 2026-11-29
 
 ### Added — a full proxy band waits instead of failing
