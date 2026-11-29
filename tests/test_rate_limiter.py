@@ -391,7 +391,13 @@ class PerModelCooldownBucketTests(PerModelCooldownTests):
         with tempfile.TemporaryDirectory() as d:
             b = self.limiter(os.path.join(d, "s"), now)
             b.note_429(model="nvidia_nim/z-ai/glm-5.3")
-            self.assertEqual(list(b.status()["cooling_models"]), ["nvidia_nim/z-ai/glm-5.3"])
+            # E1 finding 4: the stored/displayed key is canonical ("z-ai/glm-5.3"), and the
+            # raw deployment string still answers the lookup (that is the fix's point).
+            self.assertEqual(list(b.status()["cooling_models"]), ["z-ai/glm-5.3"])
+            self.assertGreater(b.model_cooling("nvidia_nim/z-ai/glm-5.3"), 0.0)
+            # 2-segment names stay verbatim
+            b.note_429(model="nvidia_nim/x")
+            self.assertIn("nvidia_nim/x", b.status()["cooling_models"])
 
 
 class OwnerAttributionPriorityTests(unittest.TestCase):
