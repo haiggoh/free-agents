@@ -113,12 +113,11 @@ class QuotaLedger:
 
     def _load(self, fd) -> dict:
         os.lseek(fd, 0, os.SEEK_SET)
-        raw = b""
-        while True:
-            b = os.read(fd, 65536)
-            if not b:
-                break
-            raw += b
+        # E1 finding 11: one read-to-EOF loop, not two copies that cannot inherit a fix.
+        # Import INSIDE _load: bin/ scripts are loaded by path and `quota_ledger.py demo`
+        # runs standalone, so a module-level import of rate_limiter would break that CLI.
+        from rate_limiter import _read_all
+        raw = _read_all(fd)
         try:
             st = json.loads(raw) if raw else {}
         except ValueError:
@@ -296,28 +295,8 @@ class QuotaLedger:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
-    def refund(self, n: int, now: float) -> None:
-        """DEPRECATED (0.63.4): refunds the NEWEST stamp — the exact defect receipts
-        replace. Kept for the existing ledger tests and external callers; a call
-        from rate_limiter is a regression and raises."""
-        import inspect
-        caller = inspect.stack()[1].frame.f_globals.get("__name__", "")
-        if caller.split(".")[-1] == "rate_limiter":
-            raise RuntimeError(
-                "quota_ledger.refund() is deprecated: settle(receipt, used) instead")
-        fd = self._locked()
-        try:
-            st = self._load(fd)
-            self._rollover(st, now)
-            st["day"]["tokens"] = max(0, st["day"]["tokens"] - int(n))
-            st["week"]["tokens"] = max(0, st["week"]["tokens"] - int(n))
-            stamps = st["tpm"]["stamps"]
-            if stamps:
-                stamps[-1]["n"] = max(0, int(stamps[-1].get("n", 0)) - int(n))
-            self._save(fd, st)
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            os.close(fd)
+    # E1 finding 10: refund() deleted — it refunded the NEWEST stamp (usually not the
+    # caller's) and had zero production callers; settle(receipt, used) replaces it.
 
     def adopt_headers(self, headers, now: float) -> None:
         """x-ratelimit-* headers (when the provider sends them) override the local remaining

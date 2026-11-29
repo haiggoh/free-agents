@@ -124,11 +124,14 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(led.room(9000, self.clock.now), float("inf"),
                          "a request over tpm can never fit — ineligible at once")
 
-    def test_booking_is_refundable(self):
+    def test_booking_is_settleable(self):
+        # F10: refund() is deleted; the receipt-based settle() replaces it (Policy U).
         led = self.led(tpm=8000)
-        led.book(6000, self.clock.now)
-        led.refund(5000, self.clock.now)          # only 1000 were really used
-        self.assertEqual(led.room(2000, self.clock.now), 0.0, "refund makes room")
+        rec = led.book(6000, self.clock.now)
+        self.assertGreater(led.room(3000, self.clock.now), 0.0,
+                           "6000 of 8000 booked: a 3000 request waits")
+        self.assertEqual(led.settle(rec, 1000, self.clock.now), "settled")  # only 1000 used
+        self.assertEqual(led.room(3000, self.clock.now), 0.0, "settle refunds the over-estimate")
 
     def test_sidecar_takes_its_own_exclusive_lock(self):
         # lock order main -> sidecar: while a ledger op holds the sidecar lock, another

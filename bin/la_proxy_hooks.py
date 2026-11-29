@@ -259,7 +259,7 @@ def _request_kind(kwargs: dict) -> str | None:
 def _estimate_tokens(kwargs: dict) -> int:
     """0.62.3 review fix: tokens booked in the quota sidecar at grant time — the completion
     cap plus a flat prompt estimate (chars//4). The REAL usage reconciles on success via
-    note_success(tokens_used, booked) -> quota.refund(booked - used)."""
+    note_success(tokens_used, receipt) -> quota.settle(receipt, used)."""
     try:
         mx = int(kwargs.get("max_tokens") or 0)
     except (TypeError, ValueError):
