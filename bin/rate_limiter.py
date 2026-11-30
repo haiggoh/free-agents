@@ -1929,6 +1929,12 @@ def main(argv: list[str]) -> int:
         return 2
 
     limiter = get_limiter()
+    if limiter is None:
+        # pyright T3a: get_limiter() returns None for a provider with no limits entry;
+        # the CLI used to crash with AttributeError on .status()/.acquire() here.
+        print("rate_limiter: no limiter configured for this connection — unthrottled",
+              file=sys.stderr)
+        return 1
     if args.cmd == "status":
         print(json.dumps(limiter.status()))
         return 0
