@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans (NATIVE execution — standing user decision 2026-11-05; never offer the subagent-driven alternative). Steps use checkbox syntax.
 
-**Status:** in-progress. When every task is done: `lasting-plans complete "docs/superpowers/plans/2026-11-29-free-agents-0.68.0-headless-sessions.md"`, commit+push the Status flip (the docs-branch end-of-life flow is the orchestrator's).
+**Status:** completed (2026-11-30 — implemented on `feat/0.68.0-headless` through Task 7: full suite 2464 passed / 3 failed, of which 2 fail identically on clean origin/main and 1 passes serially; `lasting-plans complete` had no match for the repo path, so the flip was committed directly — the docs-branch end-of-life flow stays the orchestrator's).
 
 **Goal:** one advertised shim `fa-headless` runs a free Claude Code session as a full background worker on BOTH lanes — run dir for result hand-back, quiet-by-default persistence, opt-in resumability.
 
