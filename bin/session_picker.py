@@ -851,7 +851,10 @@ class PointerShapeMixin:
         if shape == self.pointer_shape:
             return
         self.pointer_shape = shape
-        if self._driver is not None:
+        # LA_PICKER_POINTER=0 disables the OSC 22 writes entirely (e.g. Apple Terminal,
+        # which supports no cursor-shape protocol — the escapes are parsed and dropped,
+        # and if that ever proves costly on a real terminal this switch isolates it).
+        if self._driver is not None and os.environ.get("LA_PICKER_POINTER", "1") != "0":
             self._driver.write(OSC22.format(shape))
 
     def on_mouse_move(self, event) -> None:

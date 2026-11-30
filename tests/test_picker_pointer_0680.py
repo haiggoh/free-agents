@@ -13,8 +13,10 @@ normal pointer when the app exits WHILE the finger shows. Mutation anchors: drop
 
 Usage: <picker venv>/bin/python -m pytest tests/test_picker_pointer_0680.py -q
 """
+import os
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import pytest
@@ -75,6 +77,32 @@ class PickerPointer(PilotCase):
         self.assertTrue(result.get("ok"), "scenario did not finish")
         self.assertIn(FINGER, sent)
         self.assertEqual(sent[-1], NORMAL, f"finger not reset on exit: {sent[-3:]}")
+
+    def test_killswitch_writes_no_escapes(self):
+        """LA_PICKER_POINTER=0 suppresses every OSC 22 write (Apple Terminal supports no
+        cursor-shape protocol, so nothing should be emitted there at all)."""
+        sent = []
+        result = {}
+
+        async def scenario(app, pilot, h):
+            real = app._driver.write
+
+            def write(data):
+                if "\x1b]22;" in data:
+                    sent.append(data)
+                return real(data)
+
+            app._driver.write = write
+            ol = app.screen.query_one("#actions")
+            for y in range(min(6, ol.size.height)):
+                await pilot.hover(ol, offset=(4, y))
+                await pilot.pause()
+            result["ok"] = True
+
+        with unittest.mock.patch.dict(os.environ, {"LA_PICKER_POINTER": "0"}):
+            self.run_picker(scenario)
+        self.assertTrue(result.get("ok"), "scenario did not finish")
+        self.assertEqual(sent, [], "LA_PICKER_POINTER=0 must suppress all OSC 22 writes")
 
 
 if __name__ == "__main__":
