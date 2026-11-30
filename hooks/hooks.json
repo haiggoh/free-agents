@@ -26,6 +26,11 @@
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/budget-wall-capture.py\" --pending",
             "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/ensure-path-wrappers.sh\"",
+            "timeout": 5
           }
         ]
       }

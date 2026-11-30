@@ -155,36 +155,12 @@ install_plugin() {
 
 write_wrappers() {
     [ "$WRAPPERS" = 1 ] || return 0
-    step "Putting csl, lowkey and lk on your PATH ($BIN_DIR)"
-    mkdir -p "$BIN_DIR" || { err "cannot create $BIN_DIR"; return 1; }
-    local name rel target
-    for name in csl lowkey lk; do
-        case "$name" in csl) rel=bin/csl ;; *) rel=bin/lowkey ;; esac
-        target="$BIN_DIR/$name"
-        if { [ -e "$target" ] || [ -L "$target" ]; } && ! grep -qF "$WRAPPER_MARK" "$target" 2>/dev/null; then
-            warn "$target exists and was not written by this installer — left alone"
-            continue
-        fi
-        rm -f "$target"
-        cat >"$target" <<EOF
-#!/usr/bin/env bash
-$WRAPPER_MARK
-# Runs the NEWEST free-agents copy Claude Code has installed; FREE_AGENTS_ROOT overrides.
-root="\${FREE_AGENTS_ROOT:-}"
-if [ -z "\$root" ]; then
-    cache="\${CLAUDE_CONFIG_DIR:-\$HOME/.claude}/plugins/cache/haiggoh/free-agents"
-    v=\$(ls -1 "\$cache" 2>/dev/null | grep -E '^[0-9]+[.][0-9]+[.][0-9]+\$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
-    [ -n "\$v" ] && root="\$cache/\$v"
-fi
-[ -n "\$root" ] && [ -x "\$root/$rel" ] || {
-    echo "$name: free-agents is not installed in Claude Code (claude plugin install $PLUGIN_REF)" >&2
-    exit 1
-}
-exec "\$root/$rel" "\$@"
-EOF
-        chmod 755 "$target"
-        ok "$target"
-    done
+    step "Putting csl, free-agents, free-agent, lowkey and lk on your PATH ($BIN_DIR)"
+    # the wrapper template lives in bin/fa-write-wrappers.sh — one writer shared by this
+    # installer and the SessionStart hook (hooks/ensure-path-wrappers.sh)
+    if ! "$FA/bin/fa-write-wrappers.sh" --bin-dir "$BIN_DIR" --names "csl free-agents free-agent lowkey lk"; then
+        warn "could not write the PATH wrappers; later: $FA/bin/fa-write-wrappers.sh --bin-dir $BIN_DIR"
+    fi
     case ":$PATH:" in
         *":$BIN_DIR:"*) ;;
         *) warn "$BIN_DIR is not on your PATH. Add this line to your shell rc file:"
