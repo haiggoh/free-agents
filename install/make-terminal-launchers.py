@@ -13,6 +13,8 @@ Usage:  make-terminal-launchers.py [--out DIR] [--profile NAME] [--dry-run]
         DIR defaults to ~/Apps. Existing files are never overwritten (exit 1 instead).
 Env:    none.
 """
+from __future__ import annotations
+
 import argparse
 import plistlib
 import sys

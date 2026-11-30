@@ -40,6 +40,8 @@ keeping the 5 newest of that prefix only) -> load JSON -> set the one field on e
 resolved key preserving all existing fields -> write the temp file with the original mode
 -> os.replace -> re-read after VERIFY_DELAY_S and confirm every key is true.
 """
+from __future__ import annotations
+
 import argparse
 import fcntl
 import glob

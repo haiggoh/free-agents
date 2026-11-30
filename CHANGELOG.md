@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed — PEP 604 annotations banned in ALL shipped scripts (issue #11 residual)
+- fix(py39): `from __future__ import annotations` in the 6 remaining shipped scripts with
+  PEP 604 annotations (`bin/fa_pre_trust.py`, `bin/la-memguard-inject.py`, `bin/la-memguard.py`,
+  `bin/lowkey-cli.py`, `install/legacy_venv_migration.py`, `install/make-terminal-launchers.py`)
+  — they crashed on macOS stock Python 3.9.6 via `#!/usr/bin/env python3` (hooks were fixed in
+  0.64.1). `tests/test_hooks_python39.py` now bans PEP 604 annotations in ALL shipped scripts
+  (bin/hooks/install/scripts) with a non-empty-inventory guard. (fa_pre_trust.py keeps its
+  dataclass field an evaluated `Optional[str]` — a future import stringifies annotations and
+  breaks the repo's exec_module loader under Python 3.14.)
+
 ## [0.67.8] — 2026-11-30
 
 ### Added — `LA_PICKER_POINTER=0` kill-switch for the OSC 22 pointer writes

@@ -11,6 +11,7 @@ new root make-before-break and re-pins a live pin (0.58.0 Task 3). Unmanaged
 Usage:
   legacy_venv_migration.py --list [--json]   show pending migration offers (no network)
 """
+from __future__ import annotations
 
 import argparse
 import json

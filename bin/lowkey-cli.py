@@ -23,6 +23,7 @@ Examples:
     lowkey --convo --prompt "Let's discuss Python"
     (Type 'exit' or 'quit' to end the session)
 """
+from __future__ import annotations
 
 import os
 import sys

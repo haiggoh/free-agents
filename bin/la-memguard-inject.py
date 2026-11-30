@@ -22,6 +22,7 @@ Environment Variables:
     LA_MEMGUARD_RESTORE_WAIT_S: Seconds to wait for draft auto-restore (default: 2.0).
     LA_MEMGUARD_STATE_DIR: Directory containing session records.
 """
+from __future__ import annotations
 
 import importlib.util
 import json
@@ -128,7 +129,7 @@ def parse_box_from_pane(output: str) -> tuple[str, bool]:
             line = line[2:]
         collected.append(line)
 
-    processed = [l.rstrip(" ") for l in collected]
+    processed = [line.rstrip(" ") for line in collected]
     box_text = "\n".join(processed).strip()
     return box_text, True
 
