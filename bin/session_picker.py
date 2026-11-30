@@ -805,6 +805,68 @@ def _knob_text(pos: int, filled: bool, size: str = "full", colour: str | None = 
     return out
 
 
+# ---- pointing-hand pointer over clickables (user 2026-11-30) ---------------------------
+# "I often don't notice I can click with the mouse." Terminals that speak OSC 22 (Ghostty,
+# kitty, foot, ...) show a pointing hand when the app asks for one; Apple Terminal ignores the
+# sequence silently (verified by hand 2026-11-30: no finger, no stray characters), so the
+# soft-blue hover stays the cue there. Textual >= 7.4 does this natively (CSS `pointer`); the
+# pinned 3.7.1 does not, so the App emits it: MouseMove/Enter/Leave BUBBLE to the App in 3.7.1,
+# after the widget under the mouse updated its hover state. Finger only on an enabled option
+# row (every enabled row acts on click, see HoverOptionList._on_click); separators, disabled
+# rows, the info box and blank space keep the normal pointer. Unmount (before the driver
+# closes) restores it, so a finger never sticks in the shell. Same code as get-haiggoh's
+# get_haiggoh_tui/screens.py (which ported its list from here).
+OSC22 = "\x1b]22;{}\x07"  # kitty pointer-shape protocol; BEL terminator as Textual 8 uses
+
+
+def wants_pointer(widget) -> bool:
+    """True when a click on `widget` (the widget under the mouse) would do something."""
+    node = widget
+    while node is not None:
+        if getattr(node, "disabled", False):
+            return False
+        if isinstance(node, OptionList):
+            idx = node._mouse_hovering_over  # private in 3.7.1; pinned by test_picker_pointer
+            if idx is None or not 0 <= idx < node.option_count:
+                return False
+            option = node.get_option_at_index(idx)
+            if option.disabled:
+                return False
+            check = getattr(node, "pointer_for_option", None)
+            return True if check is None else bool(check(option))
+        node = node.parent
+    return False
+
+
+class PointerShapeMixin:
+    """Mix into the App (before `App`). One escape per shape CHANGE, never per mouse move."""
+
+    pointer_shape = "default"
+
+    def sync_pointer(self) -> None:
+        over = self.mouse_over
+        self._send_pointer("pointer" if over is not None and wants_pointer(over) else "default")
+
+    def _send_pointer(self, shape: str) -> None:
+        if shape == self.pointer_shape:
+            return
+        self.pointer_shape = shape
+        if self._driver is not None:
+            self._driver.write(OSC22.format(shape))
+
+    def on_mouse_move(self, event) -> None:
+        self.sync_pointer()
+
+    def on_enter(self, event) -> None:
+        self.sync_pointer()
+
+    def on_leave(self, event) -> None:
+        self.sync_pointer()
+
+    def on_unmount(self, event) -> None:
+        self._send_pointer("default")
+
+
 class HoverOptionList(OptionList):
     """OptionList that reports which row the mouse is over, so the info box can follow the
     pointer as well as the keyboard highlight. Textual tracks hover only for styling."""
@@ -994,7 +1056,7 @@ def _write_hw_cache(hw):
         pass
 
 
-class Picker(App):
+class Picker(PointerShapeMixin, App):
     # R5: no painted background. The `textual-ansi` theme maps background/foreground to the
     # terminal's own defaults (ANSI 39/49) and ansi_color=True keeps them ANSI instead of
     # converting to truecolor, so light, dark and custom terminal themes all show through.
