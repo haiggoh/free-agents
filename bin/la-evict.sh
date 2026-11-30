@@ -44,10 +44,17 @@
 # Exit: 0 done · 1 internal failure · 2 usage · 3 tier 1 held back an attached server
 #       4 a --port request found no listener (or one of several) · 5 a --port request
 #       stopped nothing because every candidate was refused
-# The LiteLLM proxy band (4141-4151) is NEVER scanned, ranked or evicted, and no
-# environment override widens past it.
+# The LiteLLM proxy band (default 4141-4190, LA_REMOTE_PROXY_PORT_MIN/MAX) is NEVER
+# scanned, ranked or evicted; the exclusion is the hull of the shipped default band and
+# the configured band, so an override can widen it but never protect fewer ports.
 
 set -u
+
+# 0.67.0: resolve this script's own dir (symlink-safe) so the band's ONE definition in
+# config/remote-agents.sh can be sourced without a hard-coded checkout path.
+_s="${BASH_SOURCE[0]}"; while [ -h "$_s" ]; do _d="$(cd -P "$(dirname "$_s")" && pwd)"; _s="$(readlink "$_s")"; case "$_s" in /*) ;; *) _s="$_d/$_s";; esac; done
+EVICT_DIR="$(cd -P "$(dirname "$_s")" && pwd)"
+unset _s _d
 
 PORT_START="${LA_PORT_START:-8000}"
 PORT_MAX="${LA_PORT_MAX:-8010}"
@@ -63,14 +70,23 @@ TERM_WAIT="${LA_EVICT_TERM_WAIT:-8}"
 SLEEP_SCALE="${LA_EVICT_SLEEP_SCALE:-1}"   # 0.56.15: tests set 0.05, scales the fixed sleeps below
 _sleep() { sleep "$(LC_ALL=C awk -v s="$1" -v k="$SLEEP_SCALE" 'BEGIN{printf "%.3f", s*k}')"; }    # seconds to wait for SIGTERM before SIGKILL
 
-# HARD EXCLUSION — NOT CONFIGURABLE. These are the LiteLLM proxy ports that live
-# Claude Code sessions are served through on this machine. No env override widens
-# past them: an operator (or a stale profile) pointing LA_PORT_START at 4141 must
-# not be able to make this script kill a proxy that sessions depend on. Killing one
-# reads as "Connection refused" from every session at once and is unrecoverable
-# without relaunching each one.
-PROXY_LO=4141
-PROXY_HI=4151
+# HARD EXCLUSION — the LiteLLM proxy band live sessions are served through is never
+# scanned or evicted. 0.67.0: the band comes from config/remote-agents.sh (sourced above
+# via this script's own dir); the exclusion is the HULL of the shipped default band
+# (4141-4190) and the configured band. An operator (or a stale profile) pointing
+# LA_PORT_START at the band must still not be able to kill a proxy sessions depend on:
+# killing one reads as "Connection refused" from every session at once and is
+# unrecoverable without relaunching each one.
+if [ -f "$EVICT_DIR/../config/remote-agents.sh" ]; then
+    # shellcheck source=/dev/null
+    . "$EVICT_DIR/../config/remote-agents.sh"
+fi
+PROXY_LO="${LA_REMOTE_PROXY_PORT_MIN:-4141}"
+PROXY_HI="${LA_REMOTE_PROXY_PORT_MAX:-4190}"
+case "$PROXY_LO" in ''|*[!0-9]*) PROXY_LO=4141 ;; esac
+case "$PROXY_HI" in ''|*[!0-9]*) PROXY_HI=4190 ;; esac
+(( PROXY_LO > 4141 )) && PROXY_LO=4141   # hull: never protect fewer than the shipped band
+(( PROXY_HI < 4190 )) && PROXY_HI=4190
 
 usage() {
     awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "$0" >&2

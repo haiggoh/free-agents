@@ -15,6 +15,10 @@ is omitted when both paths are paid (the menu opt-out turns that hook off too).
 
 Fail-safe: any error → no output, exit 0. Never break or slow a session start.
 """
+# Hooks run as bare `python3`, which is macOS's stock 3.9 on machines without Homebrew/uv
+# Python: postponed annotations keep `dict | None` from being evaluated (tests/test_hooks_python39.py).
+from __future__ import annotations
+
 import json
 import os
 import sys
@@ -96,8 +100,8 @@ def paid_nudge(root: str, modes: dict | None = None) -> str:
         )
     return (
         "free-agents is installed and this session runs on PAID inference, so FREE OFFLOADING IS "
-        "THE DEFAULT for delegated work — before ANY Agent/Task/Workflow call, fan-out or "
-        "parallel subagents, route the work to a free model instead of a paid subagent (the "
+        "THE DEFAULT for delegated work — before you write a plan or make ANY Agent/Task/Workflow "
+        "call, fan-out or parallel subagents, route the work to a free model instead of a paid subagent (the "
         "native Agent tool can only start a paid model).\n"
         + _routing_block(root)
     )

@@ -73,7 +73,7 @@ Environment:
   LA_NVIDIA_429_MAX_COOLDOWN  max cooldown seconds (cap for exponential backoff, default 300)
   LA_NVIDIA_429_BACKOFF_MULTIPLIER  exponential backoff multiplier (default 2.0)
   LA_NVIDIA_429_MAX_RETRIES   max retry attempts before giving up (default 5)
-  LA_SESSION_MENU_CONFIG_DIR  where the saved picker settings live (default: ~/.claude/free-agents/session-menu/)
+  FREE_AGENTS_CONFIG_DIR  where the saved picker settings live (alias: LA_SESSION_MENU_CONFIG_DIR; both set must agree; default: ~/.claude/free-agents/session-menu/)
   LA_NVIDIA_POLICY            grant policy: aging (default) | deficit | legacy (kill-switch)
   LA_NVIDIA_TIER1_SECONDS     aging tier 1 threshold seconds (default 45)
   LA_NVIDIA_TIER2_SECONDS     aging tier 2 threshold seconds (default 150)
@@ -85,7 +85,9 @@ Environment:
   LA_NVIDIA_DISPATCH_BOOST    "on" (default): dispatch/background rank ahead within tier 0 only
   LA_LIMITER_KIND             this caller's kind: interactive (default) | dispatch | background
   LA_LIMITER_LANE_APPROVAL    agent-initiated lane gate: ask (default) | agent
-  LA_LIMITER_PRIORITY         "1" = register this process in the priority lane
+  LA_LIMITER_PRIORITY         "1" = priority lane ONLY together with a user-approved owners
+                              entry for this owner (`set-owner <owner> --priority --user-approved`);
+                              the env var alone grants nothing (0.67.1, F3)
 
 Exit codes: 0 ok; 2 usage error; 3 timed out waiting for a slot.
 """
@@ -101,6 +103,8 @@ import sys
 import time
 from pathlib import Path
 
+from quota_ledger import Receipt
+
 DEFAULT_STATE = Path.home() / ".claude" / "free-agents" / ".nvidia_throttle_state"
 WINDOW_SECONDS = 60.0
 DEFAULT_BUCKET_CAPACITY = 6  # Small capacity for smooth limiting
@@ -111,6 +115,12 @@ DEFAULT_429_MAX_COOLDOWN = 300.0      # Max cooldown seconds (was 120 max_wait)
 DEFAULT_429_BACKOFF_MULTIPLIER = 2.0  # Exponential backoff multiplier
 DEFAULT_429_MAX_RETRIES = 5           # Max retry attempts before giving up
 DEFAULT_MAX_WAIT = 300.0              # Queue bound (0.20.11 documented 300; code kept 120 until 0.22.0)
+# The patient-tier ceiling on a load-stretched wait (stretched_wait's cap). la_proxy_hooks
+# derives its booking-record bound from this — ONE source of truth for the longest a live
+# request can sit in the queue.
+STRETCHED_WAIT_CAP = 1800.0
+# API marker (0.63.4): see quota_ledger.RECEIPTS_API — the launch-time mixed-version check.
+RECEIPTS_API = 1
 
 # The saved picker key "cooldown" is the BASE cooldown (kept under its old name so saved
 # files from before the backoff stay valid).
@@ -135,10 +145,10 @@ def _saved_settings() -> dict:
 
     Read-only and fail-open to defaults: a proxy must never stop because a preference
     file is broken. session_menu_state validates types and ranges before returning."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import session_menu_state as sms
+    cfg = sms.config_dir()   # loud abort on a conflicting env pair — OUTSIDE the fail-open try
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import session_menu_state as sms
-        cfg = os.environ.get("LA_SESSION_MENU_CONFIG_DIR") or sms.REPO_CONFIG_DIR
         return sms.load(cfg).rate_limiter
     except Exception:
         return {}
@@ -175,12 +185,10 @@ _SETTINGS_CACHE = {}
 def _saved_settings_cached() -> dict:
     """_saved_settings() behind an mtime-keyed cache: one stat() per call instead of a
     read+parse, so the hot grant path can re-read saved settings (hot reload) cheaply."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import session_menu_state as sms
+    cfg = sms.config_dir()   # loud abort on a conflicting env pair — OUTSIDE the fail-open try
     try:
-        cfg = os.environ.get("LA_SESSION_MENU_CONFIG_DIR")
-        if not cfg:
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            import session_menu_state as sms
-            cfg = sms.REPO_CONFIG_DIR
         p = Path(cfg) / "session-menu.local.json"
         st = p.stat()
         key = (str(p), st.st_mtime_ns, st.st_size)
@@ -258,13 +266,16 @@ def _prune_waiters(waiters: dict, now: float, ttl: float) -> int:
 
 
 def _register_waiter(waiters: dict, token: str, owner: str, cls: str, kind: str,
-                     model, now: float) -> None:
+                     model, now: float, tokens: int = 0) -> None:
     """Register or heartbeat one waiter. `arrived` is set once and never resets; every
-    call refreshes last_seen (the heartbeat that survives long cooldowns)."""
+    call refreshes last_seen (the heartbeat that survives long cooldowns). `tokens` is
+    the caller's estimate, recorded ONCE ("tok") so the granting poll can book the
+    WINNER's quota and mint its receipt (0.63.4); a heartbeat never overwrites it."""
     w = waiters.get(token)
     if w is None:
         waiters[token] = {"owner": owner, "arrived": now, "last_seen": now,
-                          "class": cls, "kind": kind, "model": model or ""}
+                          "class": cls, "kind": kind, "model": model or "",
+                          "tok": int(tokens)}
     else:
         w["last_seen"] = now
         w["class"] = cls
@@ -420,7 +431,14 @@ def _owner_opts(owners: dict, owner: str) -> dict:
         scale = float(o.get("rpm_scale", 1.0))
     except (TypeError, ValueError):
         scale = 1.0
-    return {"priority": bool(o.get("priority", False)) or os.environ.get("LA_LIMITER_PRIORITY") == "1",
+    # F3 (0.67.1): the env var alone grants nothing — it only counts when the owners map
+    # holds a user-approved entry for this owner, i.e. one written through the gated CLI
+    # (`set-owner <owner> --priority --user-approved`; the launchers' --priority arm via
+    # bin/rl-lane-owner-write.sh and the picker's lane-toggle do this — they are the user
+    # acting). An agent that merely exports LA_LIMITER_PRIORITY=1 stays "normal".
+    env_prio = (os.environ.get("LA_LIMITER_PRIORITY") == "1"
+                and bool(o.get("approved_by_user", False)))
+    return {"priority": bool(o.get("priority", False)) or env_prio,
             "rpm_scale": min(8.0, max(0.05, scale)),
             "kind": o.get("kind")}
 
@@ -467,11 +485,23 @@ def _fail_safe_state(now: float, base_cooldown: float) -> dict:
             "deficit": {}, "grants": []}
 
 
+def _cool_key(model) -> str:
+    """Canonical per-model cooldown key (E1 finding 4): the failure event books the
+    deployment string ('groq/openai/x') while the success event only knows the resolved
+    model ('openai/x') — one key for both sides. Rule: drop the leading segment when the
+    rest still contains a '/', so 'groq/openai/x' -> 'openai/x' but 2-segment names
+    ('nvidia_nim/x', 'openai/x') stay verbatim. Applied at every _models touch point, so
+    raw callers cannot desynchronise booking, lookup and settle."""
+    m = str(model or "")
+    head, sep, rest = m.partition("/")
+    return rest if sep and "/" in rest else m
+
+
 def _model_wait(models: dict, model: str | None, now: float) -> float:
     """Seconds the model still cools (0.0 = free to try). Shared by both limiter classes."""
     if not model:
         return 0.0
-    entry = models.get(model)
+    entry = models.get(_cool_key(model))
     if not entry:
         return 0.0
     return max(0.0, float(entry.get("until", 0.0)) - now)
@@ -484,9 +514,23 @@ def _quota_wait(quota, now: float, tokens: int) -> float:
     return quota.room(int(tokens), now)
 
 
-def _quota_book(quota, now: float, tokens: int) -> None:
-    if quota is not None and tokens:
-        quota.book(int(tokens), now)
+def _quota_book(quota, now: float, tokens: int):
+    """Book tokens in the sidecar at the grant instant; returns the reservation's
+    Receipt (None when this provider has no sidecar). A 0-token grant still books:
+    the request counts, and its receipt settles the real usage later (0.63.4)."""
+    if quota is None:
+        return None
+    return quota.book(int(tokens), now)
+
+
+def _book_winner(lim, w: dict, now: float) -> None:
+    """Grant-time quota booking for a queue handoff: the WINNER's estimate (recorded
+    at registration as "tok") is booked and its receipt rides in the waiter entry
+    ("rcp") until the winner acks its next poll (0.63.4). Without a sidecar this
+    records nothing, exactly as before receipts existed."""
+    r = _quota_book(lim.quota, now, int(w.get("tok") or 0))
+    if r is not None:
+        w["rcp"] = r.to_json()
 
 
 def _cool_model(models: dict, model: str, now: float, retry_after: float | None,
@@ -494,6 +538,7 @@ def _cool_model(models: dict, model: str, now: float, retry_after: float | None,
     """Book one per-model 429 into `models` (mutated): backoff base * mult^(n-1), capped,
     n reset only after a quiet period longer than `cap`. Shared by both limiter modes so
     their per-model behaviour cannot drift. Returns (pause, backoff_cooldown, n)."""
+    model = _cool_key(model)
     entry = models.get(model, {"until": 0.0, "n": 0, "last": 0.0})
     entry["n"] = int(entry.get("n", 0)) + 1
     if now - float(entry.get("last", 0.0)) > cap:
@@ -547,6 +592,7 @@ class SmoothTokenBucket:
         self._owners: dict = {}           # 0.50.1: per-owner {priority, rpm_scale}, live-editable
         self._waiters: dict = {}          # fairness queue (same schema as the window's)
         self._deficit: dict = {}          # deficit policy residuals
+        self._grant_receipts: dict = {}   # 0.63.4: token -> Receipt, born at the grant
         self._grants: list = []           # rolling 60s grant log; feeds the lane share cap
         self._load()
 
@@ -590,26 +636,9 @@ class SmoothTokenBucket:
                 self._deficit = {}
                 self._grants = []
 
-    def _save(self):
-        data = {
-            'tokens': self._tokens,
-            'last_refill': self._last_refill,
-            'capacity': self.capacity,
-            'rate': self.rate,
-            'cooldown_until': self._cooldown_until,
-            'consecutive_429s': self._consecutive_429s,
-            'last_429_time': self._last_429_time,
-            'owners': self._owners,
-            'waiters': self._waiters,
-            'deficit': self._deficit,
-            'grants': self._grants
-        }
-        # Atomic write
-        tmp = self.path.with_suffix('.tmp')
-        with open(tmp, 'w') as f:
-            json.dump(data, f)
-        os.replace(tmp, self.path)
-        os.chmod(self.path, 0o600)
+    # E1 finding 8: the old unlocked _save() writer was deleted — zero callers
+    # (grep 'self._save()' over bin/ and tests/ is empty); _save_state(fd) under the
+    # flock is the only writer.
 
     def _refill(self, now: float):
         elapsed = now - self._last_refill
@@ -663,7 +692,8 @@ class SmoothTokenBucket:
 
             if now < self._cooldown_until:
                 if token is not None:
-                    _register_waiter(self._waiters, token, owner, cls, wkind, model, now)
+                    _register_waiter(self._waiters, token, owner, cls, wkind, model, now,
+                                     tokens=tokens)
                 self._save_state(fd)
                 return self._cooldown_until - now
 
@@ -672,7 +702,8 @@ class SmoothTokenBucket:
                 # L1 (0.62.0): a cooling model never gets a token — the request waits in
                 # the queue (registered waiter, heartbeats continue) instead of firing.
                 if token is not None:
-                    _register_waiter(self._waiters, token, owner, cls, wkind, model, now)
+                    _register_waiter(self._waiters, token, owner, cls, wkind, model, now,
+                                     tokens=tokens)
                 self._save_state(fd)
                 return model_wait
 
@@ -682,7 +713,8 @@ class SmoothTokenBucket:
             if qwait > 0:
                 # C2: a sidecar dimension lacks room — wait WITHOUT consuming a main token
                 if token is not None:
-                    _register_waiter(self._waiters, token, owner, cls, wkind, model, now)
+                    _register_waiter(self._waiters, token, owner, cls, wkind, model, now,
+                                     tokens=tokens)
                 self._save_state(fd)
                 return qwait
 
@@ -704,7 +736,10 @@ class SmoothTokenBucket:
             # a granted entry means our token was already booked for us by the granting poll
             own_w = self._waiters.get(token)
             if own_w is not None and "granted" in own_w:
+                rcp = own_w.get("rcp")     # the granting poll's receipt for OUR estimate
                 self._waiters.pop(token, None)
+                if rcp:
+                    self._grant_receipts[token] = Receipt.from_json(rcp)
                 self._save_state(fd)
                 return 0.0
 
@@ -716,12 +751,13 @@ class SmoothTokenBucket:
                     self._waiters.pop(token, None)
                     self._tokens -= cost
                     self._grants.append({"t": now, "o": owner, "c": cls, "k": _kind()})
-                    _quota_book(self.quota, now, tokens)
+                    self._grant_receipts[token] = _quota_book(self.quota, now, tokens)
                     self._consecutive_429s = 0
                     self._last_429_time = 0.0
                     self._save_state(fd)
                     return 0.0
-                _register_waiter(self._waiters, token, owner, cls, wkind, model, now)
+                _register_waiter(self._waiters, token, owner, cls, wkind, model, now,
+                                 tokens=tokens)
                 self._save_state(fd)
                 return max(1e-3, need_seconds())
 
@@ -745,9 +781,11 @@ class SmoothTokenBucket:
                         self._tokens -= w_cost
                         self._grants.append({"t": now, "o": w["owner"], "c": w.get("class", cls),
                                  "k": w.get("kind", "interactive")})
-                        _quota_book(self.quota, now, tokens)
+                        # the WINNER's estimate is booked; its own ack delivers the receipt
+                        _book_winner(self, w, now)
                         w["granted"] = now
-                        _register_waiter(self._waiters, token, owner, cls, wkind, model, now)
+                        _register_waiter(self._waiters, token, owner, cls, wkind, model, now,
+                                         tokens=tokens)
                         self._consecutive_429s = 0
                         self._last_429_time = 0.0
                         self._save_state(fd)
@@ -756,12 +794,15 @@ class SmoothTokenBucket:
                     self._tokens -= w_cost
                     self._grants.append({"t": now, "o": w["owner"], "c": w.get("class", "normal"),
                                  "k": w.get("kind", "interactive")})
+                    _book_winner(self, w, now)
                     w["granted"] = now
-                    _register_waiter(self._waiters, token, owner, cls, wkind, model, now)
+                    _register_waiter(self._waiters, token, owner, cls, wkind, model, now,
+                                     tokens=tokens)
                     self._save_state(fd)
                     return max(1e-3, need_seconds())
 
-            _register_waiter(self._waiters, token, owner, cls, wkind, model, now)
+            _register_waiter(self._waiters, token, owner, cls, wkind, model, now,
+                             tokens=tokens)
             self._save_state(fd)
             return max(1e-3, need_seconds())
         finally:
@@ -899,24 +940,30 @@ class SmoothTokenBucket:
             os.close(fd)
 
     def note_success(self, model: str | None = None, tokens_used: int | None = None,
-                     booked: int = 0) -> None:
+                     receipt=None) -> None:
         """A completed request: clear that model's entry and reset the global counter.
-        0.62.0 C2: when the real usage is known, refund (booked - tokens_used) in the
-        quota sidecar."""
+        0.63.4: reconcile the request's OWN reservation — settle(receipt, tokens_used)
+        refunds its over-estimate in the receipt's own stamp/day/week (idempotently);
+        receipt=None (or no sidecar) writes nothing to the ledger."""
         fd = self._locked()
         try:
             now = self._clock()
             self._load_state(fd, now)
             if model:
-                self._models.pop(model, None)
+                self._models.pop(_cool_key(model), None)
             self._consecutive_429s = 0
             self._last_429_time = 0.0
             self._save_state(fd)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
-        if self.quota is not None and tokens_used is not None and booked > tokens_used:
-            self.quota.refund(booked - tokens_used, self._clock())
+        if self.quota is not None and receipt is not None:
+            self.quota.settle(receipt, tokens_used, self._clock())
+
+    def _take_grant_receipt(self, token: str):
+        """Pop the Receipt born at THIS token's grant (None when the grant carried no
+        sidecar booking). One-shot: the acquire loop takes it on success."""
+        return self._grant_receipts.pop(token, None)
 
     def note_quota_headers(self, headers) -> None:
         """0.62.0 C2: adopt x-ratelimit-* headers into the sidecar (they override local)."""
@@ -934,7 +981,7 @@ class SmoothTokenBucket:
         try:
             now = self._clock()
             self._load_state(fd, now)
-            entry = self._models.get(model)
+            entry = self._models.get(_cool_key(model))
             return max(0.0, float(entry.get("until", 0.0)) - now) if entry else 0.0
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -942,6 +989,7 @@ class SmoothTokenBucket:
 
     def _release(self, token: str) -> None:
         """Deregister one waiter (the timeout/exception path); a no-op when absent."""
+        self._grant_receipts.pop(token, None)   # a receipt never taken dies with the wait
         fd = self._locked()
         try:
             now = self._clock()
@@ -957,6 +1005,15 @@ class SmoothTokenBucket:
                 tokens: int = 0) -> float:
         """Block until a token is taken; every sleep is clamped to waiter_poll_seconds so a
         long machine-wide cooldown never stops the queue heartbeats (same as the window)."""
+        waited, _rc = self.acquire_grant(max_wait=max_wait, priority=priority, kind=kind,
+                                         model=model, tokens=tokens)
+        return waited
+
+    def acquire_grant(self, max_wait: float | None = None, priority: bool | None = None,
+                      kind: str | None = None, model: str | None = None,
+                      tokens: int = 0):
+        """acquire(), returning (seconds waited, the reservation's Receipt | None) —
+        the receipt a success settles against (0.63.4)."""
         limit = _max_wait(max_wait)
         waited = 0.0
         token = _waiter_token(_owner())
@@ -966,7 +1023,7 @@ class SmoothTokenBucket:
                 need = self.try_acquire(priority=priority, token=token, kind=kind,
                                         model=model, tokens=tokens)
                 if need == 0.0:
-                    return waited
+                    return waited, self._take_grant_receipt(token)
                 if need == float("inf"):
                     raise RateLimitTimeout(
                         f"ineligible: {tokens} tokens can never fit this provider's limits")
@@ -981,6 +1038,15 @@ class SmoothTokenBucket:
     async def aacquire(self, max_wait: float | None = None, priority: bool | None = None,
                        kind: str | None = None, model: str | None = None,
                        tokens: int = 0) -> float:
+        waited, _rc = await self.aacquire_grant(max_wait=max_wait, priority=priority,
+                                                kind=kind, model=model, tokens=tokens)
+        return waited
+
+    async def aacquire_grant(self, max_wait: float | None = None,
+                             priority: bool | None = None, kind: str | None = None,
+                             model: str | None = None, tokens: int = 0):
+        """aacquire(), returning (seconds waited, the reservation's Receipt | None) —
+        the receipt a success settles against (0.63.4)."""
         limit = _max_wait(max_wait)
         waited = 0.0
         token = _waiter_token(_owner())
@@ -990,7 +1056,7 @@ class SmoothTokenBucket:
                 need = self.try_acquire(priority=priority, token=token, kind=kind,
                                         model=model, tokens=tokens)
                 if need == 0.0:
-                    return waited
+                    return waited, self._take_grant_receipt(token)
                 if need == float("inf"):
                     raise RateLimitTimeout(
                         f"ineligible: {tokens} tokens can never fit this provider's limits")
@@ -1057,6 +1123,7 @@ class SlidingWindowLimiter:
         self._owners: dict = {}           # 0.50.1: per-owner {priority, rpm_scale}
         self._waiters: dict = {}          # fairness queue: token -> waiter entry
         self._deficit: dict = {}          # deficit policy: owner -> residual seconds
+        self._grant_receipts: dict = {}   # 0.63.4: token -> Receipt, born at the grant
 
     def _locked(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -1182,7 +1249,8 @@ class SlidingWindowLimiter:
             if now < cooldown_until:
                 if token is not None:
                     # no grants during a machine-wide pause, but the heartbeat continues
-                    _register_waiter(waiters, token, owner, cls, wkind, model, now)
+                    _register_waiter(waiters, token, owner, cls, wkind, model, now,
+                                     tokens=tokens)
                 self._write(fd, stamps, cooldown_until, consecutive_429s, last_429_time, models)
                 return cooldown_until - now
 
@@ -1191,7 +1259,8 @@ class SlidingWindowLimiter:
                 # L1 (0.62.0): a cooling model never gets a stamp — the request waits in
                 # the queue (registered waiter, heartbeats continue) instead of firing.
                 if token is not None:
-                    _register_waiter(waiters, token, owner, cls, wkind, model, now)
+                    _register_waiter(waiters, token, owner, cls, wkind, model, now,
+                                     tokens=tokens)
                 self._write(fd, stamps, cooldown_until, consecutive_429s, last_429_time, models)
                 return model_wait
 
@@ -1201,7 +1270,8 @@ class SlidingWindowLimiter:
             if qwait > 0:
                 # C2: a sidecar dimension lacks room — wait WITHOUT consuming a stamp
                 if token is not None:
-                    _register_waiter(waiters, token, owner, cls, wkind, model, now)
+                    _register_waiter(waiters, token, owner, cls, wkind, model, now,
+                                     tokens=tokens)
                 self._write(fd, stamps, cooldown_until, consecutive_429s, last_429_time, models)
                 return qwait
 
@@ -1224,7 +1294,10 @@ class SlidingWindowLimiter:
             # a granted entry means our slot was already booked for us by the granting poll
             own_w = waiters.get(token)
             if own_w is not None and "granted" in own_w:
+                rcp = own_w.get("rcp")     # the granting poll's receipt for OUR estimate
                 waiters.pop(token, None)
+                if rcp:
+                    self._grant_receipts[token] = Receipt.from_json(rcp)
                 self._write(fd, stamps, cooldown_until, consecutive_429s, last_429_time, models)
                 return 0.0
 
@@ -1234,12 +1307,13 @@ class SlidingWindowLimiter:
                 if capacity_free:
                     waiters.pop(token, None)
                     stamps.append(_stamp(now, owner))
-                    _quota_book(self.quota, now, tokens)
+                    self._grant_receipts[token] = _quota_book(self.quota, now, tokens)
                     self._consecutive_429s = 0
                     self._last_429_time = 0.0
                     self._write(fd, stamps, cooldown_until, 0, 0.0, models)
                     return 0.0
-                _register_waiter(waiters, token, owner, cls, wkind, model, now)
+                _register_waiter(waiters, token, owner, cls, wkind, model, now,
+                                 tokens=tokens)
                 self._write(fd, stamps, cooldown_until, consecutive_429s, last_429_time, models)
                 return need_seconds()
 
@@ -1263,21 +1337,26 @@ class SlidingWindowLimiter:
                         # L5 (0.62.0): serve the WINNER (book it as granted) and keep the
                         # caller's queue age — popping the winner stole its `arrived`.
                         stamps.append(_stamp(now, w["owner"]))
-                        _quota_book(self.quota, now, tokens)
+                        # the WINNER's estimate is booked; its own ack delivers the receipt
+                        _book_winner(self, w, now)
                         w["granted"] = now
-                        _register_waiter(waiters, token, owner, cls, wkind, model, now)
+                        _register_waiter(waiters, token, owner, cls, wkind, model, now,
+                                         tokens=tokens)
                         self._consecutive_429s = 0
                         self._last_429_time = 0.0
                         self._write(fd, stamps, cooldown_until, 0, 0.0, models)
                         return need_seconds()
                     # book the slot under the WINNER's owner; the winner acks on its next poll
                     stamps.append(_stamp(now, w["owner"]))
+                    _book_winner(self, w, now)
                     w["granted"] = now
-                    _register_waiter(waiters, token, owner, cls, wkind, model, now)
+                    _register_waiter(waiters, token, owner, cls, wkind, model, now,
+                                     tokens=tokens)
                     self._write(fd, stamps, cooldown_until, consecutive_429s, last_429_time, models)
                     return need_seconds()
 
-            _register_waiter(waiters, token, owner, cls, wkind, model, now)
+            _register_waiter(waiters, token, owner, cls, wkind, model, now,
+                             tokens=tokens)
             self._write(fd, stamps, cooldown_until, consecutive_429s, last_429_time, models)
             return need_seconds()
         finally:
@@ -1345,24 +1424,30 @@ class SlidingWindowLimiter:
             os.close(fd)
 
     def note_success(self, model: str | None = None, tokens_used: int | None = None,
-                     booked: int = 0) -> None:
+                     receipt=None) -> None:
         """A completed request: clear that model's cooldown entry, and reset the global
         backoff counter. The ONLY resets (0.40.0) — an expired pause no longer clears
         anything, or a model throttled for hours retried at base cooldown forever.
-        0.62.0 C2: when the real usage is known, refund (booked - tokens_used) in the
-        quota sidecar."""
+        0.63.4: reconcile the request's OWN reservation — settle(receipt, tokens_used)
+        refunds its over-estimate in the receipt's own stamp/day/week (idempotently);
+        receipt=None (or no sidecar) writes nothing to the ledger."""
         fd = self._locked()
         try:
             now = self._clock()
             stamps, cooldown_until, consecutive_429s, last_429_time, models, waiters = self._read(fd, now)
-            if model and model in models:
-                models.pop(model)
+            if model and _cool_key(model) in models:
+                models.pop(_cool_key(model))
             self._write(fd, stamps, cooldown_until, 0, 0.0, models)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
-        if self.quota is not None and tokens_used is not None and booked > tokens_used:
-            self.quota.refund(booked - tokens_used, self._clock())
+        if self.quota is not None and receipt is not None:
+            self.quota.settle(receipt, tokens_used, self._clock())
+
+    def _take_grant_receipt(self, token: str):
+        """Pop the Receipt born at THIS token's grant (None when the grant carried no
+        sidecar booking). One-shot: the acquire loop takes it on success."""
+        return self._grant_receipts.pop(token, None)
 
     def note_quota_headers(self, headers) -> None:
         """0.62.0 C2: adopt x-ratelimit-* headers into the sidecar (they override local)."""
@@ -1380,7 +1465,7 @@ class SlidingWindowLimiter:
         try:
             now = self._clock()
             _, _, _, _, models, _w = self._read(fd, now)
-            entry = models.get(model)
+            entry = models.get(_cool_key(model))
             return max(0.0, float(entry.get("until", 0.0)) - now) if entry else 0.0
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -1388,6 +1473,7 @@ class SlidingWindowLimiter:
 
     def _release(self, token: str) -> None:
         """Deregister one waiter (the timeout/exception path); a no-op when absent."""
+        self._grant_receipts.pop(token, None)   # a receipt never taken dies with the wait
         fd = self._locked()
         try:
             now = self._clock()
@@ -1407,6 +1493,15 @@ class SlidingWindowLimiter:
         heartbeats it on every poll; every sleep is clamped to waiter_poll_seconds, so a long
         machine-wide cooldown (max_cooldown up to 900s) never stops the heartbeats and the
         waiter never loses its queue position to the stale-waiter TTL."""
+        waited, _rc = self.acquire_grant(max_wait=max_wait, priority=priority, kind=kind,
+                                         model=model, tokens=tokens)
+        return waited
+
+    def acquire_grant(self, max_wait: float | None = None, priority: bool | None = None,
+                      kind: str | None = None, model: str | None = None,
+                      tokens: int = 0):
+        """acquire(), returning (seconds waited, the reservation's Receipt | None) —
+        the receipt a success settles against (0.63.4)."""
         limit = _max_wait(max_wait)
         waited = 0.0
         token = _waiter_token(_owner())
@@ -1416,7 +1511,7 @@ class SlidingWindowLimiter:
                 need = self.try_acquire(priority=priority, token=token, kind=kind,
                                         model=model, tokens=tokens)
                 if need == 0.0:
-                    return waited
+                    return waited, self._take_grant_receipt(token)
                 if need == float("inf"):
                     raise RateLimitTimeout(
                         f"ineligible: {tokens} tokens can never fit this provider's limits")
@@ -1432,6 +1527,15 @@ class SlidingWindowLimiter:
                        kind: str | None = None, model: str | None = None,
                        tokens: int = 0) -> float:
         """Async twin of acquire() -- sleeps without blocking the proxy's event loop."""
+        waited, _rc = await self.aacquire_grant(max_wait=max_wait, priority=priority,
+                                                kind=kind, model=model, tokens=tokens)
+        return waited
+
+    async def aacquire_grant(self, max_wait: float | None = None,
+                             priority: bool | None = None, kind: str | None = None,
+                             model: str | None = None, tokens: int = 0):
+        """aacquire(), returning (seconds waited, the reservation's Receipt | None) —
+        the receipt a success settles against (0.63.4)."""
         limit = _max_wait(max_wait)
         waited = 0.0
         token = _waiter_token(_owner())
@@ -1441,7 +1545,7 @@ class SlidingWindowLimiter:
                 need = self.try_acquire(priority=priority, token=token, kind=kind,
                                         model=model, tokens=tokens)
                 if need == 0.0:
-                    return waited
+                    return waited, self._take_grant_receipt(token)
                 if need == float("inf"):
                     raise RateLimitTimeout(
                         f"ineligible: {tokens} tokens can never fit this provider's limits")
@@ -1719,6 +1823,17 @@ def provider_headroom(provider: str, clock=time.time) -> float:
         return 1.0
     if lim is None or all(v is None for v in (lim.rpm, lim.tpm, lim.rpd, lim.rpw, lim.tpd)):
         return 1.0
+    # E1 finding 5: read-only probe — resolve the state path WITHOUT creating it
+    # (load_detected's guard). No state file means nothing was recorded: headroom 1.0.
+    env = os.environ
+    if provider == "nvidia":
+        state_path = Path(env.get("LA_NVIDIA_THROTTLE_STATE") or DEFAULT_STATE)
+    else:
+        d = env.get("FA_LIMITER_DIR") or str(
+            Path.home() / ".claude" / "free-agents" / "limiter")
+        state_path = Path(d) / f"{provider}.state"
+    if not state_path.is_file():
+        return 1.0
     try:
         b = get_limiter(provider=provider, clock=clock)
         if b is None:
@@ -1731,7 +1846,7 @@ def provider_headroom(provider: str, clock=time.time) -> float:
                 in_window = len(st.get("grants", []))
             parts.append(max(0.0, 1.0 - float(in_window) / float(lim.rpm)))
         if b.quota is not None:
-            snap = b.quota.snapshot(clock())
+            snap = b.quota.snapshot_readonly(clock()) or {}
             # 0.62.3 review fix: units matter per dimension — requests compare against
             # rpd/rpw, tokens against tpm/tpd. 0.62.0 compared day/week TOKENS against the
             # rpd/rpw REQUEST limits and read a tpm "tokens" key the snapshot never has.

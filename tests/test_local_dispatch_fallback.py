@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """tests/test_local_dispatch_fallback.py — 0.56.14 (user 2026-11-12): the auto-generated
 LOCAL dispatch list from the csl registry, as fallback after the curated dispatch order,
-plus the opt-in 'only local agents in local sessions' filter."""
+plus the opt-in 'only local agents in local sessions' filter.
+
+Train-2 E3 (2026-11-29): the registry comes from the config la_load_config resolves (the
+state dir LA_USER_STATE_DIR points at, per config-lib's precedence) — the SAME route
+local_on_disk reads availability from. Tests seed a sandbox state dir; the old
+LA_CONFIG_SOURCE override is gone (it let roles and availability resolve different
+registries — the bug this fix removes)."""
 import os
 import sys
 import tempfile
@@ -16,20 +22,31 @@ _spec = _ilu.spec_from_file_location("free_agent_tool", ROOT / "bin" / "free-age
 fat = _ilu.module_from_spec(_spec)
 _spec.loader.exec_module(fat)
 
+# REAL la_register syntax (positional — the launchers parse these exact lines)
 CFG = """\
-# fixture live config
-la_register gemma-4-26b subdir/gems serve=rapid tool=hermes reasoner=none think=false spoof=claude-x effort=high roles=reasoner,validator
-la_register qwen3-8b subdir/qwen serve=mlx tool=hermes reasoner=none think=false spoof=claude-y effort=low
+LA_MODELS_DIR='{models_dir}'
+la_register gemma-4-26b subdir/gems rapid hermes "" false "" high "reasoner,validator"
+la_register qwen3-8b subdir/qwen mlx hermes "" false "" low ""
 la_role operator qwen3-8b medium
 """
+
+
+def _seed_state(td: Path) -> Path:
+    """A sandbox state dir (config-lib's $LA_USER_STATE_DIR precedence) whose live config
+    registers the fixture roster with its models dir inside the sandbox."""
+    state = td / "state"
+    (state / "config").mkdir(parents=True)
+    (state / "config" / "config.local.sh").write_text(
+        CFG.format(models_dir=td / "models"))
+    return state
 
 
 class LocalRegistryParseTests(unittest.TestCase):
     def test_roles_parsed_from_register_and_role_lines(self):
         with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "config.local.sh"
-            p.write_text(CFG)
-            roles = fat.local_registry_roles({"LA_CONFIG_SOURCE": str(p)})
+            state = _seed_state(Path(td))
+            with mock.patch.dict(os.environ, {"LA_USER_STATE_DIR": str(state)}):
+                roles = fat.local_registry_roles({})
         self.assertEqual(roles["gemma-4-26b"], {"reasoner", "validator"})
         self.assertEqual(roles["qwen3-8b"], {"operator"})
 
@@ -38,12 +55,12 @@ class FallbackOrderTests(unittest.TestCase):
     def test_local_entries_ride_after_the_curated_order_and_skip_offdisk(self):
         prefs = {"order": [{"id": "gemini-3.8-flash", "kind": "remote", "provider": "gemini",
                             "model": "gemini-3.8-flash", "roles": ["validator"], "family": "google"}]}
-        env = {"LA_CONFIG_SOURCE": "", "HOME": os.environ.get("HOME", "/tmp")}
+        env = {"HOME": os.environ.get("HOME", "/tmp")}
         with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "config.local.sh"
-            p.write_text(CFG)
-            env["LA_CONFIG_SOURCE"] = str(p)
-            with mock.patch.object(fat, "local_on_disk", lambda a: a == "gemma-4-26b"), \
+            state = _seed_state(Path(td))
+            env["LA_USER_STATE_DIR"] = str(state)
+            with mock.patch.dict(os.environ, {"LA_USER_STATE_DIR": str(state)}), \
+                 mock.patch.object(fat, "local_on_disk", lambda a: a == "gemma-4-26b"), \
                  mock.patch.object(fat, "_has_key", lambda prov, e: True):
                 order = fat.candidates(prefs, env, role="validator", local_fallback=True)
         ids = [e["id"] for e in order]
@@ -68,11 +85,11 @@ class FallbackOrderTests(unittest.TestCase):
             sms.save_local_registry(cfg, {"agents_local_only": True})
             env_local["CLAUDE_CONFIG_DIR"] = td
             env_remote["CLAUDE_CONFIG_DIR"] = td
-            fixture = Path(td) / "config.local.sh"
-            fixture.write_text(CFG)                     # no real machine aliases leak in
-            env_local["LA_CONFIG_SOURCE"] = str(fixture)
-            env_remote["LA_CONFIG_SOURCE"] = str(fixture)
-            with mock.patch.object(fat, "local_on_disk", lambda a: True), \
+            state = _seed_state(Path(td))              # no real machine aliases leak in
+            env_local["LA_USER_STATE_DIR"] = str(state)
+            env_remote["LA_USER_STATE_DIR"] = str(state)
+            with mock.patch.dict(os.environ, {"LA_USER_STATE_DIR": str(state)}), \
+                 mock.patch.object(fat, "local_on_disk", lambda a: True), \
                  mock.patch.object(fat, "_local_agents_only", lambda e: True):
                 kinds = [e["kind"] for e in fat.candidates(prefs, env_local, local_fallback=True)]
                 self.assertTrue(kinds and all(k == "local" for k in kinds),

@@ -6,6 +6,10 @@
 # launching last month's model in silence. A role name resolves against what is on disk NOW.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# Machine-state suite by design: the shipped-default bindings only resolve against the LIVE
+# roster (weights-conditional skips below already handle absence). Drop conftest's state-dir
+# fence so la_load_config resolves the real state config exactly as before the fence existed.
+unset LA_USER_STATE_DIR
 # shellcheck source=/dev/null
 . config/config-lib.sh
 la_load_config >/dev/null 2>&1 || { echo "FAIL: config would not load"; exit 1; }

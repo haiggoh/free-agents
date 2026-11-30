@@ -4,9 +4,10 @@
 Stores ONLY confirmed menu choices (effort per lane, NVIDIA rate-limiter settings, the alias each
 lane last STARTED) in a user-owned persistent location. No secrets, paths or history.
 
-The config dir is resolved per free-agents-resolve.sh pattern:
-  1. $FREE_AGENTS_CONFIG_DIR environment variable (developer override)
-  2. ~/.claude/free-agents/session-menu/ (default persistent location)
+The config dir is resolved AT CALL TIME by config_dir() (0.63.3):
+  1. $FREE_AGENTS_CONFIG_DIR (canonical developer override)
+  2. $LA_SESSION_MENU_CONFIG_DIR (alias; both set must AGREE or abort loudly)
+  3. ~/.claude/free-agents/session-menu/ (default persistent location)
 
 Schema 2 (0.22.0) adds `last_launched`. A schema-1 file loads unchanged and is migrated only by
 the next confirmed write, which keeps every validated effort and rate-limiter value. A file with
@@ -41,11 +42,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-SCHEMA_VERSION = 11
-READABLE_SCHEMAS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+SCHEMA_VERSION = 12
+READABLE_SCHEMAS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
 SECTIONS = ("schema_version", "effort", "rate_limiter", "last_launched", "last_launched_tier", "last_launched_mode", "temperature",
             "intercept_agents", "memguard", "thinking", "hidden_providers", "lowkey_filters",
-            "local_registry", "remote_filters")
+            "local_registry", "remote_filters", "auto_takeover")
 # Roster tier of the last-launched REMOTE alias, so "Go last" can add --include-trials without a
 # 5.7 s inventory call. Optional in schema 2; absent = unknown (treated as not a trial).
 TIERS = ("local", "renewing_free", "trial", "paid", "consumer_web", "unknown",
@@ -145,16 +146,56 @@ def _validate_thinking(values: dict) -> None:
 # A launcher alias: what csl / remote-session.sh / lowkey accept as a model name.
 _ALIAS_RE = __import__("re").compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 
-# Resolve the session menu config directory for this installation.
-# Priority: environment variable > plugin cache location > source checkout.
-# The config dir uses a user-owned persistent location so state survives plugin updates.
-_FREE_AGENTS_CONFIG_DIR_ENV = os.environ.get("FREE_AGENTS_CONFIG_DIR")
-if _FREE_AGENTS_CONFIG_DIR_ENV:
-    REPO_CONFIG_DIR = Path(_FREE_AGENTS_CONFIG_DIR_ENV)
-else:
-    # Default to user-owned location for persistent state across plugin versions
-    # Using "free-agents" directory name since the plugin is now named free-agents
-    REPO_CONFIG_DIR = Path.home() / ".claude" / "free-agents" / "session-menu"
+# Config-dir resolution (0.63.3, R1-A): ONE canonical name, resolved AT CALL TIME.
+# Canonical: $FREE_AGENTS_CONFIG_DIR. Alias: $LA_SESSION_MENU_CONFIG_DIR (kept for
+# compatibility; when BOTH are set they must resolve to the same path or abort loudly).
+# The old split-brain — REPO_CONFIG_DIR fixed at import while rate_limiter/session_picker
+# read the alias per call — is gone: every reader calls config_dir() at call time.
+CONFIG_DIR_ENV = "FREE_AGENTS_CONFIG_DIR"
+CONFIG_DIR_ENV_ALIAS = "LA_SESSION_MENU_CONFIG_DIR"
+
+
+class ConfigDirConflict(RuntimeError):
+    """Both config-dir env vars are set and resolve to different paths."""
+
+
+def default_config_dir() -> Path:
+    """User-owned persistent location (survives plugin updates)."""
+    return Path.home() / ".claude" / "free-agents" / "session-menu"
+
+
+def config_dir() -> Path:
+    """Resolve the session-menu config dir at CALL time.
+
+    Neither var set -> default_config_dir(). Exactly one set -> that dir.
+    Both set -> must resolve to the same path, else ConfigDirConflict naming both.
+    """
+    canonical = os.environ.get(CONFIG_DIR_ENV)
+    alias = os.environ.get(CONFIG_DIR_ENV_ALIAS)
+    if canonical and alias:
+        a, b = Path(canonical), Path(alias)
+        if a.expanduser().resolve() != b.expanduser().resolve():
+            raise ConfigDirConflict(
+                f"{CONFIG_DIR_ENV}={canonical!r} and {CONFIG_DIR_ENV_ALIAS}={alias!r} "
+                f"resolve to different paths ({a.resolve()} != {b.resolve()}); unset one")
+        return a
+    if canonical:
+        return Path(canonical)
+    if alias:
+        return Path(alias)
+    return default_config_dir()
+
+
+# Backward-compatible import-time snapshot of the NAME only. Never read this in new
+# code — call config_dir() at call time so launchers/tests that set the env after
+# import are honored (the R1-A split-brain fix). A conflicting env pair does NOT abort
+# the import; the conflict raises loudly at the first real config_dir() call.
+try:
+    REPO_CONFIG_DIR = config_dir()
+except ConfigDirConflict:
+    REPO_CONFIG_DIR = default_config_dir()
+# Alias usable inside functions whose `config_dir` parameter shadows the function name.
+_config_dir_calltime = config_dir
 
 
 @dataclass
@@ -181,6 +222,8 @@ class State:
     lowkey_filters: dict = field(default_factory=dict)
     # 0.62.0 C9: Remote-screen filter toggles; large_context_only defaults ON (user 2026-11-22)
     remote_filters: dict = field(default_factory=lambda: {"large_context_only": True})
+    # 0.64.0 R4 (D4): auto-launch a free successor after a budget wall — default ON (schema 12).
+    auto_takeover: bool = True
     warnings: list = field(default_factory=list)
 
 
@@ -298,6 +341,8 @@ def _parse(raw: bytes) -> tuple:
         raise ValueError("local_registry needs schema_version 10")
     if doc["schema_version"] < 11 and "remote_filters" in doc:
         raise ValueError("remote_filters needs schema_version 11")
+    if doc["schema_version"] < 12 and "auto_takeover" in doc:
+        raise ValueError("auto_takeover needs schema_version 12")
     memguard = doc.get("memguard", {})
     if not isinstance(memguard, dict):
         raise ValueError("preference sections must be JSON objects")
@@ -330,6 +375,9 @@ def _parse(raw: bytes) -> tuple:
         remote_filters = {}
     if not isinstance(remote_filters, dict) or not all(isinstance(v, bool) for v in remote_filters.values()):
         raise ValueError("remote_filters must be a JSON object of booleans")
+    auto_takeover = doc.get("auto_takeover", True)
+    if not isinstance(auto_takeover, bool):
+        raise ValueError("auto_takeover must be true or false")
     effort = doc.get("effort", {})
     limiter = doc.get("rate_limiter", {})
     last = doc.get("last_launched", {})
@@ -370,7 +418,7 @@ def _parse(raw: bytes) -> tuple:
             raise ValueError(f"{lane} last launched mode must be convo or oneshot")
         last[f"{lane}:mode"] = mode
     return (effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden,
-            lowkey_filters, local_registry, remote_filters)
+            lowkey_filters, local_registry, remote_filters, auto_takeover)
 
 
 def _read(path: Path) -> tuple | None:
@@ -392,9 +440,9 @@ def _read(path: Path) -> tuple | None:
     return _parse(raw)
 
 
-def load(config_dir: Path | str = REPO_CONFIG_DIR) -> State:
+def load(config_dir: Path | str | None = None) -> State:
     """Read-only: never creates the file or the lock."""
-    config_dir = Path(config_dir)
+    config_dir = Path(config_dir) if config_dir is not None else _config_dir_calltime()
     state = State()
     try:
         found = _read(config_dir / PREFS_NAME)
@@ -403,7 +451,7 @@ def load(config_dir: Path | str = REPO_CONFIG_DIR) -> State:
         return state
     if found:
         (effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden,
-         lowkey_filters, local_registry, remote_filters) = found
+         lowkey_filters, local_registry, remote_filters, auto_takeover) = found
         state.effort.update(effort)
         state.rate_limiter = dict(limiter)
         state.last_launched = {k: v for k, v in last.items() if ":" not in k}
@@ -417,6 +465,7 @@ def load(config_dir: Path | str = REPO_CONFIG_DIR) -> State:
         state.local_registry.update(local_registry)
         state.lowkey_filters.update(lowkey_filters)
         state.remote_filters.update(remote_filters)
+        state.auto_takeover = auto_takeover
     return state
 
 
@@ -444,7 +493,7 @@ def migrate_old_config() -> bool:
     if old_file is None:
         return False
 
-    new_config_dir = REPO_CONFIG_DIR
+    new_config_dir = _config_dir_calltime()
     new_file = new_config_dir / PREFS_NAME
 
     if new_file.exists():
@@ -521,7 +570,7 @@ def _write(config_dir: Path, doc: dict) -> None:
 
 def _doc(effort, limiter, last, temperature, intercept_agents, memguard, thinking=None,
          hidden_providers=None, lowkey_filters=None, local_registry=None,
-         remote_filters=None) -> dict:
+         remote_filters=None, auto_takeover=None) -> dict:
     doc = {"schema_version": SCHEMA_VERSION, "effort": effort, "rate_limiter": limiter,
            "last_launched": {k: v for k, v in last.items() if ":" not in k},
            "temperature": temperature,
@@ -546,6 +595,8 @@ def _doc(effort, limiter, last, temperature, intercept_agents, memguard, thinkin
         doc["local_registry"] = dict(local_registry)
     if remote_filters:
         doc["remote_filters"] = dict(remote_filters)
+    if auto_takeover is not None:
+        doc["auto_takeover"] = bool(auto_takeover)
     return doc
 
 
@@ -561,7 +612,8 @@ def save_remote_filters(config_dir: Path | str, key: str, value: bool) -> str | 
 
 def _update(config_dir: Path | str, mutate, mutate_memguard=None, mutate_thinking=None,
             mutate_hidden=None, mutate_lowkey_filters=None,
-            mutate_local_registry=None, mutate_remote_filters=None) -> str | None:
+            mutate_local_registry=None, mutate_remote_filters=None,
+            mutate_auto_takeover=None) -> str | None:
     """Apply `mutate(effort, limiter, last_launched, temperature)` (or one of the section hooks)
     under the lock. Returns a warning or None.
 
@@ -588,16 +640,18 @@ def _update(config_dir: Path | str, mutate, mutate_memguard=None, mutate_thinkin
                 pass
             found = _read(config_dir / PREFS_NAME)
             if found:
-                effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters = found
+                effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover = found
             else:
-                effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters = \
-                    {}, {}, {}, {}, DEFAULT_INTERCEPT_AGENTS, {}, {}, [], {}, {}, {}
+                effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover = \
+                    {}, {}, {}, {}, DEFAULT_INTERCEPT_AGENTS, {}, {}, [], {}, {}, {}, True
             if mutate_hidden is not None:
                 mutate_hidden(hidden)
             elif mutate_lowkey_filters is not None:
                 mutate_lowkey_filters(lowkey_filters)
             elif mutate_remote_filters is not None:
                 mutate_remote_filters(remote_filters)
+            elif mutate_auto_takeover is not None:
+                auto_takeover = mutate_auto_takeover(auto_takeover)
             elif mutate_local_registry is not None:
                 mutate_local_registry(local_registry)
             elif mutate_thinking is not None:
@@ -606,7 +660,7 @@ def _update(config_dir: Path | str, mutate, mutate_memguard=None, mutate_thinkin
                 mutate_memguard(memguard)
             else:
                 mutate(effort, limiter, last, temperature)
-            doc = _doc(effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters)
+            doc = _doc(effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover=auto_takeover)
             _write(config_dir, doc)
     except ValueError as exc:
         return f"{exc}; not saved (file left untouched), the choice applies to this run only"
@@ -763,16 +817,36 @@ def save_intercept_agents(config_dir: Path | str, value: str) -> str | None:
         with _locked(config_dir):
             found = _read(config_dir / PREFS_NAME)
             if found:
-                effort, limiter, last, temperature, _, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters = found
+                effort, limiter, last, temperature, _, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover = found
             else:
-                effort, limiter, last, temperature, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters = {}, {}, {}, {}, {}, {}, [], {}, {}, {}
-            _write(config_dir, _doc(effort, limiter, last, temperature, value, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters))
+                effort, limiter, last, temperature, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover = {}, {}, {}, {}, {}, {}, [], {}, {}, {}, True
+            _write(config_dir, _doc(effort, limiter, last, temperature, value, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover=auto_takeover))
     except ValueError as exc:
         return f"{exc}; not saved (file left untouched), the choice applies to this run only"
     except OSError as exc:
         code = errno.errorcode.get(exc.errno, "error") if exc.errno else "error"
         return f"could not save preferences ({code}); the choice applies to this run only"
     return None
+
+
+def save_auto_takeover(config_dir: Path | str, value: bool) -> str | None:
+    """Persist the auto-takeover opt-out (0.64.0 R4 D4, schema 12 section auto_takeover)."""
+    if not isinstance(value, bool):
+        raise ValueError("auto_takeover must be true or false")
+    return _update(config_dir, None, mutate_auto_takeover=lambda _cur: value)
+
+
+def auto_takeover_enabled(env: "dict | None" = None, config_dir=REPO_CONFIG_DIR) -> bool:
+    """FA_AUTO_TAKEOVER ("1"/"0") wins; any other set value raises loudly; else the stored
+    value. An EMPTY value is unset (env -i passthrough), like the FA_NOTIFY_SINK rule."""
+    raw = (os.environ if env is None else env).get("FA_AUTO_TAKEOVER")
+    if raw is not None and raw != "":
+        if raw == "1":
+            return True
+        if raw == "0":
+            return False
+        raise ValueError(f"FA_AUTO_TAKEOVER must be 0 or 1, got {raw!r}")
+    return load(config_dir).auto_takeover
 
 
 def main(argv: list[str]) -> int:
@@ -793,6 +867,7 @@ def main(argv: list[str]) -> int:
     st.add_argument("lane", choices=list(ALLOWED_TEMPERATURE))
     st.add_argument("value")
     sub.add_parser("show", help="print the effective state as JSON")
+    sub.add_parser("config-dir", help="print the resolved config dir (call-time resolution)")
     sub.add_parser("memguard-env", help="print the memory-guard settings as shell-safe "
                                         "NAME=value lines (the launchers source them)")
     ia = sub.add_parser("set-intercept", help="persist intercept agents toggle")
@@ -811,7 +886,7 @@ def main(argv: list[str]) -> int:
 
     if args.cmd == "set":
         try:
-            warning = save_effort(REPO_CONFIG_DIR, args.lane, args.value)
+            warning = save_effort(_config_dir_calltime(), args.lane, args.value)
         except ValueError as exc:
             print(f"session_menu_state: {exc}", file=sys.stderr)
             return 2
@@ -821,7 +896,7 @@ def main(argv: list[str]) -> int:
         return 0
     if args.cmd == "set-temp":
         try:
-            warning = save_temperature(REPO_CONFIG_DIR, args.lane, args.value)
+            warning = save_temperature(_config_dir_calltime(), args.lane, args.value)
         except ValueError as exc:
             print(f"session_menu_state: {exc}", file=sys.stderr)
             return 2
@@ -831,7 +906,7 @@ def main(argv: list[str]) -> int:
         return 0
     if args.cmd == "set-intercept":
         try:
-            warning = save_intercept_agents(REPO_CONFIG_DIR, args.value)
+            warning = save_intercept_agents(_config_dir_calltime(), args.value)
         except ValueError as exc:
             print(f"session_menu_state: {exc}", file=sys.stderr)
             return 2
@@ -842,7 +917,7 @@ def main(argv: list[str]) -> int:
     if args.cmd == "set-thinking":
         value = {"true": True, "false": False, "default": None}[args.value]
         try:
-            warning = save_thinking_session(REPO_CONFIG_DIR, value)
+            warning = save_thinking_session(_config_dir_calltime(), value)
         except ValueError as exc:
             print(f"session_menu_state: {exc}", file=sys.stderr)
             return 2
@@ -852,12 +927,12 @@ def main(argv: list[str]) -> int:
         return 0
     if args.cmd == "kv-set":
         try:
-            current = dict(load(REPO_CONFIG_DIR).memguard["kv_dtype"])
+            current = dict(load(_config_dir_calltime()).memguard["kv_dtype"])
             if args.value == "auto":
                 current.pop(args.alias, None)
             else:
                 current[args.alias] = args.value
-            warning = save_memguard(REPO_CONFIG_DIR, {"kv_dtype": current})
+            warning = save_memguard(_config_dir_calltime(), {"kv_dtype": current})
         except ValueError as exc:
             print(f"session_menu_state: {exc}", file=sys.stderr)
             return 2
@@ -865,7 +940,10 @@ def main(argv: list[str]) -> int:
             print(f"session_menu_state: warning: {warning}", file=sys.stderr)
             return 1
         return 0
-    state = load(REPO_CONFIG_DIR)
+    if args.cmd == "config-dir":
+        print(_config_dir_calltime())
+        return 0
+    state = load(_config_dir_calltime())
     for warning in state.warnings:
         print(f"session_menu_state: warning: {warning}", file=sys.stderr)
     if args.cmd == "memguard-env":
@@ -887,9 +965,14 @@ def main(argv: list[str]) -> int:
                           "temperature": state.temperature,
                           "intercept_agents": state.intercept_agents,
                           "memguard": state.memguard,
+                          "auto_takeover": state.auto_takeover,
                           "thinking_session": state.thinking_session}, indent=2))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except ConfigDirConflict as exc:
+        print(f"session_menu_state: {exc}", file=sys.stderr)
+        sys.exit(2)

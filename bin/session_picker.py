@@ -1122,7 +1122,7 @@ class Picker(App):
 
     # --- persistence -----------------------------------------------------------------------
     def _config_dir(self):
-        return Path(os.environ.get("LA_SESSION_MENU_CONFIG_DIR") or sms.REPO_CONFIG_DIR)
+        return sms.config_dir()
 
     def _save_effort(self, lane, value):
         warning = sms.save_effort(self._config_dir(), lane, value)
@@ -1148,6 +1148,11 @@ class Picker(App):
 
     def _save_thinking(self, value):
         warning = sms.save_thinking_session(self._config_dir(), value)
+        if warning and warning not in self.state_warnings:
+            self.state_warnings.append(warning)
+
+    def _save_auto_takeover(self, value):
+        warning = m.save_auto_takeover_with_watch(self._config_dir(), value)
         if warning and warning not in self.state_warnings:
             self.state_warnings.append(warning)
 

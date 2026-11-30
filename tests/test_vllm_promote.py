@@ -47,8 +47,13 @@ class VllmPromoteTest(unittest.TestCase):
         self.live.write_text("# live\n" + LEGACY, encoding="utf-8")
         self.live.chmod(0o600)
         build_venv(self.home / ".venvs" / "vllm-mlx-0.6.0")
-        env = {k: v for k, v in os.environ.items() if k not in ("LA_LIVE_CONFIG_DIR", "_LA_LIVE_FOR", "LA_VENV")}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("LA_LIVE_CONFIG_DIR", "_LA_LIVE_FOR", "LA_VENV", "LA_USER_STATE_DIR")}
         env["HOME"] = str(self.home)
+        # Name the sandbox state root EXPLICITLY: conftest forces LA_USER_STATE_DIR to its own
+        # (empty-seeded) sandbox, which would outrank the HOME-default resolution this fixture
+        # relies on and the manager would resolve the wrong live config (no_explicit_pin).
+        env["LA_USER_STATE_DIR"] = str(self.home / ".local" / "share" / "free-agents")
         self.env = mock.patch.dict(os.environ, env, clear=True)
         self.env.start()
 

@@ -260,5 +260,98 @@ class HandoverVerifyFallbackNotify(unittest.TestCase):
                       "the notification must name the LAUNCH cwd (lsof), not the verifier's $PWD")
 
 
+class HandoverVerifyWaitingForPort(unittest.TestCase):
+    """0.67.0 Task 6: while a launcher waits for a free proxy port, handover-verify prints
+    WAITING_FOR_PORT and exits 3 at the timeout — not the misleading trust-dialog hint."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        t = Path(self.tmp.name)
+        self.sdir = t / "sessions"
+        self.sdir.mkdir()
+        self.pdir = t / "projects" / "proj-x"
+        self.pdir.mkdir(parents=True)
+        self.rundir = t / "rundir"
+        self.rundir.mkdir()
+        self.sink = t / "sink.jsonl"
+        self.proc = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(self._kill)
+        live = live_start_epoch(self.proc.pid)
+        (self.sdir / f"{self.proc.pid}.json").write_text(json.dumps({
+            "pid": self.proc.pid, "sessionId": "sess-wait-1",
+            "startedAt": int(live * 1000),
+            "procStart": time.strftime("%a %b ", time.gmtime(live)) +
+                f"{time.gmtime(live).tm_mday:2d} " + time.strftime("%H:%M:%S %Y", time.gmtime(live))}))
+        # transcript exists but lacks the needle -> seen_any=1 -> no trust notification
+        (self.pdir / "sess-wait-1.jsonl").write_text('{"text":"working"}\n')
+
+    def _kill(self):
+        try:
+            self.proc.kill()
+            self.proc.wait(timeout=5)
+        except Exception:
+            pass
+
+    def _run(self):
+        env = {**os.environ, "LC_ALL": "C", "FA_NOTIFY_SINK": str(self.sink)}
+        return subprocess.run(
+            ["bash", str(SCRIPT), "--expect", "never-written-needle", "--pid", str(self.proc.pid),
+             "--timeout", "2", "--sessions-dir", str(self.sdir),
+             "--projects-dir", str(self.pdir.parent), "--rundir", str(self.rundir)],
+            capture_output=True, text=True, env=env, timeout=30)
+
+    def _record(self, launcher_pid, held=2, total=50, backstop=43200, launcher_start=None):
+        if launcher_start is None:
+            # match _proc_start's format EXACTLY: `ps -o lstart= | tr -s ' ' '_'` — tr
+            # squeezes runs of spaces (including the trailing padding) to single
+            # underscores and leaves the newline, which $() strips. Compute it the same
+            # way, via the shell, so the comparison cannot drift.
+            launcher_start = subprocess.run(
+                ["bash", "-c", "LC_ALL=C ps -o lstart= -p \"$1\" 2>/dev/null | tr -s ' ' '_'",
+                 "x", str(launcher_pid)],
+                capture_output=True, text=True).stdout.rstrip("\n")
+        rec = {"launcher_pid": launcher_pid, "launcher_start": launcher_start,
+               "parent_pid": os.getpid(), "parent_start": "x",
+               "since": int(time.time()), "held": held, "total": total,
+               "holders": ["live-session:4141"], "backstop_s": backstop}
+        p = self.rundir / f"port-wait-{launcher_pid}.json"
+        p.write_text(json.dumps(rec))
+        return p
+
+    def test_live_wait_record_prints_waiting_for_port_and_exits_3(self):
+        self._record(self.proc.pid)
+        r = self._run()
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("WAITING_FOR_PORT", r.stdout)
+        self.assertIn("2/50", r.stdout)
+        # the OLD trust-dialog hint/notify must not fire while a port wait is live
+        self.assertNotIn("workspace trust dialog", r.stdout)
+        self.assertNotIn("accept it in that window", r.stdout)
+        if self.sink.exists():
+            self.assertEqual(self.sink.read_text().strip(), "", "no notification while waiting")
+
+    def test_dead_launcher_record_keeps_old_behaviour(self):
+        dead = subprocess.Popen(["sleep", "0"])
+        dead.wait()
+        self._record(dead.pid)
+        r = self._run()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("WAITING_FOR_PORT", r.stdout)
+
+    def test_no_record_keeps_old_behaviour(self):
+        r = self._run()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("WAITING_FOR_PORT", r.stdout)
+
+    def test_reused_launcher_pid_record_is_stale(self):
+        # live launcher pid but a WRONG launcher_start (pid was reused after a SIGKILLed
+        # launcher left its record behind) -> the record must not read as a live wait
+        self._record(self.proc.pid, launcher_start="bogus-start")
+        r = self._run()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("WAITING_FOR_PORT", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

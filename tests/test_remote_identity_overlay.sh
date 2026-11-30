@@ -40,12 +40,14 @@ check() { # check <actual> <expected> <description>
 kind_for() { ANTHROPIC_BASE_URL="$1" "$ROOT/bin/la-session-identity.sh" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_kind"])'; }
 
 # --- 1. the whole launcher scan range resolves as free_api ---------------------------
-for p in 4141 4142 4145 4151; do
+# 0.67.0: the band is 4141-4190 (LA_REMOTE_PROXY_PORT_MIN/MAX, one definition in
+# config/remote-agents.sh) — probe non-first ports AND the new far edge deliberately
+for p in 4141 4142 4145 4151 4190; do
     check "$(kind_for "http://127.0.0.1:$p")" "free_api" "port $p resolves as free_api"
 done
 check "$(kind_for http://localhost:4142)" "free_api" "localhost form of a non-first port resolves too"
-# outside the range must NOT be claimed
-check "$(kind_for http://127.0.0.1:4152)" "unknown" "port 4152 (outside 4141-4151) is not claimed as free_api"
+# outside the band must NOT be claimed
+check "$(kind_for http://127.0.0.1:4191)" "unknown" "port 4191 (outside the 4141-4190 band) is not claimed as free_api"
 check "$(kind_for http://127.0.0.1:8003)" "local" "local range still resolves as local"
 
 # --- 2. provider family is matched from the DISPLAY string ---------------------------

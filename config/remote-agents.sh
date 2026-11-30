@@ -146,5 +146,28 @@ LA_REMOTE_AGENTS=(
 LA_REMOTE_SPOOF_IDS="claude-opus-5-5,claude-opus-5,claude-sonnet-5,claude-haiku-4-5-20251001"
 
 # Port range scanned for a free proxy port (kept clear of the local 8000-8010 band).
+# 0.67.0: widened to 4141-4190. This is the ONE definition of the band — every consumer
+# reads it through la_in_proxy_band below (env override honoured, shipped default fallback).
 LA_REMOTE_PROXY_PORT_MIN="${LA_REMOTE_PROXY_PORT_MIN:-4141}"
-LA_REMOTE_PROXY_PORT_MAX="${LA_REMOTE_PROXY_PORT_MAX:-4151}"
+LA_REMOTE_PROXY_PORT_MAX="${LA_REMOTE_PROXY_PORT_MAX:-4190}"
+
+# la_in_proxy_band <port> -> 0 inside [LA_REMOTE_PROXY_PORT_MIN, LA_REMOTE_PROXY_PORT_MAX],
+# 1 outside, 2 non-numeric. bash 3.2-safe; a set-but-non-numeric bound falls back to default.
+la_in_proxy_band() {
+    local p="${1:-}" lo hi
+    case "$p" in ''|*[!0-9]*) return 2 ;; esac
+    lo="${LA_REMOTE_PROXY_PORT_MIN:-4141}"; hi="${LA_REMOTE_PROXY_PORT_MAX:-4190}"
+    case "$lo" in ''|*[!0-9]*) lo=4141 ;; esac
+    case "$hi" in ''|*[!0-9]*) hi=4190 ;; esac
+    (( p >= lo && p <= hi ))
+}
+
+# 0.67.0 queue-and-wait knobs for a full proxy band (whole seconds; LA_PORT_POLL_S may be a
+# decimal >= 0.1). A set-but-invalid value aborts the launch naming the variable.
+LA_PORT_QUEUE_WAIT_S="${LA_PORT_QUEUE_WAIT_S:-43200}"   # 12 h backstop; 0 = pre-0.67.0 hard fail
+LA_PORT_WAIT_NOTICE_S="${LA_PORT_WAIT_NOTICE_S:-300}"    # after this, write the port-wait record
+LA_PORT_POLL_S="${LA_PORT_POLL_S:-5}"
+
+# The launcher runtime dir (proxy pid/owner/log files, alloc lock, port-wait records) — ONE
+# definition; remote-session.sh and handover-verify.sh both read it.
+LA_REMOTE_RUNDIR="${LA_REMOTE_RUNDIR:-${TMPDIR:-/tmp}/local-agents-remote}"

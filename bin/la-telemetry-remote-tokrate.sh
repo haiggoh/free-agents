@@ -15,11 +15,30 @@ case "${1:-}" in
     exit 2 ;;
 esac
 
-# GATE ON THE ENDPOINT - only for free_api sessions (ports 4141-4151)
-case "${ANTHROPIC_BASE_URL:-}" in
-  http://localhost:414[1-9]|http://localhost:415[01]|http://127.0.0.1:414[1-9]|http://127.0.0.1:415[01]) ;;
-  *) exit 0 ;;
-esac
+# GATE ON THE ENDPOINT - only for free_api sessions: loopback URL on a proxy-band port.
+# 0.67.0: the band's ONE definition is config/remote-agents.sh, sourced via this script's
+# own symlink-resolved dir (no hard-coded checkout path).
+_s="${BASH_SOURCE[0]}"; while [ -h "$_s" ]; do _d="$(cd -P "$(dirname "$_s")" && pwd)"; _s="$(readlink "$_s")"; case "$_s" in /*) ;; *) _s="$_d/$_s";; esac; done
+_TELE_DIR="$(cd -P "$(dirname "$_s")" && pwd)"; unset _s _d
+[ -f "$_TELE_DIR/../config/remote-agents.sh" ] && . "$_TELE_DIR/../config/remote-agents.sh"
+command -v la_in_proxy_band >/dev/null 2>&1 || la_in_proxy_band() {
+  local p="${1:-}" lo hi
+  case "$p" in ''|*[!0-9]*) return 2 ;; esac
+  lo="${LA_REMOTE_PROXY_PORT_MIN:-4141}"; hi="${LA_REMOTE_PROXY_PORT_MAX:-4190}"
+  case "$lo" in ''|*[!0-9]*) lo=4141 ;; esac
+  case "$hi" in ''|*[!0-9]*) hi=4190 ;; esac
+  (( p >= lo && p <= hi ))
+}
+_url_in_proxy_band() {
+  local url="$1" rest host port
+  case "$url" in http://*|https://*) rest="${url#*://}" ;; *) return 1 ;; esac
+  rest="${rest%%/*}"; rest="${rest%%\?*}"
+  host="${rest%%:*}"; port="${rest##*:}"
+  [ "$host" = "localhost" ] || [ "$host" = "127.0.0.1" ] || return 1
+  case "$port" in ''|*[!0-9]*) return 1 ;; esac
+  la_in_proxy_band "$port"
+}
+_url_in_proxy_band "${ANTHROPIC_BASE_URL:-}" || exit 0
 
 LOG_FILE="${LA_TELEMETRY_REMOTE_LOG:-}"
 if [ -z "$LOG_FILE" ]; then

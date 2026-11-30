@@ -71,6 +71,16 @@
         ]
       },
       {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/plan-route-guard.py\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "matcher": "Agent|Workflow",
         "hooks": [
           {
@@ -111,6 +121,15 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/local-queue-stop-hook.py\"",
             "timeout": 10,
             "statusMessage": "Checking for queued prompts\u2026"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/midstream-nudge.py\"",
+            "timeout": 5
           }
         ]
       },

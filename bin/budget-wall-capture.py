@@ -27,17 +27,37 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+import emoji_constants
 import fa_capture
 import fa_transcript
 
+# D2: every notice line carries the free-agents mark (📡), never cost-tracker's 💸.
+NOTICE_PREFIX = f"{emoji_constants.SESSION_EMOJI_FREE_API_STR} free-agents: budget wall — "
+
 USAGE = ("budget-wall-capture.py — budget-wall takeover capture (worker; runs at SessionStart "
          "via --pending because the StopFailure window is ~100 ms — measured). "
-         "Usage: python3 budget-wall-capture.py [--help] [--pending]   "
+         "Usage: python3 budget-wall-capture.py [--help] [--pending] [--from-watcher]   "
+         "  --from-watcher  with --pending: notices go to fa_notify + hook.log, not a systemMessage "
+         "(the launchd WatchPaths agent, takeover_watch.py, runs this)   "
          "Env: FA_TAKEOVER_DIR, FA_TAKEOVER_ROUTE, FA_TAKEOVER_ALLOW_LOOPBACK, ANTHROPIC_BASE_URL.")
+
+_FROM_WATCHER = False  # set by main() when --from-watcher is passed
+
+
+def _try_parse_spool(f: Path):
+    """(endpoint, raw) when the spool file parses as JSON, else None (partial write)."""
+    try:
+        endpoint, raw = _parse_spool(f.read_text(encoding="utf-8"))
+        json.loads(raw)
+        return endpoint, raw
+    except Exception:
+        return None
 
 
 def _is_loopback(url: str) -> bool:
@@ -53,33 +73,49 @@ def _log(root: Path, msg: str) -> None:
         pass
 
 
-def _route_alias() -> str:
-    try:
-        return fa_capture.resolve_takeover_route(os.environ.get("FA_TAKEOVER_ROUTE") or None).alias
-    except Exception:
-        return "?"
-
-
 _MESSAGES: list = []  # flushed as ONE hook JSON object (two objects on stdout = unparseable)
+_SEEN: set = set()    # D1: identical lines within one run emit once (order preserved)
+
+
+def _notice(session_id, state: str, ref: str, next_step: str) -> str:
+    return f"{NOTICE_PREFIX}{state} ({ref}) for session {str(session_id)[:8]}. {next_step}"
 
 
 def _emit(root: Path, line: str) -> None:
     _log(root, line)
+    if line in _SEEN:
+        return
+    _SEEN.add(line)
     _MESSAGES.append(line)
+    if _FROM_WATCHER:
+        # the watcher has no session to show a systemMessage — notify + hook.log carry it
+        try:
+            import fa_notify
+            fa_notify.notify("free-agents: budget wall", line, caller="budget-wall-capture.py")
+        except Exception:
+            pass
 
 
 def _flush() -> None:
+    _SEEN.clear()
     if not _MESSAGES:
         return
-    text = "\n".join(_MESSAGES)
-    _MESSAGES.clear()
-    try:
-        print(json.dumps({"systemMessage": text}))
-    except Exception:
+    if _FROM_WATCHER:
+        for line in _MESSAGES:  # plain lines -> the agent's watch.log
+            try:
+                print(line)
+            except Exception:
+                pass
+    else:
+        text = "\n".join(_MESSAGES)
         try:
-            print(text, file=sys.stderr)
+            print(json.dumps({"systemMessage": text}))
         except Exception:
-            pass  # the engine's pipes are gone; the hook.log lines are the record
+            try:
+                print(text, file=sys.stderr)
+            except Exception:
+                pass  # the engine's pipes are gone; the hook.log lines are the record
+    _MESSAGES.clear()
 
 
 SPOOL_ENDPOINT = "#fa-endpoint "
@@ -105,11 +141,13 @@ def main(argv=None) -> int:
     if any(a in ("-h", "--help") for a in argv):
         print(USAGE)
         return 0
-    unknown = [a for a in argv if a != "--pending"]
+    unknown = [a for a in argv if a not in ("--pending", "--from-watcher")]
     if unknown:
         print(f"budget-wall-capture.py: unknown argument: {unknown[0]}", file=sys.stderr)
         print(USAGE, file=sys.stderr)
         return 2
+    global _FROM_WATCHER
+    _FROM_WATCHER = "--from-watcher" in argv
     if "--pending" in argv:
         # SessionStart mode: process every spooled StopFailure payload (full time here)
         try:
@@ -130,10 +168,32 @@ def main(argv=None) -> int:
         pending = root / ".pending"
         if pending.is_dir():
             for f in sorted(pending.glob("*.json")):
-                try:
-                    endpoint, raw = _parse_spool(f.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
+                parsed = _try_parse_spool(f)
+                if parsed is None:
+                    # Review Focus 1: WatchPaths fires on CREATE — the spool hook may still be
+                    # writing. A FRESH partial is retried briefly, then LEFT in place (never
+                    # unlinked); only an ANCIENT (>= 10 min) unparseable file moves to .failed/.
+                    age = time.time() - f.stat().st_mtime
+                    if age < 30:
+                        deadline = time.time() + 5
+                        while time.time() < deadline:
+                            time.sleep(0.5)
+                            parsed = _try_parse_spool(f)
+                            if parsed is not None:
+                                break
+                    if parsed is None:
+                        if age >= 600:
+                            try:
+                                failed = root / ".failed"
+                                failed.mkdir(parents=True, exist_ok=True)
+                                os.chmod(failed, 0o700)
+                                f.rename(failed / f.name)
+                                _log(root, f"budget-wall-capture: unparseable spool parked at "
+                                           f"{failed / f.name}")
+                            except Exception:
+                                pass
+                        continue
+                endpoint, raw = parsed
                 status = _capture_from(raw, endpoint)
                 try:
                     if status == "error":
@@ -207,8 +267,8 @@ def _capture_from(raw: str, endpoint: str) -> str:
             pass
         return "error"
     if not transcript_path:
-        _emit(root, "💸 free-agents: budget wall — capture refused (transcript_missing). "
-                    "Nothing was launched. See hook.log for why.")
+        _emit(root, _notice(session_id, "capture refused", "transcript_missing",
+                            "Nothing was launched. See hook.log for why."))
         _log(root, f"budget-wall-capture: payload for session {session_id} has no transcript_path")
         return "done"
     seen_dir = root / ".seen"
@@ -219,15 +279,10 @@ def _capture_from(raw: str, endpoint: str) -> str:
         os.chmod(seen_dir, 0o700)
         fd = os.open(str(seen), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
-        prior = seen.read_text(encoding="utf-8").strip()
-        if prior.startswith("refused:"):
-            _emit(root, f"💸 free-agents: budget wall — capture refused ({prior[8:]}). "
-                        f"Nothing was launched. See hook.log for why.")
-        elif prior:
-            _emit(root, f"💸 free-agents: budget wall — takeover package ready "
-                        f"({_route_alias()}). Nothing was launched. "
-                        f"Run: fa-takeover launch {prior}")
-        # empty claim = another session is capturing this wall right now: say nothing
+        # D1: an already-claimed wall emits NOTHING on stdout — the old code re-emitted the
+        # ready/refused line for EVERY further spooled payload of the same wall (hook.log only).
+        # An empty claim = another session is capturing this wall right now: say nothing.
+        _log(root, f"already claimed {seen.name}")
         return "done"
     except Exception as e:
         _log(root, f"budget-wall-capture: cannot claim {seen}: {e!r}")
@@ -241,23 +296,74 @@ def _capture_from(raw: str, endpoint: str) -> str:
         route = fa_capture.resolve_takeover_route(os.environ.get("FA_TAKEOVER_ROUTE") or None)
         reason = (f"budget wall — API error at transcript line "
                   f"{err_line if err_line is not None else 'stop'} (session {session_id})")
+        old = fa_capture.latest_package_for_session(root, session_id)  # before writing: newest wins
+        # D4/D6: read the opt-out once, at run time. An invalid FA_AUTO_TAKEOVER aborts the
+        # auto path LOUDLY (hook.log + notice) and never falls through to enabled.
+        try:
+            import session_menu_state
+            # R1-A: ONE call-time resolver (canonical FREE_AGENTS_CONFIG_DIR, alias agrees or aborts)
+            cfg_dir = session_menu_state.config_dir()
+            auto_enabled = session_menu_state.auto_takeover_enabled(config_dir=cfg_dir)
+            auto_err = None
+        except ValueError as e:
+            auto_enabled, auto_err = False, str(e)
+        except Exception:
+            auto_enabled, auto_err = False, None
+        # D6: a package that will be AUTO-launched is built in continue mode (the successor
+        # continues autonomously); the manual path keeps reconcile-then-WAIT.
         pkg = fa_capture.build_package(
             transcript_path, cwd=payload.get("cwd") or os.getcwd(),
             dest_route=route.alias, dest_window_tokens=route.window_tokens,
             base_overhead_tokens=fa_capture.DEFAULT_BASE_OVERHEAD_TOKENS,
-            reason=reason, scanner=fa_capture.require_scanner(), allow_findings=False)
+            reason=reason, scanner=fa_capture.require_scanner(), allow_findings=False,
+            mode="continue" if auto_enabled else "reconcile")
         out = fa_capture.write_package(pkg, root)
         _settle(pkg.takeover_id)
-        _emit(root, f"💸 free-agents: budget wall — takeover package ready "
-                    f"({route.alias}). Nothing was launched. "
-                    f"Run: fa-takeover launch {pkg.takeover_id}")
+        if old and old != pkg.takeover_id:
+            fa_capture.mark_superseded(root, old, pkg.takeover_id)
+        # D3: when the auto-takeover setting is ON, launch the deterministic successor now
+        # (fail-open: any error keeps the manual path). `fa-takeover auto` is the single
+        # launch decision point (opt-out / claim / superseded all checked there).
+        auto_ran = False
+        if auto_enabled:
+            try:
+                r = subprocess.run([sys.executable,
+                                    str(Path(__file__).resolve().parent / "fa-takeover"),
+                                    "auto", pkg.takeover_id],
+                                   capture_output=True, text=True, timeout=60)
+                auto_ran = r.returncode == 0
+                if not auto_ran and r.stderr.strip():
+                    _log(root, "fa-takeover auto: " + r.stderr.strip().splitlines()[-1])
+            except Exception as e:
+                _log(root, f"auto path failed open: {e!r}")
+        elif auto_err:
+            _log(root, f"auto path aborted loudly: {auto_err}")
+        if auto_ran:
+            _emit(root, _notice(session_id, "successor launched", route.alias,
+                                f"Verify: fa-takeover verify {pkg.takeover_id}"))
+        else:
+            if auto_err:
+                extra = f"{auto_err} — see hook.log"
+            elif auto_enabled:
+                # code-review (important): auto is ON but the launch was refused (claim held,
+                # superseded, window-open failure, timeout) — never blame the csl setting
+                extra = "auto-launch refused (see hook.log)"
+            else:
+                extra = "auto-launch off (csl)"
+            _emit(root, _notice(session_id, "takeover package ready", route.alias,
+                                f"Nothing was launched ({extra}). "
+                                f"Run: fa-takeover launch {pkg.takeover_id}"))
         _log(root, f"package: {out}")
         return "done"
     except fa_capture.CaptureRefused as e:
         _settle(f"refused:{e.code}")
         _log(root, f"budget-wall-capture: refused ({e.code}): {e.message}")
-        _emit(root, f"💸 free-agents: budget wall — capture refused ({e.code}). "
-                    f"Nothing was launched. See hook.log for why.")
+        hint = ""
+        if e.code == "secret_findings":
+            # Review Focus 5: the refusal names the manual override, never a silent dead end
+            hint = f" Manual override: fa-takeover capture {session_id} --allow-findings."
+        _emit(root, _notice(session_id, "capture refused", e.code,
+                            f"Nothing was launched.{hint} See hook.log for why."))
         return "done"
     except Exception as e:
         _log(root, f"budget-wall-capture: exception: {e!r}")

@@ -24,6 +24,10 @@ ALIAS = "qwen-3.8-operator"
 
 def _dry_run(env_extra):
     env = dict(os.environ, **env_extra)
+    # This suite tests the launcher against the RESOLVED machine roster (the skip path already
+    # handles "alias not launchable here") — drop conftest's state-dir fence, which would make
+    # the roster empty and every alias unknown.
+    env.pop("LA_USER_STATE_DIR", None)
     return subprocess.run(["bash", str(LAUNCHER), "--dry-run-skip-preflight", ALIAS, "high"],
                           capture_output=True, text=True, env=env, timeout=180)
 

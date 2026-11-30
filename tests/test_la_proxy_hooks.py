@@ -237,6 +237,39 @@ class Upstream429Tests(unittest.TestCase):
         self._fail(self._rate_limit_error({"retry-after": "30"}))
         self.assertGreater(self.hooks._bucket.model_cooling("nvidia_nim/x"), 29.0)
 
+    def _fail_kwargs(self, kwargs, exc):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            asyncio.run(self.hooks.async_log_failure_event(
+                dict(kwargs, exception=exc), None, None, None))
+        return err.getvalue()
+
+    def _success_kwargs(self, kwargs):
+        asyncio.run(self.hooks.async_log_success_event(
+            kwargs, {"usage": {"prompt_tokens": 1, "completion_tokens": 1}}, None, None))
+
+    def test_success_settles_the_entry_booked_under_the_precall_string(self):
+        # E1 finding 4: the failure event books the PRE-CALL string ("groq/openai/x"),
+        # the success event only knows the RESOLVED model ("openai/x"). The bucket
+        # canonicalises the key at every _models touch point, so one entry serves all
+        # three sides — otherwise it survives and the pre-call fast-fail rejects a
+        # healthy model for the whole cooldown. Assertions use the RAW strings, exactly
+        # like the pre-call hook passes them.
+        pre = {"model": "groq/openai/x", "custom_llm_provider": "nvidia_nim"}
+        self._fail_kwargs(pre, self._rate_limit_error())
+        self.assertGreater(self.hooks._bucket.model_cooling("groq/openai/x"), 0.0,
+                           "the pre-call string must see the booking (canonical key)")
+        # the success event reports the RESOLVED model only:
+        self._success_kwargs({"model": "openai/x", "custom_llm_provider": "nvidia_nim"})
+        self.assertEqual(self.hooks._bucket.model_cooling("groq/openai/x"), 0.0,
+                         "success under the resolved string must settle the pre-call entry")
+        # control: a DIFFERENT model's cooldown is not cleared by that success
+        other = {"model": "groq/openai/y", "custom_llm_provider": "nvidia_nim"}
+        self._fail_kwargs(other, self._rate_limit_error())
+        self._success_kwargs({"model": "openai/x", "custom_llm_provider": "nvidia_nim"})
+        self.assertGreater(self.hooks._bucket.model_cooling("groq/openai/y"), 0.0,
+                           "another model's cooldown must survive")
+
     def test_non_429_and_non_nvidia_do_not_pause(self):
         import litellm
         self._fail(litellm.BadRequestError(message="bad", model="x", llm_provider="nvidia_nim"))
@@ -649,6 +682,54 @@ class RetiredModelTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_LITELLM, "run under the LiteLLM pipx interpreter")
+class RetiredSkipBookingTests(unittest.TestCase):
+    """Audit finding 1 (L8 on the fix-8 path): the retired-model skip raises a RateLimitError
+    without la_self_raised, so its failure event is classified as a real upstream 429 and books
+    a machine-wide cooldown the skip never caused. The skip must book NOTHING -- asserted on the
+    bucket state the booking path (note_429) writes."""
+
+    GONE_ID = "deepseek-ai/deepseek-v4.1-flash"
+
+    def setUp(self):
+        import json
+        self.tmp = Path(tempfile.mkdtemp())
+        self.broken = self.tmp / "broken.json"
+        self.broken.write_text(json.dumps(
+            {"models": [{"model_id": self.GONE_ID, "status": "retired"}]}))
+        self.env = unittest.mock.patch.dict(os.environ, {"LA_BROKEN_MODELS_FILE": str(self.broken)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.mod = load_hooks()
+        self.dir = tempfile.TemporaryDirectory()
+        from rate_limiter import SlidingWindowLimiter
+        self.hooks = self.mod.LAProxyHooks()
+        self.hooks._bucket = SlidingWindowLimiter(os.path.join(self.dir.name, "s"), rpm=40, cooldown=10)
+        self.addCleanup(self.dir.cleanup)
+
+    def test_retired_skip_books_no_cooldown(self):
+        import litellm
+        # Window at least half full: without the self-raised flag the failure event classifies
+        # this as OUR rpm overrun and pauses every proxy on the machine (audit finding 1).
+        for _ in range(20):
+            self.hooks._bucket.try_acquire()
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(litellm.RateLimitError) as cm:
+                asyncio.run(self.hooks.async_pre_call_deployment_hook(
+                    {"model": f"nvidia_nim/{self.GONE_ID}", "custom_llm_provider": "nvidia_nim"},
+                    None))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            asyncio.run(self.hooks.async_log_failure_event(
+                {"model": f"nvidia_nim/{self.GONE_ID}", "custom_llm_provider": "nvidia_nim",
+                 "litellm_call_id": "skip1", "exception": cm.exception}, None, None, None))
+        self.assertIn("not booked", err.getvalue(), "the L8 self-raised branch must run")
+        st = self.hooks._bucket.status()
+        self.assertEqual(st["cooldown_remaining"], 0.0, "a self-inflicted skip books no pause")
+        self.assertEqual(self.hooks._bucket.model_cooling(f"nvidia_nim/{self.GONE_ID}"), 0.0)
+        self.assertEqual(st["in_window"], 20, "the skip itself took no RPM slot")
+
+
+@unittest.skipUnless(HAVE_LITELLM, "run under the LiteLLM pipx interpreter")
 class NativeLaneTests(unittest.TestCase):
     """Fix 7: on the native Anthropic lane, Claude Code's PER-TURN effort (output_config on a
     mid-conversation role:system message, beta per-turn-control-2026-07-01) is folded into the
@@ -760,15 +841,15 @@ class GrantPathTests(unittest.TestCase):
         hooks._bucket = SlidingWindowLimiter(os.path.join(self.dir.name, "s"), rpm=40)
         return hooks
 
-    def test_hook_passes_model_to_aacquire(self):
+    def test_hook_passes_model_to_aacquire_grant(self):
         hooks = self._hooks()
         seen = {}
 
-        async def fake_aacquire(**kw):
+        async def fake_aacquire_grant(**kw):
             seen.update(kw)
-            return 0.0
+            return 0.0, None                      # 0.63.3: (waited, receipt)
 
-        hooks._bucket.aacquire = fake_aacquire
+        hooks._bucket.aacquire_grant = fake_aacquire_grant
         asyncio.run(hooks.async_pre_call_deployment_hook({"model": "nvidia_nim/m1"}, None))
         self.assertEqual(seen.get("model"), "nvidia_nim/m1", seen)
 
@@ -780,7 +861,7 @@ class GrantPathTests(unittest.TestCase):
         async def boom(**kw):
             raise RateLimitTimeout("no NVIDIA slot within 300s")
 
-        hooks._bucket.aacquire = boom
+        hooks._bucket.aacquire_grant = boom
         with self.assertRaises(litellm.RateLimitError) as cm:
             asyncio.run(hooks.async_pre_call_deployment_hook({"model": "nvidia_nim/m1"}, None))
         self.assertTrue(getattr(cm.exception, "la_self_raised", False),
@@ -790,12 +871,15 @@ class GrantPathTests(unittest.TestCase):
 class TokensBookingTests(unittest.TestCase):
     """0.62.3 review fix: the proxy hook books tokens= at grant time and reconciles
     booked-vs-used on success (0.62.0 granted with tokens=0 — TPM accounting was
-    limiter-API-only — and never refunded the estimate)."""
+    limiter-API-only — and never refunded the estimate). 0.63.3: the grant returns
+    the reservation's Receipt; the hook records it by call id and hands it to
+    note_success(receipt=) — the settle reconciles exactly that reservation."""
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.mod = load_hooks()
+        self.mod._CALL_BOOKED.clear()
         self.hooks = self.mod.LAProxyHooks()
         self.hooks._bucket = None
 
@@ -808,12 +892,17 @@ class TokensBookingTests(unittest.TestCase):
             def model_cooling(self, model):
                 return 0.0
 
-            async def aacquire(self, **kw):
+            async def aacquire_grant(self, **kw):
                 self.acquire_kwargs = kw
-                return 0.0
+                import time as _t
+                import uuid as _u
+                from quota_ledger import Receipt
+                rec = Receipt(id=_u.uuid4().hex, n=int(kw.get("tokens") or 0),
+                              at=_t.time(), day="1970-01-01", week="1970-W01")
+                return 0.0, rec
 
-            def note_success(self, model=None, tokens_used=None, booked=0):
-                self.success = (model, tokens_used, booked)
+            def note_success(self, model=None, tokens_used=None, receipt=None):
+                self.success = (model, tokens_used, receipt)
         return FakeBucket()
 
     def test_pre_call_books_estimated_tokens(self):
@@ -822,11 +911,12 @@ class TokensBookingTests(unittest.TestCase):
         kwargs = {"model": "nvidia_nim/acme/x", "max_tokens": 1000, "litellm_call_id": "c-1",
                   "messages": [{"role": "user", "content": "hi " * 100}]}
         asyncio.run(self.hooks.async_pre_call_deployment_hook(kwargs, None))
-        self.assertIsNotNone(b.acquire_kwargs, "aacquire must be called")
+        self.assertIsNotNone(b.acquire_kwargs, "aacquire_grant must be called")
         booked = b.acquire_kwargs.get("tokens", 0)
         self.assertGreaterEqual(booked, 1000, f"tokens= must cover max_tokens, got {booked}")
-        self.assertEqual(self.mod._CALL_BOOKED.get("c-1"), booked,
-                         "the booked amount is kept by call id for the success hook")
+        got = self.mod._CALL_BOOKED.get("c-1")
+        self.assertIsNotNone(got, "the grant's Receipt is kept by call id for the success hook")
+        self.assertEqual(got.n, booked, "the receipt records the booked estimate")
 
     def test_booked_tokens_never_reach_the_upstream_request(self):
         # 0.63.1 hotfix: 0.62.3 put `_la_booked_tokens` INTO the request kwargs; LiteLLM forwarded
@@ -854,14 +944,16 @@ class TokensBookingTests(unittest.TestCase):
                          f"X-LA-Agent must map to kind=agent, got {b.acquire_kwargs}")
 
     def test_success_reconciles_booked_vs_used(self):
+        from quota_ledger import Receipt
         b = self._fake_bucket()
         self.hooks._bucket = b
-        self.mod._CALL_BOOKED["c-3"] = 1250
+        rec = Receipt(id="ab" * 16, n=1250, at=1.0, day="1970-01-01", week="1970-W01")
+        self.mod._CALL_BOOKED["c-3"] = rec
         kwargs = {"model": "nvidia_nim/acme/x", "litellm_call_id": "c-3"}
         resp = {"usage": {"prompt_tokens": 1000, "completion_tokens": 250}}
         asyncio.run(self.hooks.async_log_success_event(kwargs, resp, 0, 1))
-        self.assertEqual(b.success, ("nvidia_nim/acme/x", 1250, 1250),
-                         f"note_success must get tokens_used=1250, booked=1250, got {b.success}")
+        self.assertEqual(b.success, ("nvidia_nim/acme/x", 1250, rec),
+                         f"note_success must get tokens_used=1250 and the receipt, got {b.success}")
         self.assertNotIn("c-3", self.mod._CALL_BOOKED, "the success hook pops its entry")
 
 

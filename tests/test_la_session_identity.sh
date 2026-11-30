@@ -20,6 +20,10 @@
 
 set -uo pipefail
 
+# Registry-dependent checks (the "Registered alias…" block) resolve against the LIVE roster
+# (machine state by design) — drop conftest's state-dir fence, which empties it.
+unset LA_USER_STATE_DIR
+
 # Source test utilities
 _s="${BASH_SOURCE[0]}"; while [ -h "$_s" ]; do _d="$(cd -P "$(dirname "$_s")" && pwd)"; _s="$(readlink "$_s")"; case "$_s" in /*) ;; *) _s="$_d/$_s";; esac; done
 TEST_DIR="$(cd -P "$(dirname "$_s")" && pwd)"

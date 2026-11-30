@@ -55,7 +55,10 @@ class RemoteSessionTests(unittest.TestCase):
                     'config/emoji.sh', 'config/dispatch-preferences.json',
                     'config/broken-nvidia-models.json',
                     'bin/session-fallbacks.py', 'bin/fa_tls.py',   # 0.54.0: anthropic-route.py imports it
-                    'bin/fa_pre_trust.py'):   # 0.59.0: pre-trust helper under test
+                    'bin/fa_pre_trust.py',   # 0.59.0: pre-trust helper under test
+                    # 0.63.3 R1-A: effort_resolve.py resolves the config dir through
+                    # session_menu_state.config_dir() — the fixture root must carry it.
+                    'bin/session_menu_state.py'):
             shutil.copy2(ROOT / rel, self.root / rel)
         source = (self.root / 'bin/remote-session.sh').read_text()
         (self.root / 'bin/library.sh').write_text(source.split('# ---- argument parsing')[0])
@@ -441,7 +444,7 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertTrue(any(str(d['model_name']).startswith('la-fallback') for d in deps),
                         f'{alias}: fixture has no fallback deployment to check')
         self.assertEqual({d['model_name']: d['litellm_params'].get('stream_timeout') for d in deps},
-                         {d['model_name']: 300 for d in deps})
+                         {d['model_name']: 600 for d in deps})  # 0.67.3 default
         self.assertEqual(doc['router_settings']['retry_policy'].get('TimeoutErrorRetries'), 0)
 
         r, doc = write({'LA_STREAM_TIMEOUT': '45'})
@@ -752,6 +755,117 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertTrue(start)
         self.assertEqual(port(f'{owner.pid} {start}'), '4142', 'live owner: 4141 is reserved')
         self.assertEqual(port('999999 x'), '4141', 'dead owner: 4141 is free again')
+
+    # ---- INCIDENT 2026-11-27: three same-second launches (nemotron, mistral-large4, glm53) all
+    # got port 4144 — free_port() checked the port, but the owner record that reserves it was
+    # written seconds later, after the proxy spawned. Two launchers' own proxies failed to bind,
+    # their readiness probe accepted the THIRD one's answer, and two sessions ran GLM under
+    # Nemotron / Le Chonk banners. Each EXIT trap would then have killed that shared proxy.
+
+    def test_parallel_free_port_callers_get_distinct_claimed_ports(self):
+        rundir = self.root / 'local-agents-remote'
+        rundir.mkdir(exist_ok=True)
+        self.stub('lsof', '#!/bin/sh\nexit 1\n')                     # every port looks free
+        # Each caller holds its claim (stays alive) until ALL have answered — a barrier, never a
+        # fixed sleep: on a loaded box the serialized lock queue outlasts any fixed hold, and a
+        # caller that has EXITED rightly frees its port (measured 2026-11-27: a 3-4 s hold read
+        # as duplicates that were correct reuse of a dead owner's port).
+        release = self.root / 'release'
+        script = ('source "$1"; p=$(free_port) || exit 1; echo "$p"; '
+                  'for _ in $(seq 1 900); do [ -e "$2" ] && exit 0; sleep 0.1; done')
+        errs = [open(self.root / f'err.{i}', 'w') for i in range(4)]
+        for e in errs:
+            self.addCleanup(e.close)
+        procs = [subprocess.Popen(['bash', '-c', script, 'x', str(self.root / 'bin/library.sh'),
+                                   str(release)], env=self.env, text=True,
+                                  stdout=subprocess.PIPE, stderr=e) for e in errs]
+        ports = [p.stdout.readline().strip() for p in procs]        # every claimant still alive here
+        release.touch()
+        for p in procs:
+            p.communicate(timeout=120)
+        self.assertTrue(all(ports), f'every caller got a port: {ports} '
+                                    f'{[(self.root / f"err.{i}").read_text()[-300:] for i in range(4)]}')
+        self.assertEqual(len(set(ports)), 4, f'concurrent callers must get DISTINCT ports: {ports}')
+        for port, p in zip(ports, procs):
+            owner = (rundir / f'proxy-{port}.owner').read_text().split()[0]
+            self.assertEqual(owner, str(p.pid), 'the claim is written by free_port, naming its caller')
+
+    def test_port_lock_held_by_a_live_launcher_fails_loudly_within_a_wall_clock_cap(self):
+        rundir = self.root / 'local-agents-remote'
+        rundir.mkdir(exist_ok=True)
+        lib = str(self.root / 'bin/library.sh')
+        holder = subprocess.Popen(['sleep', '120'])                 # a launcher stuck in the section
+        self.addCleanup(holder.kill)
+        start = subprocess.run(['bash', '-c', 'source "$1"; _proc_start "$2"', 'x', lib, str(holder.pid)],
+                               env=self.env, text=True, capture_output=True).stdout.strip()
+        lock = rundir / '.port-alloc.lock'
+        lock.write_text(f'{holder.pid} {start}\n')   # 0.67.0: the lock is a FILE (noclobber create)
+        def free_port(wait):
+            t0 = time.monotonic()
+            r = subprocess.run(['bash', '-c', 'source "$1"; free_port', 'x', lib],
+                               env=dict(self.env, LA_PORT_LOCK_WAIT_S=wait), text=True,
+                               capture_output=True, timeout=120)
+            return r, time.monotonic() - t0
+        r, took = free_port('2')
+        self.assertNotEqual(r.returncode, 0, 'a live holder is never broken')
+        self.assertIn('port-allocation lock', r.stderr)
+        self.assertIn(str(holder.pid), r.stderr, 'name the launcher that holds the lock')
+        self.assertLess(took, 15, f'the cap is wall-clock seconds, not loop iterations (took {took:.1f}s)')
+        r, _ = free_port('two')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('LA_PORT_LOCK_WAIT_S', r.stderr, 'a set-but-invalid override fails loudly, naming it')
+        # planted positive: a lock whose holder DIED is broken and allocation proceeds
+        lock.write_text('999999 x\n')
+        r, _ = free_port('2')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout.strip(), r'^41\d\d$')
+
+    def test_ready_refuses_a_port_answered_by_another_proxy(self):
+        # a real foreign listener; curl is stubbed to "answer", like any live proxy would
+        foreign = subprocess.Popen([sys.executable, '-c',
+                                    'import socket,time; s=socket.socket(); s.bind(("127.0.0.1", 0)); '
+                                    's.listen(); print(s.getsockname()[1], flush=True); time.sleep(60)'],
+                                   stdout=subprocess.PIPE, text=True)
+        self.addCleanup(foreign.kill)
+        port = foreign.stdout.readline().strip()
+        ours = subprocess.Popen(['sleep', '60'])                    # our child: alive, NOT listening
+        self.addCleanup(ours.kill)
+        def ready(pid):
+            return subprocess.run(['bash', '-c', 'source "$1"; _wait_proxy_ready "$2" "$3" 3', 'x',
+                                   str(self.root / 'bin/library.sh'), port, str(pid)],
+                                  env=self.env, text=True, capture_output=True, timeout=60)
+        r = ready(ours.pid)
+        self.assertNotEqual(r.returncode, 0, 'another process answering on the port is not OUR proxy')
+        self.assertIn(str(foreign.pid), r.stderr, 'name the process that holds the port')
+        self.assertEqual(ready(foreign.pid).returncode, 0, 'planted positive: our own listener is ready')
+
+    def test_teardown_leaves_a_proxy_owned_by_another_session(self):
+        rundir = self.root / 'local-agents-remote'
+        rundir.mkdir(exist_ok=True)
+        lib = str(self.root / 'bin/library.sh')
+        other = subprocess.Popen(['sleep', '120'])                  # the session that owns the proxy
+        self.addCleanup(other.kill)
+        proxy = subprocess.Popen(['sleep', '120'])
+        self.addCleanup(proxy.kill)
+        (rundir / 'proxy-4144.pid').write_text(str(proxy.pid))
+        start = subprocess.run(['bash', '-c', 'source "$1"; _proc_start "$2"', 'x', lib, str(other.pid)],
+                               env=self.env, text=True, capture_output=True).stdout.strip()
+        self.assertTrue(start)
+        (rundir / 'proxy-4144.owner').write_text(f'{other.pid} {start}\n')
+        stub_ours = '_is_our_proxy() { kill -0 "${1%% *}" 2>/dev/null; }; '
+        r = subprocess.run(['bash', '-c', 'source "$1"; ' + stub_ours + 'stop_one_proxy 4144', 'x', lib],
+                           env=self.env, text=True, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        time.sleep(0.3)
+        self.assertIsNone(proxy.poll(), "this run's teardown must not stop another session's proxy")
+        self.assertTrue((rundir / 'proxy-4144.owner').exists(), 'and must keep its owner record')
+        self.assertIn(str(other.pid), r.stdout + r.stderr, 'say whose proxy was left running')
+        # planted positive: when THIS run owns the proxy, teardown still stops it
+        r = subprocess.run(['bash', '-c', 'source "$1"; echo "$$ $(_proc_start $$)" > "$2"; ' + stub_ours +
+                            'stop_one_proxy 4144', 'x', lib, str(rundir / 'proxy-4144.owner')],
+                           env=self.env, text=True, capture_output=True)
+        time.sleep(0.3)
+        self.assertIsNotNone(proxy.poll(), 'the owning run still stops its own proxy')
 
     def test_recycled_owner_pid_counts_as_gone(self):
         """A session closed hours ago may have its pid reused by an unrelated process. The owner
@@ -1971,7 +2085,11 @@ class BandFullReportTests(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(self.root / 'home'), TMPDIR=str(self.root),
                         LA_API_KEYS_DIR=str(self.root / 'keys'),
                         PATH=str(self.root / 'stubs') + ':' + os.environ['PATH'],
-                        LSOF_BUSY='1')
+                        LSOF_BUSY='1',
+                        # 0.67.0: these tests plant a full 4141-4151 band, so pin the band to
+                        # that range (env wins over the config default 4190) and keep the
+                        # pre-0.67.0 hard fail instead of queue-and-wait
+                        LA_REMOTE_PROXY_PORT_MAX='4151', LA_PORT_QUEUE_WAIT_S='0')
         self.rundir = self.root / 'local-agents-remote'
         self.rundir.mkdir()
         self.stub('lsof', '#!/bin/sh\nif [ "${LSOF_BUSY:-0}" = 1 ]; then echo 424242; exit 0; fi\nexit 1\n')

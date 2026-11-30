@@ -54,7 +54,7 @@ class BucketTests(unittest.TestCase):
         self.env = {"FA_PROVIDER_LIMITS": str(self.limits_path),
                     "FA_LIMITER_DIR": str(self.limiter_dir),
                     "LA_NVIDIA_THROTTLE_STATE": str(Path(self.tmp.name) / "nvidia-state"),
-                    "LA_SESSION_MENU_CONFIG_DIR": str(Path(self.tmp.name) / "menu"),
+                    "FREE_AGENTS_CONFIG_DIR": str(Path(self.tmp.name) / "menu"),
                     "LA_NVIDIA_MODE": "sliding_window"}   # isolate from the user's saved mode
         self.patcher = unittest.mock.patch.dict(os.environ, self.env, clear=False)
         self.patcher.start()
@@ -66,6 +66,25 @@ class BucketTests(unittest.TestCase):
                           "no limits entry -> no limiter at all")
         head = rl.provider_headroom("nope")
         self.assertEqual(head, 1.0, "unknown provider: headroom 1.0 (unlimited)")
+
+    def test_headroom_never_creates_state(self):
+        # E1 finding 5: provider_headroom is documented read-only, but on a machine that
+        # never ran the provider it created <provider>.state AND <provider>.state.quota —
+        # which a later "does this provider have state?" decision then read as real state.
+        head = rl.provider_headroom("mistral", clock=self.clock)
+        self.assertEqual(head, 1.0, "no state yet: full headroom")
+        self.assertFalse((self.limiter_dir / "mistral.state").exists(),
+                         "read-only probe must not create the bucket state file")
+        self.assertFalse((self.limiter_dir / "mistral.state.quota").exists(),
+                         "read-only probe must not create the quota sidecar")
+        # planted positive: the WRITING path still creates both files
+        b = rl.get_limiter(provider="mistral", clock=self.clock)
+        b.status()
+        self.assertTrue((self.limiter_dir / "mistral.state").is_file(),
+                        "writer path must still create .state")
+        b.quota.snapshot(self.clock.now)
+        self.assertTrue((self.limiter_dir / "mistral.state.quota").is_file(),
+                        "writer path must still create .quota")
 
     def test_nvidia_keeps_today_path_and_settings(self):
         b = rl.get_limiter(provider="nvidia", clock=self.clock)

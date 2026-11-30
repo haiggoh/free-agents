@@ -99,7 +99,14 @@ assert_grep 'launch-remote-window.sh <alias>' "$(cat "$SKILL")" 'SKILL.md launch
 assert_grep -- '--prompt "Read <handoff.md> first' "$(cat "$SKILL")" 'SKILL.md passes the handoff as --prompt link text'
 if grep -qF -- '--prompt-file <handoff.md>' "$SKILL"; then check 1 'no --prompt-file launch instruction left in SKILL.md'; else check 0 'no --prompt-file launch instruction left in SKILL.md'; fi
 assert_grep -- '--expect' "$(cat "$SKILL")" 'handover-verify note kept'
-assert_grep 'the handoff PATH DOES land in the transcript' "$(cat "$SKILL")" 'verify note explains the link form lands the path in the transcript'
+assert_grep 'the path lands in the successor'"'"'s transcript' "$(cat "$SKILL")" 'verify note explains the link form lands the path in the transcript'
+# H (0.67.1): the PATH form must not be recommended as --expect — the link-form first
+# prompt already contains the path, so a PATH match proves prompt DELIVERY only, not
+# that the handoff doc was read. RED if the path-form recommendation returns.
+assert_no_grep 'title or the handoff PATH' "$(cat "$SKILL")" 'SKILL.md must not recommend the handoff PATH as --expect'
+assert_grep 'proves prompt DELIVERY alone' "$(cat "$SKILL")" 'SKILL.md states a PATH match proves delivery only'
+assert_no_grep 'handoff path is the usual choice' "$(cat "$REPO/bin/handover-verify.sh")" 'handover-verify.sh must not call the handoff path the usual --expect choice'
+assert_grep 'proves prompt delivery only' "$(bash "$REPO/bin/handover-verify.sh" --help)" 'handover-verify.sh --help says a path match proves delivery only, not reading'
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

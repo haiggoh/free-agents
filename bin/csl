@@ -36,13 +36,14 @@ while [[ $# -gt 0 ]]; do
       cat <<'HELP'
 csl — Claude Code Free-Agents: Session Launcher
 
-Usage: csl [--help] [--dry-run] | csl local | csl remote [args] | csl lowkey [args]
+Usage: csl [--help] [--dry-run] | csl local | csl remote [args] | csl api [args] | csl lowkey [args]
        csl download-models [args] | csl roles [args] | csl <alias> [effort]
 
 Modes:
   csl                    Session picker Home (q quits)
   csl local              Local Session Picker directly (q quits, no Back)
   csl remote [args]      Remote Free API Session Picker, or remote-session.sh with args
+  csl api [args]         alias of 'csl remote' — the Remote Free API lane directly (0.67.5)
   csl lowkey [args]      Lowkey picker, or lowkey-cli.py with args
   csl download-models [args]  Model downloader picker, or the engine with args
   csl roles [args]       Disk-aware role resolver (la-roles.sh)
@@ -64,6 +65,7 @@ Subcommands:
   roles              Show which on-disk model fills each role (operator, reasoner, etc.)
   setup-remote       Install / set up remote API keys (csl setup-remote [providers])
   remote             Delegate to remote-session.sh (see 'csl remote --help')
+  api                Alias for remote — opens the Remote Free API lane (0.67.5)
 
 Environment:
   CSL_LAUNCHER           Override local launcher (default: launch-claude-agent.sh)
@@ -129,7 +131,7 @@ if [ "${1:-}" = "setup-remote" ]; then
   shift
   exec python3 "$CSL_DIR/../install/setup-api-keys.py" "$@"
 fi
-if [ "${1:-}" = "remote" ]; then
+if [ "${1:-}" = "remote" ] || [ "${1:-}" = "api" ]; then   # 0.67.5: 'api' aliases 'remote'
   shift
   # No args -> remote-session.sh opens the picker at Remote as a csl submenu (returns via nav file).
   # When picker launches remote as child, it passes --csl-owner and --csl-nav-file.

@@ -43,6 +43,427 @@
   the noto/full settings) — now scoped to `.tile-emoji-subdued`; per-style probe confirms
   class + computed style for all three options.
 
+## [0.67.5] — 2026-11-30
+
+### Added — `api` lane shortcut and `free-agents` / `free-agent` PATH commands
+- `csl api [args]` is an alias of `csl remote`: it opens the Remote Free API sessions lane directly
+  instead of the Home picker (with args it delegates to remote-session.sh exactly like `csl remote`).
+  `csl local` already opened the Local lane; both are covered by tests now.
+- `install/setup-shortcuts.sh` now also links `free-agents` and `free-agent` in `~/.local/bin` to the
+  same `csl` script, so `free-agents api` / `free-agent local` work from any shell.
+
+## [0.67.4] — 2026-11-30
+
+### Fixed — mid-stream cuts: higher silence timeout, split hint, Stop-hook nudge
+- `LA_STREAM_TIMEOUT` default 300 s → 600 s (`bin/remote-session.sh`, `bin/la_proxy_hooks.py`): a large
+  Write/Edit's arguments are silent until the whole call lands, so 300 s cut legitimate long tool calls
+  mid-stream and the "provider closed this response mid-stream (Timeout, 300 s…)" hint fired on ordinary
+  big edits.
+- The in-stream hint is now a short YELLOW (ANSI) user-facing warning. The agent-facing recovery guidance
+  ("write large files in parts …") is no longer streamed as assistant text: the proxy writes it to
+  `proxy-<port>.midstream.json` in the runtime dir, and the new Stop hook `hooks/midstream-nudge.py`
+  delivers it as hook output at turn end — the session is nudged to continue without waiting for the user.
+
+## [0.67.3] — 2026-11-30
+
+### Changed — free sessions ship by default
+- Standing rule 3 of the free-session handover/takeover template now reads "Push and
+  **ship by default (merge, tag, release)**; a no-release run says so (user 2026-11-30)."
+  The old default ("never merge, tag or release") made every free-session handoff stop at
+  a pushed branch; the user flipped it — no-release runs are the exception, stated in the
+  handoff. Implemented in `skills/free-session-handover/SKILL.md` and
+  `bin/fa_capture.py` `HANDOVER_STANDING_RULES` (pinned verbatim by
+  `test_standing_rules_match_skill`); `portable/` regenerated.
+- Tests: the pin test went red with only one side edited (mutation proof of the guard),
+  green after both; 71 passed across the five test files importing `fa_capture`.
+
+## [0.67.2] — 2026-11-30
+
+### Fixed — the dispatch tool's local fallback list is live
+- `free-agent-tool.py` appends the machine's registered on-disk local models after the curated order again.
+  The list used to be built by text-parsing `REPO_ROOT/config/config.local.sh`, which an INSTALLED plugin does not
+  have (it ships only `config.example.sh`), so the feature was inert in production; and when it was switched on it
+  read the EXAMPLE registry. The registry now comes from the config that `la_load_config` resolves (the same route
+  `local_on_disk` uses), so dev checkouts and installed copies agree. The `LA_CONFIG_SOURCE` gate is gone; both
+  foreground runs and `--background` ride the fallback list (waypoint `fa-local-fallback-inert`).
+- Tests prove it in an installed-plugin layout (a temp copy holding only `config.example.sh` plus a sandbox live
+  config), and the suite's machine-state fence (`LA_USER_STATE_DIR`) is forced in every fixture idiom: during
+  development one test that scrubbed all `LA_*` variables reached the REAL roster and started real local servers.
+
+### Fixed — tests
+- `tests/live_proxy/test_stream_timeout.py::test_time_queued_in_the_limiter_is_not_counted_as_a_hang` seeded the
+  limiter's cooling state before the proxy was ready, so under load the measured window was not the queue wait it
+  claims to test (flaked once in a gate). It now seeds after readiness; a product regression that fires without
+  queueing still turns it red. No timing bound was widened.
+- `tests/test_port_queue_wait.py::test_freed_port_is_won_and_record_removed` waited for the winner's natural exit
+  inside 15 s although the winner sleeps 10 s after winning (quiet runs already took ~14 s), so it failed under gate
+  load (first 0.67.2 ship attempt). It now allows 60 s — a non-winner still fails it, at the 30 s backstop — and,
+  first, waits until the wait record EXISTS: before, a disabled record removal stayed green because the record had
+  often not been written yet.
+- `test_first_status_line_arrives_before_the_first_poll_sleep` allowed 3 s for the t=0 status line, which also has
+  to cover launcher startup and the band-holder scan; it flaked under gate load. It now allows 15 s — the old
+  print-after-the-first-30 s-sleep order still fails it (mutation-checked).
+- `test_parent_death_ends_wait_within_one_poll` failed ~50% with concurrent copies: its 8 s window assumes 0.2 s
+  polls, but every poll runs `lsof` per band port (measured 0.26–1.45 s per call under load). The product does
+  detect a dead — even zombie — parent; the test now gives its sandbox a fast `lsof` stub that answers from the
+  ports the test holds, so the band stays full and the 8 s window is unchanged. Removing the parent check still
+  turns it red.
+
+## [0.67.1] — 2026-11-29
+
+### Fixed — rate limiter and quota ledger (ponytail audit 2026-11-28, each finding verified against the code first)
+- A retired-model skip is now raised with `la_self_raised`, so the proxy's own refusal no longer books a
+  machine-wide cooldown it never caused (audit #1).
+- **Priority lane needs approval (#3, user decision).** `LA_LIMITER_PRIORITY=1` alone grants nothing any more:
+  it counts only when the owners map holds a user-approved entry for that owner. The launchers' `--priority`
+  arm writes that entry through `rate_limiter.py set-owner … --priority --user-approved`
+  (new helper `bin/rl-lane-owner-write.sh`). Accepted trade-off: an agent that calls a launcher with
+  `--priority` can still approve itself.
+- A per-model cooldown is keyed by one canonical model string, so a success under the resolved name
+  (`openai/x`) clears the cooldown booked under the deployment name (`groq/openai/x`) (#4).
+- `provider_headroom()` is read-only again: probing a provider never creates its `.state` / `.quota` sidecars (#5).
+- An unparseable `x-ratelimit-remaining-requests` header is logged (header name and value type, never the
+  value) instead of being dropped silently (#7).
+- Removed dead or deprecated code: the unlocked `SmoothTokenBucket._save` writer (#8) and `QuotaLedger.refund`
+  (#10, receipts + `settle` replace it); the ledger's loader reuses `rate_limiter._read_all` (#11).
+
+### Fixed — launchers and tools
+- The first "waiting for a LiteLLM port" status line prints at t=0, before the first poll sleep.
+- The port-wait record is written with a real JSON encoder: a holder string containing a quote or backslash no
+  longer produces an invalid record.
+- `watch-until --file-regex` compiles with `re.MULTILINE`, so `^`/`$` anchor per line (a `^READY:` wait on an
+  appended line used to time out); `--self-test` now plants its positive mid-file.
+- The plugin-registry guard blocks a command only when the cache/registry path is the TARGET of a write;
+  reading an installed copy while writing an unrelated `/tmp` file is allowed. Paths inside `python -c`,
+  `bash -c`, `eval` and similar strings stay blocked.
+- Removed the dead dispatch lane `openrouter-nemotron-lightning-free` (HTTP 404 "unavailable for free").
+- `free-session-handover` / `handover-verify`: a match on the handoff PATH proves only that the first prompt was
+  delivered; the guidance now asks for a string found only inside the doc (e.g. its H1 title).
+- The release pre-flight prints the live_proxy suite's FAILURES detail when that gate fails.
+
+## [0.67.0] — 2026-11-29
+
+### Added — a full proxy band waits instead of failing
+- `free_port()` no longer hard-fails when every LiteLLM proxy port is held: the launch WAITS,
+  printing `remote-session: waiting for a LiteLLM port (<held>/<total> in use) — …; holders: …`
+  on stderr, for as long as the process that launched it lives (an orphaned waiter exits within
+  one poll; liveness = pid + start time), with a 12 h backstop. Knobs: `LA_PORT_QUEUE_WAIT_S`
+  (default 43200; `0` = the old immediate hard fail), `LA_PORT_WAIT_NOTICE_S` (300),
+  `LA_PORT_POLL_S` (5); an invalid value aborts naming the variable before any port is touched.
+  Kept proxies (`LA_REMOTE_KEEP_PROXY=1`) whose owner is gone stay held and are named, never
+  stopped. Tests and gates run with `LA_PORT_QUEUE_WAIT_S=600` (under pytest's 900 s timeout).
+- After 5 min of waiting the launcher writes `$RUNDIR/port-wait-<pid>.json`;
+  `bin/handover-verify.sh` reports `WAITING_FOR_PORT since HH:MM (…)` and exits **3** at its
+  `--timeout` instead of the misleading trust-dialog hint — a parent session that launched a
+  free session in a Terminal window now learns why it has not started. New `--rundir`.
+
+### Changed — one band definition, 50 ports
+- `config/remote-agents.sh` is the ONE definition of the band (default **4141–4190**, was
+  4141–4151) and of `RUNDIR` (`LA_REMOTE_RUNDIR`), with `la_in_proxy_band <port>`. `la-evict.sh`
+  protects the hull of the shipped default and the configured band (never fewer ports than
+  before); identity and telemetry classify by loopback host + band port; the launcher exports
+  `LA_REMOTE_PROXY_PORT_MIN/MAX` into the session (cost-tracker ≥ 0.25.1 reads them). A scan test
+  fails on any `4141-4151` literal left outside the definition. `--swap-model` scratch ports
+  follow the band (4191–4210).
+- Migration: if you set `LA_REMOTE_PROXY_PORT_MAX` yourself, it still wins; eviction protection
+  now also covers the default band.
+
+### Fixed — the port-allocation lock can no longer have two holders
+- The dead-holder break was read-then-delete, so two waiters could both hold the lock
+  (ponytail audit must-fix #2). The lock is now a noclobber-created FILE broken by an atomic
+  rename with a post-claim check; old directory locks from 0.64.2–0.66.2 launchers (which keep
+  running side by side after an update) are migrated by the same rename-and-verify, never by a
+  bare `rm -rf`. `_owner_alive` treats zombies as dead.
+- Tests: `test_port_alloc_lock_atomic.py`, `test_port_queue_wait.py`,
+  `test_proxy_band_single_source.py`, handover-verify WAITING suite — red first, deterministic
+  barriers at the break point, mutation-checked; out-of-family QC at milestones M1/M3.
+
+## [0.66.2] — 2026-11-28
+
+### Fixed — swap pre-flight tests no longer collide with concurrent suite runs (test-only)
+- `tests/test_swap_preflight_bucket.py` used a FIXED sandbox band (47100–47220). Suite runs
+  started at the same time from different worktrees probed each other's stub proxies; the
+  file ran 11–35 min (rising with the number of concurrent gates) and in the full gate
+  (`--timeout=900`) its xdist worker was killed, failing several free-agents ships on
+  2026-11-28. Each run now derives its band from a free, claimed range at setUp
+  (bind-checked, wrap-around below 65535, flock-guarded claim files).
+- Stub cleanup survives a timeout-killed worker: stubs record `<pid>;<lstart>;<owner pid>;<owner
+  lstart>`, and a later run reaps only stubs whose OWNER (the pytest worker) is dead or its pid
+  reused — never by port, never a concurrent run's live stubs (an out-of-family review caught
+  the first version killing those).
+- Receipts: alone 19 passed in 524 s; two concurrent copies 19 passed in 527 s and 526 s
+  (same wall time — no cross-talk); helper tests 9 green, mutations M1–M8 red then green.
+- Behaviour of `remote-session.sh` is unchanged (the `--swap-model` pre-flight bug these tests
+  pin is still waypoint `swap-model-preflight-rate`).
+
+## [0.66.1] — 2026-11-28
+
+### Fixed — free-agent-tool dispatch hygiene
+- The "only local agents in local sessions" opt-in (`local_registry.agents_local_only`,
+  0.56.14) is read from the session-menu config dir (`session_menu_state.config_dir()`); it
+  read `CLAUDE_CONFIG_DIR`, so the setting silently failed open to off.
+- An unknown `role` in a dispatch request (e.g. `"reviewer"`; valid: operator, reasoner,
+  utility, validator) is refused with an error naming the valid set — `run` exits 1,
+  `--background` exits 2, nothing is dispatched. It used to match no entry and silently
+  reorder the chain (measured 2026-11-26: a small local model answered a final review).
+- Dispatch lane id `groq-qwen32` renamed `groq-gpt-oss-120b`: it serves GPT-OSS 120B, and
+  probes/logs reporting the id mislabelled it. New invariant test: an id never names a model
+  family its display label does not serve.
+- Tests: `tests/test_free_agent_tool_hygiene.py` (red first).
+- Deferred: the csl-registered local fallback list stays opt-in — its registry reader parses
+  `config.example.sh` in an installed plugin (waypoint `fa-local-fallback-inert`).
+
+## [0.66.0] — 2026-11-28
+
+### Added — plan routing barrier: a paid session cannot write a plan whose tasks lack a route tag
+- New PreToolUse guard `hooks/plan-route-guard.py` on `Write|Edit|MultiEdit` (timeout 5): plan
+  files (`.md` under `docs/superpowers/plans/` or `~/.claude/plans/`, >= 2 Task/Step/Phase
+  headings) must tag every task `free:dispatch|session|handover` (optional `/role`, legacy
+  `local:`/`remote:` accepted) or `cloud:<checkable reason>` (invalid substrings denied);
+  zero-free plans need a valid `Routing:` line. Edits are judged on the RESULTING file.
+  Tags may sit on the heading line or the section's first 3 non-empty lines; a nested
+  Step/Phase inherits the nearest enclosing tagged heading; a tag needs a non-word, non-hyphen
+  left boundary (`toll-free:` is not a tag). The deny message names the offending headings and
+  the opt-out command.
+- New `plan_check` setting (`FA_PLAN_CHECK` in settings.json env, default ON; only "0" is
+  off): `cloud_session_env.py set plan_check {0,1}`, `show` prints `plan_check = ON|OFF`, and
+  a "Plan routing check" toggle row on the cloud config screen.
+- Free sessions (localhost base URL), plan_check=0, a corrupt settings file and any internal
+  error all FAIL OPEN — the guard never blocks on its own failure.
+- The routing block in `skills/offload/SKILL.md` names the three free routes; the local
+  headless form is deliberately absent until Task 3 ships (later release train).
+- Tests: `tests/test_plan_route_guard.py` (28) + `tests/test_plan_check_setting.py` (6),
+  red-first and mutation-checked; routing/nudge/intercept/picker suites stay green.
+
+## [0.65.3] — 2026-11-28
+
+- hermetic test-env fix + dispatch-lane lesson primes (PR#13 bundle)
+
+## [0.65.2] — 2026-11-28
+
+### Fixed — parallel launches no longer race the folder-trust write of `~/.claude.json`
+- `bin/fa_pre_trust.py` derived its temp path from a second-resolution UTC stamp
+  (`<config>.tmp.pre-trust-<stamp>`), so launches in the same second all derived the SAME
+  path. The backup path retried same-second collisions; the temp path did not — one writer
+  failed with `FileExistsError` and its cleanup unlinked another writer's in-flight temp.
+  The temp file is now `tempfile.mkstemp`-created (unique per writer; the original mode is
+  applied with `os.fchmod`, never `open()`+`chmod`), and the whole read-modify-write holds an
+  exclusive `flock` on `<config>.lock`, so concurrent writers can no longer last-write-wins
+  over each other's `projects` keys.
+- Tests: `tests/test_fa_pre_trust_parallel.py` — same-second writers both succeed (was
+  `FileExistsError` exit 4), concurrent writers keep both trust keys (goes red when the
+  flock is mutated out); existing pre-trust, remote-session and launch suites stay green.
+
+## [0.65.1] — 2026-11-28
+
+- fix(picker): R5 grey-out rebuilt rows from the built Item list — Item.alias crash, 44 tests red on main
+
+## [0.65.0] — 2026-11-27
+
+### Feature — csl greys out listed-but-unreachable models (R5)
+- A catalog-listed model that does not answer a probe gets a greyed, unselectable row with
+  an inline hint (`· not reachable`), an infobox sentence ("temporarily not reachable — no
+  answer since HH:MM; re-check with …"), and a re-check key. The mark expires and re-probes
+  automatically (TTL ~15 min); "could not send" = unknown, never unreachable.
+- Prevention: the system prompt rule (shipped in 0.63.3) to write large files in parts.
+
+### Fixed — 0.63.7 proxy port-lock race fix (R1)
+- Three `remote-session.sh` launches started in the same second all got the same port.
+  `free_port()` now claims a port atomically under a lock; readiness counts only when
+  this run's proxy owns the listener.
+
+## [0.64.2] — 2026-11-27
+
+### Fixed — parallel remote sessions shared one proxy and ran the wrong model
+- Three `remote-session.sh` launches started in the same second (`nvidia-nemotron-ultra`,
+  `nvidia-mistral-large4`, `nvidia-glm53`) all got port 4144. `free_port()` only checked a
+  port; the owner record that reserves it was written seconds later, after the proxy spawned.
+  Two proxies failed to bind, and the readiness probe accepted ANY answer on the port, so two
+  launchers printed "ready" under their own model banner while one proxy served GLM 5.3 Flash
+  to all three sessions. Each session's EXIT teardown then stopped that proxy by PORT, so the
+  first session to exit would have stranded the others mid-turn.
+- `free_port()` now picks AND claims a port under one atomic `mkdir` lock. The lock records its
+  holder; a lock whose holder has died is broken; waiting is capped by wall-clock seconds,
+  `LA_PORT_LOCK_WAIT_S` (default 60, whole seconds — any other value is an error).
+- Readiness counts an answer only when this run's proxy (or a child of it) holds the
+  listener. A port answered by another process fails at once and names that pid.
+- Teardown stops only a proxy whose owner record names this launcher, and says whose proxy it
+  left running otherwise.
+- Tests: parallel callers get distinct claimed ports (was `['4141']` four times; a mutant
+  without the claim fails the same way); readiness refuses another process's listener, with a
+  planted positive; teardown leaves another session's proxy and owner record alone, with a
+  planted positive; a live lock holder makes allocation fail within its wall-clock cap, an
+  invalid `LA_PORT_LOCK_WAIT_S` fails loudly, a dead holder's lock is broken.
+- Tests (suite fence): conftest's per-test fence re-assert now also covers `LA_HF_PARAMS_CACHE` /
+  `LA_HF_API_BASE` / `LA_HF_ROUTER_URL` — HF tests pop them on cleanup, and the session ladder
+  then read the real warm HF cache under `-n 12`, flaking
+  `test_unknown_context_skips_with_reason` (gate, gw11). Covered by
+  `tests/test_live_state_fences_reassert.py` (red before the fix, green after); the ladder
+  test also resets the per-worker runtime-facts memoization in `setUp`.
+
+## [0.64.1] — 2026-11-27
+
+### Fixed — hooks crash on macOS's stock Python 3.9
+- Hooks run as bare `python3`. On a Mac without Homebrew or uv Python, that is
+  `/usr/bin/python3` **3.9.6**. Colleagues' fresh installs showed `SessionStart:startup hook
+  failed — TypeError: unsupported operand type(s) for |: 'type' and 'NoneType'`. The cause was
+  `hooks/offload-nudge.py`'s `dict | None` signature, which is evaluated at import and needs
+  3.10. The Stop hook `bin/local-queue-stop-hook.py` crashed the same way. Its import
+  `bin/queue_replay.py` also used `@dataclass(slots=True)`, which needs 3.10.
+- Fix: `from __future__ import annotations` in the two hook entries. `queue_replay.py` keeps
+  `slots` on 3.10+ and drops it on 3.9 through a version-gated `**_SLOTS`. Non-hook CLIs may
+  still require 3.10+.
+- New barrier `tests/test_hooks_python39.py`, which has two layers:
+  - Static, never skipped: every hooks.json entry, plus every local module it can import
+    (transitively, including imports inside functions), is checked for runtime-evaluated
+    3.10+ constructs. Those are `X | Y` annotations without postponed evaluation,
+    `dataclass(slots=/kw_only=/match_args=)`, `zip(strict=)`, `isinstance(x, A | B)`,
+    `tomllib`, and 3.10+ syntax. A planted-positive control and a non-empty-closure check
+    stop the test from passing vacuously.
+  - Runtime: every hook command is executed under a real 3.9 interpreter in a throwaway HOME
+    and must not print a traceback. It skips only when no 3.9 interpreter exists, and the
+    skip reason says so.
+
+## [0.64.0] — 2026-11-26
+
+### Added — a budget-walled session is announced once (📡) and continued automatically by a free successor
+- One notice per wall, carrying the free-agents mark 📡 (no more 💸 from this path, no more duplicate lines per wall). Repeat walls of one session build a new package and supersede the older one — `fa-takeover list` marks it, `launch` refuses it with a pointer to the newest.
+- After a budget kill, a free successor now opens automatically in its own Terminal window (`fa-takeover auto`): deterministic, no LLM in the trigger path, one successor per source session ever. Plan mode is dropped on the AUTO path only — the successor reconciles, then continues autonomously; manual `fa-takeover launch` keeps plan mode and the wait contract. The successor's first prompt leads with the source session's topic (a generic `<username>-xx` title is never surfaced). `launch.json` records the requested route vs the model the successor actually ran, read from its transcript identity marker (`fa-takeover show` prints both).
+- A launchd agent (`com.haiggoh.free-agents.takeover-watch`, WatchPaths on the takeover `.pending/` dir, `RunAtLoad` drains a backlog) runs the capture worker the moment a wall is spooled instead of at the next SessionStart. Spool files caught mid-write are retried and left in place; only ≥10-minute-old unparseable ones move to `.failed/`. The opt-out is re-read on every run.
+- Opt-out: csl lane-screen settings row (key `f`, "📡 Auto-launch a free successor after a budget wall: ON/OFF") — the row also shows the watch agent's real state, and toggling installs/uninstalls the agent (`bin/takeover_watch.py install|uninstall|status`, `--dry-run` supported). Env override `FA_AUTO_TAKEOVER=0|1`; any other value aborts loudly. New `auto_takeover` prefs section (schema 12).
+- Secret-scan refusals now name the manual override: `fa-takeover capture <session> --allow-findings`.
+- `bin/fa_notify.py` and `bin/last-effort.py` are Python 3.9-safe again (`from __future__ import annotations`) — launchd runs hooks under /usr/bin/python3, where the PEP 604 annotations crashed the watcher's notify path.
+
+### Tests
+- New suites: `tests/test_budget_wall_notices.py`, `tests/test_auto_takeover_setting.py`, `tests/test_fa_takeover_auto.py`, `tests/test_takeover_watch_agent.py`, `tests/test_budget_wall_auto_delivery.py` — the last is a hermetic end-to-end (real spool hook, then the generated runner shim under `env -i` with the plist's PATH, exactly as launchd runs it).
+
+## [0.63.7] — 2026-11-26
+
+> **Never tagged or released on its own.** This version number sat on `main` for about 90 minutes
+> (PR #12, merged 2026-11-26 21:14 CET, commit `8c110cd`). R4 then rebased onto it and shipped as
+> **v0.64.0**, which carries these commits unchanged (verified: `8c110cd` is an ancestor of `v0.64.0`
+> and `v0.64.1`, and the skill files are byte-identical to `v0.64.1`). Get the change from v0.64.0 or
+> later; there is no `v0.63.7` tag or GitHub release.
+
+### Changed
+- `free-session-handover` documents native cross-session messaging: a lean recipe in SKILL.md
+  (`ToolSearch select:SendMessage` → `ListAgents {}` → `SendMessage {"to": "<name> [short-id]", …}`)
+  and full detail in `references/operational-notes.md` — recipient view, registry/socket plumbing,
+  where the tools are absent (local `LA_DENY_TOOLS` sessions, lean profiles with
+  `crossSessionInbound: "hold"`), delivered ≠ read, and when to prefer a message over a file.
+  Source of truth: memory `cross-session-messaging` (verified 2026-11-25). SKILL.md stays within its
+  word budget: incident detail moved to references/.
+
+## [0.63.6] — 2026-11-26
+
+### Fixed — a mid-stream provider cut ends the turn cleanly (R3)
+- Cause: NVIDIA NIM delivers a tool call's arguments only when the whole call is complete and
+  closes connections silent for ~300 s, so one large Write/Edit was lost as a 500
+  "API Error: Server error mid-response" and the partial turn was discarded.
+- Now the proxy ends the Anthropic stream VALIDLY: partial text stays, a `[free-agents]` hint
+  text block says what happened and what to do, and the stream closes with
+  `stop_reason: end_turn` — no 500, no lost turn; the next request carries the hint. No retry
+  (the same oversized call would be cut again). Classification is by stream content — SPLIT
+  hint when the stream died during/after reasoning, GENERIC otherwise.
+- Prevention shipped in 0.63.3 (system prompt: write files over ~6,000 chars in parts) plus the
+  2026-11-25 addendum: emit brief visible progress during long work — long silent stretches are
+  both provider-cut and falsely reported as a wedge by the local watchdog.
+
+
+## [0.63.5] — 2026-11-26
+
+### Fixed — quota refunds settle the exact reservation in its own TPM window and UTC day
+- Affects TPM-limited providers (Mistral 40k, Groq 8k); NVIDIA is RPM-only by default and
+  unaffected. `QuotaLedger.book()` now mints a Receipt (id, n, at, day, week) and
+  `settle(receipt, used)` reconciles exactly that reservation — its own TPM stamp (while
+  inside the 60 s window), its own UTC day and ISO week — idempotently. The old
+  `refund()` rolled day/week first and then subtracted from the NEWEST stamp: a refund
+  after UTC midnight debited the new day, and interleaved requests refunded each other's
+  stamps. Receipts whose sidecar record an old proxy wiped are Policy U: only the still
+  matching period counters are refunded, never another stamp. `refund()` is deprecated
+  and raises when called from the limiter.
+- Bookings now live as long as the request: the proxy records the receipt only AFTER the
+  limiter grants, the granting poll books the WINNER's own estimate for queue handoffs
+  (previously a request granted by another poller was never booked at all), the failure
+  callback drops only its own registry entry, and the safety prune derives from the real
+  request-lifetime bound (2 × (stretched-wait cap 1800 s + stream timeout 300 s)) instead
+  of a fixed 600 s TTL — slow queues and long streams no longer lose their over-estimate
+  refund.
+- Also fixed en route: the success-side reconcile had never actually run over HTTP — the
+  success event reports the RESOLVED model (`openai/…` for a `groq/openai/…` deployment),
+  which resolved to no limiter and early-returned before the settle (measured on the real
+  route: two bookings, zero settles). The pre-call now hands the success hook the
+  provider it booked under.
+- Old proxies keep the old accounting until restarted; a proxy whose LOADED limiter or
+  ledger predates the receipts API while the on-disk source has it now prints one
+  launch-time line (`free-agents: this proxy runs pre-<version> limiter code — restart it
+  to get exact quota receipts`). It never restarts anything itself.
+- Proven over the real LiteLLM `/v1/messages` route against a TPM-limited stub upstream
+  (`tests/test_litellm_contract.py::TpmReceiptContract`): non-stream + stream + two
+  overlapping requests completing out of order all settle the sidecar to EXACTLY the real
+  usage, per receipt.
+
+## [0.63.4] — 2026-11-26
+
+### Fixed
+- csl crash when toggling Remote filters › "Large context only" (0.62.0-0.63.3): `_put_remote_filter`
+  called `self._regroup()`, a method only `RemoteScreen` has, so every toggle raised `AttributeError`
+  right after the save. The save path is unchanged; the call is gone. A second crash behind it on the
+  default shape: in-memory `Settings.remote_filters` defaults to `None`, so the first assignment
+  raised `TypeError` — the writer now initializes the dict, matching every reader's
+  `(s.remote_filters or {})` idiom.
+
+### Test hygiene
+- The suite can no longer write live state. conftest forces `LA_LAST_EFFORT_FILE` and
+  `LA_BACKEND_UPGRADES_STATE` to per-xdist-worker temp paths (re-asserted per test by an autouse
+  fixture) and installs a tripwire on `Path.write_text`/`Path.replace` that fails any in-process write
+  to the real `~/.claude/free-agents/backend-upgrades.json` (or its `.tmp`) before it happens.
+  `pytest_sessionfinish` fails the run if the checkout's `config/remote-last-effort.local.json` was
+  created during the run; when the file already existed at import (the canonical checkout's live
+  store), a mid-run change is report-only, so a live csl no longer fails the gate.
+
+## [0.63.3] — 2026-11-25
+
+### Fixed
+- One call-time config-dir resolver (`session_menu_state.config_dir()`): `FREE_AGENTS_CONFIG_DIR`
+  is the canonical name and `LA_SESSION_MENU_CONFIG_DIR` an alias that must agree when both are
+  set (different resolved paths abort loudly naming both). Every reader (the `load()` default,
+  all CLI branches, `effort_resolve`, `rate_limiter`, `session_picker`) goes through it; the old
+  import-time `REPO_CONFIG_DIR` split-brain is gone. New CLI subcommand: `config-dir`.
+- Test isolation (user decision D2): an autouse fixture forces the config dir to a fresh per-test
+  temp dir for every test; HOME is deliberately not faked (42 of 64 HOME-touching test files read
+  the real HOME on purpose: venvs, `~/.local/bin/pytest`).
+- `model-facts.py`: a provider catalog `created` identical across ALL its models, or any value
+  before 2015, is now "unknown" (`released: null`) — 32 bogus "1993-04-26" entries nulled in
+  `config/provider-limits.json`.
+- `--swap-model`: new documented permanent opt-in hatch `LA_SWAP_SKIP_PREFLIGHT=1` skips the
+  scratch pre-flight only; the live probe and auto-revert still run. Root cause pinned by test:
+  the scratch pre-flight still aborts a reachable model when its health endpoint stays silent
+  (waypoint `swap-model-preflight-rate`).
+- Handover skill: `--verify` is now an HTTP probe (`curl -s -o /dev/null -w '%{http_code}'
+  127.0.0.1:<port>/health/liveliness` = 200 on a NEW port in 4141-4151), never a listener
+  listing; `portable/` regenerated via `scripts/build-portable.py`.
+
+### Test hygiene
+- The 2026-11-22 gate-load flakes are marked `load_sensitive` (deselected by the gate's
+  `-m 'not load_sensitive'`, still executed under `-m load_sensitive`):
+  `test_memguard_inject.py::test_8_keybindings_remap`;
+  `test_setup_api_keys.py::test_reject_multiline_commands_quotes_and_bad_account_id`,
+  `test_multiline_paste_is_rejected_and_trailing_clipboard_newline_is_accepted`,
+  `test_bracketed_paste_advances_without_enter_and_returns_to_picker`;
+  `test_rate_limiter_mixed.py::MixedWriterProcessTests`; module `test_prefill_measure.py`.
+  The shell-suite runner now scales its per-suite timeout by machine load instead of a fixed 600 s.
+- Remote-agent system prompt carries the split-large-writes rule verbatim (one tool call over
+  ~6,000 chars can be lost to the provider's ~300 s idle cut — write in parts, never retry the
+  oversized call). Live effect check 2026-11-25 (probe, rule ON vs OFF, 2 NVIDIA requests):
+  inconclusive — neither arm emitted a tool call; ON deliberated 2610 s / 3928 reasoning chunks
+  vs OFF 371 s / 316. Shipped as cheap prevention; R3 (clean mid-stream end + hint) is the backstop.
+- Salvaged from unmerged branches (batch D): the 0.61.0 fairness-plan status flip and two 0.55.6
+  ship receipts. A note under 0.57.0 records that 0.56.14/0.56.15/0.56.16 shipped untagged inside
+  v0.57.0 (history not rewritten).
+- `session_picker.py` was touched minimally (resolver call only); the NiceGUI branch overlaps that
+  surface and is unaffected.
+
 ## [0.63.2] — 2026-11-24
 
 ### Fixed — hotfix: a model that never answers fails over instead of hanging the session
@@ -500,6 +921,11 @@ Tests: `tests/test_two_root_readers_0580.py` (15), `tests/test_repair_repins_058
 - Lowkey menu: per-mode action items (💬/🎯), Go-launch-last first with the remembered mode.
 - Dispatch: auto-generated local fallback list from the csl registry (roles included), used
   after the curated list; opt-in "local sessions: only local agents" toggle.
+
+> Note (2026-11-25, R1): the versions 0.56.14, 0.56.15 and 0.56.16 were never tagged —
+> GitHub releases go v0.56.13 → v0.57.0 directly, and their content shipped inside this
+> 0.57.0 bundle. (The `0.56.15` heading below exists but is marked "unreleased"; 0.56.14
+> and 0.56.16 have no heading at all.) History is not rewritten; this note records it.
 
 ## [0.56.13] — unreleased
 

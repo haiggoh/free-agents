@@ -63,11 +63,56 @@ os.environ["LA_HF_PARAMS_CACHE"] = str(
 # with their own fake server override it; stubs of _hf_get never reach it.
 os.environ["LA_HF_API_BASE"] = "http://127.0.0.1:9"
 os.environ["LA_HF_ROUTER_URL"] = "http://127.0.0.1:9/v1/models"   # the router catalog too
+_HF_PARAMS_FENCE = os.environ["LA_HF_PARAMS_CACHE"]
+_HF_API_BASE_FENCE = os.environ["LA_HF_API_BASE"]
+_HF_ROUTER_FENCE = os.environ["LA_HF_ROUTER_URL"]
 # 0.62.0 (provider buckets): per-PROVIDER buckets live under FA_LIMITER_DIR (default
 # ~/.claude/free-agents/limiter) — the same live-state fence as the NVIDIA file applies:
 # FORCED to a per-worker sandbox, never the real dir.
 os.environ["FA_LIMITER_DIR"] = str(
     Path(_tempfile.mkdtemp(prefix="fa-limiterdir-test-")) / f"limiter{_worker}")
+# 0.67.0 (proxy port band): gates/tests that launch a real proxy wait when the band is full,
+# capped BELOW pytest's 900 s per-test timeout. FORCED like the fences above (an inherited
+# override could set 0 = hard fail or 43200 = hang the gate).
+os.environ["LA_PORT_QUEUE_WAIT_S"] = "600"
+
+# F1 (2026-11-25 followups): fence the two remaining live-state writers. bin/last-effort.py
+# defaults its state file to <repo>/config/remote-last-effort.local.json when
+# LA_LAST_EFFORT_FILE is unset (measured 2026-11-25: a full suite run created that file in
+# the checkout it ran in — in the CANONICAL checkout that IS the user's live effort store),
+# and install/backend_upgrades.py defaults LA_BACKEND_UPGRADES_STATE to the REAL
+# ~/.claude/free-agents/backend-upgrades.json. Both FORCED, not setdefault (an inherited
+# override may point at the real file); per-xdist-worker like the throttle file above;
+# subprocesses inherit both. The autouse fixture below re-asserts them per test, because a
+# test may pop the override (test_cycle_ui_0554 sets LA_BACKEND_UPGRADES_STATE on
+# os.environ directly and pops it on cleanup, which would otherwise leave the fence unset
+# for every later test in the same worker).
+os.environ["LA_LAST_EFFORT_FILE"] = str(
+    Path(_tempfile.mkdtemp(prefix="fa-lasteffort-test-")) / f"last-effort{_worker}.json")
+os.environ["LA_BACKEND_UPGRADES_STATE"] = str(
+    Path(_tempfile.mkdtemp(prefix="fa-upgrades-test-")) / f"backend-upgrades{_worker}.json")
+_LAST_EFFORT_FENCE = os.environ["LA_LAST_EFFORT_FILE"]
+_BACKEND_UPGRADES_FENCE = os.environ["LA_BACKEND_UPGRADES_STATE"]
+
+# 0.63.3 (R1-A/D2): run-level sandbox for the session-menu config dir. FORCED like the
+# fences above (an inherited override may point at the real dir); the per-test autouse
+# fixture below overrides it with a per-test dir. The LA_SESSION_MENU_CONFIG_DIR alias is
+# scrubbed with the other LA_* vars at the top of this file, so only the canonical name
+# is set here.
+os.environ["FREE_AGENTS_CONFIG_DIR"] = str(
+    Path(_tempfile.mkdtemp(prefix="fa-configdir-test-")) / f"session-menu{_worker}")
+
+# Train-2 E3 (2026-11-29): free-agent-tool's local fallback (local_registry_roles AND
+# local_on_disk) resolves the model registry through config-lib.sh, whose precedence ends at
+# the state dir $LA_USER_STATE_DIR/config/config.local.sh — the REAL machine roster without a
+# fence. FORCED to a per-worker sandbox SEEDED WITH AN EMPTY config.local.sh, so the resolved
+# registry is empty and deterministic (unseeded, la_load_config would fall back to the shipped
+# example roster and local_on_disk would stat the real ~/.models). The installed-layout
+# delivery test (tests/test_local_fallback_installed_layout.py) overrides this per test.
+_USER_STATE_FENCE = Path(_tempfile.mkdtemp(prefix="fa-state-config-")) / f"state{_worker}"
+(_USER_STATE_FENCE / "config").mkdir(parents=True, exist_ok=True)
+(_USER_STATE_FENCE / "config" / "config.local.sh").write_text("")
+os.environ["LA_USER_STATE_DIR"] = str(_USER_STATE_FENCE)
 
 # 0.55.8 Task 0 (R1, 0541 plan Item H): no test may post a real notification or open a
 # window. One shim dir with no-op osascript/terminal-notifier/afplay/say/open stubs + a
@@ -143,6 +188,39 @@ def _sandbox_claude_config_dir(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path_factory.mktemp("claude-config")))
 
 
+@pytest.fixture(autouse=True)
+def _sandbox_free_agents_config_dir(tmp_path, monkeypatch):
+    """0.63.3 (R1-A, user decision D2): EVERY test runs with the free-agents session-menu
+    config dir sandboxed — FREE_AGENTS_CONFIG_DIR forced to a fresh per-test temp dir and
+    the LA_SESSION_MENU_CONFIG_DIR alias removed, so a test that sets one name cannot trip
+    the both-set conflict. Config-dir isolation ONLY: HOME is not faked (D2 — 42 of 64
+    HOME-touching test files read the real HOME on purpose: venvs, ~/.local/bin/pytest)."""
+    monkeypatch.delenv("LA_SESSION_MENU_CONFIG_DIR", raising=False)
+    monkeypatch.setenv("FREE_AGENTS_CONFIG_DIR", str(tmp_path / "fa-config"))
+
+
+@pytest.fixture(autouse=True)
+def _reassert_live_state_fences(monkeypatch):
+    """F1: re-assert the run-level fences for EVERY test — a test that sets an override on
+    os.environ directly and pops it on cleanup (test_cycle_ui_0554.py BackendUpgradeToggles,
+    and the HF tests popping LA_HF_PARAMS_CACHE / LA_HF_API_BASE / LA_HF_ROUTER_URL) would
+    otherwise leave the fence unset for all later tests in the same xdist worker. The HF
+    fences matter because the session ladder resolves a snapshot-unknown context through
+    them (provider_limits._with_runtime_facts "hf" layer); without the fence it reads the
+    REAL warm ~/.cache/free-agents/hf-params.json and a ladder test flakes (0.64.2 gate,
+    gw11: test_unknown_context_skips_with_reason). Proven by
+    tests/test_live_state_fences_reassert.py (red before this fixture covered them)."""
+    monkeypatch.setenv("LA_LAST_EFFORT_FILE", _LAST_EFFORT_FENCE)
+    monkeypatch.setenv("LA_BACKEND_UPGRADES_STATE", _BACKEND_UPGRADES_FENCE)
+    monkeypatch.setenv("LA_HF_PARAMS_CACHE", _HF_PARAMS_FENCE)
+    monkeypatch.setenv("LA_HF_API_BASE", _HF_API_BASE_FENCE)
+    monkeypatch.setenv("LA_HF_ROUTER_URL", _HF_ROUTER_FENCE)
+    # Train-2 E3: the registry-resolution fence (see the run-level block above) — a test that
+    # overrides LA_USER_STATE_DIR and cleans up with a plain pop must not strip it for every
+    # later test in the same worker (the gw0 fence-loss shape this fixture exists for).
+    monkeypatch.setenv("LA_USER_STATE_DIR", str(_USER_STATE_FENCE))
+
+
 def _snapshot():
     try:
         return _REAL_SETTINGS.read_bytes()
@@ -170,6 +248,22 @@ changed_setting_keys = _load_settings_guard().changed_setting_keys
 
 _BEFORE = _snapshot()
 
+# F1.2: byte-snapshot the checkout's own config/remote-last-effort.local.json at import;
+# pytest_sessionfinish FAILS the run if it changed during the run (that file is
+# bin/last-effort.py's default target when LA_LAST_EFFORT_FILE is unset).
+_REPO_EFFORT_FILE = Path(__file__).resolve().parents[1] / "config" / "remote-last-effort.local.json"
+
+
+def _snapshot_repo_effort():
+    try:
+        return _REPO_EFFORT_FILE.read_bytes()
+    except OSError:
+        return None
+
+
+_REPO_EFFORT_BEFORE = _snapshot_repo_effort()
+_REPO_EFFORT_EXISTED_AT_IMPORT = _REPO_EFFORT_FILE.exists()
+
 
 def pytest_sessionfinish(session, exitstatus):
     after = _snapshot()
@@ -182,6 +276,23 @@ def pytest_sessionfinish(session, exitstatus):
               f"(keys: {', '.join(keys) or 'formatting only'}). Tests run with CLAUDE_CONFIG_DIR "
               "sandboxed, so this is most likely your own edit or a live Claude Code session; "
               "it does not fail the run.")
+    if _snapshot_repo_effort() != _REPO_EFFORT_BEFORE:
+        if _REPO_EFFORT_EXISTED_AT_IMPORT:
+            # REPORT, never fail (same policy as the settings.json NOTE above): the file
+            # existed at import, so in the CANONICAL checkout it is the user's live effort
+            # store (config/*.local.* is gitignored) and a live csl may legitimately
+            # rewrite it mid-run.
+            print(f"\nNOTE: {_REPO_EFFORT_FILE} changed during this run, but it existed at "
+                  "import — in the canonical checkout that is the live effort store and a "
+                  "live csl is the benign writer; not failing the run.")
+        else:
+            # FAIL: the file did not exist at import, so a change means a test created it —
+            # a leak into the checkout's config/ (bin/last-effort.py's default target).
+            print(f"\nFAILED: {_REPO_EFFORT_FILE} changed during this run — a test wrote the "
+                  "checkout's config/ effort store; conftest forces LA_LAST_EFFORT_FILE to a "
+                  "sandbox (F1.2).")
+            if session.exitstatus == 0:
+                session.exitstatus = 1
     shim_log = Path(os.environ.get("FA_NOTIFY_SHIM_DIR", "")) / "calls.log"
     calls = []
     try:
@@ -233,6 +344,12 @@ def pytest_configure(config):
     # LA_REMOTE_CATALOG_CACHE_DIR; an in-process write to the default dir fails the test.
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+    # F1 ruling: install/ too — APPENDED so it never shadows bin/ or test modules.
+    # tests/test_suite_fences.py loads install/backend_upgrades.py by file path and its
+    # `import legacy_venv_migration` only resolves with install/ on sys.path; without
+    # this the fence tests flake with ModuleNotFoundError on any xdist worker that did
+    # not also import a test module inserting install/ itself.
+    sys.path.append(str(Path(__file__).resolve().parents[1] / "install"))
     import session_picker_model as _m
 
     _default_cache = Path.home() / ".local" / "state" / "local-agents" / "remote-catalogs"
@@ -266,8 +383,9 @@ def pytest_configure(config):
     # Throttle-bucket tripwire (0.54.0 Task 1 Step 0): with LA_NVIDIA_THROTTLE_STATE forced
     # above, limiter instances point at the per-run temp file; any open/write that still
     # resolves to the REAL shared bucket (shared with live sessions and this very session's
-    # proxy) fails the test. _locked is the choke point every acquire goes through; _save is
-    # SmoothTokenBucket's separate atomic write.
+    # proxy) fails the test. _locked is the choke point every acquire goes through; _save_state
+    # is SmoothTokenBucket's atomic write under the flock (the old unlocked _save was deleted,
+    # E1 finding 8).
     import rate_limiter as _rl
     _real_throttle = _rl.DEFAULT_STATE.resolve()
     _real_limiter_dir = (Path.home() / ".claude" / "free-agents" / "limiter").resolve()
@@ -287,10 +405,42 @@ def pytest_configure(config):
             return _orig(self)
 
         _cls._locked = _guarded_locked
-    _orig_save = _rl.SmoothTokenBucket._save
+    _orig_save = _rl.SmoothTokenBucket._save_state
 
-    def _guarded_save(self):
+    def _guarded_save(self, fd, _orig=_orig_save):
         _guard_path(self)
-        return _orig_save(self)
+        return _orig(self, fd)
 
-    _rl.SmoothTokenBucket._save = _guarded_save
+    _rl.SmoothTokenBucket._save_state = _guarded_save
+
+    # F1.3 tripwire: any in-process write that still resolves to the REAL
+    # ~/.claude/free-agents/backend-upgrades.json (or its .tmp) fails the test BEFORE the
+    # file is touched. install/backend_upgrades.save_state() writes p.with_suffix(".tmp")
+    # via Path.write_text then Path.replace; tests load fresh module copies, so the Path
+    # methods are the one choke point every in-process writer shares. Both wrappers carry
+    # the _fa_real_state_tripwire marker (tests/test_suite_fences.py asserts it).
+    _real_upgrades = (Path.home() / ".claude" / "free-agents" / "backend-upgrades.json").resolve()
+    _real_upgrades_tmp = _real_upgrades.with_suffix(".tmp")
+    _orig_path_write_text = Path.write_text
+    _orig_path_replace = Path.replace
+
+    def _guarded_write_text(self, data, *args, **kwargs):
+        p = Path(self).resolve()
+        if p == _real_upgrades or p == _real_upgrades_tmp:
+            raise AssertionError(
+                f"test wrote the REAL backend-upgrades state {self} — conftest forces "
+                "LA_BACKEND_UPGRADES_STATE to a sandbox; pass an explicit temp path")
+        return _orig_path_write_text(self, data, *args, **kwargs)
+
+    def _guarded_replace(self, target, *args, **kwargs):
+        if Path(self).resolve() in (_real_upgrades, _real_upgrades_tmp) or \
+                Path(target).resolve() in (_real_upgrades, _real_upgrades_tmp):
+            raise AssertionError(
+                f"test replaced the REAL backend-upgrades state {self} -> {target} — conftest "
+                "forces LA_BACKEND_UPGRADES_STATE to a sandbox; pass an explicit temp path")
+        return _orig_path_replace(self, target, *args, **kwargs)
+
+    _guarded_write_text._fa_real_state_tripwire = True
+    _guarded_replace._fa_real_state_tripwire = True
+    Path.write_text = _guarded_write_text
+    Path.replace = _guarded_replace

@@ -19,14 +19,41 @@ Environment: none (path is a constructor arg).
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime
 import fcntl
 import json
 import os
 import sys
+import uuid
 from pathlib import Path
 
 WINDOW_SECONDS = 60.0
+SETTLED_TTL = WINDOW_SECONDS + 86400.0   # a settled id is remembered a TPM window + 1 day
+# API marker (0.63.4): la_proxy_hooks compares this figure in the LOADED module against
+# the on-disk source at proxy startup and warns when the loaded code predates receipts
+# (its wholesale sidecar rewrites drop receipt ids until the proxy is restarted).
+RECEIPTS_API = 1
+
+
+@dataclasses.dataclass(frozen=True)
+class Receipt:
+    """Identity of ONE reservation: book() mints it, settle() reconciles only it."""
+
+    id: str          # uuid4 hex
+    n: int           # tokens booked (the estimate)
+    at: float        # booking time (epoch seconds)
+    day: str         # "YYYY-MM-DD" UTC of the booking
+    week: str        # ISO "YYYY-Www" of the booking
+
+    def to_json(self) -> dict:
+        return {"id": self.id, "n": self.n, "at": self.at,
+                "day": self.day, "week": self.week}
+
+    @staticmethod
+    def from_json(d: dict) -> "Receipt":
+        return Receipt(id=str(d["id"]), n=int(d["n"]), at=float(d["at"]),
+                       day=str(d["day"]), week=str(d["week"]))
 
 
 def _utc_day(now: float) -> str:
@@ -57,7 +84,9 @@ def _empty() -> dict:
                     "limit_rpd": None, "limit_tpd": None, "remaining_requests": None},
             "week": {"key": None, "requests": 0, "tokens": 0,
                      "limit_rpw": None, "limit_tpdw": None},
-            "exhausted": {"tpm": 0.0, "day": 0.0, "week": 0.0}}
+            "exhausted": {"tpm": 0.0, "day": 0.0, "week": 0.0},
+            "settled": {},
+            "receipts": {}}
 
 
 class QuotaLedger:
@@ -70,20 +99,25 @@ class QuotaLedger:
         self._clock = clock
 
     # -- io -------------------------------------------------------------------
-    def _locked(self) -> int:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+    def _locked(self, create: bool = True) -> int:
+        if create:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        else:
+            try:
+                fd = os.open(self.path, os.O_RDWR, 0o600)
+            except FileNotFoundError:
+                return -1
         fcntl.flock(fd, fcntl.LOCK_EX)   # lock order: caller holds main, ledger takes sidecar
         return fd
 
     def _load(self, fd) -> dict:
         os.lseek(fd, 0, os.SEEK_SET)
-        raw = b""
-        while True:
-            b = os.read(fd, 65536)
-            if not b:
-                break
-            raw += b
+        # E1 finding 11: one read-to-EOF loop, not two copies that cannot inherit a fix.
+        # Import INSIDE _load: bin/ scripts are loaded by path and `quota_ledger.py demo`
+        # runs standalone, so a module-level import of rate_limiter would break that CLI.
+        from rate_limiter import _read_all
+        raw = _read_all(fd)
         try:
             st = json.loads(raw) if raw else {}
         except ValueError:
@@ -92,6 +126,9 @@ class QuotaLedger:
         for k in base:
             if isinstance(st.get(k), dict):
                 base[k].update(st[k])
+        for k, v in st.items():          # keys a FUTURE writer added: we are its old reader
+            if k not in base and isinstance(v, dict):
+                base[k] = v
         return base
 
     def _save(self, fd, st: dict) -> None:
@@ -155,13 +192,25 @@ class QuotaLedger:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
-    def book(self, tokens: int, now: float) -> None:
+    def book(self, tokens: int, now: float) -> Receipt:
+        """Reserve `tokens` for one request; returns the request's Receipt — the
+        ONLY identity settle() reconciles against (0.63.4)."""
         fd = self._locked()
         try:
             st = self._load(fd)
             self._rollover(st, now)
+            self._prune_settled(st, now)
+            receipt = Receipt(id=uuid.uuid4().hex, n=int(tokens), at=float(now),
+                              day=_utc_day(now), week=_utc_week(now))
+            # The receipt RECORD is what distinguishes "our booking, stamp expired"
+            # (settle -> settled, day/week only) from a receipt this file never knew
+            # (an old sidecar writer dropped it — Policy U -> unknown). Old writers
+            # drop the whole receipts key; the stamps' ids survive inside their list.
+            st["receipts"][receipt.id] = {"n": receipt.n, "at": receipt.at,
+                                          "day": receipt.day, "week": receipt.week}
             if self.limits.tpm:
-                st["tpm"]["stamps"].append({"t": now, "n": int(tokens)})
+                st["tpm"]["stamps"].append({"t": now, "n": int(tokens),
+                                            "id": receipt.id})
             st["day"]["requests"] += 1
             st["day"]["tokens"] += int(tokens)
             if st["day"]["remaining_requests"] is not None:
@@ -169,26 +218,85 @@ class QuotaLedger:
             st["week"]["requests"] += 1
             st["week"]["tokens"] += int(tokens)
             self._save(fd, st)
+            return receipt
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
-    def refund(self, n: int, now: float) -> None:
-        """Give back `n` tokens (booked estimate was too high); day/week counters, and the
-        newest tpm stamp."""
+    @staticmethod
+    def _prune_settled(st: dict, now: float) -> None:
+        for key in ("settled", "receipts"):
+            d = st.get(key)
+            if isinstance(d, dict):
+                if key == "settled":
+                    stale = [k for k, v in d.items()
+                             if now - float(v) > SETTLED_TTL]
+                else:
+                    stale = [k for k, v in d.items()
+                             if now - float(v.get("at", 0.0)) > SETTLED_TTL]
+                for k in stale:
+                    d.pop(k, None)
+
+    def settle(self, receipt: Receipt, used: int | None, now: float) -> str:
+        """Reconcile EXACTLY the reservation `receipt` was booked as (idempotent).
+
+        used None -> "no-usage" (absent usage is never treated as zero). used above
+        the estimate books the difference as extra usage ("over"). Otherwise the
+        over-estimate is refunded from the receipt's OWN stamp (while inside the
+        TPM window) and from the day/week counters ONLY while they are still the
+        booking's period. A receipt whose stamp is gone (pruned by an old sidecar
+        writer, or aged out of the window) refunds only the matching period
+        counters and reads "unknown" — never another stamp (Policy U). Returns
+        "settled" | "already" | "unknown" | "over" | "no-usage".
+        """
         fd = self._locked()
         try:
             st = self._load(fd)
             self._rollover(st, now)
-            st["day"]["tokens"] = max(0, st["day"]["tokens"] - int(n))
-            st["week"]["tokens"] = max(0, st["week"]["tokens"] - int(n))
-            stamps = st["tpm"]["stamps"]
-            if stamps:
-                stamps[-1]["n"] = max(0, int(stamps[-1].get("n", 0)) - int(n))
+            self._prune_settled(st, now)
+            if used is None:
+                return "no-usage"
+            settled = st.setdefault("settled", {})
+            if str(receipt.id) in settled:
+                return "already"
+            used = int(used)
+            tpm_active = bool(self.limits.tpm)
+            known = str(receipt.id) in st.get("receipts", {})
+            target = None
+            if tpm_active:
+                for s in st["tpm"]["stamps"]:
+                    if (s.get("id") == receipt.id
+                            and now - float(s.get("t", 0.0)) < WINDOW_SECONDS):
+                        target = s
+                        break
+            diff = int(receipt.n) - used
+            if diff < 0:
+                extra = -diff                 # usage above the estimate is real spend
+                st["day"]["tokens"] += extra
+                st["week"]["tokens"] += extra
+                if tpm_active:
+                    st["tpm"]["stamps"].append({"t": now, "n": extra})
+                outcome = "over"
+            else:
+                if target is not None:
+                    target["n"] = max(0, int(target.get("n", 0)) - diff)
+                if st["day"]["key"] == receipt.day:
+                    st["day"]["tokens"] = max(0, st["day"]["tokens"] - diff)
+                if st["week"]["key"] == receipt.week:
+                    st["week"]["tokens"] = max(0, st["week"]["tokens"] - diff)
+                # Policy U: this file never knew the receipt (an old sidecar writer
+                # dropped the receipts record). An expired stamp alone is NOT unknown —
+                # the receipt record survives it (long streams settle this way).
+                outcome = "unknown" if not known else "settled"
+            settled[str(receipt.id)] = float(now)
             self._save(fd, st)
+            return outcome
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
+
+    # E1 finding 10: refund() deleted — it refunded the NEWEST stamp (usually not the
+    # caller's) and had zero production callers; settle(receipt, used) replaces it.
 
     def adopt_headers(self, headers, now: float) -> None:
         """x-ratelimit-* headers (when the provider sends them) override the local remaining
@@ -203,7 +311,10 @@ class QuotaLedger:
                 try:
                     st["day"]["remaining_requests"] = int(float(rem_req))
                 except (TypeError, ValueError):
-                    pass
+                    # E1 finding 7: never swallow — name the header and the value's TYPE
+                    # (never the value itself) so a drifting provider stays visible.
+                    print("quota_ledger: x-ratelimit-remaining-requests unparseable "
+                          f"({type(rem_req).__name__}); keeping the local figure", file=sys.stderr)
             self._save(fd, st)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -219,28 +330,47 @@ class QuotaLedger:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
+    def _snapshot_from(self, st: dict, now: float) -> dict:
+        L = self.limits
+        stamps = [s for s in st["tpm"]["stamps"]
+                  if now - float(s.get("t", 0.0)) < WINDOW_SECONDS]
+        tpm_used = sum(int(s.get("n", 0)) for s in stamps)
+        return {
+            "tpm": {"used": tpm_used, "limit": L.tpm},
+            "day": {"key": st["day"]["key"], "requests": st["day"]["requests"],
+                    "tokens": st["day"]["tokens"], "limit_rpd": L.rpd,
+                    "limit_tpd": L.tpd,
+                    "remaining_rpd": (st["day"]["remaining_requests"]
+                                      if st["day"]["remaining_requests"] is not None
+                                      else (L.rpd - st["day"]["requests"]
+                                            if L.rpd is not None else None))},
+            "week": {"key": st["week"]["key"], "requests": st["week"]["requests"],
+                     "tokens": st["week"]["tokens"], "limit_rpw": L.rpw},
+            "exhausted": dict(st["exhausted"]),
+        }
+
     def snapshot(self, now: float) -> dict:
         fd = self._locked()
         try:
             st = self._load(fd)
             self._rollover(st, now)
-            L = self.limits
-            stamps = [s for s in st["tpm"]["stamps"]
-                      if now - float(s.get("t", 0.0)) < WINDOW_SECONDS]
-            tpm_used = sum(int(s.get("n", 0)) for s in stamps)
-            return {
-                "tpm": {"used": tpm_used, "limit": L.tpm},
-                "day": {"key": st["day"]["key"], "requests": st["day"]["requests"],
-                        "tokens": st["day"]["tokens"], "limit_rpd": L.rpd,
-                        "limit_tpd": L.tpd,
-                        "remaining_rpd": (st["day"]["remaining_requests"]
-                                          if st["day"]["remaining_requests"] is not None
-                                          else (L.rpd - st["day"]["requests"]
-                                                if L.rpd is not None else None))},
-                "week": {"key": st["week"]["key"], "requests": st["week"]["requests"],
-                         "tokens": st["week"]["tokens"], "limit_rpw": L.rpw},
-                "exhausted": dict(st["exhausted"]),
-            }
+            return self._snapshot_from(st, now)
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+    def snapshot_readonly(self, now: float):
+        """Read-only peek (E1 finding 5): None when no sidecar file exists — creates
+        nothing, unlike snapshot()."""
+        if not self.path.is_file():
+            return None
+        fd = self._locked(create=False)
+        if fd == -1:
+            return None
+        try:
+            st = self._load(fd)
+            self._rollover(st, now)
+            return self._snapshot_from(st, now)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)

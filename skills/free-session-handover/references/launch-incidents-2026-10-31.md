@@ -12,7 +12,7 @@ Recorded so the SKILL.md body stays lean; the imperative steps live in SKILL.md 
    and pass the absolute path into the window command.
 3. **Verify with a port/LISTEN check, not pgrep.** `pgrep -f "remote-session.sh <alias>"` also
    matches the sudo-in-terminal.sh driver's own argv, so it "verifies" a launch that never
-   started. `lsof -nP -iTCP:4141-4151 -sTCP:LISTEN` plus `handover-verify.sh` (below) are the real
+   started. `lsof -nP -iTCP:<proxy band, default 4141-4190> -sTCP:LISTEN` plus `handover-verify.sh` (below) are the real
    checks.
 4. **`handover-verify.sh --expect` must match a text line from the doc, not its path.**
    `--prompt-file` sends the file's CONTENTS as the first prompt; the path never appears in the

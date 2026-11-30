@@ -738,6 +738,35 @@ def tier_label(tier: str, provider: str) -> str:
     return "" if tier == "unknown" else tier
 
 
+# --- R5: catalog-listed-but-unreachable models (probe results, expiring marks) --------------
+def _unreachable_marks() -> dict:
+    """The ONE marks reader for the picker (R5): probe results under the R1-A config dir,
+    TTL-expired entries already dropped by the probe module. Never reads the env directly."""
+    try:
+        import importlib
+        import session_menu_state as sms
+        probe = importlib.import_module("csl_model_probe")
+        cfg = sms.config_dir()
+        return probe.load_marks(cfg)
+    except Exception:
+        return {}
+
+
+def unreachable_sentence(mark, key: str = "P") -> str:
+    """The infobox sentence for a marked model (no-hidden-changes: say WHY it is greyed)."""
+    if not isinstance(mark, dict):
+        return ""
+    import datetime as _dt
+    try:
+        since = _dt.datetime.fromtimestamp(float(mark.get("since", 0)), _dt.timezone.utc)
+        hhmm = since.strftime("%H:%M")
+    except (TypeError, ValueError, OSError):
+        hhmm = "??:??"
+    return (f"temporarily not reachable — no answer since {hhmm} UTC; "
+            f"re-check with {key}. Still listed in the catalog, so this mark expires — "
+            f"it never means retired.")
+
+
 # --- settings ----------------------------------------------------------------------------
 AUTO_MODE_LABELS = {0: "blind-trust", 1: "classifier", 2: "off"}
 
@@ -812,6 +841,9 @@ class Settings:
     # launchers apply via LA_THINKING_OVERRIDE (model constraints may override it, and the info
     # box says so). Persisted by the Picker through on_thinking_saved -> sms.save_thinking_session.
     thinking_session: bool | None = None
+    # 0.64.0 R4 (D4): auto-launch a free successor after a budget wall — default ON.
+    # Persisted via on_auto_takeover_saved -> save_auto_takeover_with_watch.
+    auto_takeover: bool = True
     rate_limiter: dict = field(default_factory=dict)
     # 0.50.0 (api-keys-provider-hide-toggle): provider slugs hidden from the remote
     # choose-model list; persisted via on_hidden_providers_saved. Keys stay on disk.
@@ -859,6 +891,7 @@ class Settings:
     on_temperature_saved: Callable[[str, str], object] | None = None
     # Called with (bool | None) when the user changes the session thinking toggle; persists it.
     on_thinking_saved: Callable[[bool | None], object] | None = None
+    on_auto_takeover_saved: Callable[[bool], object] | None = None
     # Last launched model per lane (for R15: remember last launched)
     last_launched_model: dict = field(default_factory=lambda: {
         "local_session": None,
@@ -1164,6 +1197,57 @@ def _toggle(s, attr):
     return (False, True), (lambda: getattr(s, attr)), (lambda v: setattr(s, attr, v))
 
 
+def takeover_watch_module():
+    """Lazy import of bin/takeover_watch.py (R4 Task 4 ships it); None until then — the
+    settings row then shows the agent state as n/a instead of failing the whole screen."""
+    try:
+        import importlib
+        return importlib.import_module("takeover_watch")
+    except Exception:
+        return None
+
+
+def _takeover_watch_state_label() -> str:
+    tw = takeover_watch_module()
+    if tw is None:
+        return "n/a"
+    try:
+        st = tw.status()
+    except Exception:
+        return "unknown"
+    if st.get("loaded"):
+        return "loaded"
+    if st.get("installed"):
+        return "installed"
+    return "not installed"
+
+
+def save_auto_takeover_with_watch(config_dir, value: bool) -> str | None:
+    """Persist the opt-out AND install/uninstall the launchd watch agent with it, so the
+    settings row shows the agent's real resulting state (no-hidden-changes)."""
+    warning = sms.save_auto_takeover(config_dir, value)
+    tw = takeover_watch_module()
+    if tw is not None:
+        try:
+            (tw.install() if value else tw.uninstall())
+        except Exception as exc:
+            if warning is None:
+                warning = f"takeover watch agent: {exc}"
+    return warning
+
+
+def _auto_takeover_setting(s: Settings):
+    def put(v):
+        s.auto_takeover = v
+        if s.on_auto_takeover_saved:
+            s.on_auto_takeover_saved(v)
+    label = (f"{ec.gap(ec.SESSION_EMOJI_FREE_API_STR)}Auto-launch a free successor after a "
+             f"budget wall: {'ON' if s.auto_takeover else 'OFF'} "
+             f"(agent: {_takeover_watch_state_label()})")
+    # key 'i': free on both lane screens and not a filter-submenu key (h/f/u/x are reserved)
+    return setting("i", label, (False, True), lambda: s.auto_takeover, put, labels=("OFF", "ON"))
+
+
 def _common_toggles(s: Settings, include_watcher: bool):
     acts = [
         setting("a", f"{ec.EMOJI_AUTO_MODE_STR} Auto-mode: {AUTO_MODE_LABELS[s.auto_mode]}",
@@ -1186,6 +1270,8 @@ def _common_toggles(s: Settings, include_watcher: bool):
         # submenu (FilterSubmenuTests) — keep this row off both.
         setting("d", f"{ec.gap(ec.EMOJI_BLOCK_STR)}Always block Github releases in \"blind-trust\" mode: {'ON' if s.deny_gh_release else 'OFF'}",
                 *_toggle(s, "deny_gh_release"), labels=("OFF", "ON")),
+        # 0.64.0 R4 (D4): the auto-successor opt-out (key 'i' — 'f' belongs to the filter submenu).
+        _auto_takeover_setting(s),
     ]
     if include_watcher:
         acts.append(setting("w", f"{ec.EMOJI_WATCHER_STR} Watcher: {'ON' if s.watcher else 'OFF'}",
@@ -1590,7 +1676,7 @@ class LocalScreen(Screen):
     def _choose_model_label(self):
         return "Choose model…" if not self._choose_model_visible else "Choose model (shown)"
 
-    def info_text(self, item_id: str | None) -> str:
+    def info_text(self, item_id: str | None) -> str:  # R5
         """The info box under the open local list (0.41.0): the readable name over the exact
         alias -- the one `csl <alias>` takes -- and how the model is served."""
         mdl = self.models.get(item_id) if item_id else None
@@ -1915,7 +2001,13 @@ class RemoteScreen(Screen):
                 pinned = size_sorted(pinned, lambda a: self._catalog_size(prov, a.model_id))
             if self.search:
                 pinned = [a for a in pinned if self._matches(a.model_id, a.display)]
-            items = [Item(a.alias, self._pin_row_label(prov, a))
+            # R5: grey out unreachable models per-provider; a mark means the probe
+            # saw the target and it is not reachable. The infobox sentence explains why.
+            # The rebuild iterates the AGENTS (pinned) — never the built Item list,
+            # which has no .alias (2026-11-28: R5 regression, 44 picker tests red on main).
+            marks = _unreachable_marks()
+            items = [Item(a.alias, self._pin_row_label(prov, a) + "  · not reachable"
+                         if marks.get(a.alias) else self._pin_row_label(prov, a))
                      for a in pinned]
             items += self._catalog_items(prov, pinned)
             # 0.51.0 (user): when local-capable rows ARE shown, they sit at the very BOTTOM
@@ -2140,7 +2232,7 @@ class RemoteScreen(Screen):
         if open_group:
             self.accordion.expand(open_group)
 
-    def info_text(self, item_id: str | None) -> str:
+    def info_text(self, item_id: str | None) -> str:  # R5
         """The info box under the model list: the model's display name, its lane, and its
         short-form note (config/remote-model-notes.json), or a hint when nothing is pointed
         at. Only models get a box — group headers and the no-keys instruction get the hint.
@@ -2174,6 +2266,11 @@ class RemoteScreen(Screen):
             note = strip_leading_name(agent.display, note)   # 0.49.3 (H4): no name echo on line 2
         if agent.provider == "nvidia":
             note = (note + " " if note else "") + NVIDIA_MODEL_QUOTA_SHORT
+        # R5: unreachable mark appends its sentence to the infobox
+        marks = _unreachable_marks()
+        mark = marks.get(agent.alias)
+        if mark:
+            notices.append(unreachable_sentence(mark))
         base = f"{agent.display}\n{note}" if note else f"{agent.display}\nNo notes for this model yet."
         # 0.62.0 C8: the limits/quota infobox from provider-limits.json (+ today's usage)
         snap = None
@@ -2269,6 +2366,20 @@ class RemoteScreen(Screen):
 
     def _cycle_effort(self):
         self._set_effort(_next(effort_choices("remote_api_session"), self.settings.remote_effort))
+
+    def _trigger_recheck(self, model: str):
+        """Re-probe a single model on demand (the re-check key). Runs the probe, updates the
+        mark (or drops it if reachable), and refreshes the screen."""
+        import probe
+        st = probe.probe_provider(model, gate_provider=None, deadline_s=20.0)
+        if st["state"] == "reachable":
+            # drop the mark
+            probe.delete_mark(config_dir=None, alias=model)
+        else:
+            # update the mark with the fresh state (and TTL)
+            import csl_model_probe as probe_mod
+            probe_mod.save_mark(None, model, st["state"], ttl_s=900.0, now=time.time())
+        self._regroup()
 
     def _set_effort(self, value):
         s = self.settings
@@ -2420,6 +2531,8 @@ class RemoteFiltersScreen(Screen):
 
     def _put_remote_filter(self, key, v):
         """0.62.0 C9: persist a remote_filters toggle (schema 11) and regroup the list."""
+        if self.settings.remote_filters is None:   # in-memory default is None (Settings:769)
+            self.settings.remote_filters = {}
         self.settings.remote_filters[key] = bool(v)
         # Persist through the injected saver like every other setting, so the write lands in
         # the same dir the store is READ from (LA_SESSION_MENU_CONFIG_DIR / the GUI's Savers);
@@ -2489,6 +2602,11 @@ class CloudConfigScreen(Screen):
                    lambda: self._cycle_route("agent"),
                    step=lambda d: self._cycle_route("agent", d),
                    labels=tuple(cse.ROUTE_LABELS[k] for k in cse.ROUTE_MODES)),
+            setting("n", f"{ec.EMOJI_SHIELD_STR}  Plan routing check: "
+                         f"{cse.PLAN_CHECK_LABELS[cse.plan_check()]}",
+                    (False, True), lambda: cse.plan_check(),
+                    lambda v: cse.save_plan_check(bool(v)),
+                    labels=(cse.PLAN_CHECK_LABELS[False], cse.PLAN_CHECK_LABELS[True])),
             Action("t", f"Dispatch timeout tier (free-agent-tool.py): "
                         f"{cse.TIMEOUT_TIER_LABELS[cse.timeout_tier()]}",
                    lambda: self._cycle_timeout_tier(),
@@ -2605,7 +2723,7 @@ class CloudConfigScreen(Screen):
         if self.settings.on_flash:
             self.settings.on_flash(f"Auto-mode probe: {verdict}" + (f" — {evidence[:80]}" if evidence else ""))
 
-    def info_text(self, item_id: str | None) -> str:
+    def info_text(self, item_id: str | None) -> str:  # R5
         """The three routing modes, each with its one-line contract (plain Action rows pass
         item_id=None, so the box always shows the whole table); the gateway cost box appears
         ONLY when the cached verdict is not-eligible (A3: facts, only for users it applies to)."""
@@ -3464,7 +3582,7 @@ class APIKeysScreen(Screen):
         state = "currently hidden" if hidden else "currently shown"
         return f"{'show' if hidden else 'hide'}:{slug}", f"{verb} {slug} in the choose-model list ({state})"
 
-    def info_text(self, item_id: str | None) -> str:
+    def info_text(self, item_id: str | None) -> str:  # R5
         """The info box under the list: what the highlighted provider needs BEFORE a key works
         (its setup steps, incl. account requirements such as Vercel's credit card) plus the
         registry's measured notes. Shown for a provider row and for its Open/Add items."""
@@ -3651,7 +3769,7 @@ class LowkeyScreen(Screen):
         self._api_by_id = {}                   # item id -> RemoteAgent, built in set_models
         self.set_models(models or [])
 
-    def info_text(self, item_id: str | None) -> str:
+    def info_text(self, item_id: str | None) -> str:  # R5
         """The info box under the list (0.54.0 D3: lowkey is a model-list screen now)."""
         if item_id and item_id in self._api_by_id:
             a = self._api_by_id[item_id]

@@ -63,7 +63,11 @@ class PromoteNormalizesKeg(unittest.TestCase):
         keg_based_venv(self.target, self.brew, "3.14.8_2")
         env = {k: v for k, v in os.environ.items()
                if k not in ("LA_LIVE_CONFIG_DIR", "_LA_LIVE_FOR", "LA_CONFIG_DIR", "LA_RAPID_BIN",
-                            "HOMEBREW_PREFIX")}
+                            "HOMEBREW_PREFIX", "LA_USER_STATE_DIR")}
+        # Name the sandbox state root EXPLICITLY: conftest forces LA_USER_STATE_DIR to its own
+        # (empty-seeded) sandbox, which would outrank the HOME-default resolution this fixture
+        # relies on and the manager would resolve the wrong live config (no pin moved).
+        env["LA_USER_STATE_DIR"] = str(self.home / ".local" / "share" / "free-agents")
         env["HOME"] = str(self.home)
         env["HOMEBREW_PREFIX"] = str(self.brew.root)   # durability only recognises real prefixes
         self.env = mock.patch.dict(os.environ, env, clear=True)
@@ -131,8 +135,12 @@ class PromoteViaCliNormalizesKeg(PromoteNormalizesKeg):
         env = dict(os.environ)
         env["HOME"] = str(self.home)
         env["HOMEBREW_PREFIX"] = str(self.brew.root)
-        for k in ("LA_LIVE_CONFIG_DIR", "_LA_LIVE_FOR", "LA_CONFIG_DIR", "LA_RAPID_BIN"):
+        for k in ("LA_LIVE_CONFIG_DIR", "_LA_LIVE_FOR", "LA_CONFIG_DIR", "LA_RAPID_BIN",
+                  "LA_USER_STATE_DIR"):
             env.pop(k, None)
+        # Same as setUp: the child must resolve THIS sandbox's state config, not conftest's
+        # forced (empty) fence sandbox.
+        env["LA_USER_STATE_DIR"] = str(self.home / ".local" / "share" / "free-agents")
         r = subprocess.run([sys.executable, str(REPO / "install" / "manage-backend.py"),
                             "--home", str(self.home), "--backend", "rapid-mlx",
                             "promote", "0.2.0", "--repo", str(self.repo)],

@@ -83,6 +83,36 @@ unknown_fallback=false
 _s="${BASH_SOURCE[0]}"; while [ -h "$_s" ]; do _d="$(cd -P "$(dirname "$_s")" && pwd)"; _s="$(readlink "$_s")"; case "$_s" in /*) ;; *) _s="$_d/$_s";; esac; done
 IDENTITY_DIR="$(cd -P "$(dirname "$_s")" && pwd)"
 
+# 0.67.0: the proxy band's ONE definition lives in config/remote-agents.sh (sourced via
+# this script's own symlink-resolved dir — no hard-coded checkout path).
+if [ -f "$IDENTITY_DIR/../config/remote-agents.sh" ]; then
+  # shellcheck source=/dev/null
+  . "$IDENTITY_DIR/../config/remote-agents.sh"
+fi
+command -v la_in_proxy_band >/dev/null 2>&1 || la_in_proxy_band() {
+  local p="${1:-}" lo hi
+  case "$p" in ''|*[!0-9]*) return 2 ;; esac
+  lo="${LA_REMOTE_PROXY_PORT_MIN:-4141}"; hi="${LA_REMOTE_PROXY_PORT_MAX:-4190}"
+  case "$lo" in ''|*[!0-9]*) lo=4141 ;; esac
+  case "$hi" in ''|*[!0-9]*) hi=4190 ;; esac
+  (( p >= lo && p <= hi ))
+}
+# _url_in_proxy_band <url> — loopback host + port inside the proxy band (bash 3.2-safe)
+_url_in_proxy_band() {
+  local url="$1" rest host port
+  case "$url" in http://*|https://*) rest="${url#*://}" ;; *) return 1 ;; esac
+  rest="${rest%%/*}"; rest="${rest%%\?*}"
+  host="${rest%%:*}"; port="${rest##*:}"
+  [ "$host" = "localhost" ] || [ "$host" = "127.0.0.1" ] || return 1
+  case "$port" in ''|*[!0-9]*) return 1 ;; esac
+  la_in_proxy_band "$port"
+}
+# normalize a loopback proxy-band URL to a synthetic token so the kind case below matches
+# the BAND, not a hard-coded port list
+_url_kind_token() {
+  if _url_in_proxy_band "${1:-}"; then echo "free_api_proxy"; else echo "${1:-}"; fi
+}
+
 # config-lib.sh needs bash 4+: it uses `declare -A` and process substitution. macOS ships
 # /bin/bash 3.2, and `#!/usr/bin/env bash` picks THAT whenever Homebrew is not on PATH --
 # which is exactly what happens when a statusline or hook is spawned with a minimal
@@ -155,7 +185,7 @@ provider_display="Unknown"
 theme_identifier="unknown"
 spinner_profile_id="unknown"
 
-case "${ANTHROPIC_BASE_URL:-}" in
+case "$(_url_kind_token "${ANTHROPIC_BASE_URL:-}")" in
   http://localhost:800[0-9]|http://localhost:8010|http://127.0.0.1:800[0-9]|http://127.0.0.1:8010)
     session_kind="local"
     session_emoji="$SESSION_EMOJI_LOCAL"
@@ -170,10 +200,10 @@ case "${ANTHROPIC_BASE_URL:-}" in
       *) provider_display="Local (unknown backend)"; spinner_profile_id="local-unknown" ;;
     esac
     ;;
-  http://localhost:414[1-9]|http://localhost:415[01]|http://127.0.0.1:414[1-9]|http://127.0.0.1:415[01])
+  free_api_proxy)
     session_kind="free_api"
     session_emoji="$SESSION_EMOJI_FREE_API"
-    evidence="endpoint=${ANTHROPIC_BASE_URL##*/} (free API proxy, range 4141-4151)"
+    evidence="endpoint=${ANTHROPIC_BASE_URL##*/} (free API proxy, band ${LA_REMOTE_PROXY_PORT_MIN:-4141}-${LA_REMOTE_PROXY_PORT_MAX:-4190})"
     # Use LA_REMOTE_PROVIDER if available, otherwise fall back to generic
     if [ -n "${LA_REMOTE_PROVIDER:-}" ]; then
       case "${LA_REMOTE_PROVIDER}" in

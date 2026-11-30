@@ -148,7 +148,9 @@ def make_git_refs_probe(repo):
 
 
 def make_file_regex_probe(path, pattern):
-    rx = re.compile(pattern)
+    # MULTILINE: ^ and $ anchor at line boundaries, not only at file start/end — a log line
+    # 'READY: x' anywhere in the file must match '^READY: ' (inline (?m) patterns unaffected)
+    rx = re.compile(pattern, re.MULTILINE)
 
     def probe(_now):
         p = Path(path)
@@ -349,8 +351,13 @@ def self_test():
         check("refs-change fires on push", pr(time.time()).detected)
 
         f = tmp / "f.txt"
-        f.write_text("hello needle")
-        check("file-regex fires", make_file_regex_probe(str(f), "needle")(time.time()).detected)
+        # the positive sits MID-FILE behind a non-matching line and is found via a ^ anchor:
+        # planted at file start it could not catch a missing re.MULTILINE
+        f.write_text("line one\nREADY: x")
+        check("file-regex ^ anchor fires mid-file",
+              make_file_regex_probe(str(f), "^READY: ")(time.time()).detected)
+        check("file-regex plain match fires",
+              make_file_regex_probe(str(f), "line one")(time.time()).detected)
         check("file-regex control silent",
               not make_file_regex_probe(str(f), "absent")(time.time()).detected)
 

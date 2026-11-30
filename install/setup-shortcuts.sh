@@ -2,7 +2,8 @@
 # setup-shortcuts.sh — OPTIONAL convenience installer (idempotent, safe to re-run).
 #
 # Sets up two conveniences and nothing else:
-#   1. `csl` (the session selector) on your PATH via a symlink in ~/.local/bin
+#   1. `csl` (the session selector) on your PATH via a symlink in ~/.local/bin,
+#      plus `free-agents` / `free-agent` as aliases of the same script (0.67.5)
 #   2. `local-*` shell aliases in your shell rc, inside a clearly-fenced block
 #
 # It does NOT modify your Claude Code settings, download models, or touch the backend. Re-run it
@@ -18,10 +19,13 @@ esac
 
 BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/../bin" && pwd)"
 
-# 1. csl on PATH
+# 1. csl on PATH, plus the free-agents / free-agent aliases (0.67.5: 'free-agents api' opens the
+#    Remote Free API lane, 'free-agents local' the Local lane — same script as csl)
 mkdir -p "$HOME/.local/bin"
 ln -sf "$BIN/csl" "$HOME/.local/bin/csl"
-echo "✓ csl -> ~/.local/bin/csl"
+ln -sf "$BIN/csl" "$HOME/.local/bin/free-agents"
+ln -sf "$BIN/csl" "$HOME/.local/bin/free-agent"
+echo "✓ csl, free-agents, free-agent -> ~/.local/bin"
 case ":$PATH:" in *":$HOME/.local/bin:"*) : ;; *) echo "  ⚠ add ~/.local/bin to your PATH to use 'csl' directly";; esac
 
 # 2. shell alias block (zsh or bash)

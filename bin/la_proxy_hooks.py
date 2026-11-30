@@ -259,7 +259,7 @@ def _request_kind(kwargs: dict) -> str | None:
 def _estimate_tokens(kwargs: dict) -> int:
     """0.62.3 review fix: tokens booked in the quota sidecar at grant time — the completion
     cap plus a flat prompt estimate (chars//4). The REAL usage reconciles on success via
-    note_success(tokens_used, booked) -> quota.refund(booked - used)."""
+    note_success(tokens_used, receipt) -> quota.settle(receipt, used)."""
     try:
         mx = int(kwargs.get("max_tokens") or 0)
     except (TypeError, ValueError):
@@ -499,29 +499,113 @@ BRIDGE_SHIM_STATE = ""   # "" until the first install; then installed | upstream
 _CALL_429_RECORDS: dict[str, dict] = {}   # litellm_call_id -> {"retry_after": seconds, "at": t}
 _RECORD_TTL = 600.0
 
-# 0.63.1 hotfix: tokens booked at pre-call, by litellm_call_id, for the success hook. NEVER in
-# the request kwargs: LiteLLM forwards unknown kwargs upstream and NVIDIA NIM 400s every request
-# on them (0.62.3 put `_la_booked_tokens` there). Entries expire like _CALL_429_RECORDS.
-_CALL_BOOKED: dict[str, int] = {}
-_CALL_BOOKED_AT: dict[str, float] = {}
+# 0.63.4: the grant-time booking's RECEIPT, by litellm_call_id, for the success hook —
+# settle(receipt, used) reconciles exactly that reservation. NEVER in the request kwargs:
+# LiteLLM forwards unknown kwargs upstream and NVIDIA NIM 400s every request on them
+# (0.62.3 put `_la_booked_tokens` there). A receipt lives exactly as long as its request:
+# the failure callback pops it (the sidecar booking STAYS — the provider may have counted
+# the tokens), and the prune below only drops entries no live request can still own.
+from quota_ledger import Receipt
+
+# The longest a live request can hold a booking: the patient-tier queue cap plus the stream
+# silence timeout, doubled as the safety factor for callbacks that never fire. Both derive
+# from their real sources — the limiter's stretched-wait cap (ONE source of truth, shared
+# with stretched_wait()) and the LA_STREAM_TIMEOUT default remote-session.sh bakes into the
+# proxy YAML. An OLD rate_limiter running next to this hook (mixed fleet) has neither
+# constant: fall back to the documented figures rather than refuse to start — the bound
+# caps memory, it is never a correctness tool.
+try:
+    from rate_limiter import STRETCHED_WAIT_CAP as MAX_WAIT_S
+except ImportError:                                        # mixed fleet, pre-receipt limiter
+    MAX_WAIT_S = 1800.0
+    print("la_proxy_hooks: rate_limiter has no STRETCHED_WAIT_CAP (pre-receipt limiter?); "
+          "using 1800 s for the booking bound", file=sys.stderr)
+_raw_stream_timeout = os.environ.get("LA_STREAM_TIMEOUT")
+try:
+    STREAM_TIMEOUT_S = float(_raw_stream_timeout or 600.0)   # "0" (disabled) -> 0: bound 2x queue; default matches remote-session.sh (0.67.3)
+except ValueError:
+    STREAM_TIMEOUT_S = 600.0
+    print(f"la_proxy_hooks: LA_STREAM_TIMEOUT='{_raw_stream_timeout}' is not a number; "
+          "using 600 s for the booking bound", file=sys.stderr)
+_RECORD_BOUND = 2.0 * (float(MAX_WAIT_S) + STREAM_TIMEOUT_S)
 
 
-def _book_call(kwargs: dict, tokens: int) -> None:
-    import time
-    now = time.time()
-    for k in [k for k, t in _CALL_BOOKED_AT.items() if now - t > _RECORD_TTL]:
+def _repo_version() -> str:
+    """The repo's VERSION file (one line), or 'receipt' when it cannot be read."""
+    try:
+        return (_BIN.parent / "VERSION").read_text().strip() or "receipt"
+    except OSError:
+        return "receipt"
+
+
+def _disk_receipts_api(path: Path) -> int:
+    """The RECEIPTS_API marker in the ON-DISK source (parsed, never executed — the
+    file may be a different version than the loaded module). No marker -> 0."""
+    try:
+        m = re.search(r"^RECEIPTS_API\s*=\s*(\d+)", path.read_text(), re.M)
+        return int(m.group(1)) if m else 0
+    except OSError:
+        return 0
+
+
+def _warn_pre_receipt_limiter(loaded: dict | None = None, version: str | None = None) -> None:
+    """ONE launch-time line per stale module: this process LOADED pre-receipt limiter or
+    ledger code while the on-disk source has the receipts API (the proxy started before
+    an update). The loaded code's wholesale sidecar rewrites drop receipt ids, so exact
+    quota receipts stay wrong until the proxy is restarted — say so, and NEVER restart
+    anything here (a restart would kill the sessions on that proxy)."""
+    levels = loaded if loaded is not None else {
+        name: int(getattr(sys.modules.get(name), "RECEIPTS_API", 0) or 0)
+        for name in ("quota_ledger", "rate_limiter")}
+    for name, have in levels.items():
+        disk = _disk_receipts_api(_BIN / f"{name}.py")
+        if disk > have:
+            v = version or _repo_version()
+            print(f"free-agents: this proxy runs pre-{v} limiter code — restart it to "
+                  f"get exact quota receipts ({name}: loaded {have}, on disk {disk})",
+                  file=sys.stderr)
+
+
+_warn_pre_receipt_limiter()   # launch-time check; silent when loaded == on-disk
+
+_CALL_BOOKED: dict[str, Receipt] = {}
+# 0.63.4: the provider the pre-call booked under, by call id. The SUCCESS event reports
+# the RESOLVED model ('openai/...' for a groq/openai/... deployment), so re-deriving the
+# provider there finds no limits entry and the settle never runs (measured 2026-11-25).
+_CALL_PROVIDER: dict[str, tuple] = {}   # litellm_call_id -> (provider, at)
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _book_call(kwargs: dict, receipt) -> None:
+    now = _now()
+    for k in [k for k, r in _CALL_BOOKED.items() if now - r.at > _RECORD_BOUND]:
         _CALL_BOOKED.pop(k, None)
-        _CALL_BOOKED_AT.pop(k, None)
+    # prune the provider notes by their OWN timestamps: a failed call pops its
+    # _CALL_BOOKED entry early, so its _CALL_PROVIDER entry must not leak
+    for k in [k for k, v in _CALL_PROVIDER.items() if now - float(v[1]) > _RECORD_BOUND]:
+        _CALL_PROVIDER.pop(k, None)
     call_id = str((kwargs or {}).get("litellm_call_id") or "")
-    if call_id:
-        _CALL_BOOKED[call_id] = int(tokens)
-        _CALL_BOOKED_AT[call_id] = now
+    if call_id and receipt is not None:
+        _CALL_BOOKED[call_id] = receipt
 
 
-def _take_booked(kwargs: dict) -> int:
+def _note_call_provider(kwargs: dict, provider: str) -> None:
     call_id = str((kwargs or {}).get("litellm_call_id") or "")
-    _CALL_BOOKED_AT.pop(call_id, None)
-    return int(_CALL_BOOKED.pop(call_id, 0) or 0)
+    if call_id and provider:
+        _CALL_PROVIDER[call_id] = (provider, _now())
+
+
+def _take_call_provider(kwargs: dict):
+    v = _CALL_PROVIDER.pop(str((kwargs or {}).get("litellm_call_id") or ""), None)
+    return (v[0] if v else None) or None
+
+
+def _take_booked(kwargs: dict):
+    call_id = str((kwargs or {}).get("litellm_call_id") or "")
+    return _CALL_BOOKED.pop(call_id, None)
 
 
 def _record_call_rate_limited(call_id: str, retry_after: float | None) -> None:
@@ -570,6 +654,141 @@ def _retry_after_for_chain(exc) -> float | None:
         if secs and secs > 0:
             best = secs if best is None else min(best, secs)
     return best
+
+
+# ---- R3: clean mid-stream end (plan ~/.claude/plans/2026-11-24-free-agents-r3-mid-stream-death-and-silent-tool-calls.md)
+# When an upstream stream dies AFTER >=1 chunk (NVIDIA NIM buffers tool-call arguments into one
+# final chunk and cuts ~300 s-silent connections), LiteLLM 1.110.x turns it into a 500 and the
+# partial turn is lost. The hook below ends the Anthropic stream VALIDLY instead: close the open
+# block, append a [free-agents] hint text block, then message_delta(end_turn) + message_stop.
+
+_YEL = "\x1b[33m"   # yellow — readable at a glance where the terminal renders ANSI; plain text otherwise
+_RST = "\x1b[0m"
+# 0.67.3: the in-stream hint is SHORT and user-facing only. The agent-facing recovery guidance
+# (HINT_AGENT) is NOT streamed — it renders as assistant text and stalls the turn; the hook writes
+# it to a sidecar that the Stop hook (hooks/midstream-nudge.py) delivers as hook output, so the
+# session gets the nudge without waiting for the user.
+HINT_SPLIT = (_YEL + "[free-agents] The provider closed this response mid-stream ({reason}, {secs} s "
+              "after the last data) — the last tool call may have been lost and nothing was written. "
+              "Recovery steps follow this turn." + _RST)
+HINT_GENERIC = (_YEL + "[free-agents] The provider closed this response mid-stream ({reason}, {secs} s "
+                "after the last data). The text above may be incomplete; reply \"continue\" to resume." + _RST)
+HINT_AGENT = ("[free-agents] mid-stream cut ({reason}, {secs} s of silence): the provider's idle "
+              "limit closed the response; the last tool call was lost. Write large files in parts — a "
+              "first section under 6,000 characters, then append each further section with its own "
+              "Edit call. Do not retry the same oversized call. Reply \"continue\" to resume.")
+
+
+class _StreamState:
+    """Plain class, NOT @dataclass: the proxy loads this module via importlib WITHOUT putting it
+    in sys.modules, and dataclass+PEP-563 then crashes in _is_type (None.__dict__)."""
+    saw_message_start = False
+    open_block_index = None
+    next_index = 0
+    last_kind = "none"          # "thinking" | "text" | "tool_use" | "none"
+    saw_thinking = False
+    text_or_tool_after_thinking = False
+    saw_text = False
+    input_tokens = None
+    output_tokens = 0
+    saw_message_stop = False
+    last_chunk_at = 0.0
+
+    def __init__(self, **kw):
+        for k, v in kw.items():
+            setattr(self, k, v)
+
+
+def _note(chunk, st: _StreamState) -> None:
+    """The ONE chunk parser (extended from the hook's former closure): bytes SSE lines or dict
+    events. Updates st in place; never parses twice."""
+    ev = chunk
+    if isinstance(chunk, (bytes, bytearray)):
+        for line in str(chunk, "utf-8", "replace").splitlines():
+            if line.startswith("data:"):
+                try:
+                    ev = json.loads(line[5:].strip())
+                except json.JSONDecodeError:
+                    continue
+                break
+    if not isinstance(ev, dict):
+        return
+    t = ev.get("type")
+    if t == "message_start":
+        st.saw_message_start = True
+        try:
+            st.input_tokens = int(ev["message"]["usage"].get("input_tokens") or 0)
+        except (KeyError, TypeError, ValueError):
+            st.input_tokens = 0
+    elif t == "content_block_start":
+        cb = ev.get("content_block") or {}
+        idx = int(ev.get("index", st.next_index))
+        st.open_block_index = idx
+        st.next_index = max(st.next_index, idx + 1)
+        kind = cb.get("type") or "text"
+        st.last_kind = kind
+        if kind == "thinking":
+            st.saw_thinking = True
+        elif kind in ("text", "tool_use") and st.saw_thinking:
+            st.text_or_tool_after_thinking = True
+    elif t == "content_block_stop":
+        st.open_block_index = None
+    elif t == "content_block_delta":
+        d = ev.get("delta") or {}
+        if d.get("type") == "text_delta" and d.get("text"):
+            st.saw_text = True
+            if st.saw_thinking:
+                st.text_or_tool_after_thinking = True
+    elif t == "message_delta":
+        u = ev.get("usage") or {}
+        if isinstance(u.get("output_tokens"), int):
+            st.output_tokens = u["output_tokens"]
+    elif t == "message_stop":
+        st.saw_message_stop = True   # R3 review: never append a tail after a closed message
+
+
+def _midstream_tail(state: _StreamState, exc: BaseException, silence_s: float) -> list[bytes]:
+    """PURE: the SSE events (bytes, `data: {...}\\n\\n` — the Phase 0 capture's wire framing) that
+    close an open block, append the hint text block at next_index, then end_turn + message_stop.
+    Returns [] when no message_start was seen (the caller must re-raise)."""
+    if not state.saw_message_start:
+        return []
+    reason = type(exc).__name__          # class name only — never the message (may carry URLs/keys)
+    secs = max(0, int(round(silence_s)))
+    split = state.last_kind == "thinking"   # died during/after reasoning, nothing else after it
+    hint = (HINT_SPLIT if split else HINT_GENERIC).format(reason=reason, secs=secs)
+    events = []
+    if state.open_block_index is not None:
+        events.append({"type": "content_block_stop", "index": state.open_block_index})
+    events.append({"type": "content_block_start", "index": state.next_index,
+                   "content_block": {"type": "text", "text": ""}})
+    events.append({"type": "content_block_delta", "index": state.next_index,
+                   "delta": {"type": "text_delta", "text": hint}})
+    events.append({"type": "content_block_stop", "index": state.next_index})
+    events.append({"type": "message_delta",
+                   "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                   "usage": {"output_tokens": state.output_tokens}})
+    events.append({"type": "message_stop"})
+    # full SSE framing — `event: <type>` AND `data: {...}` — what the Anthropic SDK expects;
+    # a bare data: line made the real CLI fall back to a non-streaming retry
+    return [f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events]
+
+
+def _write_midstream_note(split: bool, reason: str, silence_s: float) -> None:
+    """0.67.3: sidecar the Stop hook reads — proxy-<port>.midstream.json in RUNDIR (same dir as
+    proxy-<port>.log). Best-effort: a missing port or unwritable dir must never break the tail."""
+    try:
+        port = os.environ.get("LA_PROXY_PORT") or ""
+        if not port:
+            return
+        rundir = os.environ.get("RUNDIR") or os.path.join(os.environ.get("TMPDIR", "/tmp"),
+                                                          "local-agents-remote")
+        secs = max(0, int(round(silence_s)))
+        Path(rundir, f"proxy-{port}.midstream.json").write_text(json.dumps({
+            "at": time.time(), "reason": reason, "secs": secs, "split": split,
+            "agent": HINT_AGENT.format(reason=reason, secs=secs)}))
+    except Exception:
+        pass
 
 
 class _ZeroChunkGuard:
@@ -801,9 +1020,11 @@ class LAProxyHooks(CustomLogger):
                       f"current one", file=sys.stderr)
             # Same raise as the 0.40.0 cooling fast-fail (probed on LiteLLM 1.105.1): the router
             # answers from the next fallback at once, with zero upstream calls to this model.
-            raise litellm.RateLimitError(message=f"model {why}; skipped without an upstream call",
-                                         llm_provider=str(kwargs.get("custom_llm_provider") or ""),
-                                         model=str(kwargs.get("model") or ""))
+            skip = litellm.RateLimitError(message=f"model {why}; skipped without an upstream call",
+                                          llm_provider=str(kwargs.get("custom_llm_provider") or ""),
+                                          model=str(kwargs.get("model") or ""))
+            skip.la_self_raised = True   # L8: our own refusal is never booked
+            raise skip
         changed = None
         clamped = clamp_max_tokens(kwargs)               # fix 4: every provider
         if clamped is not None:
@@ -846,15 +1067,26 @@ class LAProxyHooks(CustomLogger):
                 from rate_limiter import _max_wait, stretched_wait, RateLimitTimeout
                 # 0.62.3 review fix: pass tokens= so the quota sidecar (tpm/tpd) actually
                 # books this request — 0.62.0 granted with tokens=0 (TPM accounting was
-                # limiter-API-only). The booked amount is kept by call id (_book_call) for the
-                # success hook -- never in kwargs, which LiteLLM forwards upstream (0.63.1).
+                # limiter-API-only). 0.63.4: the grant returns the reservation's Receipt,
+                # recorded here — AFTER the grant, never before — by call id for the
+                # success hook. Never in kwargs, which LiteLLM forwards upstream (0.63.1).
                 booked = _estimate_tokens(kwargs)
-                _book_call(kwargs, booked)
+                # mixed fleet: a proxy whose LOADED limiter predates receipts has no
+                # aacquire_grant — fall back to the old float API (old accounting, no
+                # receipt; the startup warning already said to restart it)
+                grant_api = getattr(bucket, "aacquire_grant", None)
                 try:
-                    waited = await bucket.aacquire(
-                        model=str(kwargs.get("model") or ""),
-                        max_wait=stretched_wait(_provider_of(kwargs), _max_wait(None)),
-                        tokens=booked, kind=_request_kind(kwargs))
+                    if grant_api is not None:
+                        waited, receipt = await grant_api(
+                            model=str(kwargs.get("model") or ""),
+                            max_wait=stretched_wait(_provider_of(kwargs), _max_wait(None)),
+                            tokens=booked, kind=_request_kind(kwargs))
+                    else:
+                        waited = await bucket.aacquire(
+                            model=str(kwargs.get("model") or ""),
+                            max_wait=stretched_wait(_provider_of(kwargs), _max_wait(None)),
+                            tokens=booked, kind=_request_kind(kwargs))
+                        receipt = None
                 except RateLimitTimeout as exc:
                     if "ineligible" not in str(exc):
                         raise
@@ -862,13 +1094,24 @@ class LAProxyHooks(CustomLogger):
                     # provider has not rejected yet): acquire on rpm alone and book nothing —
                     # the upstream 400 must answer and teach the real cap (fix 4), not a
                     # self-raised 429.
-                    _book_call(kwargs, 0)
                     print(f"la_proxy_hooks: estimated {booked} tokens never fit tpm; "
                           "acquiring on rpm alone", file=sys.stderr)
-                    waited = await bucket.aacquire(
-                        model=str(kwargs.get("model") or ""),
-                        max_wait=stretched_wait(_provider_of(kwargs), _max_wait(None)),
-                        tokens=0)
+                    if grant_api is not None:
+                        waited, receipt = await grant_api(
+                            model=str(kwargs.get("model") or ""),
+                            max_wait=stretched_wait(_provider_of(kwargs), _max_wait(None)),
+                            tokens=0)
+                    else:
+                        waited = await bucket.aacquire(
+                            model=str(kwargs.get("model") or ""),
+                            max_wait=stretched_wait(_provider_of(kwargs), _max_wait(None)),
+                            tokens=0)
+                        receipt = None
+                if receipt is not None:
+                    _book_call(kwargs, receipt)      # only AFTER the grant (0.63.4)
+                    # the provider the settle must resolve this receipt against: the
+                    # success event only knows the RESOLVED model (0.63.4, measured)
+                    _note_call_provider(kwargs, _provider_of(kwargs))
             except Exception as exc:
                 from rate_limiter import RateLimitTimeout
                 if not isinstance(exc, RateLimitTimeout):
@@ -888,6 +1131,12 @@ class LAProxyHooks(CustomLogger):
         return normalize_nvidia_kwargs(kwargs) if _is_nvidia(kwargs) else changed
 
     async def async_log_failure_event(self, kwargs, response_obj, start_time, end_time):
+        # 0.63.4: this call's reservation leaves the registry on ANY failure — no settle.
+        # A failed call's sidecar booking STAYS (the provider may have counted its tokens);
+        # only the receipt reference (and its provider note) is dropped, so a recycled
+        # call id can never settle it.
+        _take_booked(kwargs or {})
+        _take_call_provider(kwargs or {})
         # fix 4, any provider: a 400 naming the provider's max_tokens cap is remembered, so the
         # router's BadRequest retry and every later request go out clamped to it.
         cap = learn_output_cap(kwargs or {})
@@ -947,7 +1196,15 @@ class LAProxyHooks(CustomLogger):
         """A COMPLETED request (0.40.0): clear that model's cooldown entry and reset the
         global backoff counter. These are the only resets -- an expired pause clears
         nothing, or a model throttled for hours retried at base cooldown forever."""
-        bucket = self._bucket_for(kwargs or {})
+        # 0.63.4: the success event reports the RESOLVED model ('openai/...' for a
+        # groq/openai/... deployment), so the plain _bucket_for() lookup here found no
+        # limits entry and the settle never ran (measured 2026-11-25: bookings stayed
+        # unrefunded over the real route). Resolve the bucket from the provider the
+        # pre-call booked under, falling back to the old lookup.
+        prov = _take_call_provider(kwargs or {})
+        bucket = self._buckets.get(prov) if prov else None
+        if bucket is None:
+            bucket = self._bucket_for(kwargs or {})
         if bucket is None:
             return
         # 0.62.3 review fix: reconcile booked-vs-used in the quota sidecar when the response
@@ -964,12 +1221,13 @@ class LAProxyHooks(CustomLogger):
                         + int(getattr(usage, "completion_tokens", 0) or 0)
             except (TypeError, ValueError):
                 used = None
-        try:
-            booked = _take_booked(kwargs or {})
-        except (TypeError, ValueError):
-            booked = 0
-        bucket.note_success(str((kwargs or {}).get("model") or ""),
-                            tokens_used=used, booked=booked)
+        receipt = _take_booked(kwargs or {})
+        model = str((kwargs or {}).get("model") or "")
+        if hasattr(bucket, "aacquire_grant"):
+            bucket.note_success(model, tokens_used=used, receipt=receipt)
+        else:
+            # pre-receipt limiter (mixed fleet): old signature — booked=0 writes nothing
+            bucket.note_success(model, tokens_used=used, booked=0)
 
     async def async_pre_request_hook(self, model, messages, kwargs):
         # fix 7, native Anthropic lane only (LA_PASSTHROUGH_MODELS set): fold per-turn effort into
@@ -1030,34 +1288,13 @@ class LAProxyHooks(CustomLogger):
         # chunk the headers are sent, so an error is never changed there.
         import litellm
         yielded = 0
-        saw_text = False
-        input_tokens: int | None = None
-
-        def _note(chunk):
-            nonlocal saw_text, input_tokens
-            ev = chunk
-            if isinstance(chunk, (bytes, bytearray)):
-                for line in str(chunk, "utf-8", "replace").splitlines():
-                    if line.startswith("data:"):
-                        try:
-                            ev = json.loads(line[5:].strip())
-                        except json.JSONDecodeError:
-                            continue
-                        break
-            if not isinstance(ev, dict):
-                return
-            if ev.get("type") == "message_start":
-                try:
-                    input_tokens = int(ev["message"]["usage"].get("input_tokens") or 0)
-                except (KeyError, TypeError, ValueError):
-                    input_tokens = 0
-            if ev.get("type") == "content_block_delta" and (ev.get("delta") or {}).get("text"):
-                saw_text = True
+        st = _StreamState(last_chunk_at=time.time())
 
         try:
             async for chunk in response:
                 yielded += 1
-                _note(chunk)
+                st.last_chunk_at = time.time()
+                _note(chunk, st)
                 yield chunk
         except Exception as exc:
             if yielded == 0:
@@ -1076,8 +1313,28 @@ class LAProxyHooks(CustomLogger):
                     print(f"la_proxy_hooks: chain ended on a rate limit -> client 429 "
                           f"(retry-after {secs})", file=sys.stderr)
                     raise e2 from exc
+            # R3: mid-stream death AFTER >=1 chunk — end the Anthropic stream VALIDLY with a
+            # [free-agents] hint text block instead of letting the 500 surface. No retry: the
+            # same oversized call would be cut again (plan D1). The yielded==0 paths above and
+            # below are unchanged.
+            if st.saw_message_start:
+                if st.saw_message_stop:
+                    # R3 review (important): the message was already closed — appending a tail
+                    # would emit a duplicate message_stop and an invalid stream. Just end.
+                    print(f"la_proxy_hooks: read error after a COMPLETE message "
+                          f"({type(exc).__name__}) — ending without a tail", file=sys.stderr)
+                    return
+                silence_s = time.time() - st.last_chunk_at
+                tail = _midstream_tail(st, exc, silence_s)
+                _write_midstream_note(st.last_kind == "thinking", type(exc).__name__, silence_s)
+                for ev in tail:
+                    yield ev
+                kind = "split" if st.last_kind == "thinking" else "generic"
+                print(f"la_proxy_hooks: mid-stream death after {yielded} chunks "
+                      f"({type(exc).__name__}) -> clean end ({kind})", file=sys.stderr)
+                return
             raise
-        if yielded == 0 or (not saw_text and input_tokens == 0):
+        if yielded == 0 or (not st.saw_text and st.input_tokens == 0):
             # die0 (measured 2026-11-22): the upstream socket dies before any SSE data and
             # LiteLLM's stream wrapper synthesizes 2 empty chunks; the adapter then emits a
             # complete-looking EMPTY message (message_start..message_stop, usage all zero)

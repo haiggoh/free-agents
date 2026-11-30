@@ -501,32 +501,50 @@ def _has_key(provider: str, env) -> bool:
     return p.is_file() and p.stat().st_size > 0
 
 
+_DUMP_REGISTRY = r"""
+for a in "${LA_ALIASES[@]:-}"; do printf '%s\n' "$a"
+  r="${LA_ROLES[$a]:-}"; o="$IFS"; IFS=","
+  for t in $r; do [ -n "$t" ] && printf '%s\t%s\n' "$a" "$t"; done; IFS="$o"
+done
+for b in "${LA_ROLE_BINDINGS[@]:-}"; do
+  role="${b%%|*}"; rest="${b#*|}"; al="${rest%%|*}"
+  [ -n "$al" ] && printf '%s\t%s\n' "$al" "$role"
+done
+"""
+
+
 def local_registry_roles(env) -> dict:
-    """alias -> set(roles) from the LIVE csl config (config.local.sh, else the shipped
-    example; LA_CONFIG_SOURCE overrides). 0.56.14 (user): the source for the
-    auto-generated local dispatch list — roles from la_register's roles column and
-    la_role bindings. Pure text parse, never sources the config."""
-    import re
-    cfg = env.get("LA_CONFIG_SOURCE")
-    path = Path(cfg) if cfg else (REPO_ROOT / "config" / "config.local.sh")
-    if not path.exists():
-        path = REPO_ROOT / "config" / "config.example.sh"
+    """alias -> set(roles) from the LIVE csl registry — the config `la_load_config` resolves
+    (explicit LA_CONFIG_DIR > the tree's own config.local.sh > the state dir's > the shipped
+    example), the SAME route local_on_disk reads availability from, so roles and availability
+    can never come from different registries. The 0.56.14 text-parse read
+    REPO_ROOT/config/config.local.sh, which an INSTALLED plugin does not have (the cache ships
+    only config.example.sh) — inert there, and bab2113 reverted its default-on for exactly
+    that; fixed 2026-11-29 (train-2 E3). One bash subprocess dumps the resolved registry
+    (sourcing the config is machine-owned state — the same trust local_on_disk already
+    applies). A registry that cannot be read yields {}: the fallback list is empty, and the
+    bash-4 case (the one cause with no other visible surface) says so on stderr."""
+    script = (f'source "{REPO_ROOT / "config" / "config-lib.sh"}"; '
+              f'la_load_config >/dev/null || exit 1' + _DUMP_REGISTRY)
+    try:
+        proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if proc.returncode != 0:
+        if "bash 4" in (proc.stderr or ""):
+            print("free-agents: local fallback registry skipped — bash 4+ required for the "
+                  "config registry (associative arrays); the launchers relaunch under a "
+                  "modern bash, this python child's PATH bash is not one", file=sys.stderr)
+        return {}
     roles: dict = {}
-    if not path.exists():
-        return roles
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if line.startswith("la_register "):
-            parts = line.split()
-            if len(parts) > 1 and parts[1]:
-                r = parts[9] if len(parts) > 9 else ""
-                r = r.removeprefix("roles=")          # the field is roles=a,b
-                roles.setdefault(parts[1], set())
-                roles[parts[1]].update(x for x in re.split(r"[,\s]+", r) if x)
-        elif line.startswith("la_role "):
-            parts = line.split()
-            if len(parts) >= 3 and parts[2]:
-                roles.setdefault(parts[2], set()).add(parts[1])
+    for line in proc.stdout.splitlines():
+        if not line:
+            continue
+        if "\t" in line:
+            alias, role = line.split("\t", 1)
+            roles.setdefault(alias, set()).add(role)
+        else:
+            roles.setdefault(line, set())          # registered, untagged: serves every role
     return roles
 
 
@@ -548,11 +566,11 @@ def local_fallback_entries(env, role=None) -> list:
 
 def _local_agents_only(env) -> bool:
     """The opt-in setting (0.56.14, user): 'no remote API agents in local sessions' —
-    stored as local_registry['agents_local_only'] in the session settings."""
+    stored as local_registry['agents_local_only'] in the session-menu settings, which live in
+    session_menu_state.config_dir() (NOT CLAUDE_CONFIG_DIR: reading that dir failed open)."""
     try:
         import session_menu_state as sms
-        cfg = env.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
-        return bool(sms.load(Path(cfg)).local_registry.get("agents_local_only"))
+        return bool(sms.load(sms.config_dir()).local_registry.get("agents_local_only"))
     except Exception:
         return False
 
@@ -577,11 +595,22 @@ def availability(entry, env, local_ok=None) -> str:
     return f"unknown kind {entry.get('kind')!r}"
 
 
+class UnknownRole(ValueError):
+    """A caller asked for a role name the roster does not use (a typo)."""
+
+
 def request_role(input_data):
     """The role a request asks for: an explicit "role", else one implied by subagent_type.
-    None (no filter) for general-purpose work, so the plain preference order applies."""
+    None (no filter) for general-purpose work, so the plain preference order applies.
+    An unknown explicit role raises UnknownRole: it would match no entry, so the chain would
+    silently reorder instead of failing (measured 2026-11-26: role=reviewer)."""
     if input_data.get("role"):
-        return input_data["role"]
+        role = input_data["role"]
+        if role not in ROLE_THINKING_DEFAULT:
+            raise UnknownRole(f"role {role!r} is not a dispatch role (valid: "
+                              f"{', '.join(sorted(ROLE_THINKING_DEFAULT))}) — an unknown name "
+                              "matches no entry, so the dispatch chain would silently reorder")
+        return role
     st = input_data.get("subagent_type", "general-purpose")
     return None if st == "general-purpose" else ROLE_MAP.get(st)
 
@@ -604,8 +633,8 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
             rest.append(e)
     # 0.56.14 (user): the auto-generated LOCAL list rides at the END of the order — a
     # fallback for after the curated dispatch preferences are exhausted (remote sessions too).
-    # Opt-in via local_fallback=True (run() passes it): unit tests calling candidates()
-    # without it see only the curated order, so real machine aliases never leak into them.
+    # run() always passes local_fallback=True; unit tests calling candidates() without it
+    # see only the curated order, so real machine aliases never leak into them.
     if local_fallback:
         seen = {e.get("id") for e in matching + rest}
         for e in local_fallback_entries(env, role):
@@ -1017,7 +1046,12 @@ def run(input_data, env, out_path=None) -> int:
     full_prompt = attach_files(f"{description}\n\n{prompt}" if description else prompt,
                                input_data.get("files"))
     prefs = load_preferences(env)
-    role, avoid = request_role(input_data), input_data.get("avoid_family")
+    try:
+        role = request_role(input_data)
+    except UnknownRole as exc:
+        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        return 1
+    avoid = input_data.get("avoid_family")
     families = {e["family"] for e in prefs.get("order", []) if e.get("family")}
     if avoid and prefs.get("order") and avoid not in families:
         # An unknown name is a caller typo (measured 2026-10-29: "zai" for "zhipu"): it matches
@@ -1032,9 +1066,11 @@ def run(input_data, env, out_path=None) -> int:
         return 1
     order, role_matched, family_avoided = degraded_candidates(
         prefs, env, role=role, avoid_family=avoid,
-        # 0.56.14: the local fallback list only when a real live config is named — unit
-        # tests (no LA_CONFIG_SOURCE) must not see this machine's registered aliases
-        local_fallback=bool(env.get("LA_CONFIG_SOURCE")))
+        # 0.56.14: the auto-generated local fallback list rides after the curated order on
+        # EVERY dispatch; the registry comes from the config la_load_config resolves, which
+        # conftest fences to an empty sandbox for the suite (LA_USER_STATE_DIR), so tests
+        # never see this machine's registered aliases
+        local_fallback=True)
     # (the 0.56.14 opt-in 'agents_local_only' filter lives in candidates(), so every caller gets it)
     if not order:
         print(json.dumps({"error": "no dispatch model is available (no keys, no local weights) — "
@@ -1287,9 +1323,18 @@ def run_background(input_data, env, run_dir, resume=False, extend=None):
             description = (input_data or {}).get("description", "")
             full_prompt = attach_files(f"{description}\n\n{prompt}" if description else prompt,
                                        (input_data or {}).get("files"))
-            role, avoid = request_role(input_data), (input_data or {}).get("avoid_family")
+            try:
+                role = request_role(input_data or {})
+            except UnknownRole as exc:
+                print(json.dumps({"error": str(exc)}), file=sys.stderr)
+                return 2
+            avoid = (input_data or {}).get("avoid_family")
             order, _role_matched, _family_avoided = degraded_candidates(
-                prefs, env, role=role, avoid_family=avoid)
+                prefs, env, role=role, avoid_family=avoid,
+                # the same ladder run() builds: the local fallback list rides here too
+                # (train-2 E3, 2026-11-29) — without it --background's plan silently lacks
+                # every csl-registered local model
+                local_fallback=True)
             if not order:
                 print(json.dumps({"error": "no dispatch model is available (no keys, no local "
                                            "weights) — run free-agent-tool.py --list"}),

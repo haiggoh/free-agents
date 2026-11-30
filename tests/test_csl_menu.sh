@@ -133,7 +133,8 @@ LOG="$SB/calls.log"
 # Scrub every CSL_*/LA_* toggle from the caller so the user's own shell cannot change a default.
 CLEAN_ENV=(-u CSL_WATCH -u CSL_AUTO_MODE_STATE -u CSL_TELEMETRY -u CSL_STOP_HOOK -u CSL_LOCAL_CAPABLE
            -u CSL_INTERCEPT_AGENTS -u CSL_ENABLE_MCP -u LA_QUEUE_STOP_HOOK -u INTERCEPT_AGENTS
-           -u LA_ENABLE_MCP -u LA_AUTO_MODE -u LA_BLIND_AUTO -u LA_TELEMETRY -u LA_AUTO_COMPACT_WINDOW)
+           -u LA_ENABLE_MCP -u LA_AUTO_MODE -u LA_BLIND_AUTO -u LA_TELEMETRY -u LA_AUTO_COMPACT_WINDOW
+           -u LA_USER_STATE_DIR)
 csl() {  # csl [VAR=value ...] -- <args...>   (stdin from /dev/null unless piped)
   local -a extra=()
   while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do extra+=("$1"); shift; done
@@ -255,6 +256,16 @@ echo "== 6. csl remote opens the remote numbered menu =="
 out="$(printf 'q\n' | env "${CLEAN_ENV[@]}" HOME="$SB/home" TMPDIR="$SB/tmp" bash "$SB/bin/csl" remote 2>&1)"
 assert_grep_flexible 'Remote cloud-API agents' "$out" 'csl remote reaches the remote menu'
 assert_no_grep 'unknown remote alias' "$out" 'quitting never falls through to alias resolution'
+
+# 0.67.5: 'api' is an alias of 'remote' — same lane, same menu, same quit semantics
+out="$(printf 'q\n' | env "${CLEAN_ENV[@]}" HOME="$SB/home" TMPDIR="$SB/tmp" bash "$SB/bin/csl" api 2>&1)"
+assert_grep_flexible 'Remote cloud-API agents' "$out" 'csl api reaches the same remote menu'
+assert_no_grep 'unknown remote alias' "$out" 'csl api quits without falling through to alias resolution'
+out="$(env "${CLEAN_ENV[@]}" HOME="$SB/home" TMPDIR="$SB/tmp" CSL_REMOTE_LAUNCHER="$SB/bin/stub-remote" bash "$SB/bin/csl" api --list 2>&1)"
+[ -f "$SB/bin/stub-remote" ] || printf '#!/usr/bin/env bash\necho "stub-remote $*" >> "%s"\n' "$SB/result" > "$SB/bin/stub-remote"
+chmod +x "$SB/bin/stub-remote"
+out="$(env "${CLEAN_ENV[@]}" HOME="$SB/home" TMPDIR="$SB/tmp" CSL_REMOTE_LAUNCHER="$SB/bin/stub-remote" CSL_TEST_LOG="$SB/result" bash "$SB/bin/csl" api --list 2>&1)"
+assert_eq "stub-remote --list" "$(cat "$SB/result" 2>/dev/null)" 'csl api passes args to remote-session.sh like csl remote'
 
 echo "== 7. the local-capable filter: HIDDEN by default, fail-open, f toggles, R reports =="
 out="$(remote_menu 'q\n')"
