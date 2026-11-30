@@ -140,9 +140,19 @@ class PortQueueWaitTests(unittest.TestCase):
     def test_freed_port_is_won_and_record_removed(self):
         p = self._spawn({"LA_PORT_QUEUE_WAIT_S": "30"})
         try:
-            time.sleep(1.5)
+            # planted positive: the record must EXIST before the port frees, or "removed" below
+            # proves nothing (with a blind sleep(1.5) the integer-SECONDS notice often had not
+            # written it yet — a disabled removal stayed green, 2026-11-30)
+            deadline = time.time() + 15
+            while time.time() < deadline and not self._wait_records():
+                time.sleep(0.1)
+            self.assertEqual(len(self._wait_records()), 1, "the wait record must exist while waiting")
             self.listeners[0].close()          # free one port
-            out, err = p.communicate(timeout=15)
+            # The winner sleeps 10 s after winning (a real launcher stays alive), so a 15 s
+            # budget left only 5 s for the claim and flaked under gate load (0.67.2 ship #1,
+            # 2026-11-30). The bound is NOT the discriminant: a child that never wins exits at
+            # the 30 s backstop printing FAIL, so the PORT= assertion still goes red inside 60 s.
+            out, err = p.communicate(timeout=60)
             self.assertIn(f"PORT={self.band_lo}", out, err)
             self.assertEqual(self._wait_records(), [])
         finally:
@@ -312,8 +322,10 @@ class PortQueueWaitTests(unittest.TestCase):
 
     def test_first_status_line_arrives_before_the_first_poll_sleep(self):
         # With the band fully held and POLL_S=30, the first "waiting for a LiteLLM port"
-        # line must arrive within 3 s of launch — before the loop's first sleep. The old
-        # order printed only AFTER the first sleep, i.e. not before ~30 s here.
+        # line must arrive before the loop's first sleep. The old order printed only AFTER
+        # the first sleep, i.e. not before ~30 s here, so 15 s separates them robustly (as the
+        # QUEUE_WAIT_S=0 test above does with 20 s). 3 s flaked under gate load (2026-11-30):
+        # launcher startup + the band-holder scan run before the line, and both slow down.
         import select
         p = self._spawn({"LA_PORT_QUEUE_WAIT_S": "60", "LA_PORT_POLL_S": "30"})
         err = p.stderr
@@ -321,15 +333,15 @@ class PortQueueWaitTests(unittest.TestCase):
         try:
             t0 = time.time()
             found = -1.0
-            deadline = t0 + 3
+            deadline = t0 + 15
             while time.time() < deadline and found < 0:
                 r, _, _ = select.select([err], [], [], max(0.0, deadline - time.time()))
                 if r:
                     line = err.readline()
                     if "waiting for a LiteLLM port" in line:
                         found = time.time() - t0
-            self.assertGreaterEqual(found, 0.0, "first status line must arrive within 3 s (POLL_S=30)")
-            self.assertLess(found, 3.0)
+            self.assertGreaterEqual(found, 0.0, "first status line must arrive within 15 s (POLL_S=30)")
+            self.assertLess(found, 15.0)
         finally:
             try:
                 os.killpg(p.pid, signal.SIGKILL)   # the group: the $(free_port) subshell holds the pipe
