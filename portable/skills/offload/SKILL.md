@@ -48,7 +48,8 @@ the answer is not "a localhost port" or "a free provider's API", it was not free
    - `free:dispatch` — STATELESS, text only: `python3 bin/free-agent-tool.py` with
      `{"prompt": ..., "files": [paths]}` (no disk; `--list` = preference order).
    - `free:session` — files/commands: a headless SESSION, `run_in_background`:
-     `remote-session.sh <alias> --prompt-file <brief.md> -- -p --output-format json < /dev/null`.
+     `fa-headless <remote|local> <alias> --prompt-file <brief.md> [--background]`
+     (raw low-level form: `remote-session.sh <alias> --prompt-file <brief.md> -- -p --output-format json < /dev/null`).
    - `free:handover` — interactive successor window: `free-session-handover`.
 2. **Plans: tag EVERY task** `free:dispatch|session|handover` or `cloud:<checkable reason>`;
    tool use is never a cloud reason. Untagged plans are refused (opt out:
@@ -59,7 +60,7 @@ the answer is not "a localhost port" or "a free provider's API", it was not free
 4. **A paid subagent only with a stated reason** (security-critical, final check), once the
    task's OWN free route is exhausted (`"paid_fallback_allowed": true`):
    exhaustion alone never permits paid; the mark lets the ONE stated-reason call through.
-   A failed dispatch chain is not by itself a reason — try the OTHER free route first.
+   A failed dispatch chain is not a reason — try the other free route first.
 <!-- fa:routing:end -->
 
 ## Reporting background offloads — two visible reports, never thinking-only

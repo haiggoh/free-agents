@@ -12,6 +12,8 @@ need **different model choices**.
 
 ## Dispatch or session?
 
+**`bin/fa-headless` is offload only — never for handovers.**
+
 | | Stateless dispatch (`bin/free-agent-tool.py`) | Free session (`remote-session.sh`, `csl`) |
 |---|---|---|
 | Use for | review, analysis, extraction, drafting, cross-checks | multi-step tool work: implement, test, commit; long or overnight runs |
@@ -93,17 +95,16 @@ A proxy's "Connection refused" is usually an upstream overload, not a network fa
 `remote-session.sh <alias> --effort low|medium|high|xhigh|max`. There is no mid-session lever on
 a free lane; relaunch to change it. Check with `--dry-run <alias> --effort <level>`. When the
 spinner and the statusline disagree, the statusline (`LA_CUR_EFFORT`) shows the effective value.
-Omitting `--effort` (0.49.3+) uses the alias's stored last-launch effort if recorded, else the
-provider default — never let a handover silently drop to medium when the stored effort is max
-(2026-10-31).
+Omitting `--effort` (0.49.3+) uses the alias's stored last-launch effort, else the provider
+default — never let a handover silently drop to medium when the stored effort is max (2026-10-31).
 
 ## Spawning is not offloading
 
 A dispatch returns and ends; a spawned session is an independent agent with its own goal loop.
 **A free session never starts another remote session** — the one exception is a user-ordered
 handover: a single successor, linear (A→B), launched before its predecessor stops, reaching the
-successor as its INITIAL PROMPT, never typed into an existing session's terminal. Rationale and the
-measured failure: `references/operational-notes.md`.
+successor as its INITIAL PROMPT, never typed into an existing session's terminal. Rationale:
+`references/operational-notes.md`.
 
 ## Messaging a live peer session
 
@@ -129,9 +130,9 @@ A running successor can be messaged directly: `ToolSearch select:SendMessage` �
 8. Record progress in the handoff doc at each milestone, in the same commit.
 9. A dying session's "hand off to a new session" instruction is consumed by the successor it
    launched — that is YOU. Continue the original handoff directly; never launch yet another
-   session to pass the same work onward. Measured 2026-10-26: a handoff session died with
-   "hand the remaining tasks to a new glm flash session" as its last instruction, and its
-   successor nearly launched a third session instead of continuing the work.
+   session to pass the same work onward. Rationale and the measured failure:
+   `references/operational-notes.md`.
+10. You are a delegate, not a new user session — skip SessionStart rituals (observers, open-item banners, resume offers, review prompts); start on the task.
 
 ## A stalled session: swap its model, don't restart it
 

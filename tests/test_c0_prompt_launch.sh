@@ -15,6 +15,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 RS="$ROOT/bin/remote-session.sh"
 HV="$ROOT/bin/handover-verify.sh"
+. "$HERE/lib/pick_band.sh"   # FU-B2: per-run fixture band, never the live 4141-4210
 ALIAS="nvidia-glm53"   # resolves with a catalog read only, no generation (0.50.8: the -thinking variant rows are gone — one entry per model)
 passed=0; failed=0
 # Two call shapes:  check <rc> -eq <want> "<label>"     (a comparison)
@@ -39,10 +40,16 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/c0-test-XXXXXX")"
 # port). The launcher's own teardown is asserted below; this only guarantees no leak on failure.
 _c0_cleanup() {
   local pid
+  pick_band_release "${BAND_PID:-}"
   for pid in $(pgrep -f "$T/stubs/litellm" 2>/dev/null); do kill "$pid" 2>/dev/null; done
   rm -rf "$T"
 }
 trap _c0_cleanup EXIT
+
+# FU-B2: hold a private 10-port block outside the live bands so concurrent copies of
+# this suite scan disjoint bands; released right before the launch below.
+_band="$(pick_band_hold 10 "$T/band")" || { echo "pick_band_hold failed" >&2; exit 1; }
+read -r BAND_PID BAND_LO BAND_HI <<<"$_band"
 
 # ---------------------------------------------------------------------------
 echo "== C0c: validation fails before any work, naming the path =="
@@ -113,10 +120,12 @@ printf 'C0INITIALPROMPTMARKER read the handoff and continue\n' > "$T/launch.md"
 
 export C0_ARGV_LOG="$T/argv.log"; : > "$C0_ARGV_LOG"
 # TMPDIR sandboxes the launcher's RUNDIR (live sessions keep their proxy pid/owner files in the
-# real one) and a dedicated port range keeps this run off the ports live sessions use.
+# real one) and a dedicated per-run port band (FU-B2, held by pick_band until here) keeps this
+# run off the ports live sessions use.
+pick_band_release "$BAND_PID"
 PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" \
     LA_API_KEYS_DIR="$T/keys" TMPDIR="$T" \
-    LA_REMOTE_PROXY_PORT_MIN=4180 LA_REMOTE_PROXY_PORT_MAX=4189 \
+    LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" \
     timeout 120 bash "$RS" "$ALIAS" --prompt-file "$T/launch.md" >/dev/null 2>&1
 lrc=$?
 unset C0_ARGV_LOG

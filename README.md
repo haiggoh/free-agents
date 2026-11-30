@@ -247,6 +247,31 @@ network is covered in [A local session that is actually local](#a-local-session-
 Turns are slower than a remote API. Apple Silicon is the reference platform; NVIDIA and CPU-only
 Linux are the same idea on other backends ([docs/CUDA.md](docs/CUDA.md)).
 
+### Headless free sessions (0.68.0)
+
+`bin/fa-headless` runs a free Claude Code session headless as a full background worker on BOTH
+lanes — offload only, never for handovers (handovers stay interactive windows):
+
+```bash
+bin/fa-headless <remote|local> <alias> --prompt-file <brief.md> [--background] [--resumable] [-- <extra claude args>]
+```
+
+Each run gets a run dir under `$LA_REMOTE_RUNDIR/headless/<ts>-<rand>/` with `status`
+(`running` → `done` | `failed`), `result.json` (claude's `--output-format json` stdout), `log`,
+and `meta.json`. The first stdout line is `run: <dir>`. Without `--background` the shim stays
+attached until the session ends; with it, a detached child owns the run and the parent waits on
+the run dir from a `run_in_background` job:
+
+```bash
+bin/watch-until --file-regex <rundir>/status '(?m)^(done|failed)$' --deadline 3600
+```
+
+Runs are quiet by default (`--no-session-persistence`: they never appear in `/resume`);
+`--resumable` opts one run in and prints the exact reopen command as the last line.
+`bin/fa-headless --list` prints recent runs; `bin/fa-headless --help` documents all of it.
+The low-level raw form stays documented in the offload skill's routing block:
+`remote-session.sh <alias> --prompt-file <brief.md> -- -p --output-format json < /dev/null`.
+
 ## Budget-wall takeover (0.60.0, auto-launch 0.64.0)
 
 When a paid session hits the JoyIA budget wall, the session dies — and until now nothing captured

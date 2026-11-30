@@ -129,7 +129,9 @@ def test_standing_rules_match_skill():
             cur += " " + ln.strip()
     if cur is not None:
         rules.append(" ".join(cur.split()))
-    assert len(rules) == 9
+    # pinned floor: a parsing regression that silently drops a rule must not look like
+    # agreement. Bumped 9 -> 10 by the obs-169 delegate skip line (rule 10).
+    assert len(rules) == 10
     assert fa_capture.HANDOVER_STANDING_RULES == rules
 
 

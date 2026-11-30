@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.68.0] — 2026-11-30
+
+### Added — headless free sessions, remote AND local, through one shim
+- **`fa-headless <remote|local> <alias> (--prompt-file F | --prompt T) [--effort E] [--background] [--resumable]
+  [-- <claude args>]`** runs a free Claude Code session as a full background worker for OFFLOAD — never for a
+  handover (handovers stay interactive; `--help` and the handover skill say so). `fa-headless --list` prints recent
+  runs with their status.
+- **Run dir hand-back.** Every run gets `$LA_REMOTE_RUNDIR/headless/<YYYYmmdd-HHMMSS>-<rand>/` holding `status`
+  (`running` → `done` | `failed`, written atomically), `result.json` (claude's `--output-format json`), `meta.json`
+  (lane, alias, port, launcher pid + start, started, prompt source, exit code) and `log`. The first stdout line is
+  `run: <dir>`. A launcher that dies before claude starts marks the run `failed`.
+- **`--background`** on `remote-session.sh`, `launch-claude-agent.sh` and the shim: headless + detached — the command
+  returns at once printing the run dir, and the detached run owns its proxy and teardown, so it survives its
+  caller's process group being killed. Wait for it with
+  `watch-until --file-regex <dir>/status '(?m)^(done|failed)$'`.
+- **Quiet by default.** Headless runs pass claude `--no-session-persistence`, so they leave no transcript and never
+  show up in `/resume` or resume-interrupted. `--resumable` opts one run in: its `session_id` is recorded and the last
+  line prints the command that reopens it as an interactive window.
+- **Local parity.** `launch-claude-agent.sh` gains `--prompt-file`, `--prompt`, `--` passthrough and `--background`
+  with the same run-dir contract (the prompt CONTENT reaches claude, never the path).
+- The offload routing block, the handover skill and the README name `fa-headless`; the raw
+  `remote-session.sh <alias> --prompt-file F -- -p --output-format json < /dev/null` form stays documented as the
+  low-level route.
+
+### Changed
+- Delegate briefs (`brief-the-delegate`, the headless brief template) carry a standing line: a delegate is not a new
+  user session and skips SessionStart rituals (task-observer observation 169).
+
+### Tests
+- The new launcher suites take a per-run fixture proxy band picked from the OS outside 4141–4210 / 8000–8010
+  (`tests/lib/pick_band.sh`); a shared fixed band made concurrent copies claim the same port.
+- Deviation from the design text, named: `--background`'s fast-return check allows < 10 s (design: < 5 s) because the
+  parent's pre-fork prologue can take ~6 s under gate load; the stub now sleeps 30 s, so a non-detached run still
+  fails it by a wide margin.
+
 ## [0.67.2] — 2026-11-30
 
 ### Fixed — the dispatch tool's local fallback list is live

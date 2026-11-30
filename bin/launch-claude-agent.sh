@@ -14,8 +14,98 @@
 #   --dry-run    Validate configuration and show what would launch, without starting a session
 set -uo pipefail
 
-# Argument parsing BEFORE any work (must support --help without side effects)
-case "${1:-}" in
+# ---- 0.68.0 headless helpers (defined before the env block that calls them) ----------
+# Same env contract as bin/remote-session.sh: LA_HEADLESS_RUNDIR names the run dir.
+_hd_status_write() { # _hd_status_write <dir> <value> — atomic (temp + mv)
+    local tmp
+    tmp="$(mktemp "$1/.status.XXXXXX")" || return 1
+    printf '%s\n' "$2" > "$tmp" && mv -f "$tmp" "$1/status"
+}
+
+_hd_mark_failed() { # write `failed` IFF the run is still `running` (idempotent)
+    [[ "${HD_ACTIVE:-0}" == "1" && -n "${HD_RUNDIR:-}" ]] || return 0
+    local s
+    s="$(cat "$HD_RUNDIR/status" 2>/dev/null || true)"
+    [[ "$s" == "running" ]] && _hd_status_write "$HD_RUNDIR" "failed"
+    return 0
+}
+
+_hd_finish() { # _hd_finish <rc> — terminal status, exit_code into meta.json, resumable hand-back
+    local rc="$1"
+    if [[ "$rc" -eq 0 ]]; then
+        _hd_status_write "$HD_RUNDIR" "done"
+    else
+        _hd_status_write "$HD_RUNDIR" "failed"
+    fi
+    # Fail-open: missing/unparseable/id-less result.json writes NO session_id, never crashes.
+    python3 - "$HD_RUNDIR" "$rc" "${LA_HEADLESS_RESUMABLE:-0}" "${MODEL_ALIAS:-}" "${HD_REOPEN_CMD:-new-local-window.sh}" <<'PY' 2>/dev/null || true
+import json, os, sys, tempfile
+rundir, rc, resumable, alias, reopen = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1", sys.argv[4], sys.argv[5]
+path = os.path.join(rundir, "meta.json")
+try:
+    with open(path) as f:
+        meta = json.load(f)
+except Exception:
+    meta = {}
+meta["exit_code"] = rc
+fd, tmp = tempfile.mkstemp(dir=rundir, prefix=".meta.")
+with os.fdopen(fd, "w") as f:
+    json.dump(meta, f)
+os.rename(tmp, path)
+if rc == 0 and resumable:
+    sid = ""
+    try:
+        sid = str(json.load(open(os.path.join(rundir, "result.json"))).get("session_id", "") or "")
+    except Exception:
+        sid = ""
+    if sid:
+        fd, tmp = tempfile.mkstemp(dir=rundir, prefix=".sid.")
+        with os.fdopen(fd, "w") as f:
+            f.write(sid + "\n")
+        os.rename(tmp, os.path.join(rundir, "session_id"))
+        print("%s %s -- --resume %s" % (reopen, alias, sid))
+PY
+}
+
+_headless_detach() { # fork+setsid+execv a detached copy of "$0" (--background stripped);
+    # the PARENT prints `run:` and exits at once. A plain `&` child dies with a killed
+    # parent process group, so the child must lead its own session. The local child owns
+    # NO proxy (hotswap servers are shared and reused — no server teardown is added).
+    local -a child_args=()
+    local a
+    for a in "$@"; do
+        [[ "$a" == "--background" ]] && continue
+        child_args+=("$a")
+    done
+    export LA_HEADLESS_RUNDIR="$HD_RUNDIR" LA_HEADLESS_CHILD=1
+    python3 - "$0" "$HD_RUNDIR" ${child_args[@]+"${child_args[@]}"} <<'PY' || exit 1
+import os, sys
+script, rundir, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+pid = os.fork()
+if pid > 0:
+    sys.exit(0)
+os.setsid()
+log = os.open(os.path.join(rundir, "log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+os.dup2(log, 1); os.dup2(log, 2)
+devnull = os.open(os.devnull, os.O_RDONLY)
+os.dup2(devnull, 0)
+os.execv(script, [script] + args)
+PY
+    printf 'run: %s\n' "$HD_RUNDIR"
+    exit 0
+}
+
+# Argument parsing BEFORE any work (must support --help without side effects).
+# 0.68.0: the single `case` became a `while` loop so several flags may combine; every
+# existing flag keeps its behaviour and exit code. `--` passes the rest to claude.
+MODEL_ALIAS=""
+EFFORT_OVERRIDE=""
+PROMPT_FILE=""
+PASSTHRU=()
+BACKGROUND=0
+ORIG_ARGS=("$@")
+while [ $# -gt 0 ]; do
+  case "$1" in
   -h|--help)
     cat <<'HELP'
 launch-claude-agent.sh — start a LOCAL Claude Code session (MLX inference on this machine)
@@ -39,6 +129,13 @@ Flags:
   --enable-mcp            Enable MCP tools in blind-trust auto mode (sets LA_ENABLE_MCP=1)
   --temperature VALUE     Set sampling temperature 0.0-2.0 (passed to Rapid-MLX as --default-temperature)
   --priority              Register this session in the NVIDIA limiter's priority lane (sets LA_LIMITER_PRIORITY=1; queue-jump, share-capped under contention)
+  --prompt-file PATH      The launch's first prompt, from a file (0.68.0 headless: -p mode)
+  --prompt TEXT           The launch's first prompt, inline (mutually exclusive with --prompt-file)
+  --background            0.68.0 headless: detach — return at once printing the run dir
+  --                      Everything after this is passed to claude unchanged
+  LA_HEADLESS_RUNDIR      0.68.0: set to an existing dir ⇒ headless run: claude gets
+                          -p --output-format json; <dir> gets status / result.json / log /
+                          meta.json; first stdout line is 'run: <dir>'
 
 Environment (set by csl or caller):
   LA_AUTO_MODE=1                    Enable auto mode (permission-mode=auto)
@@ -100,12 +197,93 @@ sys.exit(0 if math.isfinite(v) and 0.0 <= v <= 2.0 else 1)
     export LA_TEMPERATURE="$2"
     shift 2
     ;;
+  --prompt-file)
+    [[ $# -ge 2 ]] || { printf 'launch-claude-agent.sh: --prompt-file needs a path\n' >&2; exit 2; }
+    PROMPT_FILE="$2"; shift 2 ;;
+  --prompt)
+    [[ $# -ge 2 ]] || { printf 'launch-claude-agent.sh: --prompt needs text\n' >&2; exit 2; }
+    PROMPT_TEXT="$2"; shift 2 ;;
+  --background)
+    BACKGROUND=1; shift ;;
+  --)
+    shift; PASSTHRU+=("$@"); break ;;
   -?*)
     printf 'launch-claude-agent.sh: unrecognised option: %s\n' "$1" >&2
     printf "Try 'launch-claude-agent.sh --help'.\n" >&2
     exit 2
     ;;
-esac
+  *)
+    if [ -z "$MODEL_ALIAS" ]; then MODEL_ALIAS="$1"
+    elif [ -z "$EFFORT_OVERRIDE" ]; then EFFORT_OVERRIDE="$1"
+    fi
+    shift ;;
+  esac
+done
+
+# 0.68.0 C0-mirrored validation, BEFORE any work — a bad prompt must never cost a hotswap.
+if [[ -n "${PROMPT_FILE:-}" || ${PROMPT_TEXT+set} ]]; then
+    if [[ -n "${PROMPT_FILE:-}" && ${PROMPT_TEXT+set} ]]; then
+        printf 'launch-claude-agent.sh: --prompt-file and --prompt are mutually exclusive\n' >&2
+        exit 2
+    fi
+    if [[ -n "${PROMPT_FILE:-}" ]]; then
+        if [[ ! -f "$PROMPT_FILE" ]]; then
+            printf 'launch-claude-agent.sh: --prompt-file: no such file: %s\n' "$PROMPT_FILE" >&2
+            exit 2
+        fi
+        if [[ ! -s "$PROMPT_FILE" ]] || [[ -z "$(tr -d '[:space:]' < "$PROMPT_FILE")" ]]; then
+            printf 'launch-claude-agent.sh: --prompt-file is empty or whitespace-only: %s\n' "$PROMPT_FILE" >&2
+            exit 2
+        fi
+    elif [[ -z "$(printf '%s' "$PROMPT_TEXT" | tr -d '[:space:]')" ]]; then
+        printf 'launch-claude-agent.sh: --prompt is empty\n' >&2
+        exit 2
+    fi
+fi
+
+# ---- 0.68.0 headless run-dir protocol (the LA_HEADLESS_RUNDIR env contract) ---------
+# Same contract as remote-session.sh, implemented ONCE here (the omlx / rapid-auto
+# variants do NOT exec through this script). Run dirs live under the same base the shim
+# resolves (config/remote-agents.sh:173 expression — the accepted two-line duplication).
+HD_ACTIVE=0
+HD_RUNDIR=""
+if [[ -n "${LA_HEADLESS_RUNDIR:-}" || "${BACKGROUND:-0}" == "1" ]]; then
+    if [[ -n "${LA_HEADLESS_RUNDIR:-}" ]]; then
+        [[ -d "$LA_HEADLESS_RUNDIR" ]] || {
+            printf 'launch-claude-agent.sh: LA_HEADLESS_RUNDIR is set but is not a directory: %s\n' "$LA_HEADLESS_RUNDIR" >&2
+            exit 2
+        }
+        HD_RUNDIR="$LA_HEADLESS_RUNDIR"
+    else
+        _hd_base="${LA_REMOTE_RUNDIR:-${TMPDIR:-/tmp}/local-agents-remote}"
+        mkdir -p "$_hd_base/headless"
+        HD_RUNDIR="$(mktemp -d "$_hd_base/headless/$(date -u +%Y%m%d-%H%M%S)-XXXXXXXX")" || {
+            printf 'launch-claude-agent.sh: could not create a headless run dir under %s/headless\n' "$_hd_base" >&2
+            exit 1
+        }
+        _hd_status_write "$HD_RUNDIR" "running"
+        unset _hd_base
+    fi
+    if [[ "${BACKGROUND:-0}" == "1" && "${LA_HEADLESS_CHILD:-0}" != "1" ]]; then
+        _headless_detach ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+    fi
+    HD_ACTIVE=1
+    HD_REOPEN_CMD="new-local-window.sh"
+    export LA_MEMGUARD=0   # headless: plain `claude "$@"` child (no tmux, no TTY anyway)
+    HD_LAUNCHER_START="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    if [[ ! -e "$HD_RUNDIR/status" ]]; then
+        _hd_status_write "$HD_RUNDIR" "running" || true
+    fi
+    if [[ "${LA_HEADLESS_CHILD:-0}" != "1" ]]; then
+        printf 'run: %s\n' "$HD_RUNDIR"
+    fi
+    exec 2>>"$HD_RUNDIR/log"
+    # This launcher has NO pre-existing EXIT trap; add exactly one, headless-scoped only.
+    trap '_hd_mark_failed' EXIT
+    trap '_hd_mark_failed; exit 130' INT
+    trap '_hd_mark_failed; exit 143' TERM
+    trap '_hd_mark_failed; exit 129' HUP
+fi
 
 # Resolve symlinks so invocation via a symlink (e.g. ~/.claude/scripts/local-inference/…) still
 # finds this repo's config. Portable (no readlink -f, works on macOS bash 3.2).
@@ -133,8 +311,7 @@ la_mktemp_json() {
 . "$LAUNCH_DIR/la-memguard-run.sh"
 la_load_config || exit 1
 
-MODEL_ALIAS="${1:-}"
-EFFORT_OVERRIDE="${2:-}"
+# MODEL_ALIAS / EFFORT_OVERRIDE were assigned as positionals in the arg loop above.
 
 # No alias provided -> show usage with registered aliases, do NOT redirect to csl.
 # csl is the interactive front-end; this script is the direct launcher.
@@ -558,6 +735,31 @@ echo "⏳ Initializing local engine for $MODEL_ALIAS..."
 LAUNCH_OUTPUT=$("$LAUNCH_DIR/local-llm-hotswap.sh" "$MODEL_ALIAS" ${LA_TEMPERATURE:+--temperature "$LA_TEMPERATURE"}); echo "$LAUNCH_OUTPUT"
 VLLM_PORT=$(echo "$LAUNCH_OUTPUT" | grep -o "SUCCESS_PORT=[0-9]*" | cut -d'=' -f2)
 [ -z "$VLLM_PORT" ] && { echo "❌ Could not determine the server port."; exit 1; }
+
+# 0.68.0 headless: meta.json once the port is known (lane=local; exit_code lands via _hd_finish)
+if [[ "${HD_ACTIVE:-0}" == "1" ]]; then
+    _hd_prompt_source="-"
+    [[ -n "${PROMPT_FILE:-}" ]] && _hd_prompt_source="$PROMPT_FILE"
+    [[ -n "${PROMPT_TEXT:-}" ]] && _hd_prompt_source="inline"
+    python3 - "$HD_RUNDIR" "$MODEL_ALIAS" "$VLLM_PORT" "${HD_LAUNCHER_START:-}" "$_hd_prompt_source" <<'PY' 2>/dev/null || true
+import json, os, sys, tempfile
+from datetime import datetime, timezone
+rundir, alias, port, launcher_start, prompt_source = sys.argv[1:6]
+meta = {
+    "lane": "local",
+    "alias": alias,
+    "port": int(port),
+    "launcher_pid": os.getpid(),
+    "launcher_start": launcher_start,
+    "started": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "prompt_source": prompt_source,
+}
+fd, tmp = tempfile.mkstemp(dir=rundir, prefix=".meta.")
+with os.fdopen(fd, "w") as f:
+    json.dump(meta, f)
+os.rename(tmp, os.path.join(rundir, "meta.json"))
+PY
+fi
 
 # Parse DISPATCH_MODEL from hotswap output (new contract: tells caller which model ID
 # the server actually serves for dispatch). This is the primary source of truth.
@@ -1030,4 +1232,29 @@ for _layer in ${LA_SETTINGS_LAYERS[@]+"${LA_SETTINGS_LAYERS[@]}"}; do
 done
 [ -n "$LA_SETTINGS_FINAL" ] && CLAUDE_EXTRA_ARGS+=(--settings "$LA_SETTINGS_FINAL")
 
-la_memguard_claude "$BACKEND" "$VLLM_PORT" "$MODEL_ALIAS" -- --model "$MODEL_SPOOF" $EFFORT_FLAG $STRICT_FLAG $DENY_FLAG --permission-mode "$_PERM_MODE" --append-system-prompt "$AGENT_PROMPT" "${CLAUDE_EXTRA_ARGS[@]}"
+# 0.68.0 headless: the headless flags + the prompt CONTENT ride at the END of claude's
+# args (the prompt FILE PATH never reaches claude — C0 rule), then the `--` passthrough.
+if [[ "${HD_ACTIVE:-0}" == "1" ]]; then
+    CLAUDE_EXTRA_ARGS+=(-p --output-format json)
+    if [[ "${LA_HEADLESS_RESUMABLE:-0}" != "1" ]]; then
+        CLAUDE_EXTRA_ARGS+=(--no-session-persistence)
+    fi
+    if [[ -n "${PROMPT_FILE:-}" ]]; then
+        CLAUDE_EXTRA_ARGS+=("$(<"$PROMPT_FILE")")
+    elif [[ -n "${PROMPT_TEXT:-}" ]]; then
+        CLAUDE_EXTRA_ARGS+=("$PROMPT_TEXT")
+    fi
+    CLAUDE_EXTRA_ARGS+=(${PASSTHRU[@]+"${PASSTHRU[@]}"})
+fi
+
+if [[ "${HD_ACTIVE:-0}" == "1" ]]; then
+    # 0.68.0 headless: claude's stdout IS the run's result.json; stdin is /dev/null so a
+    # headless session never blocks on a TTY read. rc is captured IMMEDIATELY after the
+    # launch — reading $? after another condition would capture the condition's rc.
+    la_memguard_claude "$BACKEND" "$VLLM_PORT" "$MODEL_ALIAS" -- --model "$MODEL_SPOOF" $EFFORT_FLAG $STRICT_FLAG $DENY_FLAG --permission-mode "$_PERM_MODE" --append-system-prompt "$AGENT_PROMPT" "${CLAUDE_EXTRA_ARGS[@]}" >"$HD_RUNDIR/result.json" 2>>"$HD_RUNDIR/log" < /dev/null
+    _hd_launch_rc=$?
+    _hd_finish "$_hd_launch_rc"
+    exit "$_hd_launch_rc"
+else
+    la_memguard_claude "$BACKEND" "$VLLM_PORT" "$MODEL_ALIAS" -- --model "$MODEL_SPOOF" $EFFORT_FLAG $STRICT_FLAG $DENY_FLAG --permission-mode "$_PERM_MODE" --append-system-prompt "$AGENT_PROMPT" "${CLAUDE_EXTRA_ARGS[@]}"
+fi
