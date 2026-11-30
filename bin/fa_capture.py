@@ -38,7 +38,7 @@ REPLY_RESERVE_TOKENS = 8_000        # reserved for the successor's first reply
 HANDOVER_STANDING_RULES = [
     "1. Autonomous: decide and record instead of asking; stop only for forks that cannot be weighed.",
     "2. Work only in the named worktree. Never switch the branch of a checkout the launcher resolves through.",
-    "3. Commit every milestone, staged **by path** (never `git add -A`), with the running model's co-author trailer. Push the branch if told to; **never merge, tag or release**.",
+    "3. Commit milestones staged **by path** (never `git add -A`), with the running model's trailer. Push and **ship by default (merge, tag, release)**; a no-release run says so (user 2026-11-30).",
     "4. TDD every change (fails for the right reason, then passes); mutation-check each new guard; never weaken a test to get green.",
     "5. Review each milestone with an independent dispatch (`bin/free-agent-tool.py`) and check every finding against the real code: reviewers hallucinate file names.",
     "6. Resolve model and roster facts when you need them, from the catalog, never from memory.",
