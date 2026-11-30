@@ -33,7 +33,7 @@ set -uo pipefail
 REPO="haiggoh/free-agents"
 MARKETPLACE_SRC="haiggoh/get-haiggoh"
 PLUGIN_REF="free-agents@haiggoh"
-WRAPPER_MARK="# managed by free-agents install-free-agents.sh"
+# WRAPPER_MARK lives in bin/fa-write-wrappers.sh (the single wrapper writer) — do not re-add here
 
 MODE_LOCAL=ask
 ASSUME_YES=0
