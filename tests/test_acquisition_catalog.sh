@@ -5,6 +5,9 @@
 set -uo pipefail
 case "${1:-}" in -h|--help) sed -n 2,4p "$0" | sed 's/^# //'; exit 0 ;; "") ;; *) echo "usage: $0 [--help]" >&2; exit 2 ;; esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; B="$ROOT/bin"
+# The catalogue validator cross-checks against the RESOLVED live roster (machine state by
+# design) — drop conftest's state-dir fence, which would make every alias unknown.
+unset LA_USER_STATE_DIR
 pass=0 fail=0; ok(){ pass=$((pass+1)); echo "  PASS: $1"; }; bad(){ fail=$((fail+1)); echo "  FAIL: $1"; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 H='# alias|label|repo|revision|subdir|size_GB|group|status|include_patterns|runtime'

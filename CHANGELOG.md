@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.67.2] — 2026-11-30
+
+### Fixed — the dispatch tool's local fallback list is live
+- `free-agent-tool.py` appends the machine's registered on-disk local models after the curated order again.
+  The list used to be built by text-parsing `REPO_ROOT/config/config.local.sh`, which an INSTALLED plugin does not
+  have (it ships only `config.example.sh`), so the feature was inert in production; and when it was switched on it
+  read the EXAMPLE registry. The registry now comes from the config that `la_load_config` resolves (the same route
+  `local_on_disk` uses), so dev checkouts and installed copies agree. The `LA_CONFIG_SOURCE` gate is gone; both
+  foreground runs and `--background` ride the fallback list (waypoint `fa-local-fallback-inert`).
+- Tests prove it in an installed-plugin layout (a temp copy holding only `config.example.sh` plus a sandbox live
+  config), and the suite's machine-state fence (`LA_USER_STATE_DIR`) is forced in every fixture idiom: during
+  development one test that scrubbed all `LA_*` variables reached the REAL roster and started real local servers.
+
+### Fixed — tests
+- `tests/live_proxy/test_stream_timeout.py::test_time_queued_in_the_limiter_is_not_counted_as_a_hang` seeded the
+  limiter's cooling state before the proxy was ready, so under load the measured window was not the queue wait it
+  claims to test (flaked once in a gate). It now seeds after readiness; a product regression that fires without
+  queueing still turns it red. No timing bound was widened.
+- `tests/test_port_queue_wait.py::test_freed_port_is_won_and_record_removed` waited for the winner's natural exit
+  inside 15 s although the winner sleeps 10 s after winning (quiet runs already took ~14 s), so it failed under gate
+  load (first 0.67.2 ship attempt). It now allows 60 s — a non-winner still fails it, at the 30 s backstop — and,
+  first, waits until the wait record EXISTS: before, a disabled record removal stayed green because the record had
+  often not been written yet.
+- `test_first_status_line_arrives_before_the_first_poll_sleep` allowed 3 s for the t=0 status line, which also has
+  to cover launcher startup and the band-holder scan; it flaked under gate load. It now allows 15 s — the old
+  print-after-the-first-30 s-sleep order still fails it (mutation-checked).
+- `test_parent_death_ends_wait_within_one_poll` failed ~50% with concurrent copies: its 8 s window assumes 0.2 s
+  polls, but every poll runs `lsof` per band port (measured 0.26–1.45 s per call under load). The product does
+  detect a dead — even zombie — parent; the test now gives its sandbox a fast `lsof` stub that answers from the
+  ports the test holds, so the band stays full and the 8 s window is unchanged. Removing the parent check still
+  turns it red.
+
 ## [0.67.1] — 2026-11-29
 
 ### Fixed — rate limiter and quota ledger (ponytail audit 2026-11-28, each finding verified against the code first)

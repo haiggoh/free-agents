@@ -5,6 +5,9 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 LOCAL_SESSION="$REPO_ROOT/bin/local-session.sh"
+# The dry-run resolves a REAL registered alias against the live roster (the UNCLEAR path
+# already handles absence) — drop conftest's state-dir fence, which empties the roster.
+unset LA_USER_STATE_DIR
 
 # Test 1: --help shows temperature option
 echo "Test 1: --help shows --temperature flag"

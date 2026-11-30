@@ -107,6 +107,11 @@ class CliTests(unittest.TestCase):
         # Scrub inherited LA_* (a live-session launcher exports ~37 of them); the conftest sandbox
         # knobs are LA_* too, so re-point the shared-state fences at this test's tmp dir, FORCED.
         e = {k: v for k, v in os.environ.items() if not k.startswith("LA_")}
+        # The registry-resolution fence is LA_* too but MUST survive the scrub: without it the
+        # CLI child resolves the REAL machine roster and the (default-on) local fallback list
+        # offers real aliases — the ladder would even hotswap one (measured 2026-11-29: two
+        # orphaned rapid-mlx serve processes from this file's failure run).
+        e["LA_USER_STATE_DIR"] = os.environ["LA_USER_STATE_DIR"]
         e.pop("CLAUDE_CODE_SESSION_ID", None)
         e.pop("NVIDIA_API_KEY", None)
         e.update({
