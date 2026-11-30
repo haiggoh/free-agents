@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.67.6] — 2026-11-30
+
+### Fixed — lane-display parity, hot config knob, and a CLI crash on a None limiter
+- `bin/watch-until`: `--session-progress --regex` now compiles with `re.MULTILINE`, so `^`/`$`
+  anchor at line boundaries exactly like `--file-regex` — a mid-transcript `^READY: ` line no
+  longer times out; `--self-test` plants the positive mid-file.
+- `bin/rate_limiter.py`: `status()["lane_grants_in_window"]` now follows the same rule as
+  `_prio_grants_sliding` (priority OR fast-lane kind); and `fast_lane` was mapped in `_ENV_FOR`
+  but never carried into `_cfg()`, which left the knob dead for enforcement AND display — now
+  plumbed (default stays "off").
+- `tests/test_la_proxy_hooks.py`: the per-call 429 record's "no record -> no 429" branch is
+  pinned by unit tests (previously only covered behind `FA_LIVE_PROXY_GATE=1`).
+- `bin/rate_limiter.py` CLI: a `get_limiter()` returning `None` no longer crashes `status`/
+  `acquire` with `AttributeError` — clear stderr message, rc 1 (pyright-clean).
+
 ## [0.67.5] — 2026-11-30
 
 ### Added — `api` lane shortcut and `free-agents` / `free-agent` PATH commands
