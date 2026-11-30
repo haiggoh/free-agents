@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.67.2] — 2026-11-30
+
+### Fixed — the dispatch tool's local fallback list is live
+- `free-agent-tool.py` appends the machine's registered on-disk local models after the curated order again.
+  The list used to be built by text-parsing `REPO_ROOT/config/config.local.sh`, which an INSTALLED plugin does not
+  have (it ships only `config.example.sh`), so the feature was inert in production; and when it was switched on it
+  read the EXAMPLE registry. The registry now comes from the config that `la_load_config` resolves (the same route
+  `local_on_disk` uses), so dev checkouts and installed copies agree. The `LA_CONFIG_SOURCE` gate is gone; both
+  foreground runs and `--background` ride the fallback list (waypoint `fa-local-fallback-inert`).
+- Tests prove it in an installed-plugin layout (a temp copy holding only `config.example.sh` plus a sandbox live
+  config), and the suite's machine-state fence (`LA_USER_STATE_DIR`) is forced in every fixture idiom: during
+  development one test that scrubbed all `LA_*` variables reached the REAL roster and started real local servers.
+
+### Fixed — tests
+- `tests/live_proxy/test_stream_timeout.py::test_time_queued_in_the_limiter_is_not_counted_as_a_hang` seeded the
+  limiter's cooling state before the proxy was ready, so under load the measured window was not the queue wait it
+  claims to test (flaked once in a gate). It now seeds after readiness; a product regression that fires without
+  queueing still turns it red. No timing bound was widened.
+
 ## [0.67.1] — 2026-11-29
 
 ### Fixed — rate limiter and quota ledger (ponytail audit 2026-11-28, each finding verified against the code first)
