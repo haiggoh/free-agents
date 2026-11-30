@@ -80,9 +80,11 @@ free-agents-install          # runs `claude plugin install` for you (once per us
 
 Homebrew puts `csl`, `lowkey` and `lk` on your PATH. They run the **newest** free-agents release that
 Claude Code has installed; before the plugin is installed they fall back to Homebrew's own copy.
-`FREE_AGENTS_ROOT` points them at any checkout instead. After `brew upgrade free-agents`, also run
-`claude plugin update free-agents@haiggoh` so both stay on the same release. A command of the same
-name earlier on your PATH (for example `~/.local/bin/csl`) still wins.
+`FREE_AGENTS_ROOT` points them at any checkout instead. After `brew update && brew upgrade
+free-agents`, also run `claude plugin update free-agents@haiggoh` so both stay on the same
+release. (`brew upgrade` alone only refreshes the tap when Homebrew's last update is more than
+24 hours old, so right after a release it can still report the old version as current.) A
+command of the same name earlier on your PATH (for example `~/.local/bin/csl`) still wins.
 
 ### C. One-line installer
 
