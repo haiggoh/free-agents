@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.67.9] — 2026-12-01
 
 ### Fixed — PEP 604 annotations banned in ALL shipped scripts (issue #11 residual)
 - fix(py39): `from __future__ import annotations` in the 6 remaining shipped scripts with
