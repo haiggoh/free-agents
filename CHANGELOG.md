@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.67.8] — 2026-11-30
+
+### Added — `LA_PICKER_POINTER=0` kill-switch for the OSC 22 pointer writes
+- Apple Terminal supports no cursor-shape protocol (neither kitty's OSC 22 nor
+  DECSCUSR; verified against the documented support matrix), so the 0.67.7 pointer
+  escapes are parsed and dropped there. With `LA_PICKER_POINTER=0` the picker never
+  emits them — use it to A/B whether the writes cost anything on your terminal.
+  Pinned by `test_killswitch_writes_no_escapes` (mutation-verified).
+
 ## [0.67.7] — 2026-11-30
 
 ### Added — session picker shows a pointing hand over clickable rows (PR #14)
