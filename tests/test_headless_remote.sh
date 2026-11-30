@@ -12,6 +12,7 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 RS="$ROOT/bin/remote-session.sh"
+. "$HERE/lib/pick_band.sh"   # FU-B2: per-run fixture band, never the live 4141-4210
 ALIAS="nvidia-glm53"   # resolves with a catalog read only, no generation
 passed=0; failed=0
 # Two call shapes:  check <rc> -eq <want> "<label>"     (a comparison)
@@ -53,10 +54,17 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/hd-remote-XXXXXX")"
 # forever (2026-10-27: leaked stubs filled 4141-4151). Kill only $T-anchored pids.
 _hd_cleanup() {
   local pid
+  pick_band_release "${BAND_PID:-}"
   for pid in $(pgrep -f "$T/stubs" 2>/dev/null); do kill "$pid" 2>/dev/null; done
   rm -rf "$T"
 }
 trap _hd_cleanup EXIT
+
+# FU-B2: hold a private 10-port block outside the live bands so concurrent copies of
+# this suite scan disjoint bands; released inside hd_run right before each launch.
+_band="$(pick_band_hold 10 "$T/band")" || { echo "pick_band_hold failed" >&2; exit 1; }
+read -r BAND_PID BAND_LO BAND_HI <<<"$_band"
+export BAND_LO BAND_HI   # meta_ok asserts the recorded port against this band
 
 mkdir -p "$T/stubs" "$T/keys" "$T/keys-empty"
 printf 'sk-test-fixture-not-a-real-key\n' > "$T/keys/nvidia"
@@ -98,8 +106,9 @@ chmod 755 "$T/stubs/litellm"
 hd_run() {
   local name="$1" dir="$2"; shift 2
   : > "$T/argv-$name.log"
+  pick_band_release "$BAND_PID"   # free the held band so the launcher can bind it
   env PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" TMPDIR="$T" \
-      LA_REMOTE_PROXY_PORT_MIN=4180 LA_REMOTE_PROXY_PORT_MAX=4189 \
+      LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" \
       HD_ARGV_LOG="$T/argv-$name.log" LA_HEADLESS_RUNDIR="$dir" "$@" \
       timeout "${HD_TIMEOUT:-120}" bash "$RS" "$ALIAS" --prompt-file "$T/p.md" \
       > "$T/out-$name" 2> "$T/err-$name"
@@ -109,11 +118,11 @@ hd_run() {
 # meta_ok <meta.json> <want_exit_code> — asserts the meta.json contract, prints META_OK
 meta_ok() {
   python3 - "$1" "$2" <<'PY'
-import json, sys
+import json, os, sys
 m = json.load(open(sys.argv[1]))
 want = int(sys.argv[2])
 assert m["lane"] == "remote", m
-assert isinstance(m["port"], int) and 4180 <= m["port"] <= 4189, m
+assert isinstance(m["port"], int) and int(os.environ["BAND_LO"]) <= m["port"] <= int(os.environ["BAND_HI"]), m
 assert m["exit_code"] == want, m
 assert m.get("launcher_pid"), m
 assert str(m.get("prompt_source", "")).endswith("p.md"), m
@@ -140,9 +149,9 @@ ck_grep "the prompt CONTENT reaches claude" 'HDPROMPTMARKER' "$T/argv-run1.log"
 ck_grep_absent "the --prompt-file flag never reaches claude" '--prompt-file' "$T/argv-run1.log"
 ck_grep_absent "the prompt file PATH never reaches claude" "$T/p.md" "$T/argv-run1.log"
 if meta_ok "$dir/meta.json" 0 > "$T/meta-run1.log" 2>&1; then
-  check 0 "meta.json: lane=remote, port in 4180-4189, exit_code=0, launcher_pid, prompt_source"
+  check 0 "meta.json: lane=remote, port in fixture band $BAND_LO-$BAND_HI, exit_code=0, launcher_pid, prompt_source"
 else
-  check 1 "meta.json: lane=remote, port in 4180-4189, exit_code=0, launcher_pid, prompt_source"
+  check 1 "meta.json: lane=remote, port in fixture band $BAND_LO-$BAND_HI, exit_code=0, launcher_pid, prompt_source"
   tail -5 "$T/meta-run1.log"
 fi
 if pgrep -f "$T/stubs/litellm" > /dev/null 2>&1; then
@@ -192,8 +201,9 @@ echo "== T1: SIGTERM mid-run, after claude started => status flips to failed =="
 # interrupt must land in the post-proxy window the main trap covers.
 dir="$T/hd-run4"; mkdir -p "$dir"
 : > "$T/argv-run4.log"
+pick_band_release "$BAND_PID"
 env PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" LA_API_KEYS_DIR="$T/keys" TMPDIR="$T" \
-    LA_REMOTE_PROXY_PORT_MIN=4180 LA_REMOTE_PROXY_PORT_MAX=4189 \
+    LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" \
     HD_ARGV_LOG="$T/argv-run4.log" LA_HEADLESS_RUNDIR="$dir" HD_STUB_SLEEP=30 \
     python3 -c 'import os, sys; os.setpgrp(); os.execvp(sys.argv[1], sys.argv[1:])' \
     bash "$RS" "$ALIAS" --prompt-file "$T/p.md" > "$T/out-run4" 2> "$T/err-run4" &

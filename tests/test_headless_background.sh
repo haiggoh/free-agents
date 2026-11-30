@@ -13,6 +13,7 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 RS="$ROOT/bin/remote-session.sh"
+. "$HERE/lib/pick_band.sh"   # FU-B2: per-run fixture band, never the live 4141-4210
 ALIAS="nvidia-glm53"
 passed=0; failed=0
 check() {
@@ -43,6 +44,7 @@ ck_file_nonempty() {
 T="$(mktemp -d "${TMPDIR:-/tmp}/hd-bg-XXXXXX")"
 _hd_cleanup() {
   local pid
+  pick_band_release "${BAND_PID:-}"
   # $T-anchored stubs AND launcher children (their argv carries the $T prompt path)
   for pid in $(pgrep -f "$T/stubs" 2>/dev/null) $(pgrep -f "$T/p.md" 2>/dev/null); do
     kill "$pid" 2>/dev/null
@@ -50,6 +52,11 @@ _hd_cleanup() {
   rm -rf "$T"
 }
 trap _hd_cleanup EXIT
+
+# FU-B2: hold a private 10-port block outside the live bands so concurrent copies of
+# this suite scan disjoint bands; released inside hd_bg right before each launch.
+_band="$(pick_band_hold 10 "$T/band")" || { echo "pick_band_hold failed" >&2; exit 1; }
+read -r BAND_PID BAND_LO BAND_HI <<<"$_band"
 
 mkdir -p "$T/stubs" "$T/keys"
 printf 'sk-test-fixture-not-a-real-key\n' > "$T/keys/nvidia"
@@ -87,9 +94,10 @@ hd_bg() {
   local name="$1"; shift
   local start out rc dir
   : > "$T/argv-$name.log"
+  pick_band_release "$BAND_PID"   # free the held band so the launcher can bind it
   start=$(date +%s)
   out=$(env PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" LA_API_KEYS_DIR="$T/keys" TMPDIR="$T" \
-        LA_REMOTE_PROXY_PORT_MIN=4180 LA_REMOTE_PROXY_PORT_MAX=4189 \
+        LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" \
         HD_ARGV_LOG="$T/argv-$name.log" "$@" \
         timeout 120 bash "$RS" "$ALIAS" --prompt-file "$T/p.md" --background 2> "$T/err-$name")
   rc=$?
@@ -131,7 +139,7 @@ dir="$T/survive"; mkdir -p "$dir"
 : > "$T/argv-surv.log"
 # The caller leads its OWN process group (python setpgrp), like a Bash-tool job would.
 env PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" LA_API_KEYS_DIR="$T/keys" TMPDIR="$T" \
-    LA_REMOTE_PROXY_PORT_MIN=4180 LA_REMOTE_PROXY_PORT_MAX=4189 \
+    LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" \
     HD_ARGV_LOG="$T/argv-surv.log" HD_STUB_SLEEP=6 \
     python3 -c 'import os, sys; os.setpgrp(); os.execvp(sys.argv[1], sys.argv[1:])' \
     bash "$RS" "$ALIAS" --prompt-file "$T/p.md" --background > "$T/out-surv" 2> "$T/err-surv" &

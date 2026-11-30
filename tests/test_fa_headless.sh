@@ -10,6 +10,7 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 FA="$ROOT/bin/fa-headless"
+. "$HERE/lib/pick_band.sh"   # FU-B2: per-run fixture band, never the live 4141-4210
 RALIAS="nvidia-glm53"
 LALIAS="hdtest"
 passed=0; failed=0
@@ -43,12 +44,18 @@ ck_file_nonempty() {
 T="$(mktemp -d "${TMPDIR:-/tmp}/fa-headless-XXXXXX")"
 _fa_cleanup() {
   local pid
+  pick_band_release "${BAND_PID:-}"
   for pid in $(pgrep -f "$T/stubs" 2>/dev/null) $(pgrep -f "$T/loc/bin/launch-claude-agent.sh" 2>/dev/null) $(pgrep -f "$T/p.md" 2>/dev/null); do
     kill "$pid" 2>/dev/null
   done
   rm -rf "$T"
 }
 trap _fa_cleanup EXIT
+
+# FU-B2: hold a private 10-port block outside the live bands so concurrent copies of
+# this suite scan disjoint bands; released inside fa_remote right before each launch.
+_band="$(pick_band_hold 10 "$T/band")" || { echo "pick_band_hold failed" >&2; exit 1; }
+read -r BAND_PID BAND_LO BAND_HI <<<"$_band"
 
 mkdir -p "$T/stubs" "$T/keys" "$T/keys-empty" "$T/rundir"
 printf 'sk-test-fixture-not-a-real-key\n' > "$T/keys/nvidia"
@@ -98,8 +105,9 @@ fa_remote() {
     envs+=("$1"); shift
   done
   : > "$T/argv-$name.log"
+  pick_band_release "$BAND_PID"   # free the held band so the launcher can bind it
   env PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" TMPDIR="$T" \
-      LA_REMOTE_PROXY_PORT_MIN=4180 LA_REMOTE_PROXY_PORT_MAX=4189 \
+      LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" \
       LA_REMOTE_RUNDIR="$T/rundir" HD_ARGV_LOG="$T/argv-$name.log" \
       ${envs[@]+"${envs[@]}"} \
       timeout 120 bash "$FA" remote "$RALIAS" --prompt-file "$T/p.md" \
@@ -156,16 +164,20 @@ print("META_OK")
 PY
 check "$?" -eq 0 "meta.json lane=remote via the shim"
 
-echo "== T5: --background through the shim (< 5 s, then done) =="
+echo "== T5: --background through the shim (< 10 s, then done) =="
+# Bound is < 10 s, not < 5: under gate load (-n 4) the parent's pre-fork prologue
+# (roster source, version probe) measured ~5-6 s (same as test_headless_background.sh
+# T3, which relaxed to < 10 s for the same reason). The discriminant stays sharp: the
+# stub sleeps 30 s, so a NON-detached parent blocks >= 30 s, far above the bound.
 start=$(date +%s)
-rc=$(fa_remote bg LA_API_KEYS_DIR="$T/keys" HD_STUB_SLEEP=6 -- --background)
+rc=$(fa_remote bg LA_API_KEYS_DIR="$T/keys" HD_STUB_SLEEP=30 -- --background)
 # note: the trailing `-- --background` above reaches the SHIM (not env)
 elapsed=$(( $(date +%s) - start ))
 check "$rc" -eq 0 "shim --background parent exits 0 (got $rc)"
-check "$elapsed" -lt 5 "parent returned in < 5 s (got ${elapsed}s)"
+check "$elapsed" -lt 10 "parent returned in < 10 s (got ${elapsed}s)"
 bdir="$(sed -n 's/^run: //p' "$T/out-bg" | head -1)"
 check_eq "$(cat "$bdir/status" 2>/dev/null)" "running" "status is running right after return"
-s="$(wait_status "$bdir" "done" 40)"
+s="$(wait_status "$bdir" "done" 60)"
 check_eq "$s" "done" "detached run through the shim reached done"
 
 echo "== T5: --resumable through the shim (session_id + reopen line) =="
