@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.67.3] — 2026-11-30
+
+### Changed — free sessions ship by default
+- Standing rule 3 of the free-session handover/takeover template now reads "Push and
+  **ship by default (merge, tag, release)**; a no-release run says so (user 2026-11-30)."
+  The old default ("never merge, tag or release") made every free-session handoff stop at
+  a pushed branch; the user flipped it — no-release runs are the exception, stated in the
+  handoff. Implemented in `skills/free-session-handover/SKILL.md` and
+  `bin/fa_capture.py` `HANDOVER_STANDING_RULES` (pinned verbatim by
+  `test_standing_rules_match_skill`); `portable/` regenerated.
+- Tests: the pin test went red with only one side edited (mutation proof of the guard),
+  green after both; 71 passed across the five test files importing `fa_capture`.
+
 ## [0.67.2] — 2026-11-30
 
 ### Fixed — the dispatch tool's local fallback list is live
