@@ -2,6 +2,14 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Changed — tile emoji: hover color swap + per-line alignment; About screen renders its readout
+- Tile emojis are now in flow above the bottom-aligned label, so each extra wrapped label line
+  moves the emoji further up (was a fixed 42% that overlapped multi-line labels).
+- Hover: subdued and noto tile emojis swap to the full-color glyph; the full theme gets a
+  translucent cyan overlay (same #00BFFF as the text/border hover).
+- The About screen now renders its multi-line policy readout in the GUI catch-all (previously
+  an empty page — the content is not action rows).
+
 ### Fixed — rebase-duplicated action rows crashed screen builds (empty remote/local lanes, dead theme toggle)
 - `session_picker_model.py`: removed the duplicate `y` Filter-settings row in `RemoteScreen.actions()`
   and the superseded e/j/t rows in `LowkeyScreen.actions()` (both kept by the 77/77 rebase next to

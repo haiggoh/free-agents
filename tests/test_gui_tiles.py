@@ -62,5 +62,33 @@ class TilePolicyTests(unittest.TestCase):
         self.assertIsNone(tile_cls("RemoteScreen", ctrl("Choose model…"), act(section="models")))
 
 
+class TileEmojiCssTests(unittest.TestCase):
+    """The tile-emoji presentation rules live in app.py's head HTML — pin the user-visible
+    contracts (2026-12-01): in-flow emoji that rides up per label line, and the hover swap."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (Path(__file__).resolve().parents[1] / "bin/fa_gui/app.py").read_text()
+
+    def test_emoji_in_flow_not_fixed_position(self):
+        self.assertNotIn("position: absolute; top: 42%", self.src,
+                         "fixed 42% overlapped wrapped multi-line labels")
+        self.assertIn(".tile .tile-emoji { position: relative; display: block;", self.src,
+                      "emoji must be in flow so it rides up per extra label line")
+
+    def test_hover_swaps_subdued_and_noto_to_full_color(self):
+        self.assertIn(".tile-grid .tile:hover .tile-emoji-subdued { filter: none !important; }", self.src)
+        self.assertIn(".tile-grid .tile:hover .tile-emoji-noto { font-family: 'Apple Color Emoji'", self.src)
+        self.assertIn("body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued::after { content: none; }", self.src)
+
+    def test_hover_full_theme_gets_translucent_cyan_overlay(self):
+        self.assertIn("rgba(0,191,255,0.25)", self.src,
+                      "full-theme hover overlay must be the same #00BFFF as text/border hover")
+
+    def test_about_screen_content_rendered(self):
+        self.assertIn("isinstance(scr, m.AboutScreen)", self.src,
+                      "About's policy readout must render, else the page is empty")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -217,11 +217,10 @@ def build() -> None:
       .tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
               padding: 16px 12px 14px; border-radius: 16px; font-size: 1.0625rem; text-align: center;   /* label 17px, centered horizontally, bottom-aligned (user 2026-11-09) */
               background: #ffffff !important; border: 1px solid rgba(20, 20, 20, 0.10) !important; }
-      /* emoji centered inside the tile (both axes), independent of the bottom label; on
-         non-2x2 tiles it sits slightly above center so a wrapped 2-line label never overlaps
-         it and it never touches the top border (user 2026-11-09) */
-      .tile .tile-emoji { position: absolute; top: 42%; left: 50%; transform: translate(-50%, -50%); }
-      .tile-lg .tile-emoji { top: 50%; }
+      /* emoji in flow above the bottom-aligned label: it rides UP by one line per extra label
+         line (user 2026-12-01), instead of a fixed 42% that wrapped labels overlapped.
+         position:relative (not static) so the dark-mode ::after silhouette still anchors here */
+      .tile .tile-emoji { position: relative; display: block; margin: 0 auto 8px; }
       .tile .tile-label { display: block; }
       .tile:not(:has(.tile-emoji)) { justify-content: center; }   /* text-only tiles: text vertically centered (user 2026-11-09) */
       .tile .tile-label { overflow-wrap: anywhere; line-height: 1.25; }
@@ -258,6 +257,14 @@ def build() -> None:
       .tile-grid .tile .tile-emoji-noto { font-family: 'NotoEmojiMono'; font-weight: 350; color: #141414; }
       body:has(.dark-shell) .tile-grid .tile .tile-emoji-noto { color: #f8f8f8; }
       /* "full" (the default look for compatibility and a pickable option): no rule — Apple color emoji */
+      /* 2026-12-01 hover (user): subdued/noto tiles show the FULL-COLOR emoji on hover; the full
+         theme gets a translucent cyan overlay — same #00BFFF as the text/border hover */
+      .tile-grid .tile:hover .tile-emoji-subdued { filter: none !important; }
+      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: none !important; }
+      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued::after { content: none; }
+      .tile-grid .tile:hover .tile-emoji-noto { font-family: 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif; color: inherit; }
+      .tile-grid .tile:hover .tile-emoji:not(.tile-emoji-subdued):not(.tile-emoji-noto)::after {
+        content: ''; position: absolute; inset: -2px; background: rgba(0,191,255,0.25); border-radius: 6px; }
       body:has(.dark-shell) .tile:hover { background: #16324a !important; border-color: #00BFFF !important; }
       .menu-item { font-size: 1.0625rem; }   /* non-tile text menu items match tile text (17px, user 2026-11-09) */
       /* quit icon swaps ⏻ -> ⏼ on hover (user 2026-11-09) */
@@ -1369,6 +1376,14 @@ def build() -> None:
         body = render_shell(scr.title, getattr(scr, 'policy', '') if isinstance(getattr(scr, 'policy', ''), str) else "")
         with body:
             render_rows(scr, st)
+        if isinstance(scr, m.AboutScreen):
+            # 2026-12-01: About's content is the multi-line policy readout, not action rows —
+            # without this the catch-all rendered an empty page (title + Back only)
+            _pol = getattr(scr, "policy", "")
+            _pol = _pol.plain if hasattr(_pol, "plain") else str(_pol)
+            with body:
+                ui.label(_pol).classes("text-sm whitespace-pre-wrap w-full")
+                ui.label(getattr(scr, "version_line", "")).classes("text-xs italic opacity-50")
         if full_path == "theme_config":
             render_appearance(body, st)         # Phase 4: GUI-only appearance section
         if isinstance(scr, m.DownloadScreen):
