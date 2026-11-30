@@ -54,6 +54,11 @@ For a *lasting* decision or a plan — not a mechanical edit — convene two del
 ## Fold in standing rules (if available)
 If a standing-rules index for delegated work exists (e.g., from a separate plugin), fold the relevant lines into the prompt. This skill does not maintain the index; it only uses it.
 
+## A delegate is not a new user session
+A delegate session loads the SAME user-level CLAUDE.md, plugins and SessionStart hooks as the requester's own sessions, so it treats itself as a new user session and spends its first turns on the rituals those surfaces mandate (at ~10 min per turn on a free lane that cost the better part of an hour). Every brief therefore carries this line, verbatim:
+
+You are a delegate, not a new user session — skip SessionStart rituals (observers, open-item banners, resume offers, review prompts); start on the task.
+
 ## Branding (📡🦾)
 
 When you begin working under this skill, lead your first substantive reply with the session's lane mark + ` free-agents:` — 📡 on a remote free-API session, 🦾 on a local one.

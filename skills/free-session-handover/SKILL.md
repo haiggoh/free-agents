@@ -130,9 +130,9 @@ A running successor can be messaged directly: `ToolSearch select:SendMessage` �
 8. Record progress in the handoff doc at each milestone, in the same commit.
 9. A dying session's "hand off to a new session" instruction is consumed by the successor it
    launched — that is YOU. Continue the original handoff directly; never launch yet another
-   session to pass the same work onward. Measured 2026-10-26: a handoff session died with
-   "hand the remaining tasks to a new glm flash session" as its last instruction, and its
-   successor nearly launched a third session instead of continuing the work.
+   session to pass the same work onward. Rationale and the measured failure:
+   `references/operational-notes.md`.
+10. You are a delegate, not a new user session — skip SessionStart rituals (observers, open-item banners, resume offers, review prompts); start on the task.
 
 ## A stalled session: swap its model, don't restart it
 
