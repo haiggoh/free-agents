@@ -21,6 +21,44 @@ set -uo pipefail
 # Resolve symlinks so `csl` on PATH (a symlink into this repo) finds the config (portable).
 _s="${BASH_SOURCE[0]}"; while [ -h "$_s" ]; do _d="$(cd -P "$(dirname "$_s")" && pwd)"; _s="$(readlink "$_s")"; case "$_s" in /*) ;; *) _s="$_d/$_s";; esac; done
 CSL_DIR="$(cd -P "$(dirname "$_s")" && pwd)"
+
+# --- runtime bootstrap (bash-3.2-safe): re-exec under bash 4+, ensure the runtime ----------
+# Every launch route passes here: the PATH wrapper, the get-haiggoh menu (<installPath>/bin/csl
+# run directly), and a direct invocation. Probes (--help/--dry-run*/--inventory) never install.
+# shellcheck source=bin/fa-runtime.sh
+. "$CSL_DIR/fa-runtime.sh"
+if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ]; then
+    if [ -n "${FA_CSL_REEXEC:-}" ]; then
+        printf 'csl: re-exec under bash 4+ did not take (still bash %s)\n' "$BASH_VERSION" >&2
+        exit 1
+    fi
+    if _fa_bash="$(fa_find_bash)"; then
+        FA_CSL_REEXEC=1 exec "$_fa_bash" "$_s" "$@"
+    fi
+    # No bash 4+ anywhere: probes answer without installing; launch modes try to install it.
+    _fa_probe=""
+    for _fa_a in "$@"; do
+        case "$_fa_a" in
+            -h|--help) _fa_probe="help" ;;
+            --dry-run|--dry-run-skip-preflight|--inventory) _fa_probe="probe" ;;
+        esac
+    done
+    if [ "$_fa_probe" = "help" ]; then
+        printf 'csl: bash 4+ is needed. Run: %s/fa-runtime.sh ensure\nthen: csl --help\n' "$CSL_DIR"
+        exit 0
+    fi
+    if [ "$_fa_probe" = "probe" ]; then
+        printf 'csl: bash 4+ is needed. Run: %s/fa-runtime.sh ensure\n' "$CSL_DIR" >&2
+        exit 3
+    fi
+    fa_ensure_runtime --only bash || exit $?
+    if _fa_bash="$(fa_find_bash)"; then
+        FA_CSL_REEXEC=1 exec "$_fa_bash" "$_s" "$@"
+    fi
+    printf 'csl: no bash 4+ available and install failed. Run: %s/fa-runtime.sh ensure --yes\n' "$CSL_DIR" >&2
+    exit 1
+fi
+
 LAUNCHER="${CSL_LAUNCHER:-$CSL_DIR/launch-claude-agent.sh}"
 WATCHER="$CSL_DIR/local-watch.sh"
 
@@ -120,6 +158,18 @@ HELP
       ;;
   esac
 done
+
+# --- runtime ensure: install what the chosen mode needs (probes and helper modes never do) --
+if [ "${DRY_RUN:-0}" != "1" ] && [ "${INVENTORY:-0}" != "1" ]; then
+    case "${1:-}" in
+        ""|remote) _fa_need="bash python picker litellm" ;;  # Home picker; the remote lane
+        roles|setup-remote) _fa_need="" ;;                   # helper modes, no launch here
+        *) _fa_need="bash python" ;;                         # local/lowkey/download/--picker-launch/alias
+    esac
+    if [ -n "$_fa_need" ] && [ -n "$(fa_missing)" ]; then
+        fa_ensure_runtime --only "$_fa_need" || exit $?
+    fi
+fi
 
 # 0.58.3: move an existing local model-catalog overlay to the per-user store, from any install
 # layout (this copy, old plugin-cache or Homebrew versions). Same call as the plugin's
