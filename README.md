@@ -74,6 +74,7 @@ avoids that, because its wrappers always find the newest installed copy.
 ### B. Homebrew
 
 ```bash
+brew trust --formula haiggoh/tap/free-agents   # once: Homebrew 7+ refuses untrusted taps
 brew install haiggoh/tap/free-agents
 free-agents-install          # runs `claude plugin install` for you (once per user)
 ```
