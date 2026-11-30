@@ -64,6 +64,11 @@ fi
 }
 exec "\$root/$2" "\$@"
 EOF
+    local cat_rc=$?
+    if [ "$cat_rc" -ne 0 ]; then
+        echo "fa-write-wrappers.sh: could not write $target" >&2
+        return 1
+    fi
     chmod 755 "$target" || { echo "fa-write-wrappers.sh: cannot chmod $target" >&2; return 1; }
     echo "$target"
 }

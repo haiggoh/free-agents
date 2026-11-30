@@ -6,7 +6,6 @@ the installer delegating to it, and the SessionStart hook that runs it with --mi
 import json
 import os
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -89,7 +88,8 @@ def test_wrapper_runs_newest_cache_version(wenv, tmp_path):
     run, env, bindir = wenv
     bindir.mkdir()
     cache = Path(env["CLAUDE_CONFIG_DIR"]) / "plugins" / "cache" / "haiggoh" / "free-agents"
-    for ver, out in (("0.9.9", "V099"), ("0.10.0", "V0100")):
+    for ver, out in (("0.9.9", "V099"), ("0.9.10", "V0910"), ("0.10.0", "V0100"),
+                     ("0.11.0-rc1", "x")):  # non-numeric dir must be ignored by the filter
         d = cache / ver / "bin"
         d.mkdir(parents=True)
         (d / "csl").write_text(f"#!/bin/sh\necho {out}\n")
@@ -118,22 +118,35 @@ def test_hook_fast_and_exit_0(wenv, tmp_path):
     assert (home_bin / "csl").exists()
     assert (home_bin / "free-agents").exists()
     assert (home_bin / "free-agent").exists()
+    # QC R5: they are real newest-copy wrappers, not empty stubs
+    assert "managed by free-agents install-free-agents.sh" in (home_bin / "csl").read_text()
+    assert os.access(home_bin / "csl", os.X_OK)
+
+
+def test_hook_survives_stripped_env(tmp_path):
+    # QC: set -u + unset HOME/PATH must not abort the hook non-zero
+    r = subprocess.run(["/bin/bash", str(HOOK)],
+                       env={"PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(REPO)},
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10)
+    assert r.returncode == 0, r.stderr
 
 
 def test_installer_uses_shared_writer():
+    import re
     src = (REPO / "scripts" / "install-free-agents.sh").read_text()
     assert "fa-write-wrappers.sh" in src
     assert "Runs the NEWEST free-agents copy" not in src  # heredoc template moved out
+    assert not re.search(r"cat *>[^\n]*bin/(csl|free-agents)", src), "re-added a wrapper heredoc"
+    assert "not on your PATH" in src  # QC R6: the PATH warning survived the move
 
 
-def test_get_haiggoh_reads_all_three():
+def test_get_haiggoh_reads_all_three(monkeypatch):
     # plan-specified default; GET_HAIGGOH_ROOT overrides; the test skips when absent
     root = Path(os.environ.get("GET_HAIGGOH_ROOT",
                                "~/ClaudeWorkspace/get-haiggoh")).expanduser()
     if not (root / "get_haiggoh_shims.py").exists():
         pytest.skip("get-haiggoh checkout absent")
-    if str(root) not in sys.path:
-        sys.path.insert(0, str(root))
+    monkeypatch.syspath_prepend(str(root))  # scoped: no global sys.path leak (QC R7)
     import get_haiggoh_shims
     names = get_haiggoh_shims.read_shortcuts(str(REPO))
     assert names == ["csl", "free-agents", "free-agent"]
@@ -146,3 +159,29 @@ def test_hooks_json_registers_ensure_path_wrappers():
     timeouts = [h.get("timeout") for group in hooks["hooks"]["SessionStart"]
                 for h in group["hooks"] if "ensure-path-wrappers.sh" in h["command"]]
     assert timeouts == [5]
+
+
+def test_writer_cli_surface_and_lowkey_mapping(wenv):
+    run, env, bindir = wenv
+    bindir.mkdir()
+    r = run(["--bogus"])
+    assert r.returncode == 2 and "usage" in r.stderr.lower()
+    r = run(["--bin-dir", str(bindir), "--names", "lowkey"])
+    assert r.returncode == 0, r.stderr
+    assert "bin/lowkey" in (bindir / "lowkey").read_text()
+    r = run(["--bin-dir", str(bindir), "--names", "nope"])
+    assert r.returncode == 1  # unknown name -> rc 1
+
+
+def test_wrapper_honours_free_agents_root(wenv, tmp_path):
+    run, env, bindir = wenv
+    bindir.mkdir()
+    custom = tmp_path / "custom-root"
+    (custom / "bin").mkdir(parents=True)
+    (custom / "bin" / "csl").write_text("#!/bin/sh\necho CUSTOM\n")
+    (custom / "bin" / "csl").chmod(0o755)
+    r = run(["--bin-dir", str(bindir)])
+    assert r.returncode == 0, r.stderr
+    got = subprocess.run([str(bindir / "csl")], env={**env, "FREE_AGENTS_ROOT": str(custom)},
+                         capture_output=True, text=True, timeout=30)
+    assert got.stdout.strip() == "CUSTOM"

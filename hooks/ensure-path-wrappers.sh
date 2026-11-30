@@ -15,11 +15,11 @@ ROOT="${CLAUDE_PLUGIN_ROOT:-}"
 if [ -z "$ROOT" ]; then
     ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fi
-BIN_DIR="${HOME}/.local/bin"
-case ":$PATH:" in
+BIN_DIR="${HOME:-}/.local/bin"   # ${:-}: set -u must not abort a stripped SessionStart env
+case ":${PATH:-}:" in
     *":$BIN_DIR:"*) ;;
     *)
-        flag="$HOME/.local/state/free-agents/path-note-shown"
+        flag="${HOME:-}/.local/state/free-agents/path-note-shown"
         if [ ! -e "$flag" ]; then
             echo "free-agents: $BIN_DIR is not on your PATH; add: export PATH=\"\$HOME/.local/bin:\$PATH\"" >&2
             mkdir -p "$(dirname "$flag")" 2>/dev/null && : > "$flag" 2>/dev/null || true
