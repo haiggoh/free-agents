@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.67.7] — 2026-11-30
+
+### Added — session picker shows a pointing hand over clickable rows (PR #14)
+- `bin/session_picker.py`: terminals that speak OSC 22 (Ghostty, kitty, foot, …) show a
+  pointing hand while the mouse is over an enabled option row, and the normal pointer
+  elsewhere (separators, disabled rows, blank space). One escape per shape change — never
+  per mouse move — and the pointer is restored to default on unmount, so a finger never
+  sticks in the shell. Apple Terminal ignores the sequence silently, where the existing
+  soft-blue hover stays the cue. Pinned test `tests/test_picker_pointer_0680.py` drives the
+  real picker in a pilot process and asserts the escapes the driver actually writes.
+
 ## [0.67.6] — 2026-11-30
 
 ### Fixed — lane-display parity, hot config knob, and a CLI crash on a None limiter
