@@ -624,6 +624,42 @@ class SwapPreflightBucketTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("PREFLIGHT ok", r.stdout)
 
+    def test_concurrent_free_port_cannot_claim_the_swapped_port(self):
+        # audit finding #13: swap_model kills the live proxy and respawns on the SAME port
+        # while holding no _alloc_lock — with a dead session owner a concurrent free_port
+        # can claim + bind that port in the death window, and the respawn then fails to
+        # bind (probe-000 auto-revert). The respawned stub is slowed (ctrl/<port>.slow) to
+        # hold the window open; the concurrent free_port must NOT get the swapped port and
+        # must not deadlock (bounded LA_PORT_LOCK_WAIT_S).
+        port, pid = self.start_old_session()
+        self.age_log(port)
+        ctrl = self.root / 'ctrl'
+        (ctrl / f"{port}.slow").write_text("12")   # the NEW stub on :port sleeps 12 s before binding
+        swapper = subprocess.Popen(
+            ['bash', '-c', 'source "$1"; swap_model "$2" "$3"', 'x',
+             str(self.root / 'bin/library.sh'), str(port), self.ALIAS_TO],
+            env=dict(self.env, LA_SWAP_TEST_FAST="1"), text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(swapper.kill)
+        # the death window opens when the old proxy pid dies — poll for it
+        deadline = time.time() + 120
+        while time.time() < deadline and swapper.poll() is None:
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                break
+            time.sleep(0.05)
+        # inside the window: a concurrent free_port (bounded lock wait) must not get :port
+        fr = sh(self.root, 'p="$(free_port)" && echo "FREEPORT=$p"',
+                dict(self.env, LA_SWAP_TEST_FAST="1", LA_PORT_LOCK_WAIT_S="30"))
+        out, _err = swapper.communicate(timeout=180)
+        self.assertEqual(swapper.returncode, 0, out)
+        self.assertIn("PREFLIGHT ok", out)
+        self.assertEqual(fr.returncode, 0, fr.stderr)
+        got = next((line for line in fr.stdout.splitlines() if line.startswith("FREEPORT=")), "")
+        self.assertTrue(got, fr.stdout + fr.stderr)
+        self.assertNotEqual(got.split("=", 1)[1], str(port),
+                            f"concurrent free_port claimed the swapped port {port} inside the respawn window")
 
 
 class SwapTestIsolationTests(unittest.TestCase):
