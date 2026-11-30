@@ -26,6 +26,11 @@
 - `test_first_status_line_arrives_before_the_first_poll_sleep` allowed 3 s for the t=0 status line, which also has
   to cover launcher startup and the band-holder scan; it flaked under gate load. It now allows 15 s — the old
   print-after-the-first-30 s-sleep order still fails it (mutation-checked).
+- `test_parent_death_ends_wait_within_one_poll` failed ~50% with concurrent copies: its 8 s window assumes 0.2 s
+  polls, but every poll runs `lsof` per band port (measured 0.26–1.45 s per call under load). The product does
+  detect a dead — even zombie — parent; the test now gives its sandbox a fast `lsof` stub that answers from the
+  ports the test holds, so the band stays full and the 8 s window is unchanged. Removing the parent check still
+  turns it red.
 
 ## [0.67.1] — 2026-11-29
 
