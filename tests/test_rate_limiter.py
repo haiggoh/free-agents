@@ -399,6 +399,30 @@ class PerModelCooldownBucketTests(PerModelCooldownTests):
             b.note_429(model="nvidia_nim/x")
             self.assertIn("nvidia_nim/x", b.status()["cooling_models"])
 
+    def test_status_lane_grants_counts_fast_lane_kinds(self):
+        # E1 finding 12: lane_grants_in_window must follow _prio_grants_sliding's rule
+        # (priority OR fast-lane kind), not only class == "priority".
+        import unittest.mock as mock
+        now = [FROZEN]
+        with tempfile.TemporaryDirectory() as d:
+            b = rl.SmoothTokenBucket(os.path.join(d, "s"), rpm=40, clock=lambda: now[0],
+                                     cooldown=10)
+            rl.set_owner(b, "sess-fast", priority=None, rpm_scale=None, kind="dispatch")
+            # one env patch for the WHOLE test: status() re-resolves _cfg() (incl. fast_lane)
+            # at call time, so the assertions must run inside it
+            with mock.patch.dict(os.environ, {"LA_LIMITER_FAST_LANE": "agents"}):
+                with mock.patch.dict(os.environ, {"LA_LIMITER_OWNER": "sess-fast"}):
+                    for _ in range(3):
+                        self.assertEqual(b.try_acquire(), 0.0)
+                self.assertEqual(b.status()["lane_grants_in_window"], 3,
+                                 "dispatch is a fast-lane kind")
+                # control: an interactive owner's grant must NOT count
+                rl.set_owner(b, "sess-slow", priority=None, rpm_scale=None, kind="interactive")
+                with mock.patch.dict(os.environ, {"LA_LIMITER_OWNER": "sess-slow"}):
+                    self.assertEqual(b.try_acquire(), 0.0)
+                self.assertEqual(b.status()["lane_grants_in_window"], 3,
+                                 "interactive grant must not count")
+
 
 class OwnerAttributionPriorityTests(unittest.TestCase):
     """0.50.1: stamps carry their owner; a reserved priority fraction; per-owner live

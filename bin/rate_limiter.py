@@ -241,7 +241,11 @@ def _cfg() -> dict:
             "deficit_cap_seconds": num("deficit_cap_seconds", DEFAULT_DEFICIT_CAP_SECONDS, 30, 7200),
             "lane_share_cap": num("lane_share_cap", DEFAULT_LANE_SHARE_CAP, 0.05, 0.9),
             "dispatch_boost": boolean("dispatch_boost", DEFAULT_DISPATCH_BOOST),
-            "lane_approval": choice("lane_approval", DEFAULT_LANE_APPROVAL, ("ask", "agent"))}
+            "lane_approval": choice("lane_approval", DEFAULT_LANE_APPROVAL, ("ask", "agent")),
+            # E1 finding 12 root cause: fast_lane was mapped in _ENV_FOR but never put into
+            # the cfg dict, so _fast_lane_kinds(_cfg()) always saw the default "off" — the
+            # knob was dead for enforcement AND the status display. Default stays "off".
+            "fast_lane": choice("fast_lane", DEFAULT_FAST_LANE, ("off", "agents", "all-noninteractive"))}
 
 
 def _waiter_token(owner: str) -> str:
@@ -1097,7 +1101,8 @@ class SmoothTokenBucket:
                              "waited_s": round(now - float(w.get("arrived", now)), 1),
                              "class": w.get("class", "normal"), "kind": w.get("kind", "interactive"),
                              "granted": "granted" in w} for t, w in self._waiters.items()],
-                "lane_grants_in_window": sum(1 for g in self._grants if g.get("c") == "priority")
+                "lane_grants_in_window": _prio_grants_sliding(self._grants, self._owners,
+                                                               _fast_lane_kinds(_cfg()))
             }
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
