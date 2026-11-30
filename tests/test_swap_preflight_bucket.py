@@ -237,6 +237,13 @@ with open(os.path.join(ctrl, f"{port}.env"), "w") as f:
 if cfg:
     shutil.copyfile(cfg, os.path.join(ctrl, f"{port}.cfg"))
 
+ra = os.path.join(ctrl, f"{port}.ready_after")
+if os.path.exists(ra):
+    # silent start: ONE sleep syscall — no wakeups (which tick the CPU clock and would
+    # count as "progress"), no log writes — so the caller's no-progress window is the
+    # only clock that can abort this stub (used to pin the window value itself)
+    time.sleep(float(open(ra).read().strip() or 0))
+
 slow = 0
 p = os.path.join(ctrl, f"{port}.slow")
 if not os.path.exists(p):
@@ -258,7 +265,15 @@ def _on_term(signum, frame):
 signal.signal(signal.SIGTERM, _on_term)
 
 class H(http.server.BaseHTTPRequestHandler):
+    def _hit(self, method):
+        # record every request so tests can prove WHICH ports a probe touched
+        try:
+            with open(os.path.join(ctrl, f"{port}.hits"), "a") as f:
+                print(f"{method} {self.path}", file=f)
+        except OSError:
+            pass
     def do_GET(self):
+        self._hit("GET")
         if self.path == "/health/liveliness":
             if os.path.exists(os.path.join(ctrl, f"{port}.nohealth")):
                 # R1-C root-cause knob: drop the connection (curl rc 52) so health counts
@@ -269,6 +284,7 @@ class H(http.server.BaseHTTPRequestHandler):
         else:
             self.send_response(404); self.end_headers()
     def do_POST(self):
+        self._hit("POST")
         self.rfile.read(int(self.headers.get("content-length", 0)))
         fp = os.path.join(ctrl, f"{port}.failcode")
         fa = os.path.join(ctrl, f"{port}.failalways")
@@ -502,21 +518,69 @@ class SwapPreflightBucketTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertIn("paid_only", r.stderr + r.stdout, "the paid-only target must be labelled")
 
-    def test_reachable_model_still_aborts_when_scratch_health_is_silent(self):
-        # R1-C root cause, pinned (2026-11-21 symptom): the scratch proxy's /health never
-        # answers but /v1/messages answers 200 — the no-progress ready window aborts although
-        # the target is reachable. waypoint swap-model-preflight-rate carries the repro.
+    def test_reachable_model_proceeds_when_scratch_health_is_silent(self):
+        # E4 (a), flipped from the pinned bug (2026-11-21 symptom, waypoint
+        # swap-model-preflight-rate): the scratch proxy's /health never answers (dropped
+        # connection, curl rc 52) but /v1/messages answers 200 — an ANSWERED probe on the
+        # scratch port means READY; the swap must proceed, not abort at the window.
         port, pid = self.start_old_session()
         self.age_log(port)
         ctrl = self.root / 'ctrl'
         for p in self.scratch_ports:   # the SWAP SCRATCH band is MAX+1..+20 (derived at setUp)
             if p != port:
                 (ctrl / f"{p}.nohealth").write_text("1")
-        r = self.swap(port, self.ALIAS_TO, extra_env={"LA_SWAP_TEST_FAST": "1"})
+        # LA_PROXY_READY_CAP bounds the run: the health loop's own dropped-connection
+        # curls burn measurable CPU on the stub, which counts as "progress" and would
+        # otherwise keep the no-progress window alive up to the 420 s default cap.
+        r = self.swap(port, self.ALIAS_TO, extra_env={"LA_SWAP_TEST_FAST": "1", "LA_PROXY_READY_CAP": "50"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PREFLIGHT ok", r.stdout)
+        self.assertNotIn("did not become ready", r.stdout + r.stderr)
+        # the swap landed: the live pid changed
+        self.assertNotEqual(int((self.rundir / f'proxy-{port}.pid').read_text().split()[0]), pid)
+
+    def test_unreachable_model_still_aborts_when_health_and_messages_fail(self):
+        # control for the E4 fix: health silent AND /v1/messages failing (500) is NOT
+        # ready — only an answered (HTTP 200) probe counts as ready. Abort, nothing changed.
+        port, pid = self.start_old_session()
+        self.age_log(port)
+        ctrl = self.root / 'ctrl'
+        for p in self.scratch_ports:
+            if p != port:
+                (ctrl / f"{p}.nohealth").write_text("1")
+                (ctrl / f"{p}.failalways").write_text("500")
+        r = self.swap(port, self.ALIAS_TO, extra_env={"LA_SWAP_TEST_FAST": "1", "LA_PROXY_READY_CAP": "50"})
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("did not become ready", r.stdout + r.stderr)
         # nothing changed: the live pid is untouched
         self.assertEqual(int((self.rundir / f'proxy-{port}.pid').read_text().split()[0]), pid)
+
+    def test_probe_never_targets_a_live_band_port(self):
+        # review focus #3: the E4 readiness probe may target the SCRATCH port only. A canary
+        # stub on another in-band (live-band) port must see NO request at all, and the
+        # session's own port may see only the two _swap_probe POSTs (live probe + post-swap).
+        port, pid = self.start_old_session()
+        self.age_log(port)
+        ctrl = self.root / 'ctrl'
+        canary = self.port_min + 50          # inside the live band; not the session port; not scratch
+        if canary == port:
+            canary += 1
+        cp = subprocess.Popen([sys.executable, "-c", STUB, "--port", str(canary)],
+                              env=dict(self.env), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(cp.kill)
+        for p in self.scratch_ports:         # readiness must come from the scratch messages probe
+            if p != port:
+                (ctrl / f"{p}.nohealth").write_text("1")
+        r = self.swap(port, self.ALIAS_TO, extra_env={"LA_SWAP_TEST_FAST": "1", "LA_PROXY_READY_CAP": "50"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        ch = ctrl / f"{canary}.hits"
+        self.assertFalse(ch.exists() and ch.read_text().strip(),
+                         f"probe hit live-band canary :{canary}: {ch.read_text() if ch.exists() else ''}")
+        lh = ctrl / f"{port}.hits"
+        live = lh.read_text().splitlines() if lh.exists() else []
+        posts = [h for h in live if h.startswith("POST /v1/messages")]
+        self.assertEqual(len(posts), 2,
+                         f"live port :{port} must see exactly the live probe + post-swap probe POSTs, got: {live}")
 
     def test_skip_override_skips_scratch_preflight_only(self):
         # R1-C/D3: LA_SWAP_SKIP_PREFLIGHT=1 is a documented permanent opt-in hatch: NO scratch
@@ -544,6 +608,22 @@ class SwapPreflightBucketTests(unittest.TestCase):
         # reverted: the live config is back to the old model
         yaml = (self.rundir / f'proxy-{port}.yaml').read_text()
         self.assertIn("nemotron", yaml, "auto-revert must restore the old model's config")
+
+    def test_silent_scratch_beyond_the_old_60s_window_still_proceeds(self):
+        # E4 (b): the non-fast no-progress window for the scratch proxy is 120 s (was 60).
+        # The scratch stub stays SILENT (one sleep syscall: connection refused, no log
+        # growth, no CPU ticks) for 90 s, then answers — inside 120, outside the old 60.
+        # No LA_SWAP_TEST_FAST here: the 45 s test knob must not mask the production window.
+        port, pid = self.start_old_session()
+        self.age_log(port)
+        ctrl = self.root / 'ctrl'
+        for p in self.scratch_ports:
+            if p != port:
+                (ctrl / f"{p}.ready_after").write_text("90")
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PREFLIGHT ok", r.stdout)
+
 
 
 class SwapTestIsolationTests(unittest.TestCase):

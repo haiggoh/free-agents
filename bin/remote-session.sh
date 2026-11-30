@@ -1582,17 +1582,26 @@ _ready_is_ours() { # _ready_is_ours <port> <pid>
     return 1
 }
 
-_wait_proxy_ready() { # _wait_proxy_ready <port> <pid> <secs> [progress]
-    # progress mode (0.62.0 C5): <secs> is the NO-PROGRESS window (default 60); the hard cap
-    # is LA_PROXY_READY_CAP (default 420 — cold LiteLLM starts measured ~180-200 s). Progress =
-    # the health endpoint answers, OR the log grew, OR the child burned CPU (a silent loaded
-    # import can outlast the window while working hard — measured 2026-11-22).
-    local port="$1" pid="$2" secs="$3" mode="${4:-}"
+_wait_proxy_ready() { # _wait_proxy_ready <port> <pid> <secs> [progress] [probe-cfg]
+    # progress mode (0.62.0 C5): <secs> is the NO-PROGRESS window (the swap pre-flight passes
+    # 120; the hard cap is LA_PROXY_READY_CAP (default 420 — cold LiteLLM starts measured
+    # ~180-200 s). Progress = the health endpoint answers, OR the log grew, OR the child
+    # burned CPU (a silent loaded import can outlast the window while working hard —
+    # measured 2026-11-22).
+    # E4: when [probe-cfg] is given, an answered (HTTP 200) minimal /v1/messages probe to
+    # THIS port also counts as ready — a scratch proxy whose /health stays silent but serves
+    # requests is reachable. The probe runs at most once per 10 s and only ever targets the
+    # port passed in (the pre-flight passes its SCRATCH port, never a live-band one).
+    local port="$1" pid="$2" secs="$3" mode="${4:-}" probe_cfg="${5:-}"
     if [[ "$mode" == "progress" ]]; then
         local cap start now size cpu last_size=-1 last_cpu="" window_end i
+        local msgkey="" last_msg msgcode
         cap="${LA_PROXY_READY_CAP:-420}"
         start=$(date +%s); now=$start
         window_end=$(( start + secs ))
+        [[ -n "$probe_cfg" ]] && msgkey="$(_swap_master_key "$probe_cfg")"
+        last_msg="$start"   # cadence >= 10 s: the first probe fires at ~10 s, giving the
+                            # health endpoint the first 10 s of startup before any probe
         for i in $(seq 1 "$cap"); do
             if curl -s -m 2 "http://127.0.0.1:$port/health/liveliness" >/dev/null 2>&1; then
                 _ready_is_ours "$port" "$pid"; return $?
@@ -1601,6 +1610,13 @@ _wait_proxy_ready() { # _wait_proxy_ready <port> <pid> <secs> [progress]
                 echo "remote-session: proxy died during startup; inspect the private log locally: $RUNDIR/proxy-$port.log" >&2
                 return 1; }
             now=$(date +%s)
+            if [[ -n "$msgkey" && $(( now - last_msg )) -ge 10 ]]; then
+                last_msg="$now"
+                msgcode="$(_swap_messages_code "$port" "$msgkey" 5)"
+                if [[ "$msgcode" == "200" ]]; then
+                    _ready_is_ours "$port" "$pid"; return $?
+                fi
+            fi
             # the scratch pre-flight logs to swap-scratch-$port.log, the live proxy to
             # proxy-$port.log — progress = either grew
             size=$(stat -f %z "$RUNDIR/proxy-$port.log" 2>/dev/null || echo 0)
@@ -1699,18 +1715,26 @@ print(m.group(1) if m else "")
 PY
 }
 
-_swap_probe() { # _swap_probe <port> <cfg> <timeout> -> echoes "PREFLIGHT ok|refused <code>|throttled|timeout"
-    # 0.62.0 C5: ONE STREAMING request (also exercises the bridge path). The verdict line is
-    # what callers parse: ok / refused <code> / throttled / timeout.
-    local port="$1" cfg="$2" tmo="$3" key out code
-    key="$(_swap_master_key "$cfg")"
-    [[ -n "$key" ]] || { echo "PREFLIGHT refused 000-no-key"; return 1; }
-    out="$RUNDIR/swap-probe-$port.out"
+_swap_messages_code() { # _swap_messages_code <port> <key> <timeout> [outfile] -> echoes the HTTP code (000 on transport error)
+    # ONE minimal /v1/messages request — the shared body for the pre-flight verdict
+    # (_swap_probe) and the E4 readiness probe (_wait_proxy_ready). It always targets the
+    # port it is given; the pre-flight passes its SCRATCH port, never a live-band one.
+    local port="$1" key="$2" tmo="$3" out="${4:-/dev/null}" code
     code="$(curl -s -m "$tmo" -o "$out" -w '%{http_code}' \
         -H "x-api-key: $key" -H 'content-type: application/json' \
         -H 'anthropic-version: 2023-06-01' \
         -d '{"model":"claude-opus-5-5","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"ping"}]}' \
         "http://127.0.0.1:$port/v1/messages" 2>/dev/null)" || code="000"
+    echo "$code"
+}
+
+_swap_probe() { # _swap_probe <port> <cfg> <timeout> -> echoes "PREFLIGHT ok|refused <code>|throttled|timeout"
+    # 0.62.0 C5: ONE STREAMING request (also exercises the bridge path). The verdict line is
+    # what callers parse: ok / refused <code> / throttled / timeout.
+    local port="$1" cfg="$2" tmo="$3" key code
+    key="$(_swap_master_key "$cfg")"
+    [[ -n "$key" ]] || { echo "PREFLIGHT refused 000-no-key"; return 1; }
+    code="$(_swap_messages_code "$port" "$key" "$tmo" "$RUNDIR/swap-probe-$port.out")"
     case "$code" in
         200) echo "PREFLIGHT ok"; return 0 ;;
         429) echo "PREFLIGHT throttled"; return 1 ;;
@@ -1808,11 +1832,14 @@ swap_model() { # swap_model <port> <alias> [force]
     # NO fallback chain + num_retries 0 (LA_CFG_TARGET_ONLY=1), so a 200 can only come from
     # the target model. Readiness is progress-based (a cold start ~3 min is not an abort).
     local scratch scratch_cfg scratch_log scratch_pid scratch_pidf probe verdict
-    local fast=0 ready_window=60
+    local fast=0 ready_window=120
+    # E4 (b): the non-fast no-progress window for the scratch proxy is 120 s (was 60) —
+    # a cold target under load can outlast 60 s of silence; the swap then aborted a
+    # reachable model ("did not become ready"). The test knob stays 45 s.
     # 0.62.3: under the test knob the stub sleeps 15 s while logging — the no-progress window
     # was also 15 s, so one scheduling hiccup on a loaded box aborted a healthy slow start
     # (flaked twice in the 0.62.3 ship gate, passed serial). Give it cadence headroom: 45 s is
-    # still well under the real 60 s default and 4x faster than the 150 s stub sleep.
+    # still well under the real 120 s default and 4x faster than the 150 s stub sleep.
     [[ -n "${LA_SWAP_TEST_FAST:-}" ]] && { fast=1; ready_window=45; }
     # Dead-route rule (waypoint point 3): when the CURRENT route is dead (402/410/long 429),
     # a paid_only target is allowed, labelled as such.
@@ -1834,7 +1861,7 @@ swap_model() { # swap_model <port> <alias> [force]
     LA_CFG_TARGET_ONLY=1 write_proxy_config "$scratch_cfg" "$prov" "$model" "$thinking" "$effort" "$temperature" || return 2
     scratch_pid="$(_spawn_proxy_on "$scratch" "$scratch_cfg" "$scratch_log" "$prov")" || return 2
     _write_pidf "$scratch_pidf" "$scratch_pid"
-    if ! _wait_proxy_ready "$scratch" "$scratch_pid" "$ready_window" progress; then
+    if ! _wait_proxy_ready "$scratch" "$scratch_pid" "$ready_window" progress "$scratch_cfg"; then
         echo "remote-session: --swap-model: pre-flight proxy did not become ready -> ABORT, nothing changed." >&2
         kill "$scratch_pid" 2>/dev/null; rm -f "$scratch_pidf" "$scratch_cfg" "$scratch_log"
         return 1
