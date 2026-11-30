@@ -957,5 +957,34 @@ class TokensBookingTests(unittest.TestCase):
         self.assertNotIn("c-3", self.mod._CALL_BOOKED, "the success hook pops its entry")
 
 
+class CallRateLimitRecordTests(unittest.TestCase):
+    """E1 finding-6 residual: the stream-iterator hook's per-call 429 record — the
+    "no record -> no 429" branch had no isolated unit test (the live_proxy suite covers
+    it only behind FA_LIVE_PROXY_GATE=1)."""
+
+    def setUp(self):
+        self.mod = load_hooks()
+        self.mod._CALL_429_RECORDS.clear()
+
+    def test_no_record_means_no_429(self):
+        self.assertIsNone(self.mod._remaining_call_rate_limit("never-seen"))
+
+    def test_recorded_retry_after_counts_down(self):
+        self.mod._record_call_rate_limited("c1", 30.0)
+        rem = self.mod._remaining_call_rate_limit("c1")
+        self.assertIsNotNone(rem, "a recorded retry_after must surface")
+        self.assertGreater(rem, 0.0)
+        self.assertLessEqual(rem, 30.0)
+
+    def test_zero_retry_after_is_no_429(self):
+        self.mod._record_call_rate_limited("c2", 0.0)
+        self.assertIsNone(self.mod._remaining_call_rate_limit("c2"))
+
+    def test_record_is_popped_once(self):
+        self.mod._record_call_rate_limited("c3", 30.0)
+        self.assertIsNotNone(self.mod._remaining_call_rate_limit("c3"))
+        self.assertIsNone(self.mod._remaining_call_rate_limit("c3"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
