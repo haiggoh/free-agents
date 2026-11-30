@@ -284,6 +284,23 @@ class SessionProgress(unittest.TestCase):
                             "--deadline", "1", "--min-interval", "0.2"], env=env)
             self.assertEqual(r2.returncode, 1, r2.stdout)
 
+    def test_session_regex_caret_anchor_matches_mid_transcript(self):
+        """--session-progress --regex must compile with re.MULTILINE (same class as the
+        --file-regex fix): a transcript's SECOND line is only reachable with ^ under
+        MULTILINE. Verified repro that used to TIMEOUT: '{"a":1}\\nREADY: x' with '^READY: '."""
+        with tempfile.TemporaryDirectory() as tmp:
+            sid = "sess-anchor-1"
+            env = self._projects(tmp, sid, '{"a":1}\nREADY: x\n')
+            r = run_watch(["--session-progress", sid, "--regex", "^READY: ",
+                           "--deadline", "3"], env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(r.stdout.startswith("DETECTED"), r.stdout)
+            # control: anchored pattern that matches no line start -> TIMEOUT
+            r2 = run_watch(["--session-progress", sid, "--regex", "^NOTHERE: ",
+                            "--deadline", "1", "--min-interval", "0.2"], env=env)
+            self.assertEqual(r2.returncode, 1, r2.stdout)
+            self.assertTrue(r2.stdout.startswith("TIMEOUT"), r2.stdout)
+
     def test_session_stall_exit4_with_proxy_diagnosis(self):
         with tempfile.TemporaryDirectory() as tmp:
             sid = "sess-stall-1"

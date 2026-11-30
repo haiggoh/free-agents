@@ -240,7 +240,7 @@ def find_transcript(sid):
 
 
 def make_session_probe(sid, regex=None, stall_s=None, proxy_log=None):
-    rx = re.compile(regex) if regex else None
+    rx = re.compile(regex, re.MULTILINE) if regex else None  # ^/$ anchor at line boundaries (same as --file-regex)
     state = {"last": None, "change_time": None}
 
     def probe(now):
