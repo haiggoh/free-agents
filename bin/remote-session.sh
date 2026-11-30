@@ -131,16 +131,20 @@ _hd_mark_failed() { # 0.68.0: write `failed` IFF the run is still `running` (ide
     return 0
 }
 
-_hd_finish() { # _hd_finish <rc> — terminal status + exit_code merged into meta.json
+_hd_finish() { # _hd_finish <rc> — terminal status, exit_code into meta.json, resumable hand-back
     local rc="$1"
     if [[ "$rc" -eq 0 ]]; then
         _hd_status_write "$HD_RUNDIR" "done"
     else
         _hd_status_write "$HD_RUNDIR" "failed"
     fi
-    python3 - "$HD_RUNDIR" "$rc" <<'PY' 2>/dev/null || true
+    # 0.68.0 Task 2: LA_HEADLESS_RESUMABLE=1 opts THIS run in — the session id is read
+    # from result.json, written to <dir>/session_id (atomic), and the reopen command is
+    # printed as the LAST stdout line. Fail-open: missing/unparseable/id-less JSON writes
+    # NO session_id file and never crashes the run.
+    python3 - "$HD_RUNDIR" "$rc" "${LA_HEADLESS_RESUMABLE:-0}" "${ALIAS:-}" <<'PY' 2>/dev/null || true
 import json, os, sys, tempfile
-rundir, rc = sys.argv[1], int(sys.argv[2])
+rundir, rc, resumable, alias = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1", sys.argv[4]
 path = os.path.join(rundir, "meta.json")
 try:
     with open(path) as f:
@@ -152,6 +156,18 @@ fd, tmp = tempfile.mkstemp(dir=rundir, prefix=".meta.")
 with os.fdopen(fd, "w") as f:
     json.dump(meta, f)
 os.rename(tmp, path)
+if rc == 0 and resumable:
+    sid = ""
+    try:
+        sid = str(json.load(open(os.path.join(rundir, "result.json"))).get("session_id", "") or "")
+    except Exception:
+        sid = ""
+    if sid:
+        fd, tmp = tempfile.mkstemp(dir=rundir, prefix=".sid.")
+        with os.fdopen(fd, "w") as f:
+            f.write(sid + "\n")
+        os.rename(tmp, os.path.join(rundir, "session_id"))
+        print("launch-remote-window.sh %s -- --resume %s" % (alias, sid))
 PY
 }
 
@@ -3008,6 +3024,11 @@ fi
 _teardown() {
     local rc=$?
     trap - EXIT INT TERM HUP
+    # 0.68.0: in a headless run the teardown chatter must not follow the `run:` line (or
+    # the resumable reopen line) on stdout — it belongs to the run log.
+    if [[ "${HD_ACTIVE:-0}" == "1" && -n "${HD_RUNDIR:-}" ]]; then
+        exec 1>>"$HD_RUNDIR/log"
+    fi
     _hd_mark_failed           # 0.68.0: a post-proxy death still marks the headless run failed
     _port_wait_record_rm      # 0.67.0: a port-wait record must not outlive its launcher
     _alloc_unlock_ours        # ...and neither may a lock dir this process still holds

@@ -72,6 +72,7 @@ case "${1:-}" in
   --help) echo "claude [options]"; exit 0 ;;
 esac
 printf '%s\n' "$*" >> "$HD_ARGV_LOG"
+if [ "${HD_STUB_NOJSON:-0}" = "1" ]; then echo 'this is not json'; exit "${HD_STUB_EXIT:-0}"; fi
 if [ "${HD_STUB_SLEEP:-0}" -gt 0 ]; then sleep "$HD_STUB_SLEEP"; fi
 echo '{"result":"HEADLESS-OK","session_id":"hd-stub-1234"}'
 exit "${HD_STUB_EXIT:-0}"
@@ -218,6 +219,30 @@ while [ "$i" -lt 15 ]; do
   sleep 1; i=$((i + 1))
 done
 check_eq "$s" "failed" "status flipped to failed after the group kill (bounded wait)"
+
+# ---------------------------------------------------------------------------
+echo "== T2: quiet by default — no session_id file, no resume line (run1 artifacts) =="
+if [ ! -e "$T/hd-run1/session_id" ]; then check 0 "no session_id file on the default run"; else check 1 "no session_id file on the default run"; fi
+ck_grep_absent "no resume line on the default path" '--resume' "$T/out-run1"
+
+echo "== T2: --resumable opts one run in — session_id hand-back + reopen line =="
+dir="$T/hd-resum"; mkdir -p "$dir"
+rc=$(hd_run resum "$dir" LA_API_KEYS_DIR="$T/keys" LA_HEADLESS_RESUMABLE=1)
+check "$rc" -eq 0 "resumable run exits 0 (got $rc)"
+check_eq "$(cat "$dir/status" 2>/dev/null)" "done" "status is done"
+ck_grep_absent "argv OMITS --no-session-persistence when resumable" '--no-session-persistence' "$T/argv-resum.log"
+check_eq "$(cat "$dir/session_id" 2>/dev/null)" "hd-stub-1234" "session_id recorded in the run dir"
+check_eq "$(tail -1 "$T/out-resum")" "launch-remote-window.sh $ALIAS -- --resume hd-stub-1234" \
+  "LAST stdout line is the reopen command"
+
+echo "== T2: resumable but result.json is not JSON — fail-open, no session_id, no crash =="
+dir="$T/hd-nojson"; mkdir -p "$dir"
+rc=$(hd_run nojson "$dir" LA_API_KEYS_DIR="$T/keys" LA_HEADLESS_RESUMABLE=1 HD_STUB_NOJSON=1)
+check "$rc" -eq 0 "non-JSON result still exits 0 (got $rc)"
+check_eq "$(cat "$dir/status" 2>/dev/null)" "done" "status is done"
+if [ ! -e "$dir/session_id" ]; then check 0 "no session_id file (fail-open)"; else check 1 "no session_id file (fail-open)"; fi
+ck_grep_absent "no resume line when there is no id" '--resume' "$T/out-nojson"
+ck_grep_absent "no traceback in the run log" 'Traceback' "$dir/log"
 
 echo
 echo "$passed passed, $failed failed"
