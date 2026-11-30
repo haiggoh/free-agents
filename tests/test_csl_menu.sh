@@ -257,6 +257,16 @@ out="$(printf 'q\n' | env "${CLEAN_ENV[@]}" HOME="$SB/home" TMPDIR="$SB/tmp" bas
 assert_grep_flexible 'Remote cloud-API agents' "$out" 'csl remote reaches the remote menu'
 assert_no_grep 'unknown remote alias' "$out" 'quitting never falls through to alias resolution'
 
+# 0.67.5: 'api' is an alias of 'remote' — same lane, same menu, same quit semantics
+out="$(printf 'q\n' | env "${CLEAN_ENV[@]}" HOME="$SB/home" TMPDIR="$SB/tmp" bash "$SB/bin/csl" api 2>&1)"
+assert_grep_flexible 'Remote cloud-API agents' "$out" 'csl api reaches the same remote menu'
+assert_no_grep 'unknown remote alias' "$out" 'csl api quits without falling through to alias resolution'
+out="$(env "${CLEAN_ENV[@]}" HOME="$SB/home" TMPDIR="$SB/tmp" CSL_REMOTE_LAUNCHER="$SB/bin/stub-remote" bash "$SB/bin/csl" api --list 2>&1)"
+[ -f "$SB/bin/stub-remote" ] || printf '#!/usr/bin/env bash\necho "stub-remote $*" >> "%s"\n' "$SB/result" > "$SB/bin/stub-remote"
+chmod +x "$SB/bin/stub-remote"
+out="$(env "${CLEAN_ENV[@]}" HOME="$SB/home" TMPDIR="$SB/tmp" CSL_REMOTE_LAUNCHER="$SB/bin/stub-remote" CSL_TEST_LOG="$SB/result" bash "$SB/bin/csl" api --list 2>&1)"
+assert_eq "stub-remote --list" "$(cat "$SB/result" 2>/dev/null)" 'csl api passes args to remote-session.sh like csl remote'
+
 echo "== 7. the local-capable filter: HIDDEN by default, fail-open, f toggles, R reports =="
 out="$(remote_menu 'q\n')"
 assert_grep_flexible "\($REMOTE_VISIBLE available\)" "$out" "the header counts $REMOTE_VISIBLE visible of $REMOTE_TOTAL"

@@ -20,6 +20,15 @@ RC="$H/.zshrc"
 
 # 1. The file must EXIST and CONTAIN the block — the bug was a happy exit with no write.
 [ -f "$RC" ] && ok "the rc file is actually created" || bad "no rc file was written"
+
+# 0.67.5: the PATH commands — csl plus the free-agents / free-agent aliases of it
+for c in csl free-agents free-agent; do
+  if [ -L "$H/.local/bin/$c" ] && [ "$(readlink "$H/.local/bin/$c")" = "$REPO/bin/csl" ]; then
+    ok "$c symlinked to bin/csl"
+  else
+    bad "$c symlink missing or wrong target"
+  fi
+done
 grep -qF "# >>> local-agents aliases" "$RC" 2>/dev/null && ok "opening fence present" || bad "opening fence missing"
 grep -qF "# <<< local-agents aliases <<<" "$RC" 2>/dev/null && ok "closing fence present" || bad "closing fence missing"
 

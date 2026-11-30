@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.67.5] — 2026-11-30
+
+### Added — `api` lane shortcut and `free-agents` / `free-agent` PATH commands
+- `csl api [args]` is an alias of `csl remote`: it opens the Remote Free API sessions lane directly
+  instead of the Home picker (with args it delegates to remote-session.sh exactly like `csl remote`).
+  `csl local` already opened the Local lane; both are covered by tests now.
+- `install/setup-shortcuts.sh` now also links `free-agents` and `free-agent` in `~/.local/bin` to the
+  same `csl` script, so `free-agents api` / `free-agent local` work from any shell.
+
 ## [0.67.4] — 2026-11-30
 
 ### Fixed — mid-stream cuts: higher silence timeout, split hint, Stop-hook nudge
