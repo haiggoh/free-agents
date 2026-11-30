@@ -109,13 +109,16 @@ wait_status() {
 }
 
 # ---------------------------------------------------------------------------
-echo "== T3: --background returns in < 5 s while the stub sleeps, then reaches done =="
-read -r rc elapsed dir <<<"$(hd_bg fast HD_STUB_SLEEP=6)"
+echo "== T3: --background returns fast while the stub sleeps 30 s, then reaches done =="
+# Bound is < 10 s, not < 5: under gate load the parent's pre-fork prologue (roster source,
+# version probe) can take ~6 s. The discriminant stays sharp — a NON-detached run blocks
+# for the whole stub sleep (>= 30 s) plus startup, far above the bound.
+read -r rc elapsed dir <<<"$(hd_bg fast HD_STUB_SLEEP=30)"
 check "$rc" -eq 0 "--background parent exits 0 (got $rc)"
-check "$elapsed" -lt 5 "parent returned in < 5 s (got ${elapsed}s)"
+check "$elapsed" -lt 10 "parent returned in < 10 s while the stub slept (got ${elapsed}s)"
 if [ -n "$dir" ] && [ -d "$dir" ]; then check 0 "first stdout line names a real run dir ($dir)"; else check 1 "first stdout line names a real run dir (got: '$dir')"; fi
 check_eq "$(cat "$dir/status" 2>/dev/null)" "running" "status is running right after the parent returned"
-s="$(wait_status "$dir" "done" 40)"
+s="$(wait_status "$dir" "done" 60)"
 check_eq "$s" "done" "detached child reached done (bounded wait)"
 check_eq "$(cat "$dir/result.json" 2>/dev/null)" '{"result":"HEADLESS-OK","session_id":"hd-stub-1234"}' \
   "result.json is the stub's JSON stdout"
