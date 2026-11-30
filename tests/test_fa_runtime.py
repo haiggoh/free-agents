@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -104,6 +105,7 @@ exit 0
 """,
     "pipx.stub": """#!/bin/sh
 echo "pipx $*" >> "$STUB_LOG"
+if [ "${PIPX_NOOP:-0}" = "1" ]; then exit 0; fi
 if [ "$1" = "install" ]; then
   mkdir -p "$STUB_DIR"
   printf '#!/bin/sh\\necho litellm-stub\\n' > "$STUB_DIR/litellm"
@@ -212,6 +214,7 @@ def test_brew_route_installs_bash_and_python(rt):
     out = log()
     assert "brew install bash" in out
     assert "brew install python@3.13" in out
+    assert "micromamba create" not in out  # QC R1: brew path must not silently fall back
 
 
 def test_no_brew_uses_micromamba_and_uv_installer(rt_nobrew):
@@ -249,6 +252,7 @@ def test_non_tty_without_yes_exits_3_and_installs_nothing(rt):
     assert log() == ""
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="uses macOS script(1) for the pty")
 def test_tty_prompt_declined_installs_nothing(rt):
     run, log, env = rt
     # script(1) gives the child a real pty (pty.fork's ctty is unreliable under the
@@ -292,6 +296,8 @@ def test_litellm_prefers_pipx_with_proxy_extra(rt):
     out = log()
     assert "pipx install litellm[proxy]" in out
     assert "uv tool install" not in out
+    rc = run(["check"])  # QC R9: outcome, not just the log line — litellm must resolve now
+    assert "litellm" not in rc.stdout.split()
 
 
 def test_litellm_uv_tool_fallback_without_pipx_or_brew(rt_nobrew):
@@ -301,6 +307,8 @@ def test_litellm_uv_tool_fallback_without_pipx_or_brew(rt_nobrew):
     out = log()
     assert "uv tool install litellm[proxy]" in out
     assert "pipx install" not in out
+    rc = run(["check"])  # QC R10: outcome, not just the log line
+    assert "litellm" not in rc.stdout.split()
 
 
 def test_set_but_uncreatable_runtime_dir_aborts(rt):
@@ -320,3 +328,19 @@ def test_check_rc_contract(rt):
     r = run(["check"])
     assert r.returncode == 0
     assert r.stdout.strip() == ""
+
+
+def test_litellm_installer_noop_fails_verification(rt):
+    # QC R9/R10 counterpart of the brew-noop test: pipx exits 0 but creates nothing
+    # -> verify-by-outcome must fail the install (rc 1), never trust the installer rc
+    run, log, env = rt
+    r = run(["ensure", "--yes", "--only", "litellm"], extra={"PIPX_NOOP": "1"})
+    assert r.returncode == 1
+    assert "failed to install: litellm" in r.stderr
+
+
+def test_fa_auto_install_env_skips_prompt(rt):
+    run, log, env = rt
+    r = run(["ensure"], extra={"FA_AUTO_INSTALL": "1"})  # non-TTY, but env says yes
+    assert r.returncode == 0, r.stderr
+    assert log() != ""
