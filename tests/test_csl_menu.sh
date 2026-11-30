@@ -133,7 +133,8 @@ LOG="$SB/calls.log"
 # Scrub every CSL_*/LA_* toggle from the caller so the user's own shell cannot change a default.
 CLEAN_ENV=(-u CSL_WATCH -u CSL_AUTO_MODE_STATE -u CSL_TELEMETRY -u CSL_STOP_HOOK -u CSL_LOCAL_CAPABLE
            -u CSL_INTERCEPT_AGENTS -u CSL_ENABLE_MCP -u LA_QUEUE_STOP_HOOK -u INTERCEPT_AGENTS
-           -u LA_ENABLE_MCP -u LA_AUTO_MODE -u LA_BLIND_AUTO -u LA_TELEMETRY -u LA_AUTO_COMPACT_WINDOW)
+           -u LA_ENABLE_MCP -u LA_AUTO_MODE -u LA_BLIND_AUTO -u LA_TELEMETRY -u LA_AUTO_COMPACT_WINDOW
+           -u LA_USER_STATE_DIR)
 csl() {  # csl [VAR=value ...] -- <args...>   (stdin from /dev/null unless piped)
   local -a extra=()
   while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do extra+=("$1"); shift; done

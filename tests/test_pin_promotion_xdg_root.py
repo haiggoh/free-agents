@@ -51,8 +51,12 @@ class _LiveHome(unittest.TestCase):
         self.live = self.live_dir / "config.local.sh"
         env = {k: v for k, v in os.environ.items()
                if k not in ("LA_LIVE_CONFIG_DIR", "_LA_LIVE_FOR", "LA_CONFIG_DIR", "LA_RAPID_BIN",
-                            "LA_VENV", "XDG_DATA_HOME")}
+                            "LA_VENV", "XDG_DATA_HOME", "LA_USER_STATE_DIR")}
         env["HOME"] = str(self.home)
+        # Name the sandbox state root EXPLICITLY: conftest forces LA_USER_STATE_DIR to its own
+        # (empty-seeded) sandbox, which would outrank the HOME-default resolution this fixture
+        # relies on and the manager would resolve the wrong live config (no_explicit_pin).
+        env["LA_USER_STATE_DIR"] = str(self.home / ".local" / "share" / "free-agents")
         self.env = mock.patch.dict(os.environ, env, clear=True)
         self.env.start()
 

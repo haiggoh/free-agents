@@ -768,7 +768,13 @@ class ThinkingPolicyTests(Base):
         seen = []
 
         def fake_run(cmd, **_kw):
-            seen.append(list(cmd))
+            if "--outdir" not in cmd:
+                # Not every subprocess.run is a dispatch: the registry dump (and any other
+                # non-dispatch use) runs for real — conftest fences it to the sandbox state
+                # dir, so it is cheap and empty here.
+                return real(list(cmd), **_kw)
+            cmd = list(cmd)
+            seen.append(cmd)
             out = Path(cmd[cmd.index("--outdir") + 1])
             out.mkdir(parents=True, exist_ok=True)
             (out / "output.txt").write_text("answer")
