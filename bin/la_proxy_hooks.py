@@ -522,11 +522,11 @@ except ImportError:                                        # mixed fleet, pre-re
           "using 1800 s for the booking bound", file=sys.stderr)
 _raw_stream_timeout = os.environ.get("LA_STREAM_TIMEOUT")
 try:
-    STREAM_TIMEOUT_S = float(_raw_stream_timeout or 300.0)   # "0" (disabled) -> 0: bound 2x queue
+    STREAM_TIMEOUT_S = float(_raw_stream_timeout or 600.0)   # "0" (disabled) -> 0: bound 2x queue; default matches remote-session.sh (0.67.3)
 except ValueError:
-    STREAM_TIMEOUT_S = 300.0
+    STREAM_TIMEOUT_S = 600.0
     print(f"la_proxy_hooks: LA_STREAM_TIMEOUT='{_raw_stream_timeout}' is not a number; "
-          "using 300 s for the booking bound", file=sys.stderr)
+          "using 600 s for the booking bound", file=sys.stderr)
 _RECORD_BOUND = 2.0 * (float(MAX_WAIT_S) + STREAM_TIMEOUT_S)
 
 
@@ -662,15 +662,21 @@ def _retry_after_for_chain(exc) -> float | None:
 # partial turn is lost. The hook below ends the Anthropic stream VALIDLY instead: close the open
 # block, append a [free-agents] hint text block, then message_delta(end_turn) + message_stop.
 
-HINT_SPLIT = ("[free-agents] The provider closed this response mid-stream ({reason}, {secs} s "
-              "after the last data). Your provider delivers a tool call's arguments only when the "
-              "whole call is finished, so a large Write or Edit is silent until it completes and "
-              "can be cut by the provider's idle limit — the call was lost and nothing was written. "
-              "Next: write large files in parts — Write a first section under 6,000 characters, "
-              "then append each further section with its own Edit call. Do not retry the same "
-              "oversized call.")
-HINT_GENERIC = ("[free-agents] The provider closed this response mid-stream ({reason}, {secs} s "
-                "after the last data). The text above may be incomplete; reply \"continue\" to resume.")
+_YEL = "\x1b[33m"   # yellow — readable at a glance where the terminal renders ANSI; plain text otherwise
+_RST = "\x1b[0m"
+# 0.67.3: the in-stream hint is SHORT and user-facing only. The agent-facing recovery guidance
+# (HINT_AGENT) is NOT streamed — it renders as assistant text and stalls the turn; the hook writes
+# it to a sidecar that the Stop hook (hooks/midstream-nudge.py) delivers as hook output, so the
+# session gets the nudge without waiting for the user.
+HINT_SPLIT = (_YEL + "[free-agents] The provider closed this response mid-stream ({reason}, {secs} s "
+              "after the last data) — the last tool call may have been lost and nothing was written. "
+              "Recovery steps follow this turn." + _RST)
+HINT_GENERIC = (_YEL + "[free-agents] The provider closed this response mid-stream ({reason}, {secs} s "
+                "after the last data). The text above may be incomplete; reply \"continue\" to resume." + _RST)
+HINT_AGENT = ("[free-agents] mid-stream cut ({reason}, {secs} s of silence): the provider's idle "
+              "limit closed the response; the last tool call was lost. Write large files in parts — a "
+              "first section under 6,000 characters, then append each further section with its own "
+              "Edit call. Do not retry the same oversized call. Reply \"continue\" to resume.")
 
 
 class _StreamState:
@@ -766,6 +772,23 @@ def _midstream_tail(state: _StreamState, exc: BaseException, silence_s: float) -
     # full SSE framing — `event: <type>` AND `data: {...}` — what the Anthropic SDK expects;
     # a bare data: line made the real CLI fall back to a non-streaming retry
     return [f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events]
+
+
+def _write_midstream_note(split: bool, reason: str, silence_s: float) -> None:
+    """0.67.3: sidecar the Stop hook reads — proxy-<port>.midstream.json in RUNDIR (same dir as
+    proxy-<port>.log). Best-effort: a missing port or unwritable dir must never break the tail."""
+    try:
+        port = os.environ.get("LA_PROXY_PORT") or ""
+        if not port:
+            return
+        rundir = os.environ.get("RUNDIR") or os.path.join(os.environ.get("TMPDIR", "/tmp"),
+                                                          "local-agents-remote")
+        secs = max(0, int(round(silence_s)))
+        Path(rundir, f"proxy-{port}.midstream.json").write_text(json.dumps({
+            "at": time.time(), "reason": reason, "secs": secs, "split": split,
+            "agent": HINT_AGENT.format(reason=reason, secs=secs)}))
+    except Exception:
+        pass
 
 
 class _ZeroChunkGuard:
@@ -1301,7 +1324,9 @@ class LAProxyHooks(CustomLogger):
                     print(f"la_proxy_hooks: read error after a COMPLETE message "
                           f"({type(exc).__name__}) — ending without a tail", file=sys.stderr)
                     return
-                tail = _midstream_tail(st, exc, time.time() - st.last_chunk_at)
+                silence_s = time.time() - st.last_chunk_at
+                tail = _midstream_tail(st, exc, silence_s)
+                _write_midstream_note(st.last_kind == "thinking", type(exc).__name__, silence_s)
                 for ev in tail:
                     yield ev
                 kind = "split" if st.last_kind == "thinking" else "generic"

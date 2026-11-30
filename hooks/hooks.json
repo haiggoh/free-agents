@@ -128,6 +128,15 @@
         "hooks": [
           {
             "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/midstream-nudge.py\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
             "command": "[ -z \"${LA_MEMGUARD_SESSION_ID:-}\" ] || python3 \"${CLAUDE_PLUGIN_ROOT}/bin/la-memguard-registry.py\" hook",
             "timeout": 5
           }

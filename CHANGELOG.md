@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.67.4] — 2026-11-30
+
+### Fixed — mid-stream cuts: higher silence timeout, split hint, Stop-hook nudge
+- `LA_STREAM_TIMEOUT` default 300 s → 600 s (`bin/remote-session.sh`, `bin/la_proxy_hooks.py`): a large
+  Write/Edit's arguments are silent until the whole call lands, so 300 s cut legitimate long tool calls
+  mid-stream and the "provider closed this response mid-stream (Timeout, 300 s…)" hint fired on ordinary
+  big edits.
+- The in-stream hint is now a short YELLOW (ANSI) user-facing warning. The agent-facing recovery guidance
+  ("write large files in parts …") is no longer streamed as assistant text: the proxy writes it to
+  `proxy-<port>.midstream.json` in the runtime dir, and the new Stop hook `hooks/midstream-nudge.py`
+  delivers it as hook output at turn end — the session is nudged to continue without waiting for the user.
+
 ## [0.67.3] — 2026-11-30
 
 ### Changed — free sessions ship by default

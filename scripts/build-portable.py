@@ -76,6 +76,7 @@ COPY_FILES = [
     "hooks/read-pages-guard.py",
     "hooks/session-title-prefix.py",
     "hooks/transcript-identity.py",
+    "hooks/midstream-nudge.py",
 ]
 HOST_TO_PORTABLE = {}
 

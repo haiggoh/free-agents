@@ -325,8 +325,8 @@ class GrantTimingTests(unittest.TestCase):
         # the bound is DERIVED, not a literal: 2x (stretched-wait cap + stream timeout)
         self.assertEqual(mod._RECORD_BOUND,
                          2.0 * (float(rl.STRETCHED_WAIT_CAP) + mod.STREAM_TIMEOUT_S))
-        self.assertEqual(mod.STREAM_TIMEOUT_S, 300.0,
-                         "LA_STREAM_TIMEOUT's documented default")
+        self.assertEqual(mod.STREAM_TIMEOUT_S, 600.0,
+                         "LA_STREAM_TIMEOUT's documented default (0.67.3)")
         base = 10_000.0
         old = _receipt("c" * 32, 1, base - mod._RECORD_BOUND - 1.0)
         edge = _receipt("d" * 32, 1, base - (mod._RECORD_BOUND - 1.0))

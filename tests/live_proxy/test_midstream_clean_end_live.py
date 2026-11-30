@@ -48,7 +48,11 @@ def _run_hook(chunks, exc):
     return asyncio.run(collect())
 
 
-def test_hook_wiring_emits_tail_after_midstream_death():
+def test_hook_wiring_emits_tail_after_midstream_death(monkeypatch, tmp_path):
+    # 0.67.3: the streamed hint is the short YELLOW user warning; the agent guidance goes to
+    # the proxy-<port>.midstream.json sidecar the Stop hook reads.
+    monkeypatch.setenv("LA_PROXY_PORT", "4199")
+    monkeypatch.setenv("RUNDIR", str(tmp_path))
     chunks = [
         b'event: message_start\ndata: {"type": "message_start", "message": {"usage": {"input_tokens": 5}}}\n\n',
         b'event: content_block_start\ndata: {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking"}}\n\n',
@@ -60,8 +64,11 @@ def test_hook_wiring_emits_tail_after_midstream_death():
     assert tail[-2]["delta"]["stop_reason"] == "end_turn"
     assert tail[-2]["usage"]["output_tokens"] == 0
     text = [e for e in tail if e["type"] == "content_block_delta"][0]["delta"]["text"]
-    assert text.startswith("[free-agents] The provider closed"), text
-    assert "write large files in parts" in text
+    assert text.startswith("\x1b[33m[free-agents] The provider closed"), text
+    assert text.endswith("\x1b[0m"), text
+    assert "6,000 characters" not in text, "agent guidance must not be streamed"
+    note = json.loads((tmp_path / "proxy-4199.midstream.json").read_text())
+    assert "Write large files in parts" in note["agent"]
 
 
 def test_hook_reraises_when_no_message_start():
@@ -99,11 +106,11 @@ def _assert_clean_end(status, events, expect_split, proxy=None):
     # the hint is the FINAL text block (partial text may precede it — that is the point of GENERIC)
     assert "[free-agents] The provider closed" in text, text
     if expect_split:
-        assert "write large files in parts" in text, text
-        assert text.endswith("Do not retry the same oversized call."), text
+        # 0.67.3: short yellow hint in-stream; the recovery guidance is in the sidecar note
+        assert "\x1b[33m" in text and text.endswith("\x1b[0m"), text
+        assert "6,000 characters" not in text, text
     else:
         assert 'reply "continue" to resume' in text, text
-        assert text.endswith('reply "continue" to resume.'), text
     if proxy is not None:
         assert "mid-stream death after" in proxy.log_text(), proxy.log_text()[-800:]
 

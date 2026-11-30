@@ -33,10 +33,12 @@ class TailTests(unittest.TestCase):
         self.assertEqual(ev[1]["index"], 1)
         self.assertEqual(ev[1]["content_block"], {"type": "text", "text": ""})
         text = ev[2]["delta"]["text"]
-        self.assertTrue(text.startswith("[free-agents] The provider closed"), text)
+        # 0.67.3: short YELLOW user-facing hint; the agent guidance moved to the sidecar note
+        self.assertTrue(text.startswith("\x1b[33m[free-agents] The provider closed"), text)
+        self.assertTrue(text.endswith("\x1b[0m"), text)
         self.assertIn("RuntimeError", text)
         self.assertIn("12 s", text)
-        self.assertIn("write large files in parts", text)   # SPLIT copy
+        self.assertNotIn("6,000 characters", text)   # agent guidance lives in the sidecar note now
         self.assertEqual(ev[4]["delta"]["stop_reason"], "end_turn")
         self.assertEqual(ev[4]["usage"]["output_tokens"], 42)
         # the reason is the exception CLASS NAME only — never its message (URLs/keys)
@@ -54,6 +56,32 @@ class TailTests(unittest.TestCase):
                           "message_delta", "message_stop"])
         self.assertEqual(ev[0]["index"], 2)
         self.assertIn('reply "continue" to resume', ev[1]["delta"]["text"])
+        self.assertTrue(ev[1]["delta"]["text"].startswith("\x1b[33m"), "generic hint is yellow too")
+
+    def test_write_midstream_note_sidecar(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            saved = {k: os.environ.get(k) for k in ("LA_PROXY_PORT", "RUNDIR")}
+            os.environ["LA_PROXY_PORT"] = "4199"
+            os.environ["RUNDIR"] = d
+            try:
+                hooks._write_midstream_note(True, "Timeout", 301.4)
+                p = Path(d) / "proxy-4199.midstream.json"
+                data = json.loads(p.read_text())
+                self.assertEqual((data["reason"], data["secs"], data["split"]), ("Timeout", 301, True))
+                self.assertIn("Write large files in parts", data["agent"])
+                self.assertIn("Timeout", data["agent"])
+                os.environ.pop("LA_PROXY_PORT")
+                hooks._write_midstream_note(False, "X", 1.0)
+                self.assertEqual(list(Path(d).glob("proxy-*.midstream.json")), [p],
+                                 "no port -> no sidecar write")
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
 
     def test_no_message_start_returns_empty(self):
         st = hooks._StreamState()

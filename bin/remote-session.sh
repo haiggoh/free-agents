@@ -41,7 +41,7 @@
 #   LA_PORT_LOCK_WAIT_S           seconds to wait for the port-allocation lock held by a
 #                                 concurrent launcher (default 60; whole seconds, else an error)
 #   LA_STREAM_TIMEOUT             seconds a model may stay SILENT before its request fails over
-#                                 to the fallback chain (default 300; 0 disables; time queued in
+#                                 to the fallback chain (default 600; 0 disables; time queued in
 #                                 the rate limiter is never counted; invalid = launch refused)
 #   LA_REMOTE_ENABLE_MCP=1        enable MCPs for free-API sessions (default: 0, disabled)
 #   LA_REMOTE_CLAUDE_SETTINGS     path to per-session settings JSON (merged with blind-trust settings
@@ -1316,11 +1316,13 @@ _stream_timeout_line() { # sets LA_STREAM_TIMEOUT_LINE ("" = disabled); invalid 
     # replies) fails over to the fallback chain instead of waiting forever. LiteLLM applies it as
     # a READ timeout on the upstream connection: it counts silence from the provider only, never
     # time queued in our own rate limiter (tests/live_proxy/test_stream_timeout.py proves both).
-    # Default 300 s: a legitimate first reply on a large prompt was measured at 210 s.
-    local v="${LA_STREAM_TIMEOUT-300}"
+    # Default 600 s (0.67.3, was 300): a large Write/Edit's arguments are silent until the whole
+    # call lands, so 300 s cut legitimate long tool calls mid-stream. A first reply on a large
+    # prompt was measured at 210 s.
+    local v="${LA_STREAM_TIMEOUT-600}"
     LA_STREAM_TIMEOUT_LINE=""
     if [[ ! "$v" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-        echo "remote-session: LA_STREAM_TIMEOUT='$v' is not a number of seconds (0 disables; default 300)" >&2
+        echo "remote-session: LA_STREAM_TIMEOUT='$v' is not a number of seconds (0 disables; default 600)" >&2
         return 1
     fi
     if [[ "$v" =~ ^0+([.]0+)?$ ]]; then
@@ -1558,6 +1560,7 @@ _spawn_proxy_on() { # _spawn_proxy_on <port> <cfg> <log> <prov> -> background pi
       while IFS= read -r line; do [[ -n "$line" ]] && export "$line"; done <<< "$envassign"
       # shellcheck disable=SC2030,SC2031 # LA_REMOTE_PROVIDER is scoped to the proxy process ON PURPOSE: the parent launcher keeps its own value
       export LA_REMOTE_PROVIDER="$prov"   # la_proxy_hooks names it in account errors
+      export RUNDIR LA_PROXY_PORT="$port"  # 0.67.3: mid-stream note sidecar proxy-<port>.midstream.json
       exec "${cmd[@]}" --config "$cfg" --port "$port" ) > "$log" 2>&1 &
     echo $!
 }
