@@ -4,7 +4,7 @@
 # Purpose: the plugin's own binaries need to know where the installed copy is
 # so they can point at the right place for the config, and run-tests can
 # locate the installed scripts. The path is NOT fixed at write-time: the user
-# may have cloned the repo somewhere that isn't ~/ClaudeWorkspace/free-agents,
+# may have cloned the repo somewhere other than this checkout,
 # and a fresh install comes from the plugin cache which also has no stable
 # absolute path (the version subdirectory changes with every release).
 #

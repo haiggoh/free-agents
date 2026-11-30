@@ -33,10 +33,10 @@ M="$SB/models/dl-ok/.local-model-manifest.json"
 echo "=== 1: a valid build is validated and moved into place ==="
 out=$(run); rc=$?
 check $(( rc == 0 ? 0 : 1 )) "download succeeds (exit $rc)"
-[ -f "$M" ] && check 0 "manifest written" || check 1 "manifest written: $out"
-python3 "$SB/root/install/local-model-manifest.py" validate "$M" >/dev/null 2>&1; check $? "written manifest validates"
+if [ -f "$M" ]; then check 0 "manifest written"; else check 1 "manifest written: $out"; fi
+if python3 "$SB/root/install/local-model-manifest.py" validate "$M" >/dev/null 2>&1; then check 0 "written manifest validates"; else check 1 "written manifest validates"; fi
 case "$out" in *"written and validated"*) check 0 "reports validated write" ;; *) check 1 "no validated-write line" ;; esac
-ls "$SB/models/dl-ok" | grep -q "manifest.*tmp\|\.XXXX" && check 1 "temp file left behind" || check 0 "no temp file left behind"
+if find "$SB/models/dl-ok" -maxdepth 1 -type f | grep -qE 'manifest.*tmp|\.XXXX'; then check 1 "temp file left behind"; else check 0 "no temp file left behind"; fi
 
 echo "=== 2: an invalid build leaves NO manifest and fails the acquisition ==="
 rm -rf "$SB/models/dl-ok"
@@ -56,8 +56,8 @@ EOF
 chmod +x "$SB/root/install/local-model-manifest.py"
 out=$(run); rc=$?
 check $(( rc != 0 ? 0 : 1 )) "acquisition fails on an invalid manifest (exit $rc)"
-[ -f "$M" ] && check 1 "invalid manifest was written" || check 0 "no manifest written"
-[ -f "$SB/models/dl-ok/.la-download-complete" ] && check 1 "completion marker kept" || check 0 "completion marker removed"
+if [ -f "$M" ]; then check 1 "invalid manifest was written"; else check 0 "no manifest written"; fi
+if [ -f "$SB/models/dl-ok/.la-download-complete" ]; then check 1 "completion marker kept"; else check 0 "completion marker removed"; fi
 case "$out" in *"acquisition incomplete"*) check 0 "reports acquisition incomplete" ;; *) check 1 "no 'acquisition incomplete': $out" ;; esac
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

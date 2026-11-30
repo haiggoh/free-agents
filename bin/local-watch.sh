@@ -310,7 +310,7 @@ tell application "Terminal"
       set bounds of _w to {_l, _t, _r, _b}
     end try
   end if
-  -- Put the SESSION back in front. `index` is what actually reorders; `frontmost` activates.
+  -- Put the SESSION back in front. 'index' is what actually reorders; 'frontmost' activates.
   if _prev is not missing value then
     try
       set index of window id _prev to 1

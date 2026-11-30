@@ -390,8 +390,8 @@ class SwapPreflightBucketTests(unittest.TestCase):
         r = sh(self.root, 'port="$(start_proxy nvidia nvidia/nemotron-3-ultra-550b-a55b false)" && '
                           'echo "PORT=$port" && echo "PID=$(awk \'{print $1}\' "$RUNDIR/proxy-$port.pid")"', self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        port = int(next(l for l in r.stdout.splitlines() if l.startswith("PORT=")).split("=")[1])
-        pid = int(next(l for l in r.stdout.splitlines() if l.startswith("PID=")).split("=")[1])
+        port = int(next(ln for ln in r.stdout.splitlines() if ln.startswith("PORT=")).split("=")[1])
+        pid = int(next(ln for ln in r.stdout.splitlines() if ln.startswith("PID=")).split("=")[1])
         return port, pid
 
     def swap(self, port, alias, force=False, extra_env=None):

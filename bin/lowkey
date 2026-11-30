@@ -261,8 +261,8 @@ _run_picker() {
     # Show customized advanced settings individually if modified
     _setting_changed_progress && _box row "$(printf '  Progress:   %s' "$progress_mode")"
     _setting_changed_tokens && _box row "$(printf '  Max tokens: %d' "$max_tokens")"
-    _setting_changed_history && _box row "$(printf '  Max hist:   %s' "$([ $max_history_chars -eq 0 ] && echo unlimited || echo $max_history_chars)")"
-    _setting_changed_file && _box row "$(printf '  Max file:   %s' "$([ $max_file_chars -eq 0 ] && echo unlimited || echo $max_file_chars)")"
+    _setting_changed_history && _box row "$(printf '  Max hist:   %s' "$([ "$max_history_chars" -eq 0 ] && echo unlimited || echo "$max_history_chars")")"
+    _setting_changed_file && _box row "$(printf '  Max file:   %s' "$([ "$max_file_chars" -eq 0 ] && echo unlimited || echo "$max_file_chars")")"
     _setting_changed_mismatch && _box row "$(printf '  Session continuity: model swap %s %s' "blocked" "$LK_EMOJI_TOGGLE_OFF")"
     if [ -n "$session_name" ]; then
       _box row "$(printf '  Session:    %s' "$session_name")"
@@ -288,8 +288,8 @@ _run_picker() {
     _box mid
     _box row "$(printf '  Progress:   %s' "$progress_mode")"
     _box row "$(printf '  Max tokens: %d' "$max_tokens")"
-    _box row "$(printf '  Max hist:   %s' "$([ $max_history_chars -eq 0 ] && echo unlimited || echo $max_history_chars)")"
-    _box row "$(printf '  Max file:   %s' "$([ $max_file_chars -eq 0 ] && echo unlimited || echo $max_file_chars)")"
+    _box row "$(printf '  Max hist:   %s' "$([ "$max_history_chars" -eq 0 ] && echo unlimited || echo "$max_history_chars")")"
+    _box row "$(printf '  Max file:   %s' "$([ "$max_file_chars" -eq 0 ] && echo unlimited || echo "$max_file_chars")")"
     # Session continuity toggle with current state
     if [ "$allow_model_mismatch" = true ]; then
       _box row "$(printf '  Session continuity: model swap %s %s' "ALLOWED" "$LK_EMOJI_TOGGLE_ON")"
@@ -458,7 +458,7 @@ main() {
   esac
 
   # If first arg looks like a model alias (known model), treat as --convo --model
-  if [[ " ${SESSION_ALIASES[*]} " =~ " ${1} " ]]; then
+  if [[ " ${SESSION_ALIASES[*]} " == *" ${1} "* ]]; then
     model="$1"
     shift
     exec python3 "$LOWKEY_CLI" --convo --model "$model" "$@"
@@ -468,7 +468,7 @@ main() {
   if [ "${1:-}" = "--convo" ]; then
     shift
     model="${DEFAULT_MODEL}"
-    if [ $# -gt 0 ] && [[ " ${SESSION_ALIASES[*]} " =~ " ${1} " ]]; then
+    if [ $# -gt 0 ] && [[ " ${SESSION_ALIASES[*]} " == *" ${1} "* ]]; then
       model="$1"
       shift
     fi

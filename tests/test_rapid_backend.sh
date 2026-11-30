@@ -220,7 +220,7 @@ echo "== hotswap: rapid command construction (thinking ON) =="
 ARGV_FILE="$SB/argv1.json"; rm -f "$ARGV_FILE"
 OUT=$(run local-llm-hotswap.sh rapid-qwen)
 assert_grep "SUCCESS_PORT=8100" "$OUT" "prints SUCCESS_PORT on a free test port"
-[ -f "$ARGV_FILE" ]; check $? "stub was actually launched (argv recorded)"
+if [ -f "$ARGV_FILE" ]; then check 0 "stub was actually launched (argv recorded)"; else check 1 "stub was actually launched (argv recorded)"; fi
 ARGS=$(cat "$ARGV_FILE" 2>/dev/null)
 assert_grep "qwen3_coder_xml" "$ARGS" "tool parser qwen translated to qwen3_coder_xml"
 assert_grep "claude-opus-5"   "$ARGS" "served under the spoof id"
@@ -286,7 +286,7 @@ assert_grep "spec_config_sha256=$MTP_SPEC_SHA" "$MTP_META_CONTENT" "MTP meta rec
 # ===========================================================================
 echo "== hotswap: rapid .meta identity record =="
 META="$SB/home/.claude/logs/local-agents-configs/server_8100.meta"
-[ -f "$META" ]; check $? "server_8100.meta written after launch"
+if [ -f "$META" ]; then check 0 "server_8100.meta written after launch"; else check 1 "server_8100.meta written after launch"; fi
 # assert_grep takes CONTENT as $2 (it runs `printf '%s' "$2" | grep`), not a path —
 # read the file once and pass its contents, or every assertion below silently fails.
 META_CONTENT="$(cat "$META" 2>/dev/null)"
@@ -300,7 +300,7 @@ EMPTY_SPEC_SHA="$(
         awk '{print $1}'
 )"
 assert_grep "spec_config_sha256=$EMPTY_SPEC_SHA" "$META_CONTENT" "plain meta records baseline spec identity"
-grep -q '^pid=' "$META" 2>/dev/null; check $? "meta records the server pid"
+if grep -q '^pid=' "$META" 2>/dev/null; then check 0 "meta records the server pid"; else check 1 "meta records the server pid"; fi
 
 # ===========================================================================
 echo "== hotswap: rapid REUSE of an already-healthy server =="
@@ -369,9 +369,9 @@ WARMUP_LOG4="$SB/home/.stub/warmup_log.jsonl"; rm -f "$WARMUP_LOG4"
 ARGV_FILE="$SB/argv4.json"; rm -f "$ARGV_FILE"
 OUT=$(LA_HOTSWAP_FORCE_FRESH=1 run local-llm-hotswap.sh rapid-qwen-fast)
 assert_grep "Preflight warmup OK" "$OUT" "warmup prints success when stub responds"
-[ -f "$ARGV_FILE" ]; check $? "fresh launch records argv"
+if [ -f "$ARGV_FILE" ]; then check 0 "fresh launch records argv"; else check 1 "fresh launch records argv"; fi
 # The warmup probe targets /v1/chat/completions with a tiny completion payload.
-[ -f "$WARMUP_LOG4" ]; check $? "warmup probe logged to warmup_log"
+if [ -f "$WARMUP_LOG4" ]; then check 0 "warmup probe logged to warmup_log"; else check 1 "warmup probe logged to warmup_log"; fi
 # Grep the logged probe body for the spoof the caller asked for.
 if [ -f "$WARMUP_LOG4" ]; then
     PROBE_BODY=$(python3 -c "
@@ -457,7 +457,7 @@ ARGV_FILE="$SB/argv-nomtp.json"; rm -f "$ARGV_FILE"
 # with the suite's own marker-matched reaper so this launch has a port.
 reap_stale_stubs 2>/dev/null; sleep 1
 OUT=$(run local-llm-hotswap.sh rapid-qwen-mtp-no-mtp)
-printf '%s' "$OUT" | grep -qF "SUCCESS_PORT="; check $? "the -no-mtp variant launches (SUCCESS_PORT)"
+if printf '%s' "$OUT" | grep -qF "SUCCESS_PORT="; then check 0 "the -no-mtp variant launches (SUCCESS_PORT)"; else check 1 "the -no-mtp variant launches (SUCCESS_PORT)"; fi
 ARGS=$(cat "$ARGV_FILE" 2>/dev/null)
 assert_grep "--no-spec-decode" "$ARGS" "the -no-mtp variant launches with --no-spec-decode"
 if printf '%s' "$ARGS" | grep -qF -- "--speculative-config"; then check 1 "the -no-mtp variant carries no speculative config"; else check 0 "the -no-mtp variant carries no speculative config"; fi

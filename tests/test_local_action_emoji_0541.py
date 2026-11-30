@@ -40,7 +40,7 @@ class LocalActionEmoji(unittest.TestCase):
                 if a.key != "c" and not starts_with_emoji(a.label)]
         self.assertEqual(bare, [],
                          "rows without a leading emoji:\n" +
-                         "\n".join(f"  {k}: {l!r}" for k, l in bare))
+                         "\n".join(f"  {k}: {v!r}" for k, v in bare))
 
 
 if __name__ == "__main__":

@@ -1030,4 +1030,7 @@ for _layer in ${LA_SETTINGS_LAYERS[@]+"${LA_SETTINGS_LAYERS[@]}"}; do
 done
 [ -n "$LA_SETTINGS_FINAL" ] && CLAUDE_EXTRA_ARGS+=(--settings "$LA_SETTINGS_FINAL")
 
-la_memguard_claude "$BACKEND" "$VLLM_PORT" "$MODEL_ALIAS" -- --model "$MODEL_SPOOF" $EFFORT_FLAG $STRICT_FLAG $DENY_FLAG --permission-mode "$_PERM_MODE" --append-system-prompt "$AGENT_PROMPT" "${CLAUDE_EXTRA_ARGS[@]}"
+# the flag vars are multi-word ("--effort high", "--strict-mcp-config --mcp-config P") and empty
+# means "omit" — split them word-wise into an array instead of relying on unquoted expansion
+read -ra _la_flags <<< "$EFFORT_FLAG $STRICT_FLAG $DENY_FLAG"
+la_memguard_claude "$BACKEND" "$VLLM_PORT" "$MODEL_ALIAS" -- --model "$MODEL_SPOOF" ${_la_flags[@]+"${_la_flags[@]}"} --permission-mode "$_PERM_MODE" --append-system-prompt "$AGENT_PROMPT" "${CLAUDE_EXTRA_ARGS[@]}"

@@ -12,7 +12,7 @@
 # Rapid the fallback id in the list is not actually served. Consumers must therefore read the ids
 # the server advertises rather than assuming the configured primary.
 set -uo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 REPO="$PWD"
 
 pass=0 fail=0
@@ -60,7 +60,7 @@ if grep -q 'la_register' config/config.example.sh; then
        ! printf '%s\n' "$ex_spoofs" | grep -q 'claude-opus'; then
     ok "the example config leads with the current id, or names no opus id at all"
   else
-    bad "the example config's opus id(s) [$(echo $ex_spoofs | tr '\n' ' ')] do not lead with $cur"
+    bad "the example config's opus id(s) [$(echo "$ex_spoofs" | tr '\n' ' ')] do not lead with $cur"
   fi
 fi
 

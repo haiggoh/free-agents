@@ -11,7 +11,7 @@ SEG="$HERE/../bin/la-statusline-segment.sh"
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL %s\n     expected: %s\n     actual:   %s\n' "$1" "$2" "$3"; }
-is()  { [ "$2" = "$3" ] && ok "$1" || bad "$1" "$3" "$2"; }
+is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$3" "$2"; fi; }
 has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1" "to contain '$3'" "$2" ;; esac; }
 
 run() { # run <base-url> <ram-cmd> [extra env assignments...]

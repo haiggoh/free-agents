@@ -78,7 +78,7 @@ fi
 
 # Cleanup
 echo "[TEST] Cleaning up..."
-PID=$(lsof -iTCP:$PROXY_PORT -sTCP:LISTEN -t 2>/dev/null) && kill $PID 2>/dev/null || true
+PID=$(lsof -iTCP:"$PROXY_PORT" -sTCP:LISTEN -t 2>/dev/null) && kill "$PID" 2>/dev/null || true
 sleep 0.5
 
 # Summary

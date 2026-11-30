@@ -360,7 +360,7 @@ class SwapModelTests(unittest.TestCase):
         band. The scratch port must come from a band PAST the configured live range, so a
         rescue can never occupy a port a live session may be about to launch on."""
         scratch = sh(self.root, 'scratch="$(swap_scratch_port)"; echo "SCRATCH=$scratch"', self.env)
-        line = next(l for l in scratch.stdout.splitlines() if l.startswith("SCRATCH="))
+        line = next(ln for ln in scratch.stdout.splitlines() if ln.startswith("SCRATCH="))
         port = int(line.split("=")[1])
         self.assertGreater(port, 47200, "past the configured live band")
         self.assertLessEqual(port, 47200 + 20)

@@ -128,7 +128,7 @@ def parse_box_from_pane(output: str) -> tuple[str, bool]:
             line = line[2:]
         collected.append(line)
 
-    processed = [l.rstrip(" ") for l in collected]
+    processed = [line.rstrip(" ") for line in collected]
     box_text = "\n".join(processed).strip()
     return box_text, True
 

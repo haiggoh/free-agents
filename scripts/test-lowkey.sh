@@ -78,19 +78,19 @@ run_test() {
     end_time=$(date +%s)
     duration=$((end_time - start_time))
 
-    if [ $exit_code -eq 0 ]; then
+    if [ "$exit_code" -eq 0 ]; then
         printf "${GREEN}✓ %s passed (%ds)${NC}\n\n" "$name" "$duration"
     else
         printf "${RED}✗ %s FAILED (%ds)${NC}\n\n" "$name" "$duration"
     fi
-    return $exit_code
+    return "$exit_code"
 }
 
 main() {
     echo
-    printf "${BLUE}╔══════════════════════════════════════════════════════════╗${NC}\n"
-    printf "${BLUE}║  lowkey CLI Test Suite — Reproducible Verification        ║${NC}\n"
-    printf "${BLUE}╚══════════════════════════════════════════════════════════╝${NC}\n"
+    printf '%s\n' "${BLUE}╔══════════════════════════════════════════════════════════╗${NC}"
+    printf '%s\n' "${BLUE}║  lowkey CLI Test Suite — Reproducible Verification        ║${NC}"
+    printf '%s\n' "${BLUE}╚══════════════════════════════════════════════════════════╝${NC}"
     echo
 
     local overall=0
@@ -110,13 +110,13 @@ main() {
     run_test "Dispatch/Conversation Mocked Tests (48)" "${TEST_DIR}/test_lowkey_cli_dispatch.py" || overall=1
 
     echo
-    printf "${BLUE}╔══════════════════════════════════════════════════════════╗${NC}\n"
-    if [ $overall -eq 0 ]; then
-        printf "${BLUE}║  ${GREEN}ALL TESTS PASSED${BLUE}                                        ║${NC}\n"
+    printf '%s\n' "${BLUE}╔══════════════════════════════════════════════════════════╗${NC}"
+    if [ "$overall" -eq 0 ]; then
+        printf '%s\n' "${BLUE}║  ${GREEN}ALL TESTS PASSED${BLUE}                                        ║${NC}"
     else
-        printf "${BLUE}║  ${RED}SOME TESTS FAILED${BLUE}                                       ║${NC}\n"
+        printf '%s\n' "${BLUE}║  ${RED}SOME TESTS FAILED${BLUE}                                       ║${NC}"
     fi
-    printf "${BLUE}╚══════════════════════════════════════════════════════════╝${NC}\n"
+    printf '%s\n' "${BLUE}╚══════════════════════════════════════════════════════════╝${NC}"
     echo
 
     exit $overall

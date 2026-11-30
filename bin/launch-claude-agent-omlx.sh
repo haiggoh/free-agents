@@ -182,6 +182,7 @@ link_model_contents \
 
 omlx_pid=""
 
+# shellcheck disable=SC2329  # cleanup IS invoked — via `trap cleanup EXIT INT TERM HUP` below
 cleanup() {
     if [ -n "$omlx_pid" ] && kill -0 "$omlx_pid" 2>/dev/null; then
         kill "$omlx_pid" 2>/dev/null || true

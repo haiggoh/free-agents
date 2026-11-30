@@ -99,7 +99,7 @@ esac
 EOF
 
 chmod +x "$SB/record" "$SB/csl" "$SB/download-models.sh" "$SB/remote-session.sh" "$SB/manage-backend"
-mkdir -p -m 700 "$SB/api_keys"
+mkdir -p "$SB/api_keys" && chmod 700 "$SB/api_keys"
 [ -f "$SB/limiter-state.json" ] || echo '{"sandbox": true}' > "$SB/limiter-state.json"
 echo "picker sandbox: $SB   (calls.log records what would have run)" >&2
 

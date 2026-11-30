@@ -157,12 +157,12 @@ csl -- roles --json </dev/null >/dev/null
 assert_eq "la-roles --json" "$(cat "$LOG")" 'csl roles passes its arguments to la-roles.sh'
 csl -- setup-remote --check </dev/null >/dev/null
 assert_eq "setup-api-keys --check" "$(cat "$LOG")" 'csl setup-remote reaches the key wizard'
-[ ! -e "$SB/result" ]; check $? 'none of the entry points launched a session'
+if [ ! -e "$SB/result" ]; then check 0 'none of the entry points launched a session'; else check 1 'none of the entry points launched a session'; fi
 
 out="$(csl -- --help)"; rc=$?
 assert_eq 0 "$rc" '--help exits 0'
 assert_grep 'Usage: csl' "$out" '--help prints usage'
-[ ! -s "$LOG" ]; check $? '--help does no work (no picker, no tool)'
+if [ ! -s "$LOG" ]; then check 0 '--help does no work (no picker, no tool)'; else check 1 '--help does no work (no picker, no tool)'; fi
 out="$(csl -- --no-such-flag)"; rc=$?
 assert_eq 2 "$rc" 'an unknown flag exits 2 instead of running anything'
 assert_grep 'unrecognised option' "$out" 'an unknown flag names the problem'
@@ -333,8 +333,7 @@ rows = [l.split("Select [")[-1] for l in sys.stdin.read().split("\n")]
 seen = {width(r) for r in rows if r.startswith(("║", "╔", "╠", "╚"))}
 print(len(seen), sorted(seen))
 ')"
-[ "${box_widths%% *}" = "1" ]
-check $? "all framed rows share ONE display width (got: $box_widths)"
+if [ "${box_widths%% *}" = "1" ]; then check 0 "all framed rows share ONE display width (got: $box_widths)"; else check 1 "all framed rows share ONE display width (got: $box_widths)"; fi
 assert_no_grep '║.*║.*║' "$out" 'no row renders a stray frame character mid-line'
 
 echo "== 11. y copies a row's launch command to the clipboard (0.50.8: csl menu had no copy) =="

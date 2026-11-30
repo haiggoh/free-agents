@@ -17,7 +17,7 @@ case "${1:-}" in
   *) echo 'Usage: test_la_reboot.sh [--help]' >&2; exit 2 ;;
 esac
 set -uo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 REPO="$PWD"
 RB="$REPO/bin/la-reboot.sh"
 
@@ -44,8 +44,8 @@ echo "la-reboot: contract"
 
 [ -f "$RB" ] || { bad "bin/la-reboot.sh does not exist"; printf '\n%d passed, %d failed\n' "$pass" "$fail"; exit 1; }
 ok "bin/la-reboot.sh exists"
-bash -n "$RB" 2>/dev/null && ok "whole script parses before it can stop a server" || bad "shell syntax error can interrupt a reboot after the stop"
-[ -x "$RB" ] && ok "is executable" || bad "is not executable"
+if bash -n "$RB" 2>/dev/null; then ok "whole script parses before it can stop a server"; else bad "shell syntax error can interrupt a reboot after the stop"; fi
+if [ -x "$RB" ]; then ok "is executable"; else bad "is not executable"; fi
 
 # --help must PRINT and must not act (the repo rule: a probe must never trigger the work).
 out=$("$RB" --help 2>&1); rc=$?
@@ -56,8 +56,7 @@ else
 fi
 if printf '%s' "$out" | grep -qiE 'la-reboot'; then ok "--help names the script"; else bad "--help lacks a description"; fi
 # An unknown flag must fail loudly rather than proceeding as if nothing was passed.
-"$RB" --definitely-not-a-flag >/dev/null 2>&1
-[ $? -ne 0 ] && ok "an unrecognised flag exits non-zero" || bad "an unrecognised flag was ignored and it RAN"
+if ! "$RB" --definitely-not-a-flag >/dev/null 2>&1; then ok "an unrecognised flag exits non-zero"; else bad "an unrecognised flag was ignored and it RAN"; fi
 
 echo
 echo "la-reboot: safety guards (static)"
@@ -251,8 +250,8 @@ if [ -n "$OLD_PID" ] && [ "$OLD_PID" = "$E2E_BG" ]; then
   NEW_PID="$(lsof -nP -iTCP:"$E2E_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"
   FIXTURE_PIDS="$FIXTURE_PIDS $NEW_PID"
 
-  [ "$rc" -ne 0 ] && bad "reboot exited $rc — a crash with a recorded argv must proceed" || ok "reboot exited 0"
-  printf '%s' "$out" | grep -q "REBOOT_PORT=$E2E_PORT" && ok "prints REBOOT_PORT=$E2E_PORT" || bad "no REBOOT_PORT line (rc=$rc)"
+  if [ "$rc" -ne 0 ]; then bad "reboot exited $rc — a crash with a recorded argv must proceed"; else ok "reboot exited 0"; fi
+  if printf '%s' "$out" | grep -q "REBOOT_PORT=$E2E_PORT"; then ok "prints REBOOT_PORT=$E2E_PORT"; else bad "no REBOOT_PORT line (rc=$rc)"; fi
   if [ -n "$NEW_PID" ] && [ "$NEW_PID" != "$OLD_PID" ]; then
     ok "a NEW process serves the port ($OLD_PID -> $NEW_PID)"
   else
@@ -269,7 +268,7 @@ if [ -n "$OLD_PID" ] && [ "$OLD_PID" = "$E2E_BG" ]; then
   else
     bad "model listing recovered but the open-session continuation is unusable"
   fi
-  [ "$(stat -f '%Lp' "$CFGD/server_${E2E_PORT}.meta")" = 600 ] && ok "metadata permissions are preserved" || bad "metadata permissions widened"
+  if [ "$(stat -f '%Lp' "$CFGD/server_${E2E_PORT}.meta")" = 600 ]; then ok "metadata permissions are preserved"; else bad "metadata permissions widened"; fi
   # argv fidelity: the space-containing argument must have survived verbatim.
   if [ -n "$NEW_PID" ] && python3 - "$NEW_PID" <<'ARGVPY'
 import ctypes, ctypes.util, struct, sys
@@ -292,8 +291,7 @@ ARGVPY
     bad "argv fidelity lost — the space-containing argument did not survive"
   fi
   # Readiness must be judged from the served id, tolerating pretty-printed JSON.
-  printf '%s' "$out" | grep -qi 'not become ready' && bad "reported not-ready while actually serving" \
-    || ok "readiness was detected (no false not-ready)"
+  if printf '%s' "$out" | grep -qi 'not become ready'; then bad "reported not-ready while actually serving"     ; else ok "readiness was detected (no false not-ready)"; fi
   [ -n "$NEW_PID" ] && kill "$NEW_PID" 2>/dev/null
 else
   bad "could not start the e2e fixture server — e2e checks skipped, not passed"

@@ -17,10 +17,10 @@ for script in bin/launch-claude-agent.sh bin/local-llm-hotswap.sh; do
     code="$(awk '/--temperature\)/{f=1} f&&/python3 -c '"'"'/{g=1;next} g&&/^'"'"' "\$2"; then/{exit} g' "$ROOT/$script")"
     [ -n "$code" ] || { bad "$script: validator not found"; continue; }
     for v in 0 0.0 0.6 1.0 1 2.0 2; do
-        python3 -c "$code" "$v" && ok "$script accepts $v" || bad "$script REJECTS valid $v"
+        if python3 -c "$code" "$v"; then ok "$script accepts $v"; else bad "$script REJECTS valid $v"; fi
     done
     for v in -0.1 2.01 abc "" nan inf; do
-        python3 -c "$code" "$v" 2>/dev/null && bad "$script accepts invalid '$v'" || ok "$script rejects '$v'"
+        if python3 -c "$code" "$v" 2>/dev/null; then bad "$script accepts invalid '$v'"; else ok "$script rejects '$v'"; fi
     done
 done
 

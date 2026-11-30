@@ -13,7 +13,7 @@
 # vllm-mlx serves EVERY id in the spoof list, and hotswap/la-ram-preflight compare against the whole
 # set, so losing all but one would break reuse matching. Both properties are required together.
 set -uo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
 pass=0 fail=0
 ok()  { printf '  ✓ %s\n' "$1"; pass=$((pass+1)); }
@@ -49,20 +49,19 @@ fi
 
 # One id per line is what every caller assumes (they use grep -qxF against it).
 n="$(printf '%s' "$COMPACT" | la_parse_served_ids | wc -l | tr -d ' ')"
-[ "$n" = 3 ] && ok "emits one id per line" || bad "emitted $n line(s) for 3 ids"
+if [ "$n" = 3 ]; then ok "emits one id per line"; else bad "emitted $n line(s) for 3 ids"; fi
 
 # An mlx_lm tier serves the model DIRECTORY as its id — slashes, dots and dashes must survive.
 got="$(printf '%s' '{"data":[{"id":"/Users/x/.models/Llama-4-Scout-17B-16E-Instruct-4bit"}]}' | la_parse_served_ids)"
-[ "$got" = "/Users/x/.models/Llama-4-Scout-17B-16E-Instruct-4bit" ] \
-  && ok "a path-shaped id survives intact" || bad "path id mangled: '$got'"
+if [ "$got" = "/Users/x/.models/Llama-4-Scout-17B-16E-Instruct-4bit" ]   ; then ok "a path-shaped id survives intact"; else bad "path id mangled: '$got'"; fi
 
 # Must not invent ids from an error page, and must not match neighbouring keys.
 got="$(printf '%s' '{"detail":"The model does not exist"}' | la_parse_served_ids | wc -l | tr -d ' ')"
-[ "$got" = 0 ] && ok "an error payload yields no ids" || bad "error payload produced $got id(s)"
+if [ "$got" = 0 ]; then ok "an error payload yields no ids"; else bad "error payload produced $got id(s)"; fi
 got="$(printf '%s' '{"model_id":"nope","id":"yes"}' | la_parse_served_ids | tr '\n' ' ')"
-[ "$got" = "yes " ] && ok "only the 'id' key matches, not 'model_id'" || bad "key matching wrong: '$got'"
+if [ "$got" = "yes " ]; then ok "only the 'id' key matches, not 'model_id'"; else bad "key matching wrong: '$got'"; fi
 got="$(printf '' | la_parse_served_ids | wc -l | tr -d ' ')"
-[ "$got" = 0 ] && ok "empty input yields nothing (a dead port)" || bad "empty input produced $got line(s)"
+if [ "$got" = 0 ]; then ok "empty input yields nothing (a dead port)"; else bad "empty input produced $got line(s)"; fi
 
 echo
 echo "no caller keeps the brittle pattern:"

@@ -257,7 +257,7 @@ class WarmupTriggerTests(PilotCase):
 
 # --- Task 3 part 2: overrides + unknown list + rendered sizes ------------------------------
 
-FIXTURE_IDS = [l.strip() for l in (ROOT / "tests/fixtures/nvidia-catalog-85.txt").read_text().splitlines() if l.strip()]
+FIXTURE_IDS = [row.strip() for row in (ROOT / "tests/fixtures/nvidia-catalog-85.txt").read_text().splitlines() if row.strip()]
 HF_FIXTURE = json.loads((ROOT / "tests/fixtures/hf-nvidia-85.json").read_text())
 GATED_IDS = [
     "ai21labs/jamba-1.5-large-instruct", "mistralai/mistral-large", "mistralai/mistral-large-2-instruct",

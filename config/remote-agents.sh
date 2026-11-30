@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # remote-agents.sh — the REMOTE cloud-API session roster.
 #
 # Deliberately a SEPARATE list from the local MLX aliases in config.local.sh:

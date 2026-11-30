@@ -82,7 +82,8 @@ source "$SCRIPT_DIR/remote-provider-registry.sh"
 # 0.67.0: record the launching process's parent (pid+start) once at startup — free_port's
 # queue-and-wait polls _owner_alive on it, so an orphaned waiter exits instead of polling
 # forever (pid reuse guarded by the start time). Exported so free_port's subshell sees it.
-export LA_LAUNCH_PARENT_REC="$PPID $(ps -o lstart= -p "$PPID" 2>/dev/null | tr -s ' ' '_')"
+LA_LAUNCH_PARENT_REC="$PPID $(ps -o lstart= -p "$PPID" 2>/dev/null | tr -s ' ' '_')"
+export LA_LAUNCH_PARENT_REC
 
 # Corporate wifi runs a TLS-inspecting proxy, so Python's certifi bundle rejects every
 # HTTPS call while the macOS Keychain accepts it. The repo already ships the fix as a
@@ -303,6 +304,7 @@ _entry_for() { # _entry_for <alias>  -> the roster line, or empty
         echo "remote-session: cerebras-legacy now selects cerebras-oss120; the old Llama id is unavailable." >&2
         a="cerebras-oss120"
     fi
+    # shellcheck disable=SC2153  # LA_REMOTE_AGENTS is the roster array, populated by sourcing config/remote-agents.sh
     for e in "${LA_REMOTE_AGENTS[@]}"; do
         [[ "$(_field "$e" 1)" == "$a" ]] && { printf '%s' "$e"; return 0; }
     done
@@ -686,7 +688,7 @@ _alloc_lock() { # the lock is a FILE created with noclobber (O_EXCL) — the cre
                     else
                         # the mv took a FILE: a new launcher's fresh lock — restore it
                         # atomically when the path is absent, else drop our copy
-                        [[ ! -e "$lock" ]] && mv "$stale" "$lock" || rm -f "$stale"
+                        if [[ ! -e "$lock" ]]; then mv "$stale" "$lock"; else rm -f "$stale"; fi
                     fi
                 fi
                 continue
@@ -1181,7 +1183,7 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
         xhigh)            mapped_effort="xhigh" ;;
         max)              mapped_effort="max" ;;
         "")               mapped_effort="" ;;
-        *)                echo "remote-session: unknown effort '\''$effort'\'', ignoring" >&2 ;;
+        *)                printf 'remote-session: unknown effort '\''%s'\'', ignoring\n' "$effort" >&2 ;;
     esac
     # GLM on NIM has no chat_template thinking control (inert in every shape, measured
     # 2026-10-13), so the -thinking suffix must express itself through reasoning_effort:
@@ -2186,7 +2188,7 @@ if [[ -z "$ALIAS" && "$MODE" == "launch" ]]; then
                         local efforts=("low" "medium" "high" "xhigh" "max")
                         local i=1
                         for eff in "${efforts[@]}"; do printf "  %d) %s\n" "$i" "$eff" >&2; i=$((i+1)); done
-                        local c; printf "  Choose effort [1-5] (current: ${EFFORT_CHOICE:-<provider default>}): " >&2; read -r c
+                        local c; printf '  Choose effort [1-5] (current: %s): ' "${EFFORT_CHOICE:-<provider default>}" >&2; read -r c
                         if [[ "$c" =~ ^[0-9]+$ ]] && [ "$c" -ge 1 ] && [ "$c" -le 5 ]; then
                             EFFORT_CHOICE="${efforts[$((c-1))]}"
                             echo "  Effort set to: $EFFORT_CHOICE" >&2
@@ -2634,6 +2636,7 @@ export CLAUDE_IS_REMOTE_API="true"                   # distinct from CLAUDE_IS_L
 export LA_SESSION_LAUNCHER="remote-session.sh"       # names the launcher for plugin hooks (stop-hook gate)
 export LA_QUEUE_STOP_HOOK="${LA_QUEUE_STOP_HOOK:-0}" # queued-prompt Stop hook; OFF unless turned on (0.22.3)
 export LA_REMOTE_AGENT="$ALIAS"
+# shellcheck disable=SC2031  # top-level export; the subshell-scoped copy in _spawn_proxy_on is intentional (its own disable comment there)
 export LA_REMOTE_PROVIDER="$PROV"
 
 # Provide resolver inputs so it can emit truthful identity for remote sessions

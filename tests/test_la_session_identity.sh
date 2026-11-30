@@ -53,6 +53,7 @@ check() {
 # Setup temp directory
 TMPDIR="${TMPDIR:-/tmp}"
 TEST_WORKDIR=$(mktemp -d "${TMPDIR}/test_la_session_identity.XXXXXX")
+# shellcheck disable=SC2329  # cleanup runs via `trap cleanup ...`
 cleanup() {
     rm -rf "$TEST_WORKDIR"
 }
@@ -92,24 +93,19 @@ check $result "Resolver runs for local route"
 
 if [ $result -eq 0 ]; then
     session_kind=$(get_field "$TEST_WORKDIR/identity_local.json" "session_kind")
-    [ "$session_kind" = "local" ]
-    check $? "session_kind is 'local' for localhost:8000"
+    if [ "$session_kind" = "local" ]; then check 0 "session_kind is 'local' for localhost:8000"; else check 1 "session_kind is 'local' for localhost:8000"; fi
 
     provider=$(get_field "$TEST_WORKDIR/identity_local.json" "provider_display")
-    [ "$provider" = "Local (Rapid-MLX)" ]
-    check $? "provider_display is 'Local (Rapid-MLX)' for rapid backend"
+    if [ "$provider" = "Local (Rapid-MLX)" ]; then check 0 "provider_display is 'Local (Rapid-MLX)' for rapid backend"; else check 1 "provider_display is 'Local (Rapid-MLX)' for rapid backend"; fi
 
     emoji=$(get_field "$TEST_WORKDIR/identity_local.json" "session_emoji")
-    [ "$emoji" = "$SESSION_EMOJI_LOCAL" ]
-    check $? "session_emoji is $SESSION_EMOJI_LOCAL for local"
+    if [ "$emoji" = "$SESSION_EMOJI_LOCAL" ]; then check 0 "session_emoji is $SESSION_EMOJI_LOCAL for local"; else check 1 "session_emoji is $SESSION_EMOJI_LOCAL for local"; fi
 
     theme=$(get_field "$TEST_WORKDIR/identity_local.json" "theme_identifier")
-    [ "$theme" = "local-color" ]
-    check $? "theme_identifier is 'local-color'"
+    if [ "$theme" = "local-color" ]; then check 0 "theme_identifier is 'local-color'"; else check 1 "theme_identifier is 'local-color'"; fi
 
     evidence=$(get_field "$TEST_WORKDIR/identity_local.json" "evidence")
-    [[ "$evidence" == *"localhost:8000-8010"* ]]
-    check $? "evidence mentions localhost endpoint"
+    if [[ "$evidence" == *"localhost:8000-8010"* ]]; then check 0 "evidence mentions localhost endpoint"; else check 1 "evidence mentions localhost endpoint"; fi
 fi
 
 # Test 2: Remote free API route
@@ -128,24 +124,19 @@ check $result "Resolver runs for free API route"
 
 if [ $result -eq 0 ]; then
     session_kind=$(get_field "$TEST_WORKDIR/identity_free_api.json" "session_kind")
-    [ "$session_kind" = "free_api" ]
-    check $? "session_kind is 'free_api' for localhost:4141"
+    if [ "$session_kind" = "free_api" ]; then check 0 "session_kind is 'free_api' for localhost:4141"; else check 1 "session_kind is 'free_api' for localhost:4141"; fi
 
     provider=$(get_field "$TEST_WORKDIR/identity_free_api.json" "provider_display")
-    [ "$provider" = "Free API (NVIDIA)" ]
-    check $? "provider_display is 'Free API (NVIDIA)'"
+    if [ "$provider" = "Free API (NVIDIA)" ]; then check 0 "provider_display is 'Free API (NVIDIA)'"; else check 1 "provider_display is 'Free API (NVIDIA)'"; fi
 
     emoji=$(get_field "$TEST_WORKDIR/identity_free_api.json" "session_emoji")
-    [ "$emoji" = "$SESSION_EMOJI_FREE_API" ]
-    check $? "session_emoji is $SESSION_EMOJI_FREE_API for free API"
+    if [ "$emoji" = "$SESSION_EMOJI_FREE_API" ]; then check 0 "session_emoji is $SESSION_EMOJI_FREE_API for free API"; else check 1 "session_emoji is $SESSION_EMOJI_FREE_API for free API"; fi
 
     theme=$(get_field "$TEST_WORKDIR/identity_free_api.json" "theme_identifier")
-    [ "$theme" = "free-api-color" ]
-    check $? "theme_identifier is 'free-api-color'"
+    if [ "$theme" = "free-api-color" ]; then check 0 "theme_identifier is 'free-api-color'"; else check 1 "theme_identifier is 'free-api-color'"; fi
 
     actual_model=$(get_field "$TEST_WORKDIR/identity_free_api.json" "actual_model_id")
-    [ "$actual_model" = "nemotron-3-ultra" ]
-    check $? "actual_model_id extracts model from LiteLLM prefix"
+    if [ "$actual_model" = "nemotron-3-ultra" ]; then check 0 "actual_model_id extracts model from LiteLLM prefix"; else check 1 "actual_model_id extracts model from LiteLLM prefix"; fi
 fi
 
 # Test 2b (0.58.2, user): banner + statusline show the REGISTRY display name, not
@@ -159,18 +150,15 @@ ANTHROPIC_BASE_URL="http://localhost:4141" MODEL_ALIAS="nvidia-mistral-large4" \
 LA_REMOTE_PROVIDER="nvidia" LA_REMOTE_MODEL="nvidia_nim/mistralai/mistral-large-4-1t-a52b" \
 LA_SESSION_LAUNCHER="remote-session.sh" run_resolver "" "$TEST_WORKDIR/identity_display_remote.json"
 _got=$(get_field "$TEST_WORKDIR/identity_display_remote.json" "actual_model_display")
-[ -n "$_want_remote" ] && [ "$_got" = "$_want_remote" ]
-check $? "free_api display is the registry name ('$_want_remote', got '$_got')"
+if [ -n "$_want_remote" ] && [ "$_got" = "$_want_remote" ]; then check 0 "free_api display is the registry name ('$_want_remote', got '$_got')"; else check 1 "free_api display is the registry name ('$_want_remote', got '$_got')"; fi
 _got=$(get_field "$TEST_WORKDIR/identity_display_remote.json" "actual_model_id")
-[ "$_got" = "mistralai/mistral-large-4-1t-a52b" ]
-check $? "free_api actual_model_id stays the raw provider id (got '$_got')"
+if [ "$_got" = "mistralai/mistral-large-4-1t-a52b" ]; then check 0 "free_api actual_model_id stays the raw provider id (got '$_got')"; else check 1 "free_api actual_model_id stays the raw provider id (got '$_got')"; fi
 
 ANTHROPIC_BASE_URL="http://localhost:4141" MODEL_ALIAS="no-such-alias-0582" \
 LA_REMOTE_PROVIDER="nvidia" LA_REMOTE_MODEL="nvidia_nim/vendor/some-model" \
 LA_SESSION_LAUNCHER="remote-session.sh" run_resolver "" "$TEST_WORKDIR/identity_display_unknown.json"
 _got=$(get_field "$TEST_WORKDIR/identity_display_unknown.json" "actual_model_display")
-[ "$_got" = "no-such-alias-0582 → vendor/some-model" ]
-check $? "unregistered free_api alias keeps the old '<alias> → <id>' label (got '$_got')"
+if [ "$_got" = "no-such-alias-0582 → vendor/some-model" ]; then check 0 "unregistered free_api alias keeps the old '<alias> → <id>' label (got '$_got')"; else check 1 "unregistered free_api alias keeps the old '<alias> → <id>' label (got '$_got')"; fi
 
 # A TRACKED catalog row (the .local.psv overlay is per-machine and gitignored). Column 2 is
 # "<name> — <description>"; the display is the name before the dash.
@@ -183,8 +171,7 @@ for l in open(sys.argv[1]):
 ANTHROPIC_BASE_URL="http://localhost:8000" MODEL_ALIAS="kat-coder-optiq" \
 LA_SESSION_LAUNCHER="launch-claude-agent.sh" run_resolver "" "$TEST_WORKDIR/identity_display_local.json"
 _got=$(get_field "$TEST_WORKDIR/identity_display_local.json" "actual_model_display")
-[ -n "$_want_local" ] && [ "$_got" = "$_want_local" ]
-check $? "local display is the catalog name ('$_want_local', got '$_got')"
+if [ -n "$_want_local" ] && [ "$_got" = "$_want_local" ]; then check 0 "local display is the catalog name ('$_want_local', got '$_got')"; else check 1 "local display is the catalog name ('$_want_local', got '$_got')"; fi
 
 # Test 3: Ordinary cloud route
 echo ""
@@ -200,20 +187,16 @@ check $result "Resolver runs for cloud route"
 
 if [ $result -eq 0 ]; then
     session_kind=$(get_field "$TEST_WORKDIR/identity_cloud.json" "session_kind")
-    [ "$session_kind" = "cloud" ]
-    check $? "session_kind is 'cloud' for api.anthropic.com"
+    if [ "$session_kind" = "cloud" ]; then check 0 "session_kind is 'cloud' for api.anthropic.com"; else check 1 "session_kind is 'cloud' for api.anthropic.com"; fi
 
     provider=$(get_field "$TEST_WORKDIR/identity_cloud.json" "provider_display")
-    [ "$provider" = "Anthropic (cloud)" ]
-    check $? "provider_display is 'Anthropic (cloud)'"
+    if [ "$provider" = "Anthropic (cloud)" ]; then check 0 "provider_display is 'Anthropic (cloud)'"; else check 1 "provider_display is 'Anthropic (cloud)'"; fi
 
     emoji=$(get_field "$TEST_WORKDIR/identity_cloud.json" "session_emoji")
-    [ "$emoji" = "$SESSION_EMOJI_CLOUD" ]
-    check $? "session_emoji is $SESSION_EMOJI_CLOUD for cloud"
+    if [ "$emoji" = "$SESSION_EMOJI_CLOUD" ]; then check 0 "session_emoji is $SESSION_EMOJI_CLOUD for cloud"; else check 1 "session_emoji is $SESSION_EMOJI_CLOUD for cloud"; fi
 
     theme=$(get_field "$TEST_WORKDIR/identity_cloud.json" "theme_identifier")
-    [ "$theme" = "cloud-default" ]
-    check $? "theme_identifier is 'cloud-default'"
+    if [ "$theme" = "cloud-default" ]; then check 0 "theme_identifier is 'cloud-default'"; else check 1 "theme_identifier is 'cloud-default'"; fi
 fi
 
 # Test 4: Leaked CLAUDE_IS_LOCAL on cloud route must NOT relabel
@@ -231,12 +214,10 @@ check $result "Resolver runs with leaked CLAUDE_IS_LOCAL"
 
 if [ $result -eq 0 ]; then
     session_kind=$(get_field "$TEST_WORKDIR/identity_leaked.json" "session_kind")
-    [ "$session_kind" = "cloud" ]
-    check $? "session_kind remains 'cloud' despite CLAUDE_IS_LOCAL=1 (endpoint is authoritative)"
+    if [ "$session_kind" = "cloud" ]; then check 0 "session_kind remains 'cloud' despite CLAUDE_IS_LOCAL=1 (endpoint is authoritative)"; else check 1 "session_kind remains 'cloud' despite CLAUDE_IS_LOCAL=1 (endpoint is authoritative)"; fi
 
     evidence=$(get_field "$TEST_WORKDIR/identity_leaked.json" "evidence")
-    [[ "$evidence" == *"Anthropic/gateway"* ]]
-    check $? "evidence cites Anthropic/gateway endpoint, not leaked flag"
+    if [[ "$evidence" == *"Anthropic/gateway"* ]]; then check 0 "evidence cites Anthropic/gateway endpoint, not leaked flag"; else check 1 "evidence cites Anthropic/gateway endpoint, not leaked flag"; fi
 fi
 
 # Test 5: Unknown model (alias provided but not in registry)
@@ -260,12 +241,10 @@ if [ $result -eq 0 ]; then
     check 0 "unknown_fallback is set (value depends on config defaults)"
 
     session_kind=$(get_field "$TEST_WORKDIR/identity_unknown_model.json" "session_kind")
-    [ "$session_kind" = "local" ]
-    check $? "session_kind still determined by endpoint (local)"
+    if [ "$session_kind" = "local" ]; then check 0 "session_kind still determined by endpoint (local)"; else check 1 "session_kind still determined by endpoint (local)"; fi
 
     actual_model_id=$(get_field "$TEST_WORKDIR/identity_unknown_model.json" "actual_model_id")
-    [ "$actual_model_id" = "unknown-model-xyz" ]
-    check $? "actual_model_id passes through the provided alias"
+    if [ "$actual_model_id" = "unknown-model-xyz" ]; then check 0 "actual_model_id passes through the provided alias"; else check 1 "actual_model_id passes through the provided alias"; fi
 fi
 
 # Test 6: Missing/invalid manifest or profile metadata
@@ -292,8 +271,7 @@ if [ $result -eq 0 ]; then
 
     # Also verify session_kind is still determined by endpoint
     session_kind=$(get_field "$TEST_WORKDIR/identity_no_alias.json" "session_kind")
-    [ "$session_kind" = "local" ]
-    check $? "session_kind determined by endpoint even without MODEL_ALIAS"
+    if [ "$session_kind" = "local" ]; then check 0 "session_kind determined by endpoint even without MODEL_ALIAS"; else check 1 "session_kind determined by endpoint even without MODEL_ALIAS"; fi
 fi
 
 # Test 7: Deterministic repeated resolver output (when LA_SESSION_ID provided)
@@ -363,15 +341,13 @@ check $result "Resolver runs with LA_CUR_REPO"
 
 if [ $result -eq 0 ]; then
     actual_display=$(get_field "$TEST_WORKDIR/identity_actual_model.json" "actual_model_display")
-    [[ "$actual_display" == *"Qwen/Qwen3.8-27B-4bit"* ]]
-    check $? "uncatalogued model: actual_model_display includes HF repo when LA_CUR_REPO set"
+    if [[ "$actual_display" == *"Qwen/Qwen3.8-27B-4bit"* ]]; then check 0 "uncatalogued model: actual_model_display includes HF repo when LA_CUR_REPO set"; else check 1 "uncatalogued model: actual_model_display includes HF repo when LA_CUR_REPO set"; fi
 fi
 ANTHROPIC_BASE_URL="http://localhost:8000" MODEL_ALIAS="qwen38-27b-4bit" BACKEND="rapid" \
 LA_CUR_REPO="Qwen/Qwen3.8-27B-4bit" LA_SESSION_LAUNCHER="launch-claude-agent.sh" \
 run_resolver "" "$TEST_WORKDIR/identity_actual_model2.json"
 actual_display=$(get_field "$TEST_WORKDIR/identity_actual_model2.json" "actual_model_display")
-[[ "$actual_display" != *"("* && "$actual_display" == Qwen3.8* ]]
-check $? "catalogued model: catalog name replaces '<alias> (<repo>)' (got '$actual_display')"
+if [[ "$actual_display" != *"("* && "$actual_display" == Qwen3.8* ]]; then check 0 "catalogued model: catalog name replaces '<alias> (<repo>)' (got '$actual_display')"; else check 1 "catalogued model: catalog name replaces '<alias> (<repo>)' (got '$actual_display')"; fi
 
 # 0.58.3: a model only in the PER-USER overlay store resolves from ANY copy (the installed plugin
 # cache has no overlay of its own) — the gap 0.58.2's statusline had for overlay-only models.
@@ -382,8 +358,7 @@ printf '%s\n' 'zz-store-only|ZZ Store Model — test row|org/zz|main|zz-store-on
 HOME="$_store_home" ANTHROPIC_BASE_URL="http://localhost:8000" MODEL_ALIAS="zz-store-only-dir" \
 LA_SESSION_LAUNCHER="launch-claude-agent.sh" run_resolver "" "$TEST_WORKDIR/identity_store.json"
 actual_display=$(get_field "$TEST_WORKDIR/identity_store.json" "actual_model_display")
-[ "$actual_display" = "ZZ Store Model" ]
-check $? "overlay-store model resolves to its store name (got '$actual_display')"
+if [ "$actual_display" = "ZZ Store Model" ]; then check 0 "overlay-store model resolves to its store name (got '$actual_display')"; else check 1 "overlay-store model resolves to its store name (got '$actual_display')"; fi
 rm -rf "$_store_home"
 
 # Test 10: Cloud status line remains unchanged
@@ -404,21 +379,17 @@ if [ $result -eq 0 ]; then
     # compatibility_model_id is "unknown" because claude-opus-5 is not in local registry
     # This is correct behavior - the spoof ID is only known for registered aliases
     compat=$(get_field "$TEST_WORKDIR/identity_cloud2.json" "compatibility_model_id")
-    [ "$compat" = "unknown" ]
-    check $? "compatibility_model_id is unknown for non-registry alias (correct)"
+    if [ "$compat" = "unknown" ]; then check 0 "compatibility_model_id is unknown for non-registry alias (correct)"; else check 1 "compatibility_model_id is unknown for non-registry alias (correct)"; fi
 
     actual=$(get_field "$TEST_WORKDIR/identity_cloud2.json" "actual_model_id")
-    [ "$actual" = "claude-opus-5" ]
-    check $? "actual_model_id passes through the provided alias for cloud"
+    if [ "$actual" = "claude-opus-5" ]; then check 0 "actual_model_id passes through the provided alias for cloud"; else check 1 "actual_model_id passes through the provided alias for cloud"; fi
 
     # Verify cloud session properties are correct
     session_kind=$(get_field "$TEST_WORKDIR/identity_cloud2.json" "session_kind")
-    [ "$session_kind" = "cloud" ]
-    check $? "session_kind is cloud for Anthropic endpoint"
+    if [ "$session_kind" = "cloud" ]; then check 0 "session_kind is cloud for Anthropic endpoint"; else check 1 "session_kind is cloud for Anthropic endpoint"; fi
 
     provider=$(get_field "$TEST_WORKDIR/identity_cloud2.json" "provider_display")
-    [ "$provider" = "Anthropic (cloud)" ]
-    check $? "provider_display is Anthropic (cloud)"
+    if [ "$provider" = "Anthropic (cloud)" ]; then check 0 "provider_display is Anthropic (cloud)"; else check 1 "provider_display is Anthropic (cloud)"; fi
 fi
 
 # Test 11: Resume reconstruction (transition detection)
@@ -438,8 +409,7 @@ check $result "Resolver runs with LA_PREV_SESSION_KIND"
 
 if [ $result -eq 0 ]; then
     transition=$(get_field "$TEST_WORKDIR/identity_resume.json" "transition")
-    [ "$transition" != "null" ] && [ -n "$transition" ]
-    check $? "transition object present when LA_PREV_SESSION_KIND differs"
+    if [ "$transition" != "null" ] && [ -n "$transition" ]; then check 0 "transition object present when LA_PREV_SESSION_KIND differs"; else check 1 "transition object present when LA_PREV_SESSION_KIND differs"; fi
 
     # Check transition type
     python3 -c "
@@ -662,14 +632,10 @@ if [ -s "$registered_out" ] && python3 -c "import json,sys; json.load(open('$reg
     reg_kind=$(get_field "$registered_out" "session_kind")
     reg_model=$(get_field "$registered_out" "actual_model_id")
     reg_fallback=$(get_field "$registered_out" "unknown_fallback")
-    [ "$reg_kind" = "local" ] && check 0 "Registered alias on a loopback endpoint is session_kind=local" \
-        || { echo "  got session_kind=$reg_kind"; check 1 "Registered alias on a loopback endpoint is session_kind=local"; }
-    [ "$reg_model" = "qwen-3.6-operator" ] && check 0 "Registered alias reports its real model id" \
-        || { echo "  got actual_model_id=$reg_model"; check 1 "Registered alias reports its real model id"; }
+    if [ "$reg_kind" = "local" ]; then check 0 "Registered alias on a loopback endpoint is session_kind=local"; else echo "  got session_kind=$reg_kind"; check 1 "Registered alias on a loopback endpoint is session_kind=local"; fi
+    if [ "$reg_model" = "qwen-3.6-operator" ]; then check 0 "Registered alias reports its real model id"; else echo "  got actual_model_id=$reg_model"; check 1 "Registered alias reports its real model id"; fi
     # The whole point of resolving from the registry: it must NOT claim an unknown fallback.
-    [ "$reg_fallback" = "False" ] || [ "$reg_fallback" = "false" ] \
-        && check 0 "Registered alias does not set unknown_fallback" \
-        || { echo "  got unknown_fallback=$reg_fallback"; check 1 "Registered alias does not set unknown_fallback"; }
+    if [ "$reg_fallback" = "False" ] || [ "$reg_fallback" = "false" ]; then check 0 "Registered alias does not set unknown_fallback"; else echo "  got unknown_fallback=$reg_fallback"; check 1 "Registered alias does not set unknown_fallback"; fi
 else
     echo "ERROR: registered alias produced NO parseable JSON (the fail-open bug)"
     check 1 "Registered alias produces parseable JSON (not an empty silent exit)"

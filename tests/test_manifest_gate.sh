@@ -101,7 +101,7 @@ if [ -f "$SB/tmp/claude_was_called" ]; then
 else
     check 0 "claude stub was not called for invalid manifest"
 fi
-echo "$out" | grep -q "server_context_tokens.*< autocompaction" && check 0 "error message shows server < autocompaction" || check 1 "error message shows server < autocompaction"
+if echo "$out" | grep -q "server_context_tokens.*< autocompaction"; then check 0 "error message shows server < autocompaction"; else check 1 "error message shows server < autocompaction"; fi
 
 # Test 3: Missing manifest -> warning, continues
 echo "=== Test 3: Missing manifest (legacy fallback) ==="
@@ -157,7 +157,7 @@ if [ -f "$SB/tmp/claude_was_called" ]; then
 else
     check 0 "claude stub was not called"
 fi
-echo "$out" | grep -q "server_context_tokens.*< autocompaction" && check 0 "error message shows server < autocompaction" || check 1 "error message shows server < autocompaction"
+if echo "$out" | grep -q "server_context_tokens.*< autocompaction"; then check 0 "error message shows server < autocompaction"; else check 1 "error message shows server < autocompaction"; fi
 
 # Test 5: Invalid manifest (non-launchable kind) fails
 echo "=== Test 5: Invalid manifest (non-launchable kind) ==="
@@ -189,7 +189,7 @@ if [ -f "$SB/tmp/claude_was_called" ]; then
 else
     check 0 "claude stub was not called"
 fi
-echo "$out" | grep -q "artifact kind=tts_model is not session-eligible" && check 0 "error message shows non-session-eligible kind" || check 1 "error message shows non-session-eligible kind"
+if echo "$out" | grep -q "artifact kind=tts_model is not session-eligible"; then check 0 "error message shows non-session-eligible kind"; else check 1 "error message shows non-session-eligible kind"; fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

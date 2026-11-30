@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2031  # subshell PATH scoping is intentional in this test
 # tests/test_hardware_target.sh — hardware_target catalog filtering and the hardware branches of
 # install/install-backend.sh.
 #
@@ -47,11 +48,12 @@ chmod +x "$TMP/stub/nvidia-smi"
 detect() {
     local use_path="$PATH"; [ "$1" = stub ] && use_path="$TMP/stub:$PATH"
     # The PATH change is deliberate and confined to this subshell; the detector reads what is on PATH.
-    # shellcheck disable=SC2030,SC1090
+    # shellcheck disable=SC2030,SC2031,SC1090
     ( PATH="$use_path"; set +u; . "$HW" >/dev/null 2>&1; echo "${LA_HARDWARE:-} ${LA_VRAM_GB:-}" )
 }
 # dl_list [stub|native] <download-models.sh args...> — the --list output under that hardware.
 dl_list() {
+    # shellcheck disable=SC2031
     local use_path="$PATH"; [ "$1" = stub ] && use_path="$TMP/stub:$PATH"; shift
     # shellcheck disable=SC2031
     ( cd "$TMP" && PATH="$use_path" HOME="$TMP/home" bash "$DL" "$@" --list 2>&1 )
@@ -97,6 +99,7 @@ EMITTED="mlx cuda rocm opencl cpu-only"
 LABELS="$(awk '/case "\$LA_HARDWARE" in/{f=1;next} /^[[:space:]]*esac/{f=0} f && match($0,/^[[:space:]]*[a-z-]+\)/){s=substr($0,RSTART,RLENGTH); gsub(/[[:space:]()]/,"",s); print s}' "$IB" | sort -u)"
 BAD=""
 for l in $LABELS; do case " $EMITTED " in *" $l "*) ;; *) BAD="$BAD $l";; esac; done
+# shellcheck disable=SC2086  # $LABELS is a word list; printf '%s ' rejoins the words
 LABEL_LIST="$(printf '%s ' $LABELS)"
 if [ -n "$LABELS" ]; then check 0 "found case labels on \$LA_HARDWARE (${LABEL_LIST% })"
 else check 1 "found at least one case label on \$LA_HARDWARE"; fi

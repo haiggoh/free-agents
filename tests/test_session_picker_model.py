@@ -38,7 +38,6 @@ def _cat_cache_setup():
     os.environ[CAT_CACHE_ENV] = _CAT_CACHE
 
 def _cat_cache_teardown():
-    import shutil
     os.environ.pop(CAT_CACHE_ENV, None)
     shutil.rmtree(_CAT_CACHE, ignore_errors=True)
 

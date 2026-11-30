@@ -41,9 +41,9 @@ run_case() {
 
 run_case --help
 check $(( RC != 0 )) "--help exits 0"
-printf '%s' "$OUT" | grep -q -- '--dry-run'; check $? "--help documents --dry-run"
-printf '%s' "$OUT" | grep -q 'HF_HOME'; check $? "--help documents environment variables"
-[ -z "$LEFT" ]; check $? "--help creates nothing (was: ./--help/ report dir)"
+if printf '%s' "$OUT" | grep -q -- '--dry-run'; then check 0 "--help documents --dry-run"; else check 1 "--help documents --dry-run"; fi
+if printf '%s' "$OUT" | grep -q 'HF_HOME'; then check 0 "--help documents environment variables"; else check 1 "--help documents environment variables"; fi
+if [ -z "$LEFT" ]; then check 0 "--help creates nothing (was: ./--help/ report dir)"; else check 1 "--help creates nothing (was: ./--help/ report dir)"; fi
 
 run_case -h
 check $(( RC != 0 )) "-h exits 0"
@@ -52,18 +52,18 @@ run_case --dry-run
 check $(( RC != 0 )) "--dry-run exits 0"
 printf '%s' "$OUT" | grep -q 'Would create report directory: .*/.claude/reports/local-inference-inventory-'
 check $? "--dry-run reports the default directory under HOME"
-printf '%s' "$OUT" | grep -q -- '- MODEL AND CACHE ROOTS'; check $? "--dry-run lists sections"
-[ -z "$LEFT" ]; check $? "--dry-run creates nothing"
+if printf '%s' "$OUT" | grep -q -- '- MODEL AND CACHE ROOTS'; then check 0 "--dry-run lists sections"; else check 1 "--dry-run lists sections"; fi
+if [ -z "$LEFT" ]; then check 0 "--dry-run creates nothing"; else check 1 "--dry-run creates nothing"; fi
 
 run_case --dry-run ./custom-report
 printf '%s' "$OUT" | grep -q 'Would create report directory: ./custom-report'
 check $? "--dry-run honours an explicit REPORT_DIR"
-[ -z "$LEFT" ]; check $? "--dry-run with REPORT_DIR creates nothing"
+if [ -z "$LEFT" ]; then check 0 "--dry-run with REPORT_DIR creates nothing"; else check 1 "--dry-run with REPORT_DIR creates nothing"; fi
 
 run_case --bogus
 check $(( RC != 2 )) "unknown option exits 2"
-printf '%s' "$ERR" | grep -q 'unknown option: --bogus'; check $? "unknown option is named on stderr"
-[ -z "$LEFT" ]; check $? "unknown option creates nothing"
+if printf '%s' "$ERR" | grep -q 'unknown option: --bogus'; then check 0 "unknown option is named on stderr"; else check 1 "unknown option is named on stderr"; fi
+if [ -z "$LEFT" ]; then check 0 "unknown option creates nothing"; else check 1 "unknown option creates nothing"; fi
 
 run_case one two
 check $(( RC != 2 )) "two positional arguments exit 2"

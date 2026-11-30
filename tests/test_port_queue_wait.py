@@ -310,7 +310,7 @@ class PortQueueWaitTests(unittest.TestCase):
             # loser cannot re-claim the port after the winner exits — read with a deadline
             # well under that
             lines = [first_line(w, time.time() + 8) for w in (a, b)]
-            winners = [l for l in lines if l and l.startswith("PORT=")]
+            winners = [w for w in lines if w and w.startswith("PORT=")]
             self.assertEqual(len(winners), 1, f"exactly one waiter must win, got: {lines}")
         finally:
             for w in (a, b):

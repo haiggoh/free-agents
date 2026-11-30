@@ -109,7 +109,7 @@ assert_eq \
   "custom-effort $PROFILED_ALIAS still receives $PROFILED_WINDOW"
 
 echo "== the override is scoped to the child, never the caller's shell =="
-LA_AUTO_COMPACT_WINDOW= run_csl "$SB/scoped" --picker-launch "$PROFILED_ALIAS" "$DEFAULT_EFFORT" >/dev/null
+env LA_AUTO_COMPACT_WINDOW= run_csl "$SB/scoped" --picker-launch "$PROFILED_ALIAS" "$DEFAULT_EFFORT" >/dev/null
 assert_eq "" "${LA_AUTO_COMPACT_WINDOW:-}" "the test shell still has no LA_AUTO_COMPACT_WINDOW afterwards"
 
 echo "== manifest-driven derivation (precedence: explicit > manifest > LA_MAX_MODEL_LEN) =="
@@ -143,8 +143,7 @@ cp "$LONG_MANIFEST" "$SB/home/.models/$PROFILED_DIR/.local-model-manifest.json"
 
 LONG_EXPECT="$(expected_autocompact "$LONG_MANIFEST")"
 SHORT_EXPECT="$(expected_autocompact "$SHORT_MANIFEST")"
-[ -n "$LONG_EXPECT" ] && [ "$LONG_EXPECT" != "$PROFILED_WINDOW" ]
-check $? "fixture sanity: the long manifest derives a window ($LONG_EXPECT) distinct from the explicit $PROFILED_WINDOW"
+if [ -n "$LONG_EXPECT" ] && [ "$LONG_EXPECT" != "$PROFILED_WINDOW" ]; then check 0 "fixture sanity: the long manifest derives a window ($LONG_EXPECT) distinct from the explicit $PROFILED_WINDOW"; else check 1 "fixture sanity: the long manifest derives a window ($LONG_EXPECT) distinct from the explicit $PROFILED_WINDOW"; fi
 
 run_csl "$SB/long" --picker-launch long-ctx "$DEFAULT_EFFORT" >/dev/null
 assert_eq "long-ctx|$DEFAULT_EFFORT|$LONG_EXPECT" "$(cat "$SB/long" 2>/dev/null)" \

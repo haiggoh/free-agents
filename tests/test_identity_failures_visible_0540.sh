@@ -32,6 +32,7 @@ check() {
 }
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/fa-identity-0540-XXXXXX")"
+# shellcheck disable=SC2329  # _cleanup runs via `trap _cleanup EXIT` on the next line
 _cleanup() { for p in $(pgrep -f "$T/stubs/litellm" 2>/dev/null); do kill "$p" 2>/dev/null; done; rm -rf "$T"; }
 trap _cleanup EXIT
 

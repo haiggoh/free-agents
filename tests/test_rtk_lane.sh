@@ -62,8 +62,7 @@ l_set="$(grep -n 'export LA_RTK_HOOK=off' "$RS" | head -1 | cut -d: -f1)"
 l_run="$(grep -n '"\${claude_cmd\[@\]}" )' "$RS" | tail -1 | cut -d: -f1)"
 if [ -n "$l_set" ] && [ -n "$l_run" ] && [ "$l_set" -lt "$l_run" ]; then ok "the switch is set before claude runs"
 else bad "the switch is set before claude runs" "set=$l_set run=$l_run"; fi
-grep -q 'LA_RTK_IN_FREE_API' "$RS" && ok "LA_RTK_IN_FREE_API opt-out is wired and documented" \
-  || bad "LA_RTK_IN_FREE_API opt-out is wired and documented" "missing"
+if grep -q 'LA_RTK_IN_FREE_API' "$RS"; then ok "LA_RTK_IN_FREE_API opt-out is wired and documented"   ; else bad "LA_RTK_IN_FREE_API opt-out is wired and documented" "missing"; fi
 
 echo "setup-rtk-excludes.sh"
 out="$("$SETUP" --help)"; case "$out" in *Usage*) ok "--help prints usage" ;; *) bad "--help prints usage" "$out" ;; esac
@@ -77,10 +76,9 @@ LA_RTK_BIN="$T/fake/rtk" LA_RTK_CONFIG="$T/c.toml" "$SETUP" >/dev/null
 want="$(grep -v '^#' "$ROOT/config/rtk/exclude-commands.txt" | grep -c .)"
 got="$(python3 -c 'import re,sys; s=open(sys.argv[1]).read(); print(len(re.findall(r"\"[^\"]*\"", re.search(r"exclude_commands = \[(.*)\]", s).group(1))))' "$T/c.toml")"
 check "merged list keeps the user's pattern and adds every shipped one" "$got" "$((want + 1))"
-grep -q '"curl"' "$T/c.toml" && grep -q '^grep_max_results = 200' "$T/c.toml" && grep -q '^\[tracking\]' "$T/c.toml" \
-  && ok "other tables and the user's own pattern survive" || bad "other tables and the user's own pattern survive" "$(cat "$T/c.toml")"
+if grep -q '"curl"' "$T/c.toml" && grep -q '^grep_max_results = 200' "$T/c.toml" && grep -q '^\[tracking\]' "$T/c.toml"; then ok "other tables and the user's own pattern survive"; else bad "other tables and the user's own pattern survive" "$(cat "$T/c.toml")"; fi
 check "file mode is preserved (600)" "$(stat -f '%Lp' "$T/c.toml" 2>/dev/null || stat -c '%a' "$T/c.toml")" "600"
-ls "$T"/c.toml.bak-* >/dev/null 2>&1 && ok "a timestamped backup was taken" || bad "a timestamped backup was taken" "none"
+if ls "$T"/c.toml.bak-* >/dev/null 2>&1; then ok "a timestamped backup was taken"; else bad "a timestamped backup was taken" "none"; fi
 before="$(cat "$T/c.toml")"
 LA_RTK_BIN="$T/fake/rtk" LA_RTK_CONFIG="$T/c.toml" "$SETUP" >/dev/null
 check "second run is a no-op" "$(cat "$T/c.toml")" "$before"

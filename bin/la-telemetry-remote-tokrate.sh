@@ -46,7 +46,7 @@ if [ -z "$LOG_FILE" ]; then
     if [ -n "$SESSION_ID" ]; then
         LOG_FILE="$HOME/.claude/logs/remote-streaming-$SESSION_ID.log"
     else
-        LOG_FILE=$(ls -1t "$HOME/.claude/logs/remote-streaming-*.log" 2>/dev/null | head -1)
+        LOG_FILE=$(find "$HOME/.claude/logs" -maxdepth 1 -type f -name 'remote-streaming-*.log' -exec ls -1t {} + 2>/dev/null | head -1)
     fi
 fi
 [ -n "$LOG_FILE" ] && [ -f "$LOG_FILE" ] || exit 0

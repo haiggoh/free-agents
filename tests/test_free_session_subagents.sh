@@ -18,13 +18,10 @@ case ",$deny," in *,DesignSync,*) ok "the lean-prompt denials remain (DesignSync
 ex=$(sed -n 's/^LA_DENY_TOOLS="\(.*\)".*/\1/p' "$ROOT/config/config.example.sh")
 case ",$ex," in *,Agent,*|*,Workflow,*) bad "config.example.sh still withholds Agent/Workflow" ;; *) ok "config.example.sh matches the new default" ;; esac
 L="$ROOT/bin/launch-claude-agent.sh"
-grep -q 'export CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS="${LA_SUBAGENT_MAX_CONCURRENT:-${LA_RAPID_MAX_NUM_SEQS:-2}}"' "$L" \
-  && ok "local launcher caps parallel subagents to the server slots" || bad "subagent cap export missing"
+if grep -q 'export CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS="${LA_SUBAGENT_MAX_CONCURRENT:-${LA_RAPID_MAX_NUM_SEQS:-2}}"' "$L"   ; then ok "local launcher caps parallel subagents to the server slots"; else bad "subagent cap export missing"; fi
 spoof_line=$(grep -n '^    MODEL_SPOOF="\$DISPATCH_MODEL"' "$L" | cut -d: -f1)
 cap_line=$(grep -n 'export CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS' "$L" | cut -d: -f1)
-[ -n "$spoof_line" ] && [ -n "$cap_line" ] && [ "$cap_line" -gt "$spoof_line" ] \
-  && ok "subagent model export comes after the served spoof id is known" || bad "export order wrong"
-grep -q 'INTERCEPT_AGENTS' "$L" "$ROOT/bin/csl" "$ROOT/bin/remote-session.sh" \
-  && bad "a free-session launcher still reads INTERCEPT_AGENTS" || ok "no free-session launcher reads INTERCEPT_AGENTS"
+if [ -n "$spoof_line" ] && [ -n "$cap_line" ] && [ "$cap_line" -gt "$spoof_line" ]; then ok "subagent model export comes after the served spoof id is known"; else bad "export order wrong"; fi
+if grep -q 'INTERCEPT_AGENTS' "$L" "$ROOT/bin/csl" "$ROOT/bin/remote-session.sh"   ; then bad "a free-session launcher still reads INTERCEPT_AGENTS"; else ok "no free-session launcher reads INTERCEPT_AGENTS"; fi
 echo "free-session subagents: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

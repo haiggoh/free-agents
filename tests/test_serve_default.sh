@@ -40,7 +40,7 @@ assert_grep() {  # $1=needle, $2=haystack, $3=label
   printf '%s' "$2" | grep -qF -- "$1"; check $? "$3"
 }
 assert_no_grep() {  # $1=needle, $2=haystack, $3=label
-  printf '%s' "$2" | grep -qF -- "$1" && check 1 "$3" || check 0 "$3"
+  if printf '%s' "$2" | grep -qF -- "$1"; then check 1 "$3"; else check 0 "$3"; fi
 }
 
 SB="$(mktemp -d "${TMPDIR:-/tmp}/la-serve-test.XXXXXX")"

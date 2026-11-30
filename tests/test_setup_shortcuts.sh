@@ -19,7 +19,7 @@ run || bad "installer exited non-zero"
 RC="$H/.zshrc"
 
 # 1. The file must EXIST and CONTAIN the block — the bug was a happy exit with no write.
-[ -f "$RC" ] && ok "the rc file is actually created" || bad "no rc file was written"
+if [ -f "$RC" ]; then ok "the rc file is actually created"; else bad "no rc file was written"; fi
 
 # 0.67.5: the PATH commands — csl plus the free-agents / free-agent aliases of it
 for c in csl free-agents free-agent; do
@@ -29,17 +29,16 @@ for c in csl free-agents free-agent; do
     bad "$c symlink missing or wrong target"
   fi
 done
-grep -qF "# >>> local-agents aliases" "$RC" 2>/dev/null && ok "opening fence present" || bad "opening fence missing"
-grep -qF "# <<< local-agents aliases <<<" "$RC" 2>/dev/null && ok "closing fence present" || bad "closing fence missing"
+if grep -qF "# >>> local-agents aliases" "$RC" 2>/dev/null; then ok "opening fence present"; else bad "opening fence missing"; fi
+if grep -qF "# <<< local-agents aliases <<<" "$RC" 2>/dev/null; then ok "closing fence present"; else bad "closing fence missing"; fi
 
 # 2. Every advertised alias must be present (the help text and the block must not drift apart).
 #    local-dispatch was renamed to lk / lowkey (lowkey-cli.py) in 0.18.3; the old name must NOT come back.
 for a in local-menu local-operator local-fast local-xhigh local-thinking local-validator \
          local-window lk lowkey local-roles local-disk local-logs; do
-  grep -qE "^alias $a=" "$RC" && ok "alias $a written" || bad "alias $a MISSING from the block"
+  if grep -qE "^alias $a=" "$RC"; then ok "alias $a written"; else bad "alias $a MISSING from the block"; fi
 done
-grep -qE '^alias local-dispatch=' "$RC" && bad "retired alias local-dispatch is still written" \
-  || ok "retired alias local-dispatch is not written"
+if grep -qE '^alias local-dispatch=' "$RC"; then bad "retired alias local-dispatch is still written"   ; else ok "retired alias local-dispatch is not written"; fi
 # Every alias value must be QUOTED, so an install path with a space still yields one word.
 if grep -E '^alias [a-z-]+=' "$RC" | grep -vqE '^alias [a-z-]+="'; then
   bad "an alias value is unquoted: $(grep -E '^alias [a-z-]+=' "$RC" | grep -vE '^alias [a-z-]+="' | head -1)"
@@ -49,9 +48,7 @@ fi
 
 # 3. Session aliases must name ROLES, not a hardcoded model — that is the whole point of the
 #    rewrite, and a regression would be silent (the alias would still work, on a stale model).
-grep -qE '^alias local-operator=.*launch-claude-agent\.sh operator"?$' "$RC" \
-  && ok "local-operator targets the ROLE, not a model name" \
-  || bad "local-operator does not target a role"
+if grep -qE '^alias local-operator=.*launch-claude-agent\.sh operator"?$' "$RC"   ; then ok "local-operator targets the ROLE, not a model name"   ; else bad "local-operator does not target a role"; fi
 if grep -qE '^alias local-(operator|fast|xhigh|thinking|validator)=.*(qwen|deepseek|llama|gemma|kat)' "$RC"; then
   bad "a session alias still hardcodes a MODEL name"
 else
@@ -61,7 +58,7 @@ fi
 # 4. Idempotent: a second run must not duplicate the block.
 run
 n="$(grep -cF "# >>> local-agents aliases" "$RC")"
-[ "$n" = "1" ] && ok "re-running does not duplicate the block" || bad "block appears $n times after 2 runs"
+if [ "$n" = "1" ]; then ok "re-running does not duplicate the block"; else bad "block appears $n times after 2 runs"; fi
 
 # 5. Mode preserved EXACTLY. Use a distinctive mode (640), not 600: `mktemp` itself creates 600,
 #    so a redirect-and-move bug that recreates the file coincidentally yields 600 and a 600-based
@@ -69,10 +66,10 @@ n="$(grep -cF "# >>> local-agents aliases" "$RC")"
 #    in-place `cat >` for `mv` survived a 600 check and is caught by this one.
 chmod 640 "$RC"; run
 m="$(stat -f '%Lp' "$RC")"
-[ "$m" = "640" ] && ok "rc file mode preserved exactly (640)" || bad "rc mode changed 640 -> $m"
+if [ "$m" = "640" ]; then ok "rc file mode preserved exactly (640)"; else bad "rc mode changed 640 -> $m"; fi
 
 # 6. The emitted block must be valid shell.
-zsh -n "$RC" 2>/dev/null && ok "emitted rc parses under zsh" || bad "emitted rc is not valid zsh"
+if zsh -n "$RC" 2>/dev/null; then ok "emitted rc parses under zsh"; else bad "emitted rc is not valid zsh"; fi
 
 echo
 echo "passed=$pass failed=$fail"

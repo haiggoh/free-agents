@@ -75,23 +75,23 @@ EOF
 # Test 1: csl --inventory includes auto-scanned model
 echo "=== Test 1: csl --inventory includes auto-scanned model ==="
 out=$(LA_CONFIG_DIR="$TMP" LA_MODELS_DIR="$MODELS_DIR" "$REPO/bin/csl" --inventory 2>&1)
-echo "$out" | grep -q "^registered-model\t" && check 0 "registered model appears in csl inventory" || check 1 "registered model appears in csl inventory"
-echo "$out" | grep -q "^auto-scanned-model\t" && check 0 "auto-scanned model appears in csl inventory" || check 1 "auto-scanned model appears in csl inventory"
-echo "$out" | grep "^auto-scanned-model\t" | grep -q "auto-scanned" && check 0 "auto-scanned model marked with auto-scanned role" || check 1 "auto-scanned model marked with auto-scanned role"
-echo "$out" | grep -q "^flux-model\t" && check 1 "excluded model (flux) does not appear" || check 0 "excluded model (flux) does not appear"
-echo "$out" | grep -q "^nested-weight-model\t" && check 0 "weight in a subdir (depth 3) still counts" || check 1 "weight in a subdir (depth 3) still counts"
-echo "$out" | grep -q "^symlink-farm-model\t" && check 0 "symlinked weights (-L farm) still count" || check 1 "symlinked weights (-L farm) still count"
-echo "$out" | grep -q "^gguf-only-model\t" && check 0 "gguf-only dir with >1M gguf appears" || check 1 "gguf-only dir with >1M gguf appears"
-echo "$out" | grep -q "^tiny-gguf-only" && check 1 "tiny gguf with no other weight is not listed" || check 0 "tiny gguf with no other weight is not listed"
+if echo "$out" | grep -q "^registered-model\t"; then check 0 "registered model appears in csl inventory"; else check 1 "registered model appears in csl inventory"; fi
+if echo "$out" | grep -q "^auto-scanned-model\t"; then check 0 "auto-scanned model appears in csl inventory"; else check 1 "auto-scanned model appears in csl inventory"; fi
+if echo "$out" | grep "^auto-scanned-model\t" | grep -q "auto-scanned"; then check 0 "auto-scanned model marked with auto-scanned role"; else check 1 "auto-scanned model marked with auto-scanned role"; fi
+if echo "$out" | grep -q "^flux-model\t"; then check 1 "excluded model (flux) does not appear"; else check 0 "excluded model (flux) does not appear"; fi
+if echo "$out" | grep -q "^nested-weight-model\t"; then check 0 "weight in a subdir (depth 3) still counts"; else check 1 "weight in a subdir (depth 3) still counts"; fi
+if echo "$out" | grep -q "^symlink-farm-model\t"; then check 0 "symlinked weights (-L farm) still count"; else check 1 "symlinked weights (-L farm) still count"; fi
+if echo "$out" | grep -q "^gguf-only-model\t"; then check 0 "gguf-only dir with >1M gguf appears"; else check 1 "gguf-only dir with >1M gguf appears"; fi
+if echo "$out" | grep -q "^tiny-gguf-only"; then check 1 "tiny gguf with no other weight is not listed"; else check 0 "tiny gguf with no other weight is not listed"; fi
 
 # Test 2: local-session.sh --inventory includes auto-scanned model
-echo "$out" | grep -q "^metadata-only-shell" && check 1 "metadata-only shell is not listed" || check 0 "metadata-only shell is not listed"
+if echo "$out" | grep -q "^metadata-only-shell"; then check 1 "metadata-only shell is not listed"; else check 0 "metadata-only shell is not listed"; fi
 
 echo "=== Test 2: local-session.sh --inventory includes auto-scanned model ==="
 out=$(LA_CONFIG_DIR="$TMP" LA_MODELS_DIR="$MODELS_DIR" "$REPO/bin/local-session.sh" --inventory 2>&1)
-echo "$out" | grep -q "^registered-model\t" && check 0 "registered model appears in local-session inventory" || check 1 "registered model appears in local-session inventory"
-echo "$out" | grep -q "^auto-scanned-model\t" && check 0 "auto-scanned model appears in local-session inventory" || check 1 "auto-scanned model appears in local-session inventory"
-echo "$out" | grep "^auto-scanned-model\t" | grep -q "auto-scanned" && check 0 "auto-scanned model marked with auto-scanned role in local-session" || check 1 "auto-scanned model marked with auto-scanned role in local-session"
+if echo "$out" | grep -q "^registered-model\t"; then check 0 "registered model appears in local-session inventory"; else check 1 "registered model appears in local-session inventory"; fi
+if echo "$out" | grep -q "^auto-scanned-model\t"; then check 0 "auto-scanned model appears in local-session inventory"; else check 1 "auto-scanned model appears in local-session inventory"; fi
+if echo "$out" | grep "^auto-scanned-model\t" | grep -q "auto-scanned"; then check 0 "auto-scanned model marked with auto-scanned role in local-session"; else check 1 "auto-scanned model marked with auto-scanned role in local-session"; fi
 
 # Test 3: Auto-scanned model doesn't duplicate registered model with same folder
 echo "=== Test 3: No duplicate for registered model ==="
