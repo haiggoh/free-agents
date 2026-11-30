@@ -22,6 +22,12 @@ set -uo pipefail
 _s="${BASH_SOURCE[0]}"; while [ -h "$_s" ]; do _d="$(cd -P "$(dirname "$_s")" && pwd)"; _s="$(readlink "$_s")"; case "$_s" in /*) ;; *) _s="$_d/$_s";; esac; done
 CSL_DIR="$(cd -P "$(dirname "$_s")" && pwd)"
 
+# 0.58.3: move an existing local model-catalog overlay to the per-user store, from any install
+# layout (this copy, old plugin-cache or Homebrew versions). Same call as the plugin's
+# SessionStart hook; silent and idempotent when there is nothing to do; never fatal. It runs
+# BEFORE the relaunch below (pinned: the migration must happen before csl relaunches anything).
+"$CSL_DIR/la-catalog-overlay.sh" migrate || true
+
 # --- runtime bootstrap (bash-3.2-safe): re-exec under bash 4+, ensure the runtime ----------
 # Every launch route passes here: the PATH wrapper, the get-haiggoh menu (<installPath>/bin/csl
 # run directly), and a direct invocation. Probes (--help/--dry-run*/--inventory) never install.
@@ -170,11 +176,6 @@ if [ "${DRY_RUN:-0}" != "1" ] && [ "${INVENTORY:-0}" != "1" ]; then
         fa_ensure_runtime --only "$_fa_need" || exit $?
     fi
 fi
-
-# 0.58.3: move an existing local model-catalog overlay to the per-user store, from any install
-# layout (this copy, old plugin-cache or Homebrew versions). Same call as the plugin's
-# SessionStart hook; silent and idempotent when there is nothing to do; never fatal.
-"$CSL_DIR/la-catalog-overlay.sh" migrate || true
 
 if [ "${1:-}" = "roles" ]; then shift; exec "$CSL_DIR/la-roles.sh" "$@"; fi
 if [ "${1:-}" = "setup-remote" ]; then
