@@ -211,13 +211,35 @@ class PortQueueWaitTests(unittest.TestCase):
                 tmp.unlink(missing_ok=True)
 
     def test_parent_death_ends_wait_within_one_poll(self):
+        # FU-T7 (2026-11-30): the 8 s window below means "40 polls at LA_PORT_POLL_S=0.2",
+        # which assumes one poll costs ~0.2 s. It does not under load: every poll also
+        # spawns lsof per band port (scan + summary + the teardown band report) plus ps
+        # and a python3 record write — lsof alone measured 0.26-1.45 s PER CALL at
+        # loadavg 7-8, so one poll cost seconds, the kill landed mid-poll, and
+        # detection+exit took 6-10.8 s (traced: _owner_alive rc=1 on the zombie parent
+        # fired only after the slow scan of the next poll) — ~50% flake at the 8 s mark.
+        # The product is correct (a zombie parent IS detected dead); so this test's
+        # sandbox gets a fast lsof stub that answers from the ports the test itself
+        # holds for the whole test — the band-full premise is unchanged, only the
+        # system lsof latency leaves the wait loop and its teardown report.
+        stubbin = Path(self.tmp) / "stubbin"
+        stubbin.mkdir()
+        (stubbin / "lsof").write_text(
+            "#!/bin/sh\n"
+            'for a in "$@"; do case "$a" in tcp:*) p="${a#tcp:}";; esac; done\n'
+            '[ -n "$p" ] || exit 0\n'
+            'case ",$LA_TEST_HELD_PORTS," in *",$p,"*) echo 1;; esac\n'
+            "exit 0\n")
+        (stubbin / "lsof").chmod(0o755)
         worker_cmd = f"bash -c {shlex.quote(WORKER)} w {shlex.quote(str(self.lib))} {shlex.quote(str(self.rundir))}"
         # the parent script plays the launcher and exports ITS OWN pid+start as the record
         # the waiter polls (what remote-session.sh does at startup via LA_LAUNCH_PARENT_REC)
         parent_script = (f'export LA_LAUNCH_PARENT_REC="$$ $(ps -o lstart= -p $$ | tr -s \' \' \'_\')"; '
                          f"{worker_cmd} & WPID=$!; echo $WPID > {self.rundir}/wpid; "
                          f"wait $WPID; echo $? > {self.rundir}/rc")
-        env = dict(self.env, LA_PORT_QUEUE_WAIT_S="30")
+        env = dict(self.env, LA_PORT_QUEUE_WAIT_S="30",
+                   PATH=f"{stubbin}:{os.environ['PATH']}",
+                   LA_TEST_HELD_PORTS=f"{self.band_lo},{self.band_lo + 1}")
         parent = subprocess.Popen(["bash", "-c", parent_script], env=env,
                                   text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   start_new_session=True)
