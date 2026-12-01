@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.67.11] — 2026-12-01
+
+### Changed — a handover's shipping depth resolves in order, never stuck on a question
+- `free-session-handover` standing rule 3 replaces the flat "ship by default" with an
+  ordered rule, first match wins: (a) a shipping depth already stated in the handoff is
+  adopted, never re-asked; (b) `LA_GH_RELEASE_DENIED=1` (blind-trust with "Always block
+  Github releases") ships through the tag and rtc-ship skips the release (needs
+  run-to-completion ≥ 1.7.10); (c) otherwise ask once as plain text plus a push
+  notification with a 5-minute `run_in_background` timer — no answer → the full loop.
+  Never AskUserQuestion here: its timeout does not fire in a focused window (measured
+  2026-12-01), so an overnight run could stall on it.
+- The handoff's **State** section now records the shipping depth decided so far.
+- `launch-claude-agent.sh` and `remote-session.sh` always export `LA_GH_RELEASE_DENIED`:
+  `1` only where the deny entry is really installed (blind-trust + "Always block Github
+  releases"), `0` otherwise, so an inherited value never leaks in. The launch banner says
+  when releases are blocked.
+
 ## [0.67.10] — 2026-12-01
 
 ### Fixed — picker froze for 1-2 s while the model lists loaded (since 0.62.2)
