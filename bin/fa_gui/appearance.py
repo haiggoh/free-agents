@@ -23,22 +23,22 @@ SCHEMA_VERSION = 1
 
 DEFAULTS: dict[str, Any] = {
     "presentation": "compatibility",          # "compatibility" | "modern"
-    "background_translucent": False,          # white translucency opt-in (Phase 6 enables it)
-    # background_opacity_pct has NO fixed default (user ruling 2026-11-08): absent = auto —
-    # resolve_opacity() picks 80% when native blur is active, 95% when it is unavailable
-    # (50 was unreadable without blur). An explicit saved value always wins.
+    "background_translucent": True,           # ON by default (user 2026-12-01), opacity 25 below
+    # background_opacity_pct has NO fixed default (auto when absent) — resolve_opacity() picks
+    # 25% (user 2026-12-01; the vibrancy material carries the brightness since 2026-11-20, so a
+    # low default stays readable). An explicit saved value always wins.
     "background_blur_requested": False,       # request flag only — never proof blur is active
     "dark_mode": False,                       # Phase 8, LAST; initial light
     # 2026-11-20: follow the OS light/dark instead of the store's dark_mode (read at window
     # creation, native mode only — blur/vibrancy are native-only); browser mode: no effect
     "follow_system_appearance": True,                # ON by default (user 2026-11-22)
-    # 2026-11-21 theme option: modern-tile emoji treatment — "subdued" (dark near-black,
-    # light mode) | "noto" (mono line-art glyphs) | "full" (Apple color emoji, as before)
-    "tile_emoji_style": "subdued",
+    # theme option: modern-tile emoji treatment — "noto" (DEFAULT, user 2026-12-01) |
+    # "subdued" (dark near-black light mode) | "full" (Apple color emoji)
+    "tile_emoji_style": "noto",
 }
 
-DEFAULT_OPACITY_BLUR_ACTIVE = 50     # user 2026-11-08: with blur on, 50% is the default...
-DEFAULT_OPACITY_NO_BLUR = 95
+DEFAULT_OPACITY_BLUR_ACTIVE = 25     # user 2026-12-01: translucent default is 25%...
+DEFAULT_OPACITY_NO_BLUR = 25         # ...with or without blur (the material carries brightness)
 # 2026-11-20: the vibrancy MATERIAL carries the brightness (native_window.material_name_for),
 # so the tint no longer needs a blur-brightness compensation factor — tint_alpha is the raw
 # opacity in every mode (the old x1.35 factor compressed the slider: >=74% already opaque).

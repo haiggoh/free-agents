@@ -21,6 +21,11 @@
   `NotoColorEmoji.woff2` (raw CBDT ttf does not load as a webfont everywhere — that's why the
   Apple glyphs showed); the emoji wrap class now goes on the `ui.html` div itself (ui.html
   renders a div — putting it on an inner span left the emoji bottom-aligned).
+- Round 3 (user 2026-12-01): `tile_emoji_style` default is now **noto**; full-theme emojis scale
+  +0.5% on hover in addition to the brightness bump; subdued hover is close to unfiltered
+  (`saturate(0.95) brightness(0.8)` light / `saturate(0.95)`, silhouette 0.2 dark);
+  background translucency defaults ON at **25%** opacity (both blur states; the vibrancy
+  material carries brightness); follow-system-appearance was already the default.
 
 ### Fixed — rebase-duplicated action rows crashed screen builds (empty remote/local lanes, dead theme toggle)
 - `session_picker_model.py`: removed the duplicate `y` Filter-settings row in `RemoteScreen.actions()`

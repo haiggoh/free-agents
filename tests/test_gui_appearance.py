@@ -136,7 +136,8 @@ class StoreTests(unittest.TestCase):
         d = Path(self.tmp.name)
         f = d / "a.json"
         env = {"LA_GUI_APPEARANCE_FILE": str(f)}
-        self.assertEqual(ap.native_window_args(env), {})
+        # user 2026-12-01: translucency is ON by default (25% opacity) -> transparent window
+        self.assertEqual(ap.native_window_args(env), {"transparent": True})
         ap.save(f, {"background_translucent": True})
         self.assertEqual(ap.native_window_args(env), {"transparent": True})
         ap.save(f, {"background_blur_requested": True})
@@ -149,26 +150,28 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(ap.native_window_args(env), {})
 
     def test_defaults_shape_matches_plan(self):
-        # plan section 4: presentation compatibility|modern, translucency bool, blur request
-        # bool, dark last (initial false/light). Opacity has NO fixed default — the user
-        # ruling 2026-11-08: 95% when blur is unavailable, 80% when blur is active.
+        # plan section 4 + user rulings 2026-12-01: translucency ON at 25% opacity, follow-system
+        # ON, noto tile emoji default. Opacity still has NO fixed key — absent = auto (25%).
         self.assertEqual(ap.DEFAULTS["presentation"], "compatibility")
-        self.assertIs(ap.DEFAULTS["background_translucent"], False)
+        self.assertIs(ap.DEFAULTS["background_translucent"], True)
         self.assertNotIn("background_opacity_pct", ap.DEFAULTS)
         self.assertIs(ap.DEFAULTS["background_blur_requested"], False)
         self.assertIs(ap.DEFAULTS["dark_mode"], False)
+        self.assertIs(ap.DEFAULTS["follow_system_appearance"], True)
+        self.assertEqual(ap.DEFAULTS["tile_emoji_style"], "noto")
         self.assertEqual(ap.SCHEMA_VERSION, 1)
 
-    def test_opacity_default_is_capability_dependent(self):
-        # user 2026-11-08: with blur on, 50% is the default; without blur, 95%
+    def test_opacity_default_is_25(self):
+        # user 2026-12-01: translucency default is 25%, with or without blur (the vibrancy
+        # material carries the brightness since 2026-11-20, so low opacity stays readable)
         doc = ap.load(self.path)          # absent file -> defaults, no opacity key
         self.assertNotIn("background_opacity_pct", doc)
-        self.assertEqual(ap.resolve_opacity(doc, blur_active=False), 95)
-        self.assertEqual(ap.resolve_opacity(doc, blur_active=True), 50)
+        self.assertEqual(ap.resolve_opacity(doc, blur_active=False), 25)
+        self.assertEqual(ap.resolve_opacity(doc, blur_active=True), 25)
         ap.save(self.path, {"background_opacity_pct": 60})
         doc = ap.load(self.path)
         self.assertEqual(ap.resolve_opacity(doc, blur_active=True), 60,
-                         "an explicit saved opacity always wins over the capability default")
+                         "an explicit saved opacity always wins over the default")
         self.assertEqual(ap.resolve_opacity(doc, blur_active=False), 60)
 
 
