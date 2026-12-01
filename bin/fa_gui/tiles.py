@@ -25,6 +25,8 @@ def tile_cls(screen_name: str, c, action) -> str | None:
     target = getattr(c, "target", "") or ""
     if "Go launch" in label:
         return "tile-lg"
+    if "Set session name" in label:
+        return "tile-wide"      # 2026-12-01: the emoji+long text collided in a 1x1 tile
     if any(w in label for w in WIDE_LABELS):
         return "tile-wide"
     if screen_name == "HomeScreen" and action is not None and action.section == "lanes" \

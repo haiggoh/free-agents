@@ -183,16 +183,29 @@ def apply_vibrancy_patch() -> None:
                 try:
                     from fa_gui import appearance as ap
                     doc = ap.load(ap.store_path())
-                    try:
-                        app = AppKit.NSApplication.sharedApplication()
-                        sys_dark = is_system_dark(app.effectiveAppearance().name())
-                    except Exception:
-                        sys_dark = False
-                    dark = resolve_dark_mode(doc, sys_dark)
-                    _set_resolved(dark)
-                    material = getattr(AppKit, MATERIAL_BY_NAME[material_name_for(dark)])
-                    changed = _apply_material_to_all_windows(AppKit, material)
-                    print(f"native_window: poll_ dark={dark} sys_dark={sys_dark} changed={changed} windows={len(AppKit.NSApp.windows())}", flush=True)
+                    windows = AppKit.NSApp.windows()
+                    if windows:
+                        # window-owning process: read the OS appearance (main thread) and apply
+                        try:
+                            app = AppKit.NSApplication.sharedApplication()
+                            sys_dark = is_system_dark(app.effectiveAppearance().name())
+                        except Exception:
+                            sys_dark = False
+                        dark = resolve_dark_mode(doc, sys_dark)
+                        _set_resolved(dark)
+                        material = getattr(AppKit, MATERIAL_BY_NAME[material_name_for(dark)])
+                        changed = _apply_material_to_all_windows(AppKit, material)
+                        if changed:
+                            print(f"native_window: material -> {material_name_for(dark)} (changed={changed})", flush=True)
+                    else:
+                        # windowless server child: NEVER touch effectiveAppearance off a real
+                        # window (AppKit crash risk = the "connection gave out" after minutes);
+                        # take the OS mode from the sidecar the window process wrote
+                        sys_dark = resolved_dark_from_disk()
+                        dark = resolve_dark_mode(doc, bool(sys_dark))
+                        if _state["dark"] != dark:
+                            _set_resolved(dark)
+                            print(f"native_window: resolved dark -> {dark} (from sidecar)", flush=True)
                 except Exception:
                     pass
 

@@ -57,6 +57,11 @@ class TilePolicyTests(unittest.TestCase):
         self.assertEqual(tile_cls("CloudConfigScreen", ctrl("Quit", "quit"),
                                   act(section="nav")), "")
 
+    def test_lowkey_set_session_name_is_wide(self):
+        # user 2026-12-01: the emoji+long text collided in a 1x1 tile — make it 2x1
+        self.assertEqual(tile_cls("LowkeyScreen", ctrl("💾 Set session name: foo", "prompt:session"),
+                                  act()), "tile-wide")
+
     def test_choose_model_never_a_tile(self):
         self.assertIsNone(tile_cls("LocalScreen", ctrl("Choose model…"), act(section="models")))
         self.assertIsNone(tile_cls("RemoteScreen", ctrl("Choose model…"), act(section="models")))

@@ -41,7 +41,12 @@
   (verified by playwright probe: /local 38 rows, /remote 7 rows).
 - tool:lowkey / tool:download tiles now navigate to their GUI pages instead of dispatching.
 - API keys screen is a harmonica (collapsible per-provider rows) like csl; plain buttons are
-  flat ink instead of Quasar blue.
+  flat ink instead of Quasar blue; Signup links read as action rows; "Add key" is a tile-style
+  outline button (1px ink border, 16px radius, cyan hover) — not a filled blue button.
+- Lowkey "Set session name" tile is 2x1 (the emoji+text collided in 1x1).
+- Tint follows the dark/light switch immediately (an explicit flip resolves from the store at
+  once, no poller lag); the windowless server process never touches AppKit (no more eventual
+  connection drops from the poller — it reads the resolved-mode sidecar instead).
 
 ### Fixed — rebase-duplicated action rows crashed screen builds (empty remote/local lanes, dead theme toggle)
 - `session_picker_model.py`: removed the duplicate `y` Filter-settings row in `RemoteScreen.actions()`

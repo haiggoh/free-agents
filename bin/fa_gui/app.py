@@ -225,6 +225,18 @@ def build() -> None:
       .q-btn--standard:not(.btn-primary):hover { background: #f0f0f0 !important; }
       body:has(.dark-shell) .q-btn--standard:not(.btn-primary) { color: #f8f8f8 !important; }
       body:has(.dark-shell) .q-btn--standard:not(.btn-primary):hover { background: #2a2a2a !important; }
+      /* 2026-12-01: outline button in the tile language — 1px ink border, 16px radius (tile
+         radius), transparent bg, ink text, cyan border on hover; NOT a filled blue button */
+      .btn-outline { background: transparent !important; color: #141414 !important;
+                     border: 1px solid rgba(20,20,20,0.35) !important; border-radius: 16px !important;
+                     box-shadow: none !important; text-transform: none !important; padding: 4px 14px !important; }
+      .btn-outline:hover { border-color: #00BFFF !important; color: #00BFFF !important; }
+      body:has(.dark-shell) .btn-outline { color: #f8f8f8 !important; border-color: rgba(255,255,255,0.4) !important; }
+      /* action rows that happen to be links (e.g. Signup) read as menu items, not tiny blue links */
+      a.action-link { color: #141414 !important; text-decoration: none !important; font-size: 1.0625rem !important; cursor: pointer; }
+      a.action-link:hover { color: #00BFFF !important; }
+      body:has(.dark-shell) a.action-link { color: #f8f8f8 !important; }
+      body:has(.dark-shell) a.action-link:hover { color: #7ea6e0 !important; }
       .cycle-row { display: flex; align-items: center; line-height: 1.25; }
       /* ON/OFF value chip: fixed width so a 2- vs 3-letter word never shifts the switch (user 2026-11-05) */
       .cycle-value-bin { display: inline-block; min-width: 3ch; }
@@ -425,6 +437,10 @@ def build() -> None:
         follow_system_appearance -> system, so flipping the app switch changed tiles but not
         the blur at 0% opacity. Native mode: the vibrancy poller's follow-aware resolution
         (same process) wins; browser mode has no system appearance -> the stored value."""
+        if doc.get("dark_mode_user_set"):
+            # an explicit flip wins IMMEDIATELY (no poll/sidecar lag — the tint must follow the
+            # switch at once, not when leaving the theme menu)
+            return bool(doc.get("dark_mode"))
         if os.environ.get("LA_GUI_NATIVE") == "1":
             try:
                 from fa_gui import native_window as nw
@@ -1530,8 +1546,8 @@ def build() -> None:
                     hdr.on("click", _toggle)
                     with box:
                         if url:
-                            ui.link("Signup", url).classes("text-xs")
-                        ui.button("Add key", on_click=lambda s=slug: ui.navigate.to(f"/prompt:keys:key:{s}")).classes("btn-flat")
+                            ui.link("Signup", url).classes("action-link")
+                        ui.button("Add key", on_click=lambda s=slug: ui.navigate.to(f"/prompt:keys:key:{s}")).classes("btn-outline")
         if full_path.startswith("runtime_versions:"):
             # csl parity: the version list csl's VersionsScreen shows as an OptionList —
             # clicking a row runs the op for that version (remove confirms first)
