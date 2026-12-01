@@ -16,6 +16,9 @@
   `1` only where the deny entry is really installed (blind-trust + "Always block Github
   releases"), `0` otherwise, so an inherited value never leaks in. The launch banner says
   when releases are blocked.
+- The session-model roster detail moved verbatim to
+  `skills/free-session-handover/references/session-models.md` (the skill body stays under its
+  1500-word budget); a summary with the same decisions stays inline.
 
 ## [0.67.10] — 2026-12-01
 
