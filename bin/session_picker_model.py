@@ -324,22 +324,41 @@ def catalog_cache_fresh(provider: str, max_age_hours: float = 6.0) -> "list[Cata
     return rows if age_h <= max_age_hours else None
 
 
-def read_catalog_cache(provider: str) -> "list[CatalogModel] | None":
-    """Cached rows for a provider, or None when missing/corrupt — never raises. Rows whose
-    id is not a string are dropped (a corrupt entry must not poison the whole file)."""
+_CATALOG_READ_MEMO: dict = {}
+
+
+def _parse_catalog_rows(text: str) -> tuple:
     try:
-        data = json.loads((catalog_cache_dir() / f"{provider}.json").read_text())
-    except (OSError, ValueError):
-        return None
+        data = json.loads(text)
+    except ValueError:
+        return ()
     rows = data.get("rows") if isinstance(data, dict) else None
     if not isinstance(rows, list):
-        return None
+        return ()
     out = []
     for r in rows:
         if isinstance(r, list) and r and isinstance(r[0], str):
             meta = r[1] if len(r) > 1 and isinstance(r[1], dict) else {}
-            out.append(CatalogModel(r[0], meta.get("tools", "unknown"), meta.get("pricing", "unknown")))
-    return out or None
+            out.append((r[0], meta.get("tools", "unknown"), meta.get("pricing", "unknown")))
+    return tuple(out)
+
+
+def read_catalog_cache(provider: str) -> "list[CatalogModel] | None":
+    """Cached rows for a provider, or None when missing/corrupt — never raises. Rows whose
+    id is not a string are dropped (a corrupt entry must not poison the whole file).
+    0.67.11: parsed once per FILE CHANGE ((st_mtime_ns, st_size)) — it runs on the picker's UI
+    thread per provider; every call still builds NEW CatalogModel objects (they are mutable)."""
+    p = catalog_cache_dir() / f"{provider}.json"
+    try:
+        st = p.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+        hit = _CATALOG_READ_MEMO.get(str(p))
+        if hit is None or hit[0] != stamp:
+            hit = (stamp, _parse_catalog_rows(p.read_text()))
+            _CATALOG_READ_MEMO[str(p)] = hit
+    except OSError:
+        return None
+    return [CatalogModel(*r) for r in hit[1]] or None
 
 
 # --- per-model lane (T3) ------------------------------------------------------------------
