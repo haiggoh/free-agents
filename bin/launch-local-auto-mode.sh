@@ -309,6 +309,12 @@ if [[ "${FA_PRE_TRUST:-1}" != "0" && -n "${PROMPT_0:-}" ]] && [ -x "$LAUNCH_DIR/
     unset _pt_out _pt_rc
 fi
 
+# 0.67.13: this launcher starts claude directly (not via la_memguard_claude), so it scrubs
+# another session's identity itself — a Terminal.app that a session cold-started carries it.
+# shellcheck source=la-scrub-inherited-session.sh
+[ -f "$LAUNCH_DIR/la-scrub-inherited-session.sh" ] && . "$LAUNCH_DIR/la-scrub-inherited-session.sh" \
+    && la_scrub_session_identity
+
 claude --model "$MAIN_SPOOF" --effort "$EFFORT" --strict-mcp-config --permission-mode auto \
     --append-system-prompt "You are running in LOCAL auto mode with a local safety-classifier backend." \
     "$PROMPT_0"
