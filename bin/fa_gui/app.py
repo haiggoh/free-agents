@@ -284,12 +284,12 @@ def build() -> None:
          (Apple's silhouettes differ too much from the mono glyphs); the full theme gets NO cyan
          overlay — the tile background itself goes solid on hover instead */
       .tile-grid .tile:hover .tile-emoji { filter: brightness(1.25); }
-      /* full-theme emojis react harder on hover: +0.5% scale (user 2026-12-01) */
-      .tile-grid .tile:hover .tile-emoji:not(.tile-emoji-subdued):not(.tile-emoji-noto) { transform: scale(1.005); }
-      /* subdued hover: closer to unfiltered than before (user 2026-12-01), both modes */
-      .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.95) brightness(0.8) !important; }
-      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.95) !important; }
-      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued::after { opacity: 0.2; }
+      /* full-theme emojis react harder on hover: +2% scale (user 2026-12-01) */
+      .tile-grid .tile:hover .tile-emoji:not(.tile-emoji-subdued):not(.tile-emoji-noto) { transform: scale(1.02); }
+      /* subdued hover: nearly unfiltered (user 2026-12-01), both modes */
+      .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.98) brightness(0.9) !important; }
+      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.98) !important; }
+      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued::after { opacity: 0.1; }
       .tile-grid .tile:hover .tile-emoji-noto { font-family: 'NotoColorEmoji'; color: inherit; }
       body:has(.dark-shell) .tile:hover { background: #1f4e75 !important; border-color: #00BFFF !important; }
       .menu-item { font-size: 1.0625rem; }   /* non-tile text menu items match tile text (17px, user 2026-11-09) */

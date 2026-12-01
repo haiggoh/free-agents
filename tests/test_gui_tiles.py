@@ -80,14 +80,14 @@ class TileEmojiCssTests(unittest.TestCase):
 
     def test_hover_subdued_close_to_unfiltered_both_modes(self):
         # user 2026-12-01: hover is close to unfiltered (not full color, not the old heavy muting)
-        self.assertIn(".tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.95) brightness(0.8) !important; }", self.src)
-        self.assertIn("body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.95) !important; }", self.src)
+        self.assertIn(".tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.98) brightness(0.9) !important; }", self.src)
+        self.assertIn("body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.98) !important; }", self.src)
         self.assertNotIn(".tile:hover .tile-emoji-subdued { filter: none", self.src,
                          "user: subdued hover must NOT go full color")
 
     def test_hover_full_theme_scales_up(self):
-        self.assertIn("transform: scale(1.005)", self.src,
-                      "full-color emojis react harder on hover (+0.5% scale, user 2026-12-01)")
+        self.assertIn("transform: scale(1.02)", self.src,
+                      "full-color emojis react harder on hover (+2% scale, user 2026-12-01)")
 
     def test_hover_noto_swaps_to_color_noto(self):
         self.assertIn(".tile-grid .tile:hover .tile-emoji-noto { font-family: 'NotoColorEmoji';", self.src)
