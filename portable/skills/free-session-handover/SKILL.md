@@ -19,10 +19,11 @@ need **different model choices**.
 | Cost of a turn | one request | a full Claude Code context EVERY turn (large prompt, many requests) |
 | Model order | `config/dispatch-preferences.json` (`--list`) | see below |
 
-**Session models differ from dispatch models.** Session workhorses: Mistral Large 4 (Le Chonk)
-and GLM 5.3 Flash. Gemini 3.8 Flash and DeepSeek V4.1 Flash suit dispatch only (quota burn, slow
-turns). NVIDIA can 429 one model upstream for hours, so plan a successor on another model. Detail
-and retirements (GLM 5.3 full is gone): `references/session-models.md`.
+**Session models differ from dispatch models.** Session workhorses: Mistral Large 4 (Le Chonk,
+the top pick) and GLM 5.3 Flash. Gemini 3.8 Flash and DeepSeek Flash (V4.1 on NVIDIA, and local V4)
+suit dispatch only (quota burn, slow turns). GLM 5.3 full is retired (410): keep it off every pin,
+dispatch order and fallback chain. NVIDIA can 429 one model upstream for hours, so plan a successor
+on another model. Detail: `references/session-models.md`.
 
 ## The handover carrier: state lives on disk, never in context
 
