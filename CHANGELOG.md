@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.67.12] — 2026-12-01
+
+### Fixed — the picker stays responsive while the model lists load (symptom-level guard)
+- New guard `tests/test_picker_responsive_under_load.py`: a deliberately SLOW world (stubs,
+  hardware probes and HF warm-up sleeping 0.8 s x load scale; 3 x 2000-row catalogs; a
+  6000-entry HF cache; eager catalogs + warm-up on; the remote list open) with an event-loop
+  probe asserting the worst UI stall stays under 150 ms x load scale, and a main-thread stack
+  sampler naming the culprit frame. Not `load_sensitive`, so every gate runs it. Proven by
+  planted bugs: the 0.67.10 cause restored, a sleep in `_eager_catalog_kinds`, a subprocess in
+  `_sync_screen_from_cache`, the HF memo removed, the takeover read back in the label — each RED
+  with its culprit named. On today's code the guard first measured a **46.5 s** stall; now
+  0.115-0.138 s at load ~6.
+- The HF cache is parsed once per file change (`_read_hf_cache`, keyed on mtime_ns + size,
+  read-only view) instead of once per catalog row by `hf_context` / `hf_created` /
+  `hf_total_params` / the router index — the 46 s stall. Same for each provider's catalog cache
+  (`read_catalog_cache`, fresh row objects per call).
+- The auto-takeover settings row ran `launchctl list` on EVERY render (since 0.66); the agent
+  state is now read in a background thread at start and after a save.
+- `_format_context` attempted a never-succeeding import per row (the module file has hyphens;
+  Python never caches a failed import) — now once. The registry parse behind `lane_for` is
+  warmed in the roster loader thread.
+- Tests: `tests/loadscale.py` reads `os.getloadavg()` — macOS `sysctl` printed `6,66` under a
+  decimal-comma locale, the parse failed and every load-scaled wait ran x1 on such a Mac. The
+  slow-roster stubs now scale with load like the settle windows they must outlast.
+
 ## [0.67.11] — 2026-12-01
 
 ### Changed — a handover's shipping depth resolves in order, never stuck on a question
