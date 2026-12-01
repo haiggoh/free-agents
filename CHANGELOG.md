@@ -16,6 +16,11 @@
 - Task 10 launch hand-off is built (`bin/fa_gui/terminal_host.py`): a real click opens the
   session in a Terminal via a self-deleting 0700 launcher script (`open -a Terminal` on macOS),
   with duplicate-launch refusal; `FA_GUI_TERMINAL_STUB` records requests in tests.
+- Round 2 (user 2026-12-01): subdued hover is a middle road in BOTH modes (`saturate(0.85)`,
+  brightness 0.55 light / silhouette 0.35 dark — not full color); noto hover ships
+  `NotoColorEmoji.woff2` (raw CBDT ttf does not load as a webfont everywhere — that's why the
+  Apple glyphs showed); the emoji wrap class now goes on the `ui.html` div itself (ui.html
+  renders a div — putting it on an inner span left the emoji bottom-aligned).
 
 ### Fixed — rebase-duplicated action rows crashed screen builds (empty remote/local lanes, dead theme toggle)
 - `session_picker_model.py`: removed the duplicate `y` Filter-settings row in `RemoteScreen.actions()`

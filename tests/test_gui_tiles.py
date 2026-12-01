@@ -73,17 +73,21 @@ class TileEmojiCssTests(unittest.TestCase):
     def test_emoji_wrap_centers_and_rides_up(self):
         self.assertNotIn("position: absolute; top: 42%", self.src,
                          "fixed 42% overlapped wrapped multi-line labels")
-        self.assertIn(".tile .tile-emoji-wrap { flex: 1 1 auto;", self.src,
-                      "emoji wrap takes the space above the label: centered for one line, rides up per extra line")
+        self.assertIn(".tile > .tile-emoji-wrap { flex: 1 1 auto;", self.src,
+                      "the ui.html wrap div is the direct flex child: centered for one line, rides up per extra line")
+        self.assertIn(".classes('tile-emoji-wrap')", self.src,
+                      "ui.html renders a div — the wrap class must go on that element, not an inner span")
 
-    def test_hover_subdued_stays_slightly_desaturated(self):
-        self.assertIn(".tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.65) brightness(0.35) !important; }", self.src)
+    def test_hover_subdued_middle_road_both_modes(self):
+        self.assertIn(".tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.85) brightness(0.55) !important; }", self.src)
+        self.assertIn("body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.85) !important; }", self.src)
         self.assertNotIn(".tile:hover .tile-emoji-subdued { filter: none", self.src,
                          "user: subdued hover must NOT go full color")
 
     def test_hover_noto_swaps_to_color_noto(self):
         self.assertIn(".tile-grid .tile:hover .tile-emoji-noto { font-family: 'NotoColorEmoji';", self.src)
-        self.assertIn("NotoColorEmoji.ttf", self.src)
+        self.assertIn("NotoColorEmoji.woff2", self.src,
+                      "CBDT ttf does not load as a webfont in all renderers — ship woff2")
 
     def test_hover_full_theme_no_overlay_solid_bg_and_brightness(self):
         self.assertNotIn("rgba(0,191,255,0.25)", self.src, "user rejected the cyan overlay")

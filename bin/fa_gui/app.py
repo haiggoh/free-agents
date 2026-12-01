@@ -175,7 +175,7 @@ def build() -> None:
     @font-face { font-family: 'NotoEmojiMono'; font-style: normal; font-weight: 300 700;
       font-display: swap; src: url('/assets/NotoEmojiMono.ttf') format('truetype'); }
     @font-face { font-family: 'NotoColorEmoji'; font-style: normal; font-weight: 400;
-      font-display: swap; src: url('/assets/NotoColorEmoji.ttf') format('truetype'); }
+      font-display: swap; src: url('/assets/NotoColorEmoji.woff2') format('woff2'); }
     </style><script>
       // Phase 3: Enter/Space/arrows on a focused .cycle-row must not also scroll the page
       // or double-fire — swallow them at capture time when the target is inside a cycle row.
@@ -240,7 +240,8 @@ def build() -> None:
          the glyph there: one-line labels get the centered look, and each extra wrapped line
          shrinks the wrap so the emoji rides up (user 2026-12-01). position:relative (not static)
          on the glyph so the dark-mode ::after silhouette still anchors to it */
-      .tile .tile-emoji-wrap { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
+      /* the wrap IS the ui.html div (ui.html renders a div) — the direct flex child of the tile */
+      .tile > .tile-emoji-wrap { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
       .tile .tile-emoji { position: relative; }
       .tile .tile-label { display: block; }
       .tile:not(:has(.tile-emoji)) { justify-content: center; }   /* text-only tiles: text vertically centered (user 2026-11-09) */
@@ -283,9 +284,9 @@ def build() -> None:
          (Apple's silhouettes differ too much from the mono glyphs); the full theme gets NO cyan
          overlay — the tile background itself goes solid on hover instead */
       .tile-grid .tile:hover .tile-emoji { filter: brightness(1.25); }
-      .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.65) brightness(0.35) !important; }
-      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.7) !important; }
-      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued::after { opacity: 0.55; }
+      .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.85) brightness(0.55) !important; }
+      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.85) !important; }
+      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued::after { opacity: 0.35; }
       .tile-grid .tile:hover .tile-emoji-noto { font-family: 'NotoColorEmoji'; color: inherit; }
       body:has(.dark-shell) .tile:hover { background: #1f4e75 !important; border-color: #00BFFF !important; }
       .menu-item { font-size: 1.0625rem; }   /* non-tile text menu items match tile text (17px, user 2026-11-09) */
@@ -433,15 +434,15 @@ def build() -> None:
             if _style == "noto":
                 emo = emo.replace("️", "")   # VS16: the FE0F sequences are not in the mono font
             if quit_icons:
-                ui.html('<span class="tile-emoji-wrap"><span class="tile-emoji icon-on">⏻</span>'
-                        '<span class="tile-emoji icon-off">⏼</span></span>')
-                ui.html(f'<span class="tile-label">{_html.escape(rest or str(text))}</span>')
+                ui.html('<span class="tile-emoji icon-on">⏻</span>'
+                        '<span class="tile-emoji icon-off">⏼</span>').classes('tile-emoji-wrap')
+                ui.html(_html.escape(rest or str(text))).classes('tile-label')
             elif head and any(ord(ch) >= 0x2000 for ch in head):
                 # data-e carries the ORIGINAL glyph (VS16 included) for the dark-mode
                 # white-silhouette overlay, which stacks a solid copy via ::after
-                ui.html(f'<span class="tile-emoji-wrap"><span class="tile-emoji{cls}" data-e="{_html.escape(head)}">'
-                        f'{_html.escape(emo)}</span></span>')
-                ui.html(f'<span class="tile-label">{_html.escape(rest)}</span>')
+                ui.html(f'<span class="tile-emoji{cls}" data-e="{_html.escape(head)}">'
+                        f'{_html.escape(emo)}</span>').classes('tile-emoji-wrap')
+                ui.html(_html.escape(rest)).classes('tile-label')
             else:
                 ui.label(str(text)).classes("tile-label")
 
