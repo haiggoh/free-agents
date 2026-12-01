@@ -88,6 +88,9 @@ class WarmCacheHydration(PilotCase):
         m.write_catalog_cache("nvidia", [m.CatalogModel("nvidia/test-cat-row", True)])
 
         async def scenario(app, pilot, h):
+            # 0.67.10: the roster lands after its local-capable verdicts (loader thread), so
+            # wait for it by condition — settle's fixed window lost the race under -n load.
+            await h.wait_for(lambda: "remote" in app.cache, "the roster to land")
             await h.press("r")             # goto remote with the roster already cached
             sm = app.screen_model
             self.assertIsInstance(sm, m.RemoteScreen)
@@ -340,7 +343,7 @@ class ReviewFixPass(PilotCase):
             self.assertFalse(sp.catalog_model_old("prov", "p/m-old"))
             fp.hf_created = lambda mid: "2023-01-01T00:00:00Z"    # the warm-up fills it
             fp.hf_total_params = lambda mid, timeout=4.0: (7_000_000_000, "org/repo")
-            sp._warm_hf_cache(["p/m-old"])
+            sp._warm_hf_cache("prov", ["p/m-old"])    # (provider, ids) since 0.55.8; red since then
             self.assertTrue(sp.catalog_model_old("prov", "p/m-old"),
                             "the pre-warm verdict survived the warm-up")
         finally:

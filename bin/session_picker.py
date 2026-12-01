@@ -974,6 +974,36 @@ class HoverOptionList(OptionList):
         super()._on_mouse_up(event)
 
 
+class _HW(tuple):
+    """The detection's pinned 5-tuple (os, distro, hardware, ram_gb, gpu) plus .vram_gb — an
+    attribute, not a 6th field, so every 5-tuple caller and test stays unchanged."""
+    vram_gb = ""
+
+
+def _hw(os_name, distro, hardware, ram, gpu, vram=""):
+    h = _HW((os_name, distro, hardware, ram, gpu))
+    h.vram_gb = vram or ""
+    return h
+
+
+_HW_EXPORTED: dict = {}
+
+
+def _export_hw_env(hw):
+    """Hand THIS detection to the footprint estimator: its _canonical_hw() takes LA_HARDWARE /
+    LA_SYSTEM_RAM_GB / LA_VRAM_GB from the env before sourcing la-hw-detect.sh in a bash child
+    of its own — a duplicate 1-2 s detection since 0.62.2. A launcher's own export wins; the
+    picker's earlier (cache-seeded) export is replaced by the fresh background run."""
+    if not hw or not hw[2]:
+        return
+    if os.environ.get("LA_HARDWARE") and not _HW_EXPORTED:
+        return
+    vals = {"LA_HARDWARE": hw[2], "LA_SYSTEM_RAM_GB": str(hw[3] or ""),
+            "LA_VRAM_GB": str(getattr(hw, "vram_gb", "") or "")}
+    _HW_EXPORTED.update(vals)
+    os.environ.update(vals)
+
+
 def _detect_hw():
     """One-shot OS/distro/hardware detection through the repo's canonical script
     (bin/la-hw-detect.sh, which exports LA_OS / LA_DISTRO / LA_HARDWARE). Env wins when
@@ -988,13 +1018,14 @@ def _detect_hw():
             ram = float(os.environ.get("LA_SYSTEM_RAM_GB") or "") or None
         except ValueError:
             pass
-        return (os.environ.get("LA_OS"),
-                os.environ.get("LA_DISTRO_PRETTY_NAME") or os.environ.get("LA_DISTRO") or "",
-                os.environ.get("LA_HARDWARE"), ram, os.environ.get("LA_GPU_MODEL") or "")
+        return _hw(os.environ.get("LA_OS"),
+                   os.environ.get("LA_DISTRO_PRETTY_NAME") or os.environ.get("LA_DISTRO") or "",
+                   os.environ.get("LA_HARDWARE"), ram, os.environ.get("LA_GPU_MODEL") or "",
+                   os.environ.get("LA_VRAM_GB", ""))
     try:
         script = Path(__file__).resolve().parent / "la-hw-detect.sh"
         out = subprocess.run(
-            ["bash", "-c", f'. "{script}"; printf "%s\\n%s\\n%s\\n%s\\n%s" "$LA_OS" "$LA_DISTRO_PRETTY_NAME" "$LA_HARDWARE" "$LA_SYSTEM_RAM_GB" "$LA_GPU_MODEL"'],
+            ["bash", "-c", f'. "{script}"; printf "%s\\n%s\\n%s\\n%s\\n%s\\n%s" "$LA_OS" "$LA_DISTRO_PRETTY_NAME" "$LA_HARDWARE" "$LA_SYSTEM_RAM_GB" "$LA_GPU_MODEL" "$LA_VRAM_GB"'],
             capture_output=True, text=True, timeout=8)
         if out.returncode == 0:
             parts = out.stdout.splitlines()
@@ -1004,8 +1035,9 @@ def _detect_hw():
                     ram = float(parts[3]) if len(parts) > 3 and parts[3] else None
                 except ValueError:
                     pass
-                return ((parts[0] or None), parts[1], (parts[2] or None), ram,
-                        (parts[4] if len(parts) > 4 else "") or "")
+                return _hw((parts[0] or None), parts[1], (parts[2] or None), ram,
+                           (parts[4] if len(parts) > 4 else "") or "",
+                           parts[5] if len(parts) > 5 else "")
     except Exception:
         pass
     return None, "", None, None, ""
@@ -1037,8 +1069,8 @@ def _read_hw_cache():
                 ram = float(vals.get("LA_SYSTEM_RAM_GB") or "") or None
             except ValueError:
                 pass
-            return (vals["LA_OS"], vals.get("LA_DISTRO_PRETTY_NAME", ""), vals["LA_HARDWARE"],
-                    ram, vals.get("LA_GPU_MODEL", ""))
+            return _hw(vals["LA_OS"], vals.get("LA_DISTRO_PRETTY_NAME", ""), vals["LA_HARDWARE"],
+                       ram, vals.get("LA_GPU_MODEL", ""), vals.get("LA_VRAM_GB", ""))
     except Exception:
         pass
     return None
@@ -1052,7 +1084,8 @@ def _write_hw_cache(hw):
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
         tmp.write_text(f'LA_OS="{hw[0] or ""}"\nLA_DISTRO_PRETTY_NAME="{hw[1]}"\nLA_HARDWARE="{hw[2] or ""}"\n'
-                       f'LA_SYSTEM_RAM_GB="{hw[3] or ""}"\nLA_GPU_MODEL="{hw[4]}"\n',
+                       f'LA_SYSTEM_RAM_GB="{hw[3] or ""}"\nLA_GPU_MODEL="{hw[4]}"\n'
+                       f'LA_VRAM_GB="{getattr(hw, "vram_gb", "")}"\n',
                        encoding="utf-8")
         tmp.replace(p)
     except Exception:
@@ -1368,6 +1401,7 @@ class Picker(PointerShapeMixin, App):
         if cached:
             (self.settings.hw_os, self.settings.hw_distro, self.settings.hw_hardware,
              self.settings.hw_ram_gb, self.settings.hw_gpu) = cached
+        _export_hw_env(cached)          # 0.67.10: the estimator reuses it, no bash child of its own
         self.goto(m.Nav(self.start, m.DIRECT_ROOT))
         # Menu first, then warm the model lists in the background (plan R13/R14): by the time
         # the user presses `c` the slow remote inventory (~1-6 s) is usually already cached.
@@ -1523,6 +1557,7 @@ class Picker(PointerShapeMixin, App):
         if self._bg_stop is not None and self._bg_stop.is_set():
             return                      # 0.53.0: stopping — never touch the closed loop
         _write_hw_cache(hw)
+        _export_hw_env(hw)              # fresh values replace the cache-seeded export
 
         def apply():
             sm = self.screen_model
@@ -1576,6 +1611,19 @@ class Picker(PointerShapeMixin, App):
             # A versions screen shows its own failure in place of "nothing to choose" (_loaded).
             data, err = [], (str(exc) if kind.startswith("versions:")
                              else f"{kind} model list failed to load: {exc}")
+        if kind == "remote" and data:
+            # 0.51.0: pinned inventory rows get the SAME local-capable verdict as catalog
+            # rows, so the remote picker can filter them (default) / sort them last (shown) —
+            # before this only catalog rows were ever judged, so Laguna XS & co. showed.
+            # 0.67.10: judged HERE, in the loader thread — the first verdict reads the device
+            # budget (estimator + hardware detection), which inside _loaded froze the UI
+            # thread for 1-2 s as the roster landed (hover and clicks dead).
+            for a in data:
+                if not a.local_capable:
+                    try:
+                        a.local_capable = bool(catalog_local_capable(a.provider, a.model_id or a.alias))
+                    except Exception:
+                        pass
         try:
             self.call_from_thread(self._loaded, kind, data, err)
         except RuntimeError:
@@ -1638,17 +1686,7 @@ class Picker(PointerShapeMixin, App):
             if self.screen_model is not None:
                 self._set_policy(getattr(self.screen_model, "policy", ""))
                 self.query_one("#version", Static).update(getattr(self.screen_model, "version_line", ""))
-        self.cache[kind] = data
-        if kind == "remote" and data:
-            # 0.51.0: pinned inventory rows get the SAME local-capable verdict as catalog
-            # rows, so the remote picker can filter them (default) / sort them last (shown) —
-            # before this only catalog rows were ever judged, so Laguna XS & co. showed.
-            for a in data:
-                if not a.local_capable:
-                    try:
-                        a.local_capable = bool(catalog_local_capable(a.provider, a.model_id or a.alias))
-                    except Exception:
-                        pass
+        self.cache[kind] = data             # remote rows arrive already judged (_load_in_thread)
         if err and err not in self.state_warnings and not kind.startswith("versions:"):
             self.state_warnings.append(err)
         sm = self.screen_model

@@ -106,6 +106,11 @@ class _StubbedEnv(unittest.TestCase):
                     "LA_THEME_CONFIG_DIR": str(self.themes),
                     # Catalog rows never reach Hugging Face from a test, nor its real cache.
                     "LA_PICKER_HF_LOOKUP": "0",
+                    # 0.67.10: the hardware the estimator judges by, as a launcher exports it —
+                    # never a real la-hw-detect.sh run (a 1-2 s bash child that delayed the
+                    # roster past settle's window) and never the host's own RAM. The values
+                    # are the authoring Mac's, so verdict-dependent tests keep their outcomes.
+                    "LA_HARDWARE": "mlx", "LA_SYSTEM_RAM_GB": "128", "LA_VRAM_GB": "",
                     "LA_HF_PARAMS_CACHE": str(t / "hf-params.json"),
                     # Nor does the eager per-provider catalog warm-up run: a dozen PTY
                     # contract tests assert what a picker start may call, and the warm-up

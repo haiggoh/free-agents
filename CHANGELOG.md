@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.67.10] — 2026-12-01
+
+### Fixed — picker froze for 1-2 s while the model lists loaded (since 0.62.2)
+- The remote roster's local-capable verdicts ran on the UI thread (`_loaded`), and the
+  first verdict reads the device budget: `estimate-model-footprint.py:_canonical_hw()`
+  sourced `bin/la-hw-detect.sh` in a bash child of its own. Measured on a 128 GB Mac:
+  one 2.4 s UI-thread block as the roster landed (2.17 s of it that subprocess) — hover
+  and clicks dead. The verdicts are now computed in the loader thread before the rows are
+  delivered (`test_roster_local_capable_verdicts_never_run_on_the_ui_thread`).
+- The picker hands its OWN hardware detection to the estimator through the env the
+  estimator already honours (`LA_HARDWARE` / `LA_SYSTEM_RAM_GB` / `LA_VRAM_GB`): from
+  `hw-detect.env` at mount, then the fresh background run. The duplicate bash child is gone;
+  a launcher's own export still wins; `hw-detect.env` now also keeps `LA_VRAM_GB`, so a CUDA
+  box stays judged by VRAM (`PickerHandsItsDetectionToTheEstimator`, 7 tests).
+- Tests: the pilot/PTY sandbox exports fixed hardware (`mlx`, 128 GB) instead of running
+  the real detection; `test_a_pre_warm_verdict_does_not_outlive_the_warmup` called
+  `_warm_hf_cache` with its pre-0.55.8 signature and was red on main (hidden by the gate's
+  `-m 'not load_sensitive'`); `test_cached_catalogs_paint_when_navigating_to_remote` waits
+  for the roster by condition.
+
 ## [0.67.9] — 2026-12-01
 
 ### Fixed — PEP 604 annotations banned in ALL shipped scripts (issue #11 residual)
