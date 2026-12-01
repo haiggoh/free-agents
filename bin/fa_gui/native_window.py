@@ -53,6 +53,7 @@ def resolve_dark_mode(doc: dict, system_dark: bool) -> bool:
     return bool(doc.get("dark_mode"))
 
 
+import os
 import time
 
 _state = {"dark": None}   # the resolved (follow-aware) dark mode, shared with the web UI
@@ -73,11 +74,32 @@ def set_on_change(cb) -> None:
 def _set_resolved(dark: bool) -> None:
     if _state["dark"] != dark:
         _state["dark"] = dark
+        try:
+            # sidecar so the web-server process (NiceGUI spawns it; it owns no window and its
+            # init patch never fires) renders the SAME mode from launch — no startup mismatch
+            from fa_gui import appearance as ap
+            p = ap.store_path()
+            tmp = p.with_name(p.name + ".resolved-dark.tmp")
+            tmp.write_text("1" if dark else "0")
+            os.replace(tmp, p.with_name(p.name + ".resolved-dark"))
+        except Exception:
+            pass
         if _on_change is not None:
             try:
                 _on_change(dark)
             except Exception:
                 pass
+
+
+def resolved_dark_from_disk() -> "bool | None":
+    """The last poller-resolved dark mode from the sidecar (for the windowless server process)."""
+    try:
+        from fa_gui import appearance as ap
+        p = ap.store_path().with_name(ap.store_path().name + ".resolved-dark")
+        v = p.read_text().strip()
+        return {"1": True, "0": False}.get(v)
+    except Exception:
+        return None
 
 
 def watch_key(doc: dict, mtime) -> tuple:

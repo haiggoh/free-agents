@@ -128,7 +128,29 @@ class ResolvedDarkStateTests(unittest.TestCase):
         self.assertIn("nw.resolved_dark()", src,
                       "the web UI must read the poller's resolved dark, not just doc.dark_mode — "
                       "else tiles and blur disagree at 0% opacity (user 2026-12-01)")
+        self.assertIn("resolved_dark_from_disk()", src,
+                      "the windowless server process must read the sidecar at launch, or the first "
+                      "page render and the init material disagree (user 2026-12-01)")
         self.assertIn("_effective_dark", src)
+
+    def test_set_resolved_writes_sidecar(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            store = Path(d) / "gui-appearance.json"
+            store.write_text("{}")
+            os.environ["LA_GUI_APPEARANCE_FILE"] = str(store)
+            try:
+                nw._state["dark"] = None
+                nw._set_resolved(True)
+                sidecar = store.with_name(store.name + ".resolved-dark")
+                self.assertEqual(sidecar.read_text(), "1")
+                self.assertIs(nw.resolved_dark_from_disk(), True)
+                nw._set_resolved(False)
+                self.assertIs(nw.resolved_dark_from_disk(), False)
+            finally:
+                os.environ.pop("LA_GUI_APPEARANCE_FILE", None)
+                nw._state["dark"] = None
 
 
 class ApplyMaterialTests(unittest.TestCase):

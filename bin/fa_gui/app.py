@@ -429,6 +429,8 @@ def build() -> None:
             try:
                 from fa_gui import native_window as nw
                 rd = nw.resolved_dark()
+                if rd is None:
+                    rd = nw.resolved_dark_from_disk()   # windowless server process reads the sidecar
                 if rd is not None:
                     return bool(rd)
             except Exception:
