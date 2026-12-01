@@ -149,6 +149,31 @@ def _hf_cache_path() -> pathlib.Path:
     return pathlib.Path(root) / "free-agents" / "hf-params.json"
 
 
+_HF_READ_MEMO: dict = {}
+
+
+def _read_hf_cache():
+    """The HF cache, parsed once per FILE CHANGE (0.67.11): keyed on (st_mtime_ns, st_size), so
+    the store's atomic rewrite is seen on the next read. The render-time readers run per catalog
+    row on the picker's UI thread; re-parsing the whole file per row stalled it 46 s at 6000 rows
+    (2026-12-01). Returns a READ-ONLY view (a caller that must edit takes dict(view)); an empty
+    view when the file is missing or corrupt. Never raises. The locked writer _hf_cache_store
+    keeps its own fresh read."""
+    from types import MappingProxyType
+    path = _hf_cache_path()
+    try:
+        st = path.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+        hit = _HF_READ_MEMO.get(str(path))
+        if hit is None or hit[0] != stamp:
+            data = json.loads(path.read_text())
+            hit = (stamp, MappingProxyType(data if isinstance(data, dict) else {}))
+            _HF_READ_MEMO[str(path)] = hit
+        return hit[1]
+    except (OSError, ValueError):
+        return MappingProxyType({})
+
+
 def _hf_api_base() -> str:
     """0.55.8 Task 1 (0541 plan Item A): HF_API honoring LA_HF_API_BASE (tests and dogfood
     point it at a loopback fake). A SET but invalid value raises naming the variable — an
@@ -288,11 +313,7 @@ def _hf_router_url() -> str:
 def _hf_router_index(timeout: float = 8.0, offline: bool = False) -> dict:
     """{normalized name: largest served context} from the router catalog, cached in the HF cache
     under '__router__' for ROUTER_TTL_S. A failure caches nothing and answers {}."""
-    try:
-        cache = json.loads(_hf_cache_path().read_text())
-    except (OSError, ValueError):
-        cache = {}
-    hit = cache.get("__router__")
+    hit = _read_hf_cache().get("__router__")
     if isinstance(hit, dict) and time.time() - hit.get("at", 0) < ROUTER_TTL_S:
         return hit.get("index") or {}
     if offline:
@@ -385,12 +406,8 @@ def hf_total_params(model_id: str, *, timeout: float = 8.0, offline: bool = Fals
     entry resolved before to a derivative repo is re-resolved ONCE (lane recorded)."""
     if lane not in LANES:
         raise ValueError(f"hf_total_params: lane must be one of {LANES}, got {lane!r}")
-    cache_path = _hf_cache_path()
     key = model_id.lower()
-    try:
-        cache = json.loads(cache_path.read_text())
-    except (OSError, ValueError):
-        cache = {}
+    cache = _read_hf_cache()
     hit = cache.get(key)
     now = time.time()
     fresh = _cache_entry_fresh(hit, now)
@@ -398,6 +415,7 @@ def hf_total_params(model_id: str, *, timeout: float = 8.0, offline: bool = Fals
         # A render-time read never waits on the network: any fresh entry answers, with or
         # without a date (an offline entry lacking one is simply not old yet).
         return (hit.get("total"), hit.get("repo")) if fresh and isinstance(hit, dict) else (None, None)
+    cache = dict(cache)                       # the network path edits its own copy (memo is read-only)
     stale_for_lane = (isinstance(hit, dict) and lane == "remote" and hit.get("lane") != "remote"
                       and str(hit.get("repo") or "").split("/")[0].lower() in DERIVATIVE_ORGS)
     if fresh and isinstance(hit, dict) and ("v" in hit or "created" in hit) and not stale_for_lane:
@@ -524,11 +542,7 @@ def hf_created(model_id: str):
     network: an id that was never warmed (or whose cached entry predates the created
     field) answers None, and the caller treats that as NOT old (fail-open). An expired
     entry reads as unknown too — the next warm-up refetches it with a date."""
-    try:
-        cache = json.loads(_hf_cache_path().read_text())
-    except (OSError, ValueError):
-        return None
-    hit = cache.get(model_id.lower())
+    hit = _read_hf_cache().get(model_id.lower())
     if hit and time.time() - hit.get("at", 0) < HF_CACHE_TTL_S:
         return hit.get("created") or None
     return None
@@ -666,11 +680,7 @@ def hf_context(model_id: str):
     """The context window (tokens) for a model id, read from the HF cache ONLY (render-time
     safe, like hf_created): None when never warmed, gated, unknown, or expired. Keyed by the
     model id, so every provider whose id resolves to the same HF repo shares the answer."""
-    try:
-        cache = json.loads(_hf_cache_path().read_text())
-    except (OSError, ValueError):
-        return None
-    hit = cache.get(model_id.lower())
+    hit = _read_hf_cache().get(model_id.lower())
     if isinstance(hit, dict) and time.time() - hit.get("at", 0) < HF_CACHE_TTL_S:
         ctx = hit.get("ctx")
         return ctx if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0 else None

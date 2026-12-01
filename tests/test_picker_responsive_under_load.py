@@ -6,8 +6,8 @@ SYMPTOM instead: whatever blocks the event loop during the startup loads fails h
 sandbox can never show a freeze (stubs answer instantly, warm-up off, hardware pinned), so this
 test makes the world slow and large on purpose:
 
-  * every boundary that can be slow sleeps INJECTED_S (hardware probes, HF warm-up) or 0.5 s
-    (the csl / remote-session stubs), and records which thread it ran on;
+  * every boundary that can be slow sleeps INJECTED_S x load scale (hardware probes, HF warm-up,
+    the csl / remote-session stubs), and the in-process ones record which thread they ran on;
   * 3 providers x 2000 catalog rows and a 6000-entry HF cache, eager catalogs + warm-up ON;
   * the remote list is OPEN while the catalogs and the warm-ups land.
 
@@ -72,11 +72,15 @@ class SlowWorldCase(PilotCase):
             os.environ.pop(k, None)
         os.environ["LA_EAGER_CATALOGS"] = "1"    # restored by PilotCase (keys are in self.env)
         os.environ["LA_PICKER_HF_LOOKUP"] = "1"
+        # M1 finding (2026-12-01): the budget scales with load, so the injected costs must too —
+        # a fixed 0.8 s cost sits UNDER a 1.2 s budget at load scale 8 and the guard goes blind.
+        self.injected_s = INJECTED_S * loadscale.current_scale()
         stubs = Path(self.env["CSL_SELF"])
-        stubs.write_text("#!/bin/sh\nsleep 0.5\n" + inventory_stub(LOCAL_INV).split("\n", 1)[1])
+        stubs.write_text(f"#!/bin/sh\nsleep {self.injected_s:.2f}\n"
+                         + inventory_stub(LOCAL_INV).split("\n", 1)[1])
         remote = Path(self.env["CSL_REMOTE_LAUNCHER"])
         remote.write_text(models_stub({alias: [f"{prov}/slow-model-{i:04d}\t{{}}" for i in range(ROWS)]
-                                       for alias, prov in PROVIDERS.items()}, secs=0.5))
+                                       for alias, prov in PROVIDERS.items()}, secs=f"{self.injected_s:.2f}"))
         remote.chmod(0o755)
         _write_hf_cache(self.env["LA_HF_PARAMS_CACHE"])
         self.hits = []                           # (boundary name, ran on the main thread)
@@ -84,7 +88,7 @@ class SlowWorldCase(PilotCase):
         def sleeper(name, then):
             def run(*a, **k):
                 self.hits.append((name, threading.current_thread() is threading.main_thread()))
-                time.sleep(INJECTED_S)
+                time.sleep(self.injected_s)
                 return then(*a, **k)
             return run
 
