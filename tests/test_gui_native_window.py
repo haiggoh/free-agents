@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""tests/test_gui_native_window.py — pin the live vibrancy-material behavior (no AppKit).
+
+Regression pinned: 0bd476f4 made the material re-apply live on ANY store save (mtime watch);
+a later change narrowed the watch to dark_mode only, so with follow_system_appearance on (the
+default) the blur material stuck at its startup value until an app restart — most visible at
+0% background opacity, where only the tiles changed light/dark. (user 2026-12-01)
+
+The AppKit-touching apply path is tested with fake view objects; the module imports cleanly
+without pyobjc.
+"""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin" / "fa_gui"))
+import native_window as nw  # noqa: E402
+
+
+class FakeVEV:
+    def __init__(self, material):
+        self._m = material
+        self._subs = []
+
+    def subviews(self):
+        return self._subs
+
+    def material(self):
+        return self._m
+
+    def setMaterial_(self, m):
+        self._m = m
+
+
+class FakeView:
+    def __init__(self, subs=()):
+        self._subs = list(subs)
+
+    def subviews(self):
+        return self._subs
+
+
+class FakeWindow:
+    def __init__(self, cv):
+        self._cv = cv
+
+    def contentView(self):
+        return self._cv
+
+
+class FakeNSApp:
+    def __init__(self, windows):
+        self._w = windows
+
+    def windows(self):
+        return self._w
+
+
+class FakeAppKit:
+    NSVisualEffectView = FakeVEV
+
+    def __init__(self, windows):
+        self.NSApp = FakeNSApp(windows)
+
+
+class MaterialMappingTests(unittest.TestCase):
+    def test_brightest_for_light_darkest_for_dark(self):
+        # user 2026-12-01: the most obvious delta — brightest material in light, darkest in dark
+        self.assertEqual(nw.material_name_for(False), "light")
+        self.assertEqual(nw.material_name_for(True), "ultraDark")
+        self.assertEqual(nw.MATERIAL_BY_NAME["light"], "NSVisualEffectMaterialLight")
+        self.assertEqual(nw.MATERIAL_BY_NAME["ultraDark"], "NSVisualEffectMaterialUltraDark")
+
+    def test_resolve_dark_mode_follow_system(self):
+        self.assertTrue(nw.resolve_dark_mode({"follow_system_appearance": True, "dark_mode": False}, True))
+        self.assertFalse(nw.resolve_dark_mode({"follow_system_appearance": True, "dark_mode": True}, False))
+        self.assertTrue(nw.resolve_dark_mode({"follow_system_appearance": False, "dark_mode": True}, False))
+        self.assertFalse(nw.resolve_dark_mode({"follow_system_appearance": False, "dark_mode": False}, True))
+
+    def test_is_system_dark(self):
+        self.assertTrue(nw.is_system_dark("NSAppearanceNameDarkAqua"))
+        self.assertFalse(nw.is_system_dark("NSAppearanceNameAqua"))
+        self.assertFalse(nw.is_system_dark(None))
+
+
+class WatchKeyTests(unittest.TestCase):
+    def test_any_store_save_retriggers(self):
+        doc = {"dark_mode": False, "follow_system_appearance": True}
+        k0 = nw.watch_key(doc, 100.0)
+        self.assertNotEqual(k0, nw.watch_key(doc, 100.1), "mtime change (any save) must re-apply")
+        self.assertNotEqual(k0, nw.watch_key({**doc, "dark_mode": True}, 100.0))
+        self.assertNotEqual(k0, nw.watch_key({**doc, "follow_system_appearance": False}, 100.0))
+        self.assertEqual(k0, nw.watch_key(doc, 100.0), "no change -> no re-apply")
+
+
+class ApplyMaterialTests(unittest.TestCase):
+    def test_sets_only_when_different_and_walks_subviews(self):
+        dark_vev = FakeVEV("old")
+        already = FakeVEV("NSVisualEffectMaterialUltraDark")  # already at target — must be skipped
+        plain = FakeView([FakeVEV("old")])                    # nested one level down
+        win = FakeWindow(FakeView([dark_vev, already, plain]))
+        appkit = FakeAppKit([win])
+        changed = nw._apply_material_to_all_windows(appkit, "NSVisualEffectMaterialUltraDark")
+        self.assertEqual(changed, 2, "only views whose material differs are touched")
+        self.assertEqual(dark_vev.material(), "NSVisualEffectMaterialUltraDark")
+        self.assertEqual(already.material(), "NSVisualEffectMaterialUltraDark")
+        self.assertEqual(plain._subs[0].material(), "NSVisualEffectMaterialUltraDark")
+
+    def test_window_without_content_view_skipped(self):
+        appkit = FakeAppKit([FakeWindow(None)])
+        self.assertEqual(nw._apply_material_to_all_windows(appkit, "x"), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

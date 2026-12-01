@@ -51,8 +51,17 @@ def resolve_dark_mode(doc: dict, system_dark: bool) -> bool:
 import time
 
 
+def watch_key(doc: dict, mtime) -> tuple:
+    """PURE: what the poller compares. ANY store save (mtime) re-triggers a re-apply, plus the
+    dark-relevant fields — 0bd476f4 regression note: comparing only dark_mode missed
+    follow_system_appearance saves and any other store change, so the material stuck at the
+    startup value until restart."""
+    return (mtime, bool(doc.get("dark_mode")), bool(doc.get("follow_system_appearance")))
+
+
 def _apply_material_to_all_windows(AppKit, material) -> int:
-    """Set the material on every NSVisualEffectView under every window; returns the count."""
+    """Set the material on every NSVisualEffectView under every window; returns the count of
+    views whose material actually CHANGED (compare-before-set: no churn on every poll)."""
     changed = 0
     for w in AppKit.NSApp.windows():
         cv = w.contentView()
@@ -62,8 +71,9 @@ def _apply_material_to_all_windows(AppKit, material) -> int:
             n = 0
             for sub in view.subviews():
                 if isinstance(sub, AppKit.NSVisualEffectView):
-                    sub.setMaterial_(material)
-                    n += 1
+                    if sub.material() != material:
+                        sub.setMaterial_(material)
+                        n += 1
                 n += walk(sub)
             return n
         changed += walk(cv)
@@ -132,18 +142,24 @@ def apply_vibrancy_patch() -> None:
         poller = _VibrancyPoller.new()
 
         def _watch():
-            last_dark = None
+            last_key = None
+            tick = 0
             while True:
                 time.sleep(1.0)
+                tick += 1
                 try:
                     from fa_gui import appearance as ap
                     p = ap.store_path()
+                    mtime = p.stat().st_mtime if p.exists() else None
                     doc = ap.load(p) if p.exists() else {}
-                    dark_now = bool(doc.get("dark_mode"))
+                    key = watch_key(doc, mtime)
                 except Exception:
                     continue
-                if dark_now != last_dark:
-                    if last_dark is not None:      # skip the first sight: init already applied
+                # re-apply on ANY store change (0bd476f4 behavior), and on a 5 s cadence so a
+                # SYSTEM appearance flip (follow_system on) is caught too — poll_ re-resolves
+                # system dark on the main thread
+                if key != last_key or tick % 5 == 0:
+                    if last_key is not None or tick % 5 == 0:   # skip only the very first sight
                         try:
                             # non-blocking main-thread dispatch (pyobjc name — the
                             # performSelectorOnMainThread_withObject_afterDelay_ variant
@@ -151,7 +167,7 @@ def apply_vibrancy_patch() -> None:
                             poller.pyobjc_performSelectorOnMainThread_withObject_("poll:", None)
                         except Exception as e:
                             print(f"native_window: poller dispatch failed ({e!r})", flush=True)
-                    last_dark = dark_now
+                    last_key = key
 
         threading.Thread(target=_watch, daemon=True).start()
     except Exception as e:

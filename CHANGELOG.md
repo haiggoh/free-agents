@@ -26,6 +26,14 @@
   (`saturate(0.95) brightness(0.8)` light / `saturate(0.95)`, silhouette 0.2 dark);
   background translucency defaults ON at **25%** opacity (both blur states; the vibrancy
   material carries brightness); follow-system-appearance was already the default.
+- Round 4 (user 2026-12-01): hover scale 1.02 on ALL tile emojis; subdued is the default emoji
+  style again.
+- Fixed (user 2026-12-01): the vibrancy material again switches live with light/dark — the
+  poller regression that narrowed the watch to `dark_mode` only (with follow-system on, the
+  blur stuck at its startup value until restart, most visible at 0% opacity) is reverted to
+  "any store save re-applies" + a 5 s cadence poll for system-appearance flips, with
+  compare-before-set. Light mode takes the BRIGHTEST material (`Light`), dark the DARKEST
+  (`UltraDark`) — pinned by `tests/test_gui_native_window.py`.
 
 ### Fixed — rebase-duplicated action rows crashed screen builds (empty remote/local lanes, dead theme toggle)
 - `session_picker_model.py`: removed the duplicate `y` Filter-settings row in `RemoteScreen.actions()`
