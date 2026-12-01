@@ -70,20 +70,26 @@ class TileEmojiCssTests(unittest.TestCase):
     def setUpClass(cls):
         cls.src = (Path(__file__).resolve().parents[1] / "bin/fa_gui/app.py").read_text()
 
-    def test_emoji_in_flow_not_fixed_position(self):
+    def test_emoji_wrap_centers_and_rides_up(self):
         self.assertNotIn("position: absolute; top: 42%", self.src,
                          "fixed 42% overlapped wrapped multi-line labels")
-        self.assertIn(".tile .tile-emoji { position: relative; display: block;", self.src,
-                      "emoji must be in flow so it rides up per extra label line")
+        self.assertIn(".tile .tile-emoji-wrap { flex: 1 1 auto;", self.src,
+                      "emoji wrap takes the space above the label: centered for one line, rides up per extra line")
 
-    def test_hover_swaps_subdued_and_noto_to_full_color(self):
-        self.assertIn(".tile-grid .tile:hover .tile-emoji-subdued { filter: none !important; }", self.src)
-        self.assertIn(".tile-grid .tile:hover .tile-emoji-noto { font-family: 'Apple Color Emoji'", self.src)
-        self.assertIn("body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued::after { content: none; }", self.src)
+    def test_hover_subdued_stays_slightly_desaturated(self):
+        self.assertIn(".tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.65) brightness(0.35) !important; }", self.src)
+        self.assertNotIn(".tile:hover .tile-emoji-subdued { filter: none", self.src,
+                         "user: subdued hover must NOT go full color")
 
-    def test_hover_full_theme_gets_translucent_cyan_overlay(self):
-        self.assertIn("rgba(0,191,255,0.25)", self.src,
-                      "full-theme hover overlay must be the same #00BFFF as text/border hover")
+    def test_hover_noto_swaps_to_color_noto(self):
+        self.assertIn(".tile-grid .tile:hover .tile-emoji-noto { font-family: 'NotoColorEmoji';", self.src)
+        self.assertIn("NotoColorEmoji.ttf", self.src)
+
+    def test_hover_full_theme_no_overlay_solid_bg_and_brightness(self):
+        self.assertNotIn("rgba(0,191,255,0.25)", self.src, "user rejected the cyan overlay")
+        self.assertIn(".tile:hover { background: #c9ecff !important;", self.src,
+                      "full theme: tile background goes solid on hover")
+        self.assertIn(".tile-grid .tile:hover .tile-emoji { filter: brightness(1.25); }", self.src)
 
     def test_about_screen_content_rendered(self):
         self.assertIn("isinstance(scr, m.AboutScreen)", self.src,

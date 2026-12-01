@@ -2,13 +2,20 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
-### Changed — tile emoji: hover color swap + per-line alignment; About screen renders its readout
-- Tile emojis are now in flow above the bottom-aligned label, so each extra wrapped label line
-  moves the emoji further up (was a fixed 42% that overlapped multi-line labels).
-- Hover: subdued and noto tile emojis swap to the full-color glyph; the full theme gets a
-  translucent cyan overlay (same #00BFFF as the text/border hover).
-- The About screen now renders its multi-line policy readout in the GUI catch-all (previously
-  an empty page — the content is not action rows).
+### Changed — tile emoji: hover treatment + wrap-centered alignment; About renders; real launches (Task 10)
+- Tile emojis sit in a flex wrap that centers the glyph in the space above the bottom-aligned
+  label: one-line labels keep the centered look, each extra wrapped line shrinks the wrap so
+  the emoji rides up (user 2026-12-01; replaces both the fixed 42% and the flow-only version).
+- Hover (user rulings 2026-12-01): every tile emoji gets `brightness(1.25)`; subdued keeps a
+  slight desaturation (`saturate(0.65)`), NOT full color; noto swaps to the COLOR Noto font
+  (ships `NotoColorEmoji.ttf` — Apple's color glyphs have different silhouettes); the full
+  theme gets NO cyan overlay — the tile background goes solid (`#c9ecff` light / `#1f4e75` dark).
+- The About screen renders its multi-line policy readout in the catch-all (was an empty page),
+  and screen prefetch loads moved to a background task + rerender (was a blocking await that
+  left pages "stuck on loading" ~14 s while the inventory subprocess ran).
+- Task 10 launch hand-off is built (`bin/fa_gui/terminal_host.py`): a real click opens the
+  session in a Terminal via a self-deleting 0700 launcher script (`open -a Terminal` on macOS),
+  with duplicate-launch refusal; `FA_GUI_TERMINAL_STUB` records requests in tests.
 
 ### Fixed — rebase-duplicated action rows crashed screen builds (empty remote/local lanes, dead theme toggle)
 - `session_picker_model.py`: removed the duplicate `y` Filter-settings row in `RemoteScreen.actions()`

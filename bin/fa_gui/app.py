@@ -87,6 +87,23 @@ def dispatch_argv(req) -> list:
     return pc.command_for(req)
 
 
+def dispatch_launch(req) -> None:
+    """The delivery hook (Task 10): tests record the argv via FA_GUI_LAUNCH_STUB; in production
+    the session opens in a real Terminal via fa_gui.terminal_host, with the plugin version in
+    the env so the launched launcher can label itself."""
+    argv = dispatch_argv(req)
+    stub = os.environ.get("FA_GUI_LAUNCH_STUB")
+    if stub:
+        Path(stub).write_text(json.dumps({"argv": argv}))
+        return
+    from fa_gui import terminal_host
+    from nicegui import ui
+    env = dict(os.environ, LA_FREE_AGENTS_VERSION=m.plugin_version())
+    res = terminal_host.open_in_terminal(argv, env, pc.REPO if hasattr(pc, "REPO") else pc.BIN.parent)
+    ui.notify(f"launch {'ok' if res.accepted else 'FAILED'}: {res.detail}",
+              type="positive" if res.accepted else "negative")
+
+
 # Process-global settings holder, hoisted so module-level handlers (prompt dialogs)
 # can read it — build() aliases it into its own scope.
 _settings_state: dict = {}
@@ -157,6 +174,8 @@ def build() -> None:
     ui.add_head_html("""<style>
     @font-face { font-family: 'NotoEmojiMono'; font-style: normal; font-weight: 300 700;
       font-display: swap; src: url('/assets/NotoEmojiMono.ttf') format('truetype'); }
+    @font-face { font-family: 'NotoColorEmoji'; font-style: normal; font-weight: 400;
+      font-display: swap; src: url('/assets/NotoColorEmoji.ttf') format('truetype'); }
     </style><script>
       // Phase 3: Enter/Space/arrows on a focused .cycle-row must not also scroll the page
       // or double-fire — swallow them at capture time when the target is inside a cycle row.
@@ -217,10 +236,12 @@ def build() -> None:
       .tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
               padding: 16px 12px 14px; border-radius: 16px; font-size: 1.0625rem; text-align: center;   /* label 17px, centered horizontally, bottom-aligned (user 2026-11-09) */
               background: #ffffff !important; border: 1px solid rgba(20, 20, 20, 0.10) !important; }
-      /* emoji in flow above the bottom-aligned label: it rides UP by one line per extra label
-         line (user 2026-12-01), instead of a fixed 42% that wrapped labels overlapped.
-         position:relative (not static) so the dark-mode ::after silhouette still anchors here */
-      .tile .tile-emoji { position: relative; display: block; margin: 0 auto 8px; }
+      /* emoji lives in a wrap that takes all the space above the bottom-aligned label and centers
+         the glyph there: one-line labels get the centered look, and each extra wrapped line
+         shrinks the wrap so the emoji rides up (user 2026-12-01). position:relative (not static)
+         on the glyph so the dark-mode ::after silhouette still anchors to it */
+      .tile .tile-emoji-wrap { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
+      .tile .tile-emoji { position: relative; }
       .tile .tile-label { display: block; }
       .tile:not(:has(.tile-emoji)) { justify-content: center; }   /* text-only tiles: text vertically centered (user 2026-11-09) */
       .tile .tile-label { overflow-wrap: anywhere; line-height: 1.25; }
@@ -232,7 +253,7 @@ def build() -> None:
       /* theme accent cycles (2026-11-22 parity): a swatch chip for hex-valued choices */
       .cycle-swatch { display: inline-block; width: 1em; height: 1em; border-radius: 3px;
                       margin-right: .4em; vertical-align: middle; border: 1px solid rgba(20,20,20,.2); }
-      .tile:hover { background: #f0f9ff !important; border-color: #00BFFF !important; }   /* flat sky tint, no gradient */
+      .tile:hover { background: #c9ecff !important; border-color: #00BFFF !important; }   /* solid sky tint on hover (user 2026-12-01: full/opaque, no translucent overlay) */
       body:has(.dark-shell) .tile { background: #1f1f1f !important; border-color: rgba(255, 255, 255, 0.14) !important; }
       /* 2026-11-21 user pick (lab v5 at real tile size): modern-mode tile emoji is a subdued
          near-black in light mode (sat 20% + brightness 22%, faint color detail shimmers through)
@@ -257,15 +278,16 @@ def build() -> None:
       .tile-grid .tile .tile-emoji-noto { font-family: 'NotoEmojiMono'; font-weight: 350; color: #141414; }
       body:has(.dark-shell) .tile-grid .tile .tile-emoji-noto { color: #f8f8f8; }
       /* "full" (the default look for compatibility and a pickable option): no rule — Apple color emoji */
-      /* 2026-12-01 hover (user): subdued/noto tiles show the FULL-COLOR emoji on hover; the full
-         theme gets a translucent cyan overlay — same #00BFFF as the text/border hover */
-      .tile-grid .tile:hover .tile-emoji-subdued { filter: none !important; }
-      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: none !important; }
-      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued::after { content: none; }
-      .tile-grid .tile:hover .tile-emoji-noto { font-family: 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif; color: inherit; }
-      .tile-grid .tile:hover .tile-emoji:not(.tile-emoji-subdued):not(.tile-emoji-noto)::after {
-        content: ''; position: absolute; inset: -2px; background: rgba(0,191,255,0.25); border-radius: 6px; }
-      body:has(.dark-shell) .tile:hover { background: #16324a !important; border-color: #00BFFF !important; }
+      /* 2026-12-01 hover (user rulings): every emoji gets a brightness bump so tiles feel reactive;
+         subdued keeps a slight desaturation (NOT full color); noto swaps to the COLOR Noto font
+         (Apple's silhouettes differ too much from the mono glyphs); the full theme gets NO cyan
+         overlay — the tile background itself goes solid on hover instead */
+      .tile-grid .tile:hover .tile-emoji { filter: brightness(1.25); }
+      .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.65) brightness(0.35) !important; }
+      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.7) !important; }
+      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued::after { opacity: 0.55; }
+      .tile-grid .tile:hover .tile-emoji-noto { font-family: 'NotoColorEmoji'; color: inherit; }
+      body:has(.dark-shell) .tile:hover { background: #1f4e75 !important; border-color: #00BFFF !important; }
       .menu-item { font-size: 1.0625rem; }   /* non-tile text menu items match tile text (17px, user 2026-11-09) */
       /* quit icon swaps ⏻ -> ⏼ on hover (user 2026-11-09) */
       .tile-quit .icon-on { display: inline !important; }
@@ -411,14 +433,14 @@ def build() -> None:
             if _style == "noto":
                 emo = emo.replace("️", "")   # VS16: the FE0F sequences are not in the mono font
             if quit_icons:
-                ui.html('<span class="tile-emoji icon-on">⏻</span>'
-                        '<span class="tile-emoji icon-off">⏼</span>')
+                ui.html('<span class="tile-emoji-wrap"><span class="tile-emoji icon-on">⏻</span>'
+                        '<span class="tile-emoji icon-off">⏼</span></span>')
                 ui.html(f'<span class="tile-label">{_html.escape(rest or str(text))}</span>')
             elif head and any(ord(ch) >= 0x2000 for ch in head):
                 # data-e carries the ORIGINAL glyph (VS16 included) for the dark-mode
                 # white-silhouette overlay, which stacks a solid copy via ::after
-                ui.html(f'<span class="tile-emoji{cls}" data-e="{_html.escape(head)}">'
-                        f'{_html.escape(emo)}</span>')
+                ui.html(f'<span class="tile-emoji-wrap"><span class="tile-emoji{cls}" data-e="{_html.escape(head)}">'
+                        f'{_html.escape(emo)}</span></span>')
                 ui.html(f'<span class="tile-label">{_html.escape(rest)}</span>')
             else:
                 ui.label(str(text)).classes("tile-label")
@@ -1022,16 +1044,12 @@ def build() -> None:
                 info = ui.label("").classes("text-xs opacity-70 border-t pt-2 mt-2 w-full").props('id="infobox"')
                 state = {"open": set()}
 
-                def _launch_req(req):
-                    # the delivery hook: model-row clicks and the "Go launch" action both land here
-                    stub = os.environ.get("FA_GUI_LAUNCH_STUB")
-                    if stub:
-                        Path(stub).write_text(json.dumps({"argv": dispatch_argv(req)}))
-                st["launch_req"] = _launch_req
+                # the delivery hook: model-row clicks and the "Go launch" action both land here
+                st["launch_req"] = dispatch_launch
 
                 def do_launch(mid, mdl=None):
                     # csl launches the model directly on row click — no Launch button (user 2026-11-04)
-                    _launch_req(m.LaunchRequest(target, [target, "--model", mid], {}, mid))
+                    dispatch_launch(m.LaunchRequest(target, [target, "--model", mid], {}, mid))
 
                 def paint(models, query):
                     if target == "remote":
@@ -1222,16 +1240,6 @@ def build() -> None:
             return
         if target not in ("quit", "back"):          # not pages — handled by the launcher
             try:
-                build = pc.build_screen(m.Nav(target, m.HOME_OWNED), get_settings(), loader.cache, savers=settings_state.get('savers'))
-                # prefetch the screen's declared inventory kinds (csl parity: goto() does the
-                # same via _prefetch) so the screen renders with DATA, not empty rows
-                for kind in build.prefetch:
-                    fn = _loader_for(kind)
-                    if fn is not None:
-                        await loader.load(kind, fn, client=client.id)
-                        # csl re-reads the local list after an auto-sync registry change
-                        if kind == "local" and get_settings().local_registry.get("auto_sync"):
-                            await loader.load("local", pc.load_local_models, client=client.id)
                 scr = pc.build_screen(m.Nav(target, m.HOME_OWNED), get_settings(), loader.cache, savers=settings_state.get('savers')).screen
                 if isinstance(scr, m.LowkeyScreen):
                     # csl keeps the name on the screen model; the prompt:session dialog is a
@@ -1244,11 +1252,7 @@ def build() -> None:
         # on their own route — FA_GUI_LAUNCH_STUB in tests)
         st = cstate(client)
         if st.get("launch_req") is None:
-            def _launch_req(req):
-                stub = os.environ.get("FA_GUI_LAUNCH_STUB")
-                if stub:
-                    Path(stub).write_text(json.dumps({"argv": dispatch_argv(req)}))
-            st["launch_req"] = _launch_req
+            st["launch_req"] = dispatch_launch
         if target.startswith("prompt:"):
             # prompt:* dialogs (csl's typed confirmations): the payload comes from the
             # screen that EMITTED the prompt (the last built screen) —
@@ -1379,11 +1383,13 @@ def build() -> None:
         if isinstance(scr, m.AboutScreen):
             # 2026-12-01: About's content is the multi-line policy readout, not action rows —
             # without this the catch-all rendered an empty page (title + Back only)
-            _pol = getattr(scr, "policy", "")
-            _pol = _pol.plain if hasattr(_pol, "plain") else str(_pol)
-            with body:
+            def _render_about(scr2):
+                _pol = getattr(scr2, "policy", "")
+                _pol = _pol.plain if hasattr(_pol, "plain") else str(_pol)
                 ui.label(_pol).classes("text-sm whitespace-pre-wrap w-full")
-                ui.label(getattr(scr, "version_line", "")).classes("text-xs italic opacity-50")
+                ui.label(getattr(scr2, "version_line", "")).classes("text-xs italic opacity-50")
+            with body:
+                _render_about(scr)
         if full_path == "theme_config":
             render_appearance(body, st)         # Phase 4: GUI-only appearance section
         if isinstance(scr, m.DownloadScreen):
@@ -1494,6 +1500,38 @@ def build() -> None:
                                 st["launch_req"](m.LaunchRequest("tool", ["tool", *_argv], {}, ""))
                     r.on("click", _run_op)
         wire_rerender(body, m.Nav(full_path, m.HOME_OWNED), st)
+        if isinstance(scr, m.AboutScreen):
+            # wrap AFTER wire_rerender: a background prefetch must rebuild rows AND the About
+            # readout (its counts come from the freshly loaded cache)
+            def _rerender_about():
+                scr2 = pc.build_screen(m.Nav(full_path, m.HOME_OWNED), get_settings(), loader.cache, savers=settings_state.get('savers')).screen
+                body.clear()
+                with body:
+                    render_rows(scr2, st)
+                if isinstance(scr2, m.AboutScreen):
+                    with body:
+                        _render_about(scr2)
+            st["rerender"] = _rerender_about
+        if scr is not None and target not in ("quit", "back"):
+            # 2026-12-01: the screen's declared prefetch kinds load in the BACKGROUND and rerender
+            # when they land — awaiting them above blocked the whole page render ("stuck on
+            # loading" ~14 s while the local inventory subprocess ran; the lanes load this way)
+            async def _prefetch():
+                build2 = pc.build_screen(m.Nav(full_path, m.HOME_OWNED), get_settings(), loader.cache, savers=settings_state.get('savers'))
+                changed = False
+                for kind in build2.prefetch:
+                    fn = _loader_for(kind)
+                    if fn is not None:
+                        r = await loader.load(kind, fn, client=client.id)
+                        if r is not STALE:
+                            changed = True
+                        if kind == "local" and get_settings().local_registry.get("auto_sync"):
+                            r2 = await loader.load("local", pc.load_local_models, client=client.id)
+                            if r2 is not STALE:
+                                changed = True
+                if changed and st.get("rerender"):
+                    st["rerender"]()
+            ui.timer(0.05, _prefetch, once=True)
         if full_path == "theme_config":
             # wrap AFTER wire_rerender (it sets st["rerender"]): a presentation switch must
             # rebuild rows AND the appearance section, so the live apply never wipes the
