@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.67.13] — 2026-12-01
+
+### Fixed — a window-launched session never inherits another session's identity
+- Claude Code exports its session identity (`CLAUDE_CODE_CHILD_SESSION`, session id, pid,
+  messaging socket/token, …) into every shell it spawns. A Terminal.app that such a shell
+  cold-started (`osascript … do script`) kept that environment and gave it to EVERY later
+  window: the auto-takeover successor ran with transcript saving OFF ("inherited
+  CLAUDE_CODE_CHILD_SESSION marker") and another session's id.
+- New `bin/la-scrub-inherited-session.sh`: `la_scrub_session_identity` unsets the identity set
+  before an INTERACTIVE start; a headless `-p` child keeps it. Called by `remote-session.sh`
+  (both start paths), `la_memguard_claude` (every local launcher) and
+  `launch-local-auto-mode.sh` (which starts claude directly).
+- `fa-takeover` runs `osascript` without the identity set, so a cold start cannot seed
+  Terminal.app. Route credentials are untouched.
+- Tests drive the REAL start paths with stub `claude`/`osascript` recording env NAMES, the
+  identity planted first; 6 planted mutations RED.
+
 ## [0.67.12] — 2026-12-01
 
 ### Fixed — the picker stays responsive while the model lists load (symptom-level guard)
