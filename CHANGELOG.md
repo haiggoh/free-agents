@@ -1,5 +1,29 @@
 # Changelog
 
+## [Unreleased]
+
+### Added — runtime bootstrap: a marketplace install works on a stock Mac
+- **`bin/fa-runtime.sh`** finds or installs the runtime `csl` needs — bash 4+, Python
+  3.10–3.14, the picker venv, `litellm[proxy]` — Homebrew first; without brew: micromamba
+  (bash), uv (python, litellm), pipx-else-uv-tool for litellm. Every route is verified by
+  outcome, never by installer exit code; consent is asked once on a TTY (`--yes` /
+  `FA_AUTO_INSTALL=1` skips); non-interactive runs exit 3 naming the exact command.
+- **`bin/csl` re-execs itself under bash 4+** before config-lib is sourced (the stock-Mac
+  `requires bash 4+` failure is gone; the catalog-overlay migration still runs first) and
+  runs the ensure step for launch modes only — every route passes through it: PATH wrapper,
+  get-haiggoh menu (`<installPath>/bin/csl` run directly), or a direct run.
+  `--help`/`--dry-run*`/`--inventory` never install anything.
+- **`free-agents` and `free-agent` are CLI names now**: symlinks to `csl` in `bin/`, a
+  `shortcuts` file so get-haiggoh's shim installer covers them, and `bin/fa-write-wrappers.sh`
+  — the single wrapper writer, shared by `scripts/install-free-agents.sh` and the new
+  SessionStart hook `hooks/ensure-path-wrappers.sh` (offline, timeout 5, always exit 0) —
+  writing newest-copy wrappers into `~/.local/bin`; foreign files and get-haiggoh shims are
+  left alone. get-haiggoh 0.12.3 names all five CLIs in its catalog.
+- Pinned by `tests/test_fa_runtime.py` (14), `tests/test_csl_stock_mac.py` (7),
+  `tests/test_path_wrappers.py` (11); every proposed mutation RED-checked; three
+  out-of-family QC dispatches (Nemotron 3 Ultra, GPT-OSS 120B, Step 5 Preview) reviewed and
+  applied.
+
 ## [0.67.13] — 2026-12-01
 
 ### Fixed — a window-launched session never inherits another session's identity
