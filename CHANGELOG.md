@@ -33,7 +33,15 @@
   blur stuck at its startup value until restart, most visible at 0% opacity) is reverted to
   "any store save re-applies" + a 5 s cadence poll for system-appearance flips, with
   compare-before-set. Light mode takes the BRIGHTEST material (`Light`), dark the DARKEST
-  (`UltraDark`) — pinned by `tests/test_gui_native_window.py`.
+  (`UltraDark`) — pinned by `tests/test_gui_native_window.py`. An explicit flip of the app's
+  dark switch (`dark_mode_user_set`) now beats follow-system, and the web UI reads the same
+  shared resolved dark — tiles and blur can no longer disagree.
+- Fixed (user 2026-12-01): lane model/provider lists are visible immediately — the list was
+  hidden behind "Choose model" and provider groups started collapsed; both now show like csl
+  (verified by playwright probe: /local 38 rows, /remote 7 rows).
+- tool:lowkey / tool:download tiles now navigate to their GUI pages instead of dispatching.
+- API keys screen is a harmonica (collapsible per-provider rows) like csl; plain buttons are
+  flat ink instead of Quasar blue.
 
 ### Fixed — rebase-duplicated action rows crashed screen builds (empty remote/local lanes, dead theme toggle)
 - `session_picker_model.py`: removed the duplicate `y` Filter-settings row in `RemoteScreen.actions()`

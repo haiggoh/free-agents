@@ -219,6 +219,12 @@ def build() -> None:
       .btn-primary { background: #000 !important; color: #fff !important; border: none !important;
                      border-radius: 20px !important; padding: 6px 16px !important; box-shadow: 0 1px 2px rgba(0,0,0,.2) !important; }
       .btn-primary:hover { background: #333 !important; }
+      /* 2026-12-01: plain buttons are flat ink, not Quasar blue — the design has no blue buttons */
+      .q-btn { box-shadow: none !important; text-transform: none !important; border-radius: 4px !important; }
+      .q-btn--standard:not(.btn-primary) { background: transparent !important; color: #141414 !important; }
+      .q-btn--standard:not(.btn-primary):hover { background: #f0f0f0 !important; }
+      body:has(.dark-shell) .q-btn--standard:not(.btn-primary) { color: #f8f8f8 !important; }
+      body:has(.dark-shell) .q-btn--standard:not(.btn-primary):hover { background: #2a2a2a !important; }
       .cycle-row { display: flex; align-items: center; line-height: 1.25; }
       /* ON/OFF value chip: fixed width so a 2- vs 3-letter word never shifts the switch (user 2026-11-05) */
       .cycle-value-bin { display: inline-block; min-width: 3ch; }
@@ -787,6 +793,10 @@ def build() -> None:
             # csl's run_tool: rl-reset confirms through prompt:rl-reset first
             from nicegui import ui as _ui
             _ui.navigate.to("/prompt:rl-reset")
+        elif isinstance(res, m.Nav) and res.target in ("tool:lowkey", "tool:download"):
+            # 2026-12-01: these two tool panels HAVE GUI pages — navigate, don't dispatch
+            from nicegui import ui as _ui
+            _ui.navigate.to("/" + {"tool:lowkey": "lowkey", "tool:download": "download"}[res.target])
         elif isinstance(res, m.Nav) and res.target.startswith("tool:"):
             # tool: rows RUN a command in csl (never navigate) — dispatch the argv
             argv = pc.tool_argv(res.target, get_settings().runtime_backend,
@@ -1005,6 +1015,9 @@ def build() -> None:
                         # is honest: "(next launch)". Never re-tint or re-material the window
                         # from a click (user 2026-11-22: follow-system flipped the bg live).
                         patch = {k: bool(on)}
+                        if k == "dark_mode":
+                            # an explicit flip wins over follow-system from now on (2026-12-01)
+                            patch["dark_mode_user_set"] = True
                         if k == "background_translucent" and on:
                             # user 2026-11-08: blur request defaults ON with translucency,
                             # unless the user already made an explicit choice
@@ -1072,9 +1085,13 @@ def build() -> None:
             with body:
                 search = ui.input(placeholder="type to filter models").classes("gui-search w-full")
                 list_box = ui.column().classes("w-full gap-1 lane-list")
-                list_box.props["style"] = "display:none"     # hidden until "Choose model" (csl parity)
+                # 2026-12-01: lane lists are VISIBLE by default — csl's lane screens show the
+                # roster directly ("Choose model" only toggles in the lowkey chooser)
+                list_box.props["style"] = ""
                 info = ui.label("").classes("text-xs opacity-70 border-t pt-2 mt-2 w-full").props('id="infobox"')
-                state = {"open": set()}
+                # 2026-12-01: provider groups start EXPANDED (csl lane screens show the roster);
+                # "closed" tracks user collapses
+                state = {"closed": set()}
 
                 # the delivery hook: model-row clicks and the "Go launch" action both land here
                 st["launch_req"] = dispatch_launch
@@ -1100,7 +1117,7 @@ def build() -> None:
                             if not shown_rows and query:
                                 continue
                             any_shown = True
-                            open_ = prov in state["open"]
+                            open_ = prov not in state["closed"]
                             hdr = ui.label(("▾ " if open_ else "▸ ") + f"{prov} ({len(shown_rows)})").classes("menu-item group-header")
                             hdr.props["data-group"] = prov
                             hdr.on("click", lambda p=prov: toggle_group(p))
@@ -1159,7 +1176,7 @@ def build() -> None:
                     return " · ".join(parts)
 
                 def toggle_group(prov):
-                    state["open"].symmetric_difference_update({prov})
+                    state["closed"].symmetric_difference_update({prov})
                     paint(loader.cache.get(kind) or [], search.value or "")
 
                 def toggle_list():
@@ -1488,22 +1505,31 @@ def build() -> None:
                     pass
             _paint_chooser()
         if full_path == "api_keys":
-            # csl parity: the provider list with live Saved/Missing status, the signup
-            # link and the contextual Add key (csl's accordion rows on this screen)
+            # 2026-12-01 csl parity: a harmonica (accordion) — one collapsible row per provider,
+            # triangle header with live Saved/Missing status, detail expands with signup link
+            # and the contextual Add key
             with ui.column().classes("w-full gap-1"):
                 for slug, name, _sc, url, files in scr.PROVIDERS:
                     try:
                         status = scr._get_provider_status(slug, files)
                     except Exception:
                         status = "Unknown"
-                    row = ui.row().classes("menu-item items-center gap-2").props(
-                        f'data-provider="{slug}"')
-                    with row:
-                        ui.label(f"{name}:  {status}").classes("grow")
+                    open_ = {"v": False}
+                    hdr = ui.label(f"▸ {name} — {status}").classes(
+                        "menu-item group-header row-action")
+                    hdr.props["data-provider"] = slug
+                    box = ui.column().classes("w-full gap-1 pl-4")
+                    box.props["style"] = "display:none"
+
+                    def _toggle(h=hdr, b=box, o=open_):
+                        o["v"] = not o["v"]
+                        h.set_text(("▾ " if o["v"] else "▸ ") + h.text[2:])
+                        b.props["style"] = "" if o["v"] else "display:none"
+                    hdr.on("click", _toggle)
+                    with box:
                         if url:
                             ui.link("Signup", url).classes("text-xs")
-                        ui.button("Add key",
-                                  on_click=lambda s=slug: ui.navigate.to(f"/prompt:keys:key:{s}"))
+                        ui.button("Add key", on_click=lambda s=slug: ui.navigate.to(f"/prompt:keys:key:{s}")).classes("btn-flat")
         if full_path.startswith("runtime_versions:"):
             # csl parity: the version list csl's VersionsScreen shows as an OptionList —
             # clicking a row runs the op for that version (remove confirms first)

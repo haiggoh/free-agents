@@ -29,6 +29,7 @@ DEFAULTS: dict[str, Any] = {
     # low default stays readable). An explicit saved value always wins.
     "background_blur_requested": False,       # request flag only — never proof blur is active
     "dark_mode": False,                       # Phase 8, LAST; initial light
+    "dark_mode_user_set": False,              # 2026-12-01: set by the theme menu on first flip — an explicit user choice beats follow-system
     # 2026-11-20: follow the OS light/dark instead of the store's dark_mode (read at window
     # creation, native mode only — blur/vibrancy are native-only); browser mode: no effect
     "follow_system_appearance": True,                # ON by default (user 2026-11-22)
@@ -90,7 +91,7 @@ def _validate(key: str, value: Any) -> None:
         if value not in ("subdued", "noto", "full"):
             raise ValueError(f"tile_emoji_style must be one of subdued|noto|full, got {value!r}")
     elif key in ("background_translucent", "background_blur_requested", "dark_mode",
-                 "follow_system_appearance"):
+                 "follow_system_appearance", "dark_mode_user_set"):
         if not isinstance(value, bool):
             raise ValueError(f"{key} must be a bool, got {value!r}")
     elif key == "background_opacity_pct":

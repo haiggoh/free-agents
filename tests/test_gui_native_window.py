@@ -78,6 +78,14 @@ class MaterialMappingTests(unittest.TestCase):
         self.assertTrue(nw.resolve_dark_mode({"follow_system_appearance": False, "dark_mode": True}, False))
         self.assertFalse(nw.resolve_dark_mode({"follow_system_appearance": False, "dark_mode": False}, True))
 
+    def test_explicit_user_flip_beats_follow_system(self):
+        # user 2026-12-01: flipping the app's dark switch must move the blur material even with
+        # follow-system on and the OS in dark — dark_mode_user_set wins
+        doc = {"follow_system_appearance": True, "dark_mode": False, "dark_mode_user_set": True}
+        self.assertFalse(nw.resolve_dark_mode(doc, True))
+        doc["dark_mode"] = True
+        self.assertTrue(nw.resolve_dark_mode(doc, False))
+
     def test_is_system_dark(self):
         self.assertTrue(nw.is_system_dark("NSAppearanceNameDarkAqua"))
         self.assertFalse(nw.is_system_dark("NSAppearanceNameAqua"))

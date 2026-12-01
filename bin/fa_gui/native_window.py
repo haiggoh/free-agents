@@ -42,7 +42,12 @@ def is_system_dark(appearance_name: "str | None") -> bool:
 
 
 def resolve_dark_mode(doc: dict, system_dark: bool) -> bool:
-    """follow_system_appearance=true -> the OS decides; otherwise the stored dark_mode wins."""
+    """Effective dark mode. An EXPLICIT user flip of the app's dark switch always wins
+    (dark_mode_user_set, set by the theme menu on first toggle — user 2026-12-01: flipping the
+    switch must move the blur material, not just the tiles). Otherwise follow_system_appearance
+    defers to the OS; else the stored dark_mode."""
+    if doc.get("dark_mode_user_set"):
+        return bool(doc.get("dark_mode"))
     if doc.get("follow_system_appearance"):
         return system_dark
     return bool(doc.get("dark_mode"))
@@ -133,9 +138,12 @@ def apply_vibrancy_patch() -> None:
                 _set_resolved(dark)
                 const_name = MATERIAL_BY_NAME[material_name_for(dark)]
                 material = getattr(AppKit, const_name)
+                n = 0
                 for sub in self.webview.subviews():
                     if isinstance(sub, AppKit.NSVisualEffectView):
                         sub.setMaterial_(material)
+                        n += 1
+                print(f"native_window: init patch set {const_name} on {n} effect views (dark={dark}, sys_dark={sys_dark})", flush=True)
             except Exception as e:  # fail-open: default vibrancy, log once
                 print(f"native_window: vibrancy patch not applied ({e!r})", flush=True)
 
@@ -161,7 +169,8 @@ def apply_vibrancy_patch() -> None:
                     dark = resolve_dark_mode(doc, sys_dark)
                     _set_resolved(dark)
                     material = getattr(AppKit, MATERIAL_BY_NAME[material_name_for(dark)])
-                    _apply_material_to_all_windows(AppKit, material)
+                    changed = _apply_material_to_all_windows(AppKit, material)
+                    print(f"native_window: poll_ dark={dark} sys_dark={sys_dark} changed={changed} windows={len(AppKit.NSApp.windows())}", flush=True)
                 except Exception:
                     pass
 
