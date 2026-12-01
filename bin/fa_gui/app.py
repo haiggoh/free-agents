@@ -239,6 +239,14 @@ def build() -> None:
       a.action-link:hover, a.q-link.action-link:hover { color: #00BFFF !important; }
       body:has(.dark-shell) a.action-link, body:has(.dark-shell) a.q-link.action-link { color: #f8f8f8 !important; }
       body:has(.dark-shell) a.action-link:hover, body:has(.dark-shell) a.q-link.action-link:hover { color: #7ea6e0 !important; }
+      /* 2026-12-01: text inputs in the tile language — 16px radius, 1px ink border, tile-surface
+         bg, cyan border on focus (Quasar's default underline/filled look must not overrule) */
+      .gui-input .q-field__control { border-radius: 16px !important; border: 1px solid rgba(20,20,20,0.35) !important;
+                                      background: #ffffff !important; box-shadow: none !important; }
+      .gui-input .q-field__control:before, .gui-input .q-field__control:after { border: none !important; }
+      .gui-input .q-field--focused .q-field__control { border-color: #00BFFF !important; }
+      body:has(.dark-shell) .gui-input .q-field__control { background: #1f1f1f !important; color: #f8f8f8 !important;
+                                                           border-color: rgba(255,255,255,0.4) !important; }
       .cycle-row { display: flex; align-items: center; line-height: 1.25; }
       /* ON/OFF value chip: fixed width so a 2- vs 3-letter word never shifts the switch (user 2026-11-05) */
       .cycle-value-bin { display: inline-block; min-width: 3ch; }
@@ -1540,23 +1548,74 @@ def build() -> None:
                     except Exception:
                         status = "Unknown"
                     open_ = {"v": False}
-                    hdr = ui.label(f"▸ {name} — {status}").classes(
-                        "menu-item group-header row-action")
+                    # 2026-12-01 alignment: header is a 2-column row — provider name flush with
+                    # the headline, checkmark in its own fixed-width right column so every row's
+                    # status lines up identically
+                    hdr = ui.row().classes("w-full items-center menu-item group-header row-action")
                     hdr.props["data-provider"] = slug
+                    _hdr_lbl = ui.label(f"▸ {name}").classes("grow")
+                    _glyph = "✓" if "Saved" in status else "·"
+                    _status_col = ui.label(_glyph).classes("w-10 text-right")
                     box = ui.column().classes("w-full gap-1 pl-4")
                     box.props["style"] = "display:none"
 
-                    def _toggle(h=hdr, b=box, o=open_):
+                    def _toggle(h=hdr, hl=_hdr_lbl, b=box, o=open_):
                         o["v"] = not o["v"]
-                        h.set_text(("▾ " if o["v"] else "▸ ") + h.text[2:])
+                        hl.set_text(("▾ " if o["v"] else "▸ ") + hl.text[2:])
                         b.props["style"] = "" if o["v"] else "display:none"
                     hdr.on("click", _toggle)
                     with box:
                         if url:
                             # csl parity phrasing (2026-12-01): "Open {name} signup page"
                             ui.link(f"Open {name} signup page", url, new_tab=True).classes("action-link")
-                        ui.button("Add key",
-                                  on_click=lambda s=slug: ui.navigate.to(f"/prompt:keys:key:{s}")
+
+                        def _open_add(s=slug, nm=name):
+                            # 2026-12-01: Add key opens an INLINE dialog (csl behavior), not a new
+                            # page; the input is tile-styled (.gui-input)
+                            from nicegui import ui as _ui
+                            with _ui.dialog() as dlg, _ui.card().classes("w-full max-w-md"):
+                                _ui.label(f"API key/token for {nm} (hidden):").classes("text-lg font-bold")
+                                field = _ui.input("key").classes("w-full gui-input")
+                                field.props('type="password"')
+                                warn = _ui.label("").classes("text-red-500")
+
+                                def _save():
+                                    val = (field.value or "").strip()
+                                    if not val:
+                                        warn.set_text("skipped — no key saved")
+                                        return
+                                    import importlib.util
+                                    from pathlib import Path as _P
+                                    spec = importlib.util.spec_from_file_location(
+                                        "setup_api_keys",
+                                        _P(__file__).resolve().parents[2] / "install/setup-api-keys.py")
+                                    mod = importlib.util.module_from_spec(spec)
+                                    spec.loader.exec_module(mod)
+                                    prov = next((p for p in mod.PROVIDERS if p.slug == s), None)
+                                    if prov is None:
+                                        warn.set_text(f"Unknown provider: {s}")
+                                        return
+                                    keys_dir = _P(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+                                    with mod.Store(keys_dir) as store:
+                                        missing = [n for n in prov.files if store.state(n) == "missing"]
+                                        if not missing:
+                                            warn.set_text(f"{prov.name}: key already saved")
+                                            return
+                                        try:
+                                            mod.validate_value(missing[0], val)
+                                            store.save_new(missing[0], val)
+                                        except mod.StoreError as exc:
+                                            warn.set_text(f"{missing[0]}: {exc}")
+                                            return
+                                    _ui.notify(f"Saved {missing[0]} for {prov.name}", type="positive")
+                                    dlg.close()
+
+                                with _ui.row():
+                                    _ui.button("Save", on_click=_save).props('flat unelevated no-caps').classes("btn-outline")
+                                    _ui.button("Cancel", on_click=dlg.close).props('flat unelevated no-caps').classes("btn-outline")
+                            dlg.open()
+
+                        ui.button("Add key", on_click=lambda s=slug, nm=name: _open_add(s, nm)
                                   ).props('flat unelevated no-caps').classes("btn-outline")
                         # csl parity: the third accordion row hides/shows the provider in the
                         # remote choose-model list (key stays on disk)

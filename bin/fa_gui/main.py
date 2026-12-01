@@ -90,6 +90,19 @@ def build_selftest_page() -> None:
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
     from nicegui import app, ui
+    # 2026-12-01: warm the slow config scans (cse.load walks every installed plugin's manifest,
+    # sms.load reads the session store) off the first-render path — without this the first page
+    # is unresponsive for seconds under load
+    import threading
+    def _warm():
+        try:
+            import cloud_session_env as _cse
+            import session_menu_state as _sms
+            _cse.load()
+            _sms.load(_sms.config_dir())
+        except Exception:
+            pass
+    threading.Thread(target=_warm, daemon=True).start()
     # the tile-emoji font (NotoEmojiMono.ttf, 2026-11-21 theme option) is served from /assets
     from starlette.staticfiles import StaticFiles
     app.mount("/assets", StaticFiles(directory=Path(__file__).parent / "assets"), name="assets")

@@ -45,8 +45,14 @@
   outline button (1px ink border, 16px radius, cyan hover) — not a filled blue button.
 - Lowkey "Set session name" tile is 2x1 (the emoji+text collided in 1x1).
 - Tint follows the dark/light switch immediately (an explicit flip resolves from the store at
-  once, no poller lag); the windowless server process never touches AppKit (no more eventual
-  connection drops from the poller — it reads the resolved-mode sidecar instead).
+  once, no poller lag; the live-apply JS now runs BEFORE the fsync'ing store save); the
+  windowless server process never touches AppKit (no more eventual connection drops from the
+  poller — it reads the resolved-mode sidecar instead).
+- Startup lag fixed: the slow config scans (cloud settings walk every installed plugin manifest)
+  are warmed on a background thread, off the first-render path.
+- API keys screen (2026-12-01): provider rows are 2-column — name flush with the headline,
+  checkmark in its own fixed-width right column; "Add key" opens an INLINE dialog (not a new
+  page) with a tile-styled input (16px radius, 1px ink border, cyan focus).
 
 ### Fixed — rebase-duplicated action rows crashed screen builds (empty remote/local lanes, dead theme toggle)
 - `session_picker_model.py`: removed the duplicate `y` Filter-settings row in `RemoteScreen.actions()`
