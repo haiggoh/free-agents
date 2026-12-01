@@ -37,6 +37,15 @@ from fa_capture import Route, external_secret_scanner, resolve_takeover_route  #
 
 DEFAULT_LAUNCHER = Path(__file__).resolve().parent / "launch-remote-window.sh"
 
+# 0.67.13: another session's identity — never handed to osascript. Terminal.app, when THIS call
+# cold-starts it, keeps the caller's environment and gives it to every later window (2026-12-01:
+# successors ran with transcript saving off). Identical to LA_SESSION_IDENTITY_VARS in
+# bin/la-scrub-inherited-session.sh (pinned by tests/test_session_identity_scrub.py).
+SESSION_IDENTITY_VARS = (
+    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_PROJECT_DIR")
+
 EXIT_OK, EXIT_USAGE, EXIT_REFUSED, EXIT_NOT_FOUND, EXIT_NOT_DELIVERED, EXIT_NO_TTY = 0, 2, 3, 4, 5, 6
 
 LAUNCH_PROMPT = ("Read {handoff} first and follow it exactly: adopt its standing rules, "
@@ -170,8 +179,10 @@ def _open_terminal_window(argv: list) -> None:
         return
     script = " ".join(shlex.quote(c) for c in argv)
     esc = script.replace("\\", "\\\\").replace('"', '\\"')
-    subprocess.run(["osascript", "-e", f'tell application "Terminal" to do script "{esc}"'], check=False)
-    subprocess.run(["osascript", "-e", 'tell application "Terminal" to activate'], check=False)
+    clean = {k: v for k, v in os.environ.items() if k not in SESSION_IDENTITY_VARS}
+    subprocess.run(["osascript", "-e", f'tell application "Terminal" to do script "{esc}"'],
+                   check=False, env=clean)
+    subprocess.run(["osascript", "-e", 'tell application "Terminal" to activate'], check=False, env=clean)
 
 
 def cmd_auto(args) -> int:

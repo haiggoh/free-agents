@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""A NEW top-level session never inherits another session's identity (0.67.13).
+
+Claude Code exports its session identity (CLAUDE_CODE_CHILD_SESSION, the session id, pid,
+messaging socket/token, ...) into every shell it spawns. Measured 2026-12-01: a session process
+cold-started Terminal.app through `osascript ... do script`, Terminal.app kept that environment,
+and EVERY later window started with it — an auto-takeover successor ran with transcript saving
+OFF ("inherited CLAUDE_CODE_CHILD_SESSION marker") and another session's id and keys.
+
+Two guards, both pinned here against the REAL start paths (stub claude / stub osascript record
+the env they receive):
+  * every interactive session start scrubs the identity set (remote-session.sh, la_memguard_claude);
+    a headless `-p` child keeps it — it IS a child;
+  * fa-takeover runs osascript without the identity set, so a cold start cannot seed Terminal.app.
+
+Usage: python3 -m pytest tests/test_session_identity_scrub.py -v
+Environment: none required; stubs, keys and TMPDIR live in a temp dir; proxy ports 4170-4179.
+"""
+import importlib.machinery
+import importlib.util
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "bin"
+IDENTITY = ("CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDECODE",
+            "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+            "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_PROJECT_DIR")
+PLANTED = {k: f"planted-{k.lower()}" for k in IDENTITY}
+
+# A stub that records the NAMES of the environment it was started with (never the values).
+RECORDER = ('#!/bin/sh\n'
+            'if [ "${1:-}" = "--version" ] || [ "${1:-}" = "-v" ]; then echo "2.1.304 (Claude Code)"; exit 0; fi\n'
+            'env | cut -d= -f1 | sort > "$ENV_NAMES_LOG"\n'
+            'exit 0\n')
+STUB_PROXY = ('#!/usr/bin/env python3\nimport sys\nport = 4170\nargs = sys.argv[1:]\n'
+              'for i, a in enumerate(args):\n    if a == "--port" and i + 1 < len(args):\n'
+              '        port = int(args[i + 1])\nimport http.server\n'
+              'http.server.test(HandlerClass=http.server.SimpleHTTPRequestHandler, port=port)\n')
+
+
+class _Sandbox(unittest.TestCase):
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp(prefix="fa-idscrub-"))
+        self.addCleanup(self._cleanup)
+        (self.t / "stubs").mkdir()
+        self.names_log = self.t / "env-names.txt"
+
+    def _cleanup(self):
+        subprocess.run(["pkill", "-f", str(self.t / "stubs" / "litellm")], check=False)
+        subprocess.run(["rm", "-rf", str(self.t)], check=False)
+
+    def stub(self, name, text):
+        p = self.t / "stubs" / name
+        p.write_text(text)
+        p.chmod(0o755)
+        return p
+
+    def names(self):
+        self.assertTrue(self.names_log.exists(), "the stub never ran: the test exercised nothing")
+        return set(self.names_log.read_text().split())
+
+    def env(self, **extra):
+        e = {**os.environ, **PLANTED, "PATH": f"{self.t / 'stubs'}:{os.environ['PATH']}",
+             "ENV_NAMES_LOG": str(self.names_log), **extra}
+        return e
+
+
+class RemoteLaunchScrubsTheIdentity(_Sandbox):
+    """remote-session.sh: the real launch choreography with a stub proxy and a stub claude."""
+
+    def _launch(self, *passthrough, ports=("4170", "4174")):
+        self.stub("claude", RECORDER)
+        self.stub("litellm", STUB_PROXY)
+        keys = self.t / "keys"
+        keys.mkdir()
+        (keys / "nvidia").write_text("sk-test-fixture-not-a-real-key\n")
+        (keys / "nvidia").chmod(0o600)
+        argv = ["bash", str(BIN / "remote-session.sh"), "nvidia-glm53"]
+        if passthrough:
+            argv += ["--", *passthrough]
+        subprocess.run(argv, env=self.env(LA_LITELLM_CMD=str(self.t / "stubs" / "litellm"),
+                                          LA_API_KEYS_DIR=str(keys), TMPDIR=str(self.t),
+                                          LA_REMOTE_PROXY_PORT_MIN=ports[0],
+                                          LA_REMOTE_PROXY_PORT_MAX=ports[1]),
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=180)
+        return self.names()
+
+    def test_an_interactive_remote_session_starts_without_another_sessions_identity(self):
+        leaked = sorted(set(IDENTITY) & self._launch())
+        self.assertEqual(leaked, [], f"identity vars reached the interactive claude: {leaked}")
+
+    def test_a_headless_child_keeps_the_identity(self):
+        kept = set(IDENTITY) & self._launch("-p", "hello", ports=("4175", "4179"))  # own range: -n auto
+        self.assertEqual(kept, set(IDENTITY), "a headless -p child must stay a child")
+
+
+class LocalLaunchScrubsTheIdentity(_Sandbox):
+    """la_memguard_claude: the ONE start of every local launcher (direct mode, LA_MEMGUARD=0)."""
+
+    def _start(self, *claude_args):
+        self.stub("claude", RECORDER)
+        script = (f'LAUNCH_DIR="{BIN}"; . "{BIN}/la-memguard-run.sh"; '
+                  'la_memguard_claude mlx 8000 test-model -- "$@"')
+        subprocess.run(["bash", "-c", script, "_", *claude_args],
+                       env=self.env(LA_MEMGUARD="0"), stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        return self.names()
+
+    def test_an_interactive_local_session_starts_without_another_sessions_identity(self):
+        leaked = sorted(set(IDENTITY) & self._start("--model", "m"))
+        self.assertEqual(leaked, [], f"identity vars reached the interactive claude: {leaked}")
+
+    def test_a_headless_local_child_keeps_the_identity(self):
+        self.assertEqual(set(IDENTITY) & self._start("-p", "hi"), set(IDENTITY))
+
+
+class TakeoverWindowOpensWithoutTheIdentity(_Sandbox):
+    """fa-takeover's ONE window-open path runs osascript without the identity set, so a
+    cold-started Terminal.app is not seeded with this session's environment."""
+
+    def test_osascript_never_receives_the_session_identity(self):
+        self.stub("osascript", RECORDER)
+        loader = importlib.machinery.SourceFileLoader("fa_takeover_idscrub", str(BIN / "fa-takeover"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        saved = dict(os.environ)
+        planted = self.env(SSH_AUTH_SOCK="/tmp/agent.sock", LANG="de_DE.UTF-8")   # before clear()
+        try:
+            os.environ.clear()
+            os.environ.update(planted)
+            os.environ.pop("FA_NOTIFY_SINK", None)
+            mod._open_terminal_window(["echo", "probe"])
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        got = self.names()
+        self.assertEqual(sorted(set(IDENTITY) & got), [], "osascript got the session identity")
+        for keep in ("HOME", "PATH", "LANG", "SSH_AUTH_SOCK"):
+            self.assertIn(keep, got, f"the scrub dropped {keep} (a cold-started Terminal needs it)")
+
+
+class OneIdentityList(unittest.TestCase):
+    def test_the_bash_and_python_lists_are_this_list(self):
+        sh = (BIN / "la-scrub-inherited-session.sh").read_text()
+        m = re.search(r'^LA_SESSION_IDENTITY_VARS="([^"]+)"', sh, re.M)
+        self.assertIsNotNone(m, "la-scrub-inherited-session.sh defines no LA_SESSION_IDENTITY_VARS")
+        self.assertEqual(tuple(m.group(1).split()), IDENTITY)
+        loader = importlib.machinery.SourceFileLoader("fa_takeover_list", str(BIN / "fa-takeover"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        self.assertEqual(tuple(mod.SESSION_IDENTITY_VARS), IDENTITY)
+
+
+if __name__ == "__main__":
+    unittest.main()

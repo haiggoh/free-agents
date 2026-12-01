@@ -43,6 +43,9 @@ la_memguard_claude() {
     local backend="$1" port="$2" model="$3"
     shift 3
     [ "${1:-}" = "--" ] && shift
+    # 0.67.13: a new interactive session never inherits another session's identity.
+    # shellcheck source=la-scrub-inherited-session.sh
+    . "$LAUNCH_DIR/la-scrub-inherited-session.sh" && la_scrub_session_identity "$@"
     _la_memguard_settings
     if [ "${LA_MEMGUARD:-1}" = "0" ]; then
         claude "$@"

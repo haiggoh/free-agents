@@ -3034,6 +3034,9 @@ fi
 # See bin/la-git-credential-env.sh and memory: git-keychain-100001-and-gh-tls-under-sandbox
 # shellcheck source=la-git-credential-env.sh
 . "$SCRIPT_DIR/la-git-credential-env.sh"
+# 0.67.13: an interactive session never inherits another session's identity (see the helper).
+# shellcheck source=la-scrub-inherited-session.sh
+. "$SCRIPT_DIR/la-scrub-inherited-session.sh"
 
 # rtk OFF for free-API sessions. rtk's global PreToolUse hook (`rtk hook claude`) condenses Bash
 # output to save tokens; a free lane has no token bill, and the condensing truncated
@@ -3055,8 +3058,10 @@ if [[ "${LA_SESSION_KIND:-}" == "free_api" && -x "$SCRIPT_DIR/la-remote-telemetr
     # The wrapper expects: session_id followed by claude args
     wrapped_cmd=("$SCRIPT_DIR/la-remote-telemetry-wrapper.sh" "$LA_SESSION_ID" "${claude_cmd[@]}")
     ( _clear_provider_env
+    la_scrub_session_identity "${claude_cmd[@]}"
     "${wrapped_cmd[@]}" )
 else
     ( _clear_provider_env
+    la_scrub_session_identity "${claude_cmd[@]}"
     "${claude_cmd[@]}" )
 fi
