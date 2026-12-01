@@ -14,6 +14,7 @@ Environment: none required; stub launchers + temp dirs per picker_harness.
 """
 from pathlib import Path
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -122,8 +123,15 @@ class PickerHandsItsDetectionToTheEstimator(unittest.TestCase):
 
     def test_detection_reads_vram_from_the_canonical_script(self):
         # Fails if _detect_hw does not ask la-hw-detect.sh for LA_VRAM_GB.
-        out = subprocess.CompletedProcess([], 0, stdout="linux\nUbuntu\ncuda\n64\nRTX 4090\n24", stderr="")
-        with mock.patch.object(subprocess, "run", return_value=out):
+        # The fake shell answers ONLY the variables the printf asks for, so the test reads what
+        # the command requests, not a canned 6-line reply (a canned reply survived mutation).
+        env = {"LA_OS": "linux", "LA_DISTRO_PRETTY_NAME": "Ubuntu", "LA_HARDWARE": "cuda",
+               "LA_SYSTEM_RAM_GB": "64", "LA_GPU_MODEL": "RTX 4090", "LA_VRAM_GB": "24"}
+
+        def fake_shell(argv, **_kw):
+            asked = re.findall(r'"\$(\w+)"', argv[2].split("printf", 1)[1])
+            return subprocess.CompletedProcess(argv, 0, stdout="\n".join(env.get(n, "") for n in asked), stderr="")
+        with mock.patch.object(subprocess, "run", side_effect=fake_shell):
             hw = self.sp._detect_hw()
         self.assertEqual(hw, ("linux", "Ubuntu", "cuda", 64.0, "RTX 4090"))
         self.assertEqual(hw.vram_gb, "24")
