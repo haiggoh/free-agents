@@ -50,9 +50,14 @@
   poller — it reads the resolved-mode sidecar instead).
 - Startup lag fixed: the slow config scans (cloud settings walk every installed plugin manifest)
   are warmed on a background thread, off the first-render path.
-- API keys screen (2026-12-01): provider rows are 2-column — name flush with the headline,
-  checkmark in its own fixed-width right column; "Add key" opens an INLINE dialog (not a new
-  page) with a tile-styled input (16px radius, 1px ink border, cyan focus).
+- API keys screen (2026-12-01): provider rows are 2-column — name flush with the headline's
+  inset (accordion headers carry no extra padding), checkmark in its own fixed-width right
+  column; "Add key" opens an INLINE dialog (not a new page) with a tile-styled input
+  (16px radius, 1px ink border, cyan focus).
+- No more white flash on navigation: home/lane/catalog pages render the shell (background
+  translucency/tint included) BEFORE awaiting the websocket; lane inventories (local/remote/
+  catalog) are pre-warmed into the loader cache on a background thread at startup, so the
+  ~14 s inventory subprocess no longer sits on the first /local /remote open.
 
 ### Fixed — rebase-duplicated action rows crashed screen builds (empty remote/local lanes, dead theme toggle)
 - `session_picker_model.py`: removed the duplicate `y` Filter-settings row in `RemoteScreen.actions()`

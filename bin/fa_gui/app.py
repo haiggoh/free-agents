@@ -247,6 +247,9 @@ def build() -> None:
       .gui-input .q-field--focused .q-field__control { border-color: #00BFFF !important; }
       body:has(.dark-shell) .gui-input .q-field__control { background: #1f1f1f !important; color: #f8f8f8 !important;
                                                            border-color: rgba(255,255,255,0.4) !important; }
+      /* 2026-12-01: api-keys list aligns with the headline's inset — the accordion's header rows
+         carry no extra left padding (menu-item's 1px 5px would offset them) */
+      .apikeys-list > .group-header { padding-left: 0 !important; }
       .cycle-row { display: flex; align-items: center; line-height: 1.25; }
       /* ON/OFF value chip: fixed width so a 2- vs 3-letter word never shifts the switch (user 2026-11-05) */
       .cycle-value-bin { display: inline-block; min-width: 3ch; }
@@ -364,6 +367,18 @@ def build() -> None:
     </style>""", shared=True)
 
     loader = Loader()
+
+    # 2026-12-01: pre-warm the lane inventories in the background — the inventory subprocess
+    # takes ~14 s under load and made /local /remote sit white on first open
+    import threading as _threading
+    def _prewarm():
+        try:
+            loader.cache["local"] = pc.load_local_models()
+            loader.cache["remote"] = pc.load_remote_agents()
+            loader.cache["catalog"] = pc.load_catalog()
+        except Exception:
+            pass
+    _threading.Thread(target=_prewarm, daemon=True).start()
 
     def _refresh_inventory(kind: str, fn) -> None:
         """Repopulate an inventory cache synchronously after a write (a cache-miss reload
@@ -1089,14 +1104,14 @@ def build() -> None:
     @ui.page("/")
     @ui.page("/home")
     async def home(client):
-        # first launch must not look dead: build the UI only once the websocket is up
-        # (user 2026-11-04: menu rendered but no hover/click on first launch)
-        await client.connected()
         loader.leave_page(client=client.id)     # Phase 2: this client's old page is gone
         st = cstate(client)
         s = get_settings()
         scr = pc.build_screen(m.Nav("home", m.HOME_OWNED), s, loader.cache, savers=settings_state.get('savers')).screen
         body = render_shell(scr.title, getattr(scr, 'policy', '') if isinstance(getattr(scr, 'policy', ''), str) else "")
+        # 2026-12-01: render the shell (background/tint included) BEFORE awaiting the websocket —
+        # no white flash on navigation; the await stays as the first-launch interactivity guard
+        await client.connected()
         with body:
             render_rows(scr, st)
         wire_rerender(body, m.Nav("home", m.HOME_OWNED), st)
@@ -1105,12 +1120,13 @@ def build() -> None:
     def make_lane(target: str, kind: str, loader_fn) -> None:
         @ui.page(f"/{target}")
         async def page(client):
-            await client.connected()
             loader.leave_page(client=client.id)     # Phase 2: this client's old page is gone
             st = cstate(client)
             scr = pc.build_screen(m.Nav(target, m.HOME_OWNED), get_settings(), loader.cache, savers=settings_state.get('savers')).screen
             settings_state["last_scr"] = scr   # prompt:* dialogs opened from a lane need a screen
             body = render_shell(scr.title, getattr(scr, 'policy', '') if isinstance(getattr(scr, 'policy', ''), str) else "", lane=True)
+            # 2026-12-01: shell first (no white flash), websocket await after — see home
+            await client.connected()
             st["toggle_list"] = lambda: None     # placeholder; reassigned below before any click can fire
             with body:
                 render_rows(scr, st)
@@ -1238,12 +1254,13 @@ def build() -> None:
         # overlay store (co.NAME) through catalog_overlay's validated read/write,
         # and refresh the download screen's catalog cache after a write.
         from nicegui import ui as _ui
-        await client.connected()
         loader.leave_page(client=client.id)
         st = cstate(client)
         if st.get("launch_req") is None:
             st["launch_req"] = lambda req: None
         store = co.overlay_path(Path(os.environ.get("LA_SESSION_MENU_CONFIG_DIR") or ".")) or co.store_path()
+        # 2026-12-01: shell renders before the websocket await — no white flash
+        await client.connected()
         body = render_shell("Local model catalog (overlay store)", "")
         with body:
             _ui.label(str(store)).classes("text-xs opacity-70")
@@ -1541,7 +1558,7 @@ def build() -> None:
             # 2026-12-01 csl parity: a harmonica (accordion) — one collapsible row per provider,
             # triangle header with live Saved/Missing status, detail expands with signup link
             # and the contextual Add key
-            with ui.column().classes("w-full gap-1"):
+            with ui.column().classes("w-full gap-1 apikeys-list"):
                 for slug, name, _sc, url, files in scr.PROVIDERS:
                     try:
                         status = scr._get_provider_status(slug, files)
