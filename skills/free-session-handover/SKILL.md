@@ -19,18 +19,10 @@ need **different model choices**.
 | Cost of a turn | one request | a full Claude Code context EVERY turn (large prompt, many requests) |
 | Model order | `config/dispatch-preferences.json` (`--list`) | see below |
 
-**Session model preferences differ from dispatch (maintainer, 2026-10-21):**
-- **Gemini 3.8 Flash**: best dispatch model, poor session model. A full session burns its free
-  daily quota within a short run.
-- **DeepSeek V4.1 Flash on NVIDIA**: good for dispatch, too slow per turn for a full session.
-  The same holds for local DeepSeek V4 Flash: very slow as a session, feasible as a dispatch.
-- **Mistral Large 4 (Le Chonk) on NVIDIA and GLM 5.3 Flash (thinking)**: the session workhorses.
-  Le Chonk is the top pick (user 2026-10-29): 1.05T total / 52B active MoE, 1M context, fast and
-  strong on tool use. GLM 5.3 Flash is fast and sharp. GLM 5.3 full is GONE — NVIDIA retired it
-  (410 Gone, EOL 2026-10-28T08:00:00Z; live catalog no longer lists z-ai/glm-5.3) and it is off
-  every list: pins, dispatch order, fallback chains.
-- NVIDIA can rate-limit one model **upstream** for hours (429), independent of free-agents' own
-  40 RPM limiter. A session pinned to that model then stalls; plan a successor on another model.
+**Session models differ from dispatch models.** Session workhorses: Mistral Large 4 (Le Chonk)
+and GLM 5.3 Flash. Gemini 3.8 Flash and DeepSeek V4.1 Flash suit dispatch only (quota burn, slow
+turns). NVIDIA can 429 one model upstream for hours, so plan a successor on another model. Detail
+and retirements (GLM 5.3 full is gone): `references/session-models.md`.
 
 ## The handover carrier: state lives on disk, never in context
 
