@@ -247,9 +247,14 @@ def build() -> None:
       .gui-input .q-field--focused .q-field__control { border-color: #00BFFF !important; }
       body:has(.dark-shell) .gui-input .q-field__control { background: #1f1f1f !important; color: #f8f8f8 !important;
                                                            border-color: rgba(255,255,255,0.4) !important; }
-      /* 2026-12-01: api-keys list aligns with the headline's inset — the accordion's header rows
-         carry no extra left padding (menu-item's 1px 5px would offset them) */
+      /* 2026-12-01: api-keys list aligns with the headline's inset — the accordion is a page-root
+         child, so center it like the shell (max-w-3xl mx-auto p-4) and zero the header rows' extra
+         left padding (menu-item's 1px 5px would offset them) */
+      .apikeys-list { max-width: 48rem; margin: 0 auto; padding-left: 16px !important; padding-right: 16px !important; }
       .apikeys-list > .group-header { padding-left: 0 !important; }
+      /* 2026-12-01: tint color follows the dark-shell class in the SAME style recalc — no lag */
+      #tint-layer { background: rgba(255,255,255,var(--ta,1)) !important; }
+      body:has(.dark-shell) #tint-layer { background: rgba(20,20,20,var(--ta,1)) !important; }
       .cycle-row { display: flex; align-items: center; line-height: 1.25; }
       /* ON/OFF value chip: fixed width so a 2- vs 3-letter word never shifts the switch (user 2026-11-05) */
       .cycle-value-bin { display: inline-block; min-width: 3ch; }
@@ -926,7 +931,6 @@ def build() -> None:
                         f"if(r) r.classList.toggle('dark-shell', {'true' if d else 'false'});")
             ui.timer(1.0, _sync_dark)
         if _doc["background_translucent"]:
-            _tint = "20, 20, 20" if _dark else "255, 255, 255"   # dark tint = dealt ink #141414
             # user 2026-11-08: opacity default is capability-dependent — 80% with active
             # native blur, 95% without (50 was unreadable); an explicit saved value wins
             _blur_active = (_doc["background_blur_requested"]
@@ -934,8 +938,10 @@ def build() -> None:
             _pct = _ap.resolve_opacity(_doc, blur_active=_blur_active)
             # blur darkens the backdrop — compensate so more translucent never looks darker
             _alpha = _ap.tint_alpha(_pct, blur_active=_blur_active)
-            ui.element("div").props('id="tint-layer"').style(
-                f"background: rgba({_tint}, {_alpha:.3f})")
+            # 2026-12-01: the tint color is driven by the dark-shell class via CSS (same style
+            # recalc as the mode switch — no separate JS background write, so no lag); only the
+            # opacity lives inline as --ta
+            ui.element("div").props('id="tint-layer"').style(f"--ta: {_alpha:.3f}")
         outer = ("w-full max-w-3xl mx-auto p-4 gap-1 shell-root" + (" lane-shell" if lane else "")
                  + (" dark-shell" if _dark else ""))   # tighter overall spacing (user 2026-11-05)
         with ui.column().classes(outer):
@@ -963,13 +969,12 @@ def build() -> None:
         blur_active = bool(doc2.get("background_blur_requested")) and os.environ.get("LA_GUI_NATIVE") == "1"
         pct = _ap2.resolve_opacity(doc2, blur_active=blur_active)
         alpha = _ap2.tint_alpha(pct, blur_active=blur_active)
-        tint = "20, 20, 20" if dark else "255, 255, 255"
         style = str(doc2.get("tile_emoji_style", _ap2.DEFAULTS["tile_emoji_style"]))
         style_cls = "" if style == "full" else f" tile-emoji-{style}"
         js = (f"var r=document.querySelector('.shell-root');"
               f"if(r) r.classList.toggle('dark-shell', {'true' if dark else 'false'});"
               f"var t=document.getElementById('tint-layer');"
-              f"if(t) t.style.background='rgba({tint}, {alpha:.3f})';"
+              f"if(t) t.style.setProperty('--ta', {alpha:.3f});"  # tint color comes from the class rule
               # any REAL tile on this page (e.g. the theme menu's Back-to-home tile) is a
               # live preview of the tile-emoji treatment (2026-11-22, dummy preview removed)
               f"document.querySelectorAll('.tile-grid .tile-emoji').forEach("
