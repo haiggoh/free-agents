@@ -38,7 +38,8 @@ A successor with different weights, provider or effort resumes from **committed 
 read. The handoff doc holds:
 
 1. **Why it exists**: what ended the previous session, so it is neither re-diagnosed nor repeated.
-2. **State**: commits (short hash + what each delivered), gate results with counts, deferred items.
+2. **State**: commits (short hash + what each delivered), gate results with counts, deferred items,
+   and the **shipping depth** decided so far (or "undecided") — standing rule 3 reads it.
 3. **The goal, verbatim**. Paraphrase loses scope.
 4. **Standing rules**: numbered, blunt, written for a reader with zero context (template below).
 5. **Next action**: one concrete step ("Phase 1 of `docs/plans/<plan>.md`", never "continue").
@@ -117,9 +118,14 @@ A running successor can be messaged directly: `ToolSearch select:SendMessage` �
 1. Autonomous: decide and record instead of asking; stop only for forks that cannot be weighed.
 2. Work only in the named worktree. Never switch the branch of a checkout the launcher resolves
    through.
-3. Commit milestones staged **by path** (never `git add -A`), with the running model's
-   trailer. Push and **ship by default (merge, tag, release)**; a no-release run says so
-   (user 2026-11-30).
+3. Commit milestones staged **by path** (never `git add -A`), with the running model's trailer,
+   and push. **Shipping depth, first match wins:** (a) the handoff states a shipping depth →
+   adopt it, never re-ask; (b) `LA_GH_RELEASE_DENIED=1` (blind-trust with "Always block Github
+   releases") → ship through the tag, rtc-ship skips the release itself, no question; (c)
+   otherwise ask once as plain text plus a push notification (never AskUserQuestion: its timeout
+   never fires in a focused window), start a 5-minute `run_in_background` timer and end the
+   turn; no answer when it fires → the full loop (merge, tag, release). Record the decided depth
+   in the handoff (user 2026-11-30, 2026-12-01).
 4. TDD every change (fails for the right reason, then passes); mutation-check each new guard;
    never weaken a test to get green.
 5. Review each milestone with an independent dispatch (`bin/free-agent-tool.py`) and check every

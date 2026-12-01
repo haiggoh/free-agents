@@ -957,6 +957,9 @@ fi
 # entirely. This is the measured winner from blind_trust_mechanism_probe.py (C1: 0 classifier requests).
 # The old LA_CLASSIFIER_CMD mechanism was never read by Claude Code (0 occurrences in binary).
 BLIND_TRUST_SETTINGS_FILE=""
+# LA_GH_RELEASE_DENIED=1 only where the deny entry is really installed (blind-trust + the
+# setting): rtc-ship reads it — the deny rule alone misses `gh release create` inside a script
+export LA_GH_RELEASE_DENIED=0
 if [ "${LA_AUTO_MODE:-0}" = "1" ] && [ "${LA_BLIND_AUTO:-0}" = "1" ]; then
     _PERM_MODE="bypassPermissions"
     _AUTO_MODE_APPEND="You are running in LOCAL auto mode with blind-trust (bypassPermissions + DESTRUCTIVE_DENY). Every consequential action is allowed without waiting for a safety check."
@@ -976,7 +979,11 @@ if [ "${LA_AUTO_MODE:-0}" = "1" ] && [ "${LA_BLIND_AUTO:-0}" = "1" ]; then
     MCP_FLAG=()
     [ "${LA_ENABLE_MCP:-0}" = "1" ] && MCP_FLAG=(--enable-mcp)
     EXTRA_BT_FLAGS=()
-    [ "${LA_DENY_GH_RELEASE:-0}" = "1" ] && EXTRA_BT_FLAGS+=(--deny-gh-release)
+    if [ "${LA_DENY_GH_RELEASE:-0}" = "1" ]; then
+        EXTRA_BT_FLAGS+=(--deny-gh-release)
+        export LA_GH_RELEASE_DENIED=1
+        echo "🚫 releases: blocked — rtc-ship stops after the tag (\"Always block Github releases in blind-trust mode\")" >&2
+    fi
     # No classifier-capable local model installed -> hide native auto mode from the
     # Shift+Tab cycle (bypass stays reachable; auto cannot be cycled into a dead
     # classifier). Same resolver that picks the default classifier model.

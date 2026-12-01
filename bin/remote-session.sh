@@ -2331,6 +2331,9 @@ if [[ "$MODE" == "launch" ]]; then
         echo "   auto-mode: classifier → ${LA_CLASSIFIER_MODEL:-the session model} (fail-closed; an upstream error refuses the action)"
     fi
 
+    # LA_GH_RELEASE_DENIED=1 only where the deny entry is really installed (blind-trust + the
+    # setting): rtc-ship reads it — the deny rule alone misses `gh release create` inside a script
+    export LA_GH_RELEASE_DENIED=0
     # Blind-trust auto mode (AUTO_MODE_STATE=0): generate settings via the single source of truth.
     if [[ "$AUTO_MODE_STATE" -eq 0 ]]; then
         BLIND_TRUST_SETTINGS_FILE="${TMPDIR:-/tmp}/claude-blind-trust-settings-remote-$$.json"
@@ -2348,7 +2351,11 @@ if [[ "$MODE" == "launch" ]]; then
         MCP_FLAG=()
         [[ "${LA_REMOTE_ENABLE_MCP:-0}" -eq 1 ]] && MCP_FLAG=(--enable-mcp)
         EXTRA_BT_FLAGS=()
-        [[ "${LA_DENY_GH_RELEASE:-0}" -eq 1 ]] && EXTRA_BT_FLAGS+=(--deny-gh-release)
+        if [[ "${LA_DENY_GH_RELEASE:-0}" -eq 1 ]]; then
+            EXTRA_BT_FLAGS+=(--deny-gh-release)
+            export LA_GH_RELEASE_DENIED=1
+            echo "   releases: blocked — rtc-ship stops after the tag (\"Always block Github releases in blind-trust mode\")"
+        fi
         python3 "$SCRIPT_DIR/blind-trust-settings.py" \
             --master "$MASTER_ALLOWLIST_FILE" \
             --profile "$PROFILE_ALLOWLIST_FILE" \

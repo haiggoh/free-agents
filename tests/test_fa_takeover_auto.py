@@ -133,6 +133,16 @@ def test_standing_rules_match_skill():
     assert fa_capture.HANDOVER_STANDING_RULES == rules
 
 
+def test_rule3_resolves_shipping_depth_in_order():
+    """User 2026-12-01: adopt a depth the handoff already decided; LA_GH_RELEASE_DENIED caps it at
+    the tag; otherwise ask as PLAIN TEXT with a 5-minute background timer (AskUserQuestion's own
+    timeout never fires in a focused window — verified with the user) and ship on no answer."""
+    r3 = fa_capture.HANDOVER_STANDING_RULES[2]
+    for needle in ("handoff states a shipping depth", "LA_GH_RELEASE_DENIED=1", "5-minute",
+                   "run_in_background", "never AskUserQuestion", "full loop"):
+        assert needle in r3, (needle, r3)
+
+
 def test_bad_mode_raises(tmp_path):
     import pytest
     with pytest.raises(ValueError, match="mode"):

@@ -38,7 +38,7 @@ REPLY_RESERVE_TOKENS = 8_000        # reserved for the successor's first reply
 HANDOVER_STANDING_RULES = [
     "1. Autonomous: decide and record instead of asking; stop only for forks that cannot be weighed.",
     "2. Work only in the named worktree. Never switch the branch of a checkout the launcher resolves through.",
-    "3. Commit milestones staged **by path** (never `git add -A`), with the running model's trailer. Push and **ship by default (merge, tag, release)**; a no-release run says so (user 2026-11-30).",
+    "3. Commit milestones staged **by path** (never `git add -A`), with the running model's trailer, and push. **Shipping depth, first match wins:** (a) the handoff states a shipping depth → adopt it, never re-ask; (b) `LA_GH_RELEASE_DENIED=1` (blind-trust with \"Always block Github releases\") → ship through the tag, rtc-ship skips the release itself, no question; (c) otherwise ask once as plain text plus a push notification (never AskUserQuestion: its timeout never fires in a focused window), start a 5-minute `run_in_background` timer and end the turn; no answer when it fires → the full loop (merge, tag, release). Record the decided depth in the handoff (user 2026-11-30, 2026-12-01).",
     "4. TDD every change (fails for the right reason, then passes); mutation-check each new guard; never weaken a test to get green.",
     "5. Review each milestone with an independent dispatch (`bin/free-agent-tool.py`) and check every finding against the real code: reviewers hallucinate file names.",
     "6. Resolve model and roster facts when you need them, from the catalog, never from memory.",
