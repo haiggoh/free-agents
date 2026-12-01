@@ -150,6 +150,7 @@ def test_building_the_row_never_reads_the_agent(monkeypatch):
 def test_a_save_refreshes_the_shown_state(monkeypatch, tmp_path):
     """The row shows the agent's REAL resulting state after a toggle (no-hidden-changes)."""
     import session_picker_model as m
+    monkeypatch.setattr(m, "_TAKEOVER_STATE", ["checking…"])  # never inherit another test's read
     state = {"loaded": False}
 
     class FakeWatch:

@@ -49,6 +49,22 @@ class CatalogCacheReadMemo(unittest.TestCase):
         m.write_catalog_cache("nvidia", [m.CatalogModel("nvidia/new-a", True), m.CatalogModel("nvidia/new-b")])
         self.assertEqual([c.model_id for c in m.read_catalog_cache("nvidia")], ["nvidia/new-a", "nvidia/new-b"])
 
+    def test_each_key_part_invalidates_alone(self):
+        # M2 QC: pin BOTH parts of the (mtime_ns, size) key — same size + new mtime, then new
+        # size + old mtime; each must be seen.
+        p = Path(self.tmp.name) / "nvidia.json"
+        m.write_catalog_cache("nvidia", [m.CatalogModel("nvidia/aaaa", True)])
+        self.assertEqual([c.model_id for c in m.read_catalog_cache("nvidia")], ["nvidia/aaaa"])
+        st = p.stat()
+        m.write_catalog_cache("nvidia", [m.CatalogModel("nvidia/bbbb", True)])   # same length
+        self.assertEqual(p.stat().st_size, st.st_size)
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+        self.assertEqual([c.model_id for c in m.read_catalog_cache("nvidia")], ["nvidia/bbbb"])
+        st = p.stat()
+        m.write_catalog_cache("nvidia", [m.CatalogModel("nvidia/cccc-longer", True)])
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+        self.assertEqual([c.model_id for c in m.read_catalog_cache("nvidia")], ["nvidia/cccc-longer"])
+
     def test_corrupt_and_missing_give_none(self):
         self.assertIsNone(m.read_catalog_cache("nvidia"))                  # missing
         (Path(self.tmp.name) / "nvidia.json").write_text("{corrupt")

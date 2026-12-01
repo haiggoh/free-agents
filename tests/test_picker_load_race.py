@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import session_picker_model as m  # noqa: E402
 from picker_harness import RECORDER, REMOTE_INV, PilotCase, inventory_stub  # noqa: E402
+import loadscale  # noqa: E402
 
 pytestmark = pytest.mark.load_sensitive  # drives the real picker in pilot processes
 
@@ -45,9 +46,10 @@ def _sandbox_catalog_cache():
 
 def slow_inventory_stub(text, secs=3):
     """inventory_stub, but the roster takes `secs` seconds to land: a deterministic
-    window in which the UI is live and the roster is not."""
+    window in which the UI is live and the roster is not. The sleep is load-scaled (0.67.11)
+    like the settle window it must outlast — a fixed 3 s lost that race once loadscale worked."""
     return ("#!/bin/sh\n"
-            f"sleep {secs}\n"
+            f"sleep {secs * loadscale.current_scale():.2f}\n"
             "for a in \"$@\"; do [ \"$a\" = --inventory ] && { cat <<'EOF'\n" + text +
             "EOF\nexit 0; }; done\n" + RECORDER.split("\n", 1)[1])
 
@@ -109,13 +111,14 @@ class WarmCacheHydration(PilotCase):
 def models_stub(rows_by_alias, secs=0):
     """inventory_stub plus `--models <alias>` answers (one TSV row set per provider).
     Catalog calls fall through to the recorder, so launches() sees every fetch.
-    secs sleeps before answering ANY call, keeping the whole load in one settle window."""
+    secs sleeps before answering ANY call, keeping the whole load in one settle window
+    (load-scaled, like the window)."""
     cases = []
     for alias, rows in rows_by_alias.items():
         if rows:
             args = " ".join("'" + r.replace("'", "'\\''") + "'" for r in rows)
             cases.append(f"    {alias}) printf '%s\\n' {args} ;;")
-    return ("#!/bin/sh\n" + (f"sleep {secs}\n" if secs else "")
+    return ("#!/bin/sh\n" + (f"sleep {float(secs) * loadscale.current_scale():.2f}\n" if secs else "")
             + "for a in \"$@\"; do [ \"$a\" = --inventory ] && { cat <<'EOF'\n" + REMOTE_INV +
             "EOF\nexit 0; }; done\n"
             "if [ \"$2\" = \"--models\" ]; then\n  case \"$3\" in\n" +

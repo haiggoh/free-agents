@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT / "bin"))
 sys.path.insert(0, str(ROOT / "tests"))
 import session_picker_model as m  # noqa: E402
 from picker_harness import RECORDER, REMOTE_INV, PilotCase  # noqa: E402
+import loadscale  # noqa: E402
 
 # session_picker sys.exit(3)s at import when textual is missing, which would INTERNALERROR the
 # plain `pytest` runner — so only import it when textual is present (repo convention: pilot
@@ -63,7 +64,7 @@ def models_stub(slow_alias=None, secs=3.0):
         '  if [ "$a" = --models ]; then\n'
         '    alias=""; prev=""\n'
         '    for a in "$@"; do [ "$prev" = --models ] && alias="$a"; prev="$a"; done\n'
-        f'    if [ "$alias" = "{slow_alias}" ]; then sleep {secs}; fi\n'
+        f'    if [ "$alias" = "{slow_alias}" ]; then sleep {secs * loadscale.current_scale():.2f}; fi\n'
         '    case "$alias" in\n'
         f'      nvidia-a) printf \'%s\' \'{CAT_NVIDIA}\' ;;\n'
         f'      gemini-flash) printf \'%s\' \'{CAT_GEMINI}\' ;;\n'
@@ -76,9 +77,10 @@ def models_stub(slow_alias=None, secs=3.0):
 
 
 def slow_inventory_stub(text, secs=3.0):
-    """The roster itself lands late: a deterministic window with the UI live but no roster."""
+    """The roster itself lands late: a deterministic window with the UI live but no roster.
+    Load-scaled (0.67.11), like the settle window it must outlast."""
     return ("#!/bin/sh\n"
-            f"sleep {secs}\n"
+            f"sleep {secs * loadscale.current_scale():.2f}\n"
             'for a in "$@"; do [ "$a" = --inventory ] && { cat <<\'EOF\'\n' + text +
             "EOF\nexit 0; }; done\n" + RECORDER.split("\n", 1)[1])
 

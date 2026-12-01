@@ -81,7 +81,7 @@ class SlowWorldCase(PilotCase):
                          + inventory_stub(LOCAL_INV).split("\n", 1)[1])
         remote = Path(self.env["CSL_REMOTE_LAUNCHER"])
         remote.write_text(models_stub({alias: [f"{prov}/slow-model-{i:04d}\t{{}}" for i in range(ROWS)]
-                                       for alias, prov in PROVIDERS.items()}, secs=f"{self.injected_s:.2f}"))
+                                       for alias, prov in PROVIDERS.items()}, secs=INJECTED_S))  # scales itself
         remote.chmod(0o755)
         _write_hf_cache(self.env["LA_HF_PARAMS_CACHE"])
         self.hits = []                           # (boundary name, ran on the main thread)
@@ -188,6 +188,32 @@ class SlowWorldCase(PilotCase):
                 f"top lags {[round(x, 3) for x in r.lags]}\n  slow boundaries run ON the UI thread: "
                 f"{r.ui_thread_hits or 'none'}\n  main-thread frames while stalled:\n    "
                 + "\n    ".join(r.stalled_frames or ["(none sampled)"]))
+
+
+class TakeoverStateIsReadAtStart(PilotCase):
+    """M2 QC: the settings row only SHOWS the remembered agent state (0.67.11), so a picker
+    that never reads it at start would show 'checking…' forever. Fails if the start-up
+    background read (_takeover_state_async) is dropped."""
+
+    def test_the_agent_state_is_read_in_the_background_at_start(self):
+        m = self.m
+        reads = []
+
+        class FakeWatch:
+            def status(self):
+                reads.append(threading.current_thread() is threading.main_thread())
+                return {"installed": True, "loaded": True, "plist": ""}
+        old_mod, old_state = m.takeover_watch_module, m._TAKEOVER_STATE[0]
+        m.takeover_watch_module = lambda: FakeWatch()
+        m._TAKEOVER_STATE[0] = "checking…"
+        self.addCleanup(setattr, m, "takeover_watch_module", old_mod)
+        self.addCleanup(m._TAKEOVER_STATE.__setitem__, 0, old_state)
+
+        async def scenario(app, pilot, h):
+            await h.wait_for(lambda: m._takeover_watch_state_label() == "loaded",
+                             "the agent state to be read at start")
+        self.run_picker(scenario)
+        self.assertEqual(reads, [False], "the state must be read once, off the UI thread")
 
 
 class PickerStaysResponsiveUnderLoad(SlowWorldCase):

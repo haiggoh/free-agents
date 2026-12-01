@@ -67,6 +67,22 @@ class HfCacheReadMemo(unittest.TestCase):
         self._write({"org/m": _entry(ctx=262144), "org/other": _entry()})
         self.assertEqual(efp.hf_context("org/m"), 262144)
 
+    def test_each_key_part_invalidates_alone(self):
+        # M2 QC: a rewrite that changes BOTH size and mtime cannot tell a size-only or an
+        # mtime-only key from the real one. Same size + new mtime, then new size + old mtime.
+        at = float(int(time.time()))                         # one stamp: the JSON length is stable
+        self._write({"org/m": _entry(ctx=4096, at=at)})
+        self.assertEqual(efp.hf_context("org/m"), 4096)
+        st = self.path.stat()
+        self._write({"org/m": _entry(ctx=8192, at=at)})     # same byte length, new content
+        self.assertEqual(self.path.stat().st_size, st.st_size)
+        os.utime(self.path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+        self.assertEqual(efp.hf_context("org/m"), 8192, "a same-size rewrite was served stale")
+        st = self.path.stat()
+        self._write({"org/m": _entry(ctx=262144, at=at)})   # longer content ...
+        os.utime(self.path, ns=(st.st_atime_ns, st.st_mtime_ns))   # ... under the OLD mtime
+        self.assertEqual(efp.hf_context("org/m"), 262144, "a same-mtime rewrite was served stale")
+
     def test_corrupt_and_missing_give_empty(self):
         self.assertEqual(dict(efp._read_hf_cache()), {})                   # missing
         self.path.write_text("{not json")
