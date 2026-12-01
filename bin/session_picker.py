@@ -1413,7 +1413,7 @@ class Picker(PointerShapeMixin, App):
         # (flake-pre-existing-pty-picker: Errno 66 rmtree race with _gather_stats_async).
         self._bg_stop = threading.Event()
         self._bg_threads = []
-        for target in (self._detect_hw_async, self._gather_stats_async):
+        for target in (self._detect_hw_async, self._gather_stats_async, self._takeover_state_async):
             t = threading.Thread(target=target, daemon=True)
             self._bg_threads.append(t)
             t.start()
@@ -1550,6 +1550,21 @@ class Picker(PointerShapeMixin, App):
         except RuntimeError:
             pass    # 0.53.0: loop already closed during shutdown — the flake's warning source
 
+    def _takeover_state_async(self):
+        """0.67.11: the takeover watch agent's state (`launchctl list`) is read here, off the UI
+        thread — the settings row used to run it on every render; repaint once it lands."""
+        m.refresh_takeover_watch_state()
+        if self._bg_stop is not None and self._bg_stop.is_set():
+            return
+
+        def apply():
+            if not getattr(self, "pending_prompt", None):
+                self._rerender_keep_focus()
+        try:
+            self.call_from_thread(apply)
+        except Exception:
+            pass    # loop closed/cancelled during shutdown, as _detect_hw_async
+
     def _detect_hw_async(self):
         """Background hardware detection: runs after the menu is already painted, caches
         the result, and re-renders only if the values actually changed."""
@@ -1624,6 +1639,7 @@ class Picker(PointerShapeMixin, App):
                         a.local_capable = bool(catalog_local_capable(a.provider, a.model_id or a.alias))
                     except Exception:
                         pass
+            m._anthropic_base_providers()   # 0.67.11: its one-time registry parse, here not in a render
         try:
             self.call_from_thread(self._loaded, kind, data, err)
         except RuntimeError:

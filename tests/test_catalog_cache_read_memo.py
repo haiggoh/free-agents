@@ -66,5 +66,26 @@ class CatalogCacheReadMemo(unittest.TestCase):
         self.assertIsNot(again[0], first[0])
 
 
+class FormatContextImportOnce(unittest.TestCase):
+    """0.67.11: _format_context ran `import estimate_model_footprint` per row. That import always
+    fails (the file is estimate-model-footprint.py) and Python never caches a FAILED import, so
+    every row re-scanned sys.path on the picker's UI thread. Fails if the import is retried."""
+
+    def test_the_delegate_import_is_attempted_once(self):
+        import builtins
+        m._FP_FORMAT_CONTEXT.clear()
+        self.addCleanup(m._FP_FORMAT_CONTEXT.clear)
+        real, attempts = builtins.__import__, []
+
+        def counting(name, *a, **k):
+            if name == "estimate_model_footprint":
+                attempts.append(name)
+            return real(name, *a, **k)
+        with mock.patch.object(builtins, "__import__", side_effect=counting):
+            labels = {m._format_context(131072) for _ in range(100)}
+        self.assertEqual(labels, {"128k"})               # the label itself is unchanged
+        self.assertLessEqual(len(attempts), 1, f"import attempted {len(attempts)} times")
+
+
 if __name__ == "__main__":
     unittest.main()

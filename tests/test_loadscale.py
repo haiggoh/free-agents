@@ -50,6 +50,17 @@ class LoadScaleTests(unittest.TestCase):
         self.assertIsInstance(la, float)
         self.assertGreaterEqual(la, 0.0)
 
+    def test_load_avg1_reads_the_kernel_without_a_locale(self):
+        # 0.67.11: macOS `sysctl -n vm.loadavg` prints '{ 6,66 … }' under a decimal-comma locale;
+        # float('6,66') raised and the 1.0 fallback made EVERY load-scaled wait x1 on such a box.
+        # os.getloadavg() is locale-free and spawns no subprocess (the responsiveness guard
+        # calls this on the UI thread). Fails if load_avg1 ignores the kernel's own reading.
+        from unittest import mock
+        with mock.patch.object(loadscale.os, "getloadavg", return_value=(7.5, 3.0, 1.0)), \
+                mock.patch.object(loadscale.subprocess, "run",
+                                  side_effect=AssertionError("load_avg1 spawned a subprocess")):
+            self.assertEqual(loadscale.load_avg1(), 7.5)
+
     def test_current_scale_sampled_per_call_and_in_range(self):
         s = loadscale.current_scale()
         self.assertGreaterEqual(s, 1.0)

@@ -122,9 +122,52 @@ def test_row_shows_watch_agent_state(monkeypatch):
         def status(self):
             return {"installed": True, "loaded": True, "plist": "/tmp/x.plist"}
     monkeypatch.setattr(m, "takeover_watch_module", lambda: FakeWatch())
+    # 0.67.11: the state is read OFF the render path (picker start + after a save), then shown.
+    assert m.refresh_takeover_watch_state() == "loaded"
     lane = m.RemoteScreen(m.Settings(), _remote_agents(), owner=m.HOME_OWNED)
     label = {a.key: a for a in lane.actions()}["i"].label
     assert "agent: loaded" in label
+
+
+def test_building_the_row_never_reads_the_agent(monkeypatch):
+    """0.67.11: every render built this row, and its label ran `launchctl list` (a subprocess,
+    ~0.25 s) on the picker's UI thread. Fails if the label reads the agent again."""
+    import session_picker_model as m
+
+    reads = []
+
+    class FakeWatch:                       # counts, never raises: the label swallows exceptions
+        def status(self):
+            reads.append(1)
+            return {"installed": True, "loaded": True, "plist": ""}
+    monkeypatch.setattr(m, "takeover_watch_module", lambda: FakeWatch())
+    lane = m.RemoteScreen(m.Settings(), _remote_agents(), owner=m.HOME_OWNED)
+    label = {a.key: a for a in lane.actions()}["i"].label
+    assert "agent: " in label
+    assert reads == [], f"building the row read the agent's state {len(reads)} time(s)"
+
+
+def test_a_save_refreshes_the_shown_state(monkeypatch, tmp_path):
+    """The row shows the agent's REAL resulting state after a toggle (no-hidden-changes)."""
+    import session_picker_model as m
+    state = {"loaded": False}
+
+    class FakeWatch:
+        def install(self, dry_run=False):
+            state["loaded"] = True
+            return 0
+
+        def uninstall(self, dry_run=False):
+            state["loaded"] = False
+            return 0
+
+        def status(self):
+            return {"installed": state["loaded"], "loaded": state["loaded"], "plist": ""}
+    monkeypatch.setattr(m, "takeover_watch_module", lambda: FakeWatch())
+    m.save_auto_takeover_with_watch(tmp_path, True)
+    assert m._takeover_watch_state_label() == "loaded"
+    m.save_auto_takeover_with_watch(tmp_path, False)
+    assert m._takeover_watch_state_label() == "not installed"
 
 
 def test_save_with_watch_installs_and_uninstalls(monkeypatch, tmp_path):

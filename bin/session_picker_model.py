@@ -42,15 +42,26 @@ import emoji_constants as ec
 import cloud_session_env as cse
 
 
+_FP_FORMAT_CONTEXT: list = []
+
+
 def _format_context(n) -> str:
     """2026-11-22 hotfix: short context label ('1M', '256k', '200k'); '' when unknown. Delegates to
     estimate-model-footprint.format_context when that module is importable (bin/ is on sys.path
-    inside the picker), else a local equivalent so this module never fails on the import."""
-    try:
-        import estimate_model_footprint as _fp  # bin/ is on sys.path in the picker process
-        return _fp.format_context(n)
-    except Exception:
-        pass
+    inside the picker), else a local equivalent so this module never fails on the import.
+    0.67.11: the import is attempted ONCE — Python never caches a failed import, and this one
+    fails (the file name has hyphens), so it re-scanned sys.path on every row of a regroup."""
+    if not _FP_FORMAT_CONTEXT:
+        try:
+            import estimate_model_footprint as _fp  # bin/ is on sys.path in the picker process
+            _FP_FORMAT_CONTEXT.append(_fp.format_context)
+        except Exception:
+            _FP_FORMAT_CONTEXT.append(None)
+    if _FP_FORMAT_CONTEXT[0] is not None:
+        try:
+            return _FP_FORMAT_CONTEXT[0](n)
+        except Exception:
+            pass
     try:
         if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
             return ""
@@ -1197,19 +1208,30 @@ def takeover_watch_module():
         return None
 
 
-def _takeover_watch_state_label() -> str:
+_TAKEOVER_STATE = ["checking…"]
+
+
+def refresh_takeover_watch_state() -> str:
+    """Read the watch agent's real state and remember it for the settings row. 0.67.11: never
+    from a render — status() runs `launchctl list` (~0.25 s), and the row's label ran it on the
+    picker's UI thread on EVERY render; the picker calls this in a background thread at start,
+    and save_auto_takeover_with_watch after a toggle."""
     tw = takeover_watch_module()
     if tw is None:
-        return "n/a"
-    try:
-        st = tw.status()
-    except Exception:
-        return "unknown"
-    if st.get("loaded"):
-        return "loaded"
-    if st.get("installed"):
-        return "installed"
-    return "not installed"
+        label = "n/a"
+    else:
+        try:
+            st = tw.status()
+        except Exception:
+            st = None
+        label = ("unknown" if st is None else "loaded" if st.get("loaded")
+                 else "installed" if st.get("installed") else "not installed")
+    _TAKEOVER_STATE[0] = label
+    return label
+
+
+def _takeover_watch_state_label() -> str:
+    return _TAKEOVER_STATE[0]
 
 
 def save_auto_takeover_with_watch(config_dir, value: bool) -> str | None:
@@ -1223,6 +1245,7 @@ def save_auto_takeover_with_watch(config_dir, value: bool) -> str | None:
         except Exception as exc:
             if warning is None:
                 warning = f"takeover watch agent: {exc}"
+    refresh_takeover_watch_state()      # the row shows the RESULTING state, read once here
     return warning
 
 

@@ -36,6 +36,7 @@ import loadscale  # noqa: E402
 from picker_harness import LOCAL_INV, PilotCase, PilotHelper, inventory_stub  # noqa: E402
 from test_picker_load_race import models_stub  # noqa: E402
 
+BIN = Path(__file__).resolve().parents[1] / "bin"
 BUDGET_S = 0.150
 INJECTED_S = 0.8
 ROWS = 2000
@@ -132,11 +133,14 @@ class SlowWorldCase(PilotCase):
             while not stop.wait(0.01):
                 if time.perf_counter() - last_tick[0] < 0.06:
                     continue
-                f, stack = sys._current_frames().get(main_id), []
-                while f is not None and len(stack) < 4:
-                    stack.append(f"{Path(f.f_code.co_filename).name}:{f.f_lineno} {f.f_code.co_name}")
+                f, stack, ours = sys._current_frames().get(main_id), [], None
+                while f is not None and len(stack) < 60:
+                    where = f"{Path(f.f_code.co_filename).name}:{f.f_lineno} {f.f_code.co_name}"
+                    stack.append(where)
+                    if ours is None and str(BIN) in f.f_code.co_filename:
+                        ours = where             # the innermost frame in OUR code names the culprit
                     f = f.f_back
-                frames[" < ".join(stack)] += 1
+                frames[f"ours={ours} | " + " < ".join(stack[:3])] += 1
 
         async def main():
             app = self.sp.Picker("home", args)
@@ -196,6 +200,7 @@ class PickerStaysResponsiveUnderLoad(SlowWorldCase):
                          {p: ROWS for p in PROVIDERS.values()}, "not every catalog landed")
         self.assertIn("hf-warm", [n for n, _ in self.hits], "no HF warm-up ran")
         self.assertIn("hw-probe", [n for n, _ in self.hits], "the estimator's device read never ran")
+        print("\n[responsiveness] " + self.report(r))       # the margin, visible with -s
         self.assertLess(r.worst_s, BUDGET_S * loadscale.current_scale(), self.report(r))
 
     def test_probe_catches_a_planted_ui_thread_stall(self):
