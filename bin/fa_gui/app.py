@@ -226,17 +226,19 @@ def build() -> None:
       body:has(.dark-shell) .q-btn--standard:not(.btn-primary) { color: #f8f8f8 !important; }
       body:has(.dark-shell) .q-btn--standard:not(.btn-primary):hover { background: #2a2a2a !important; }
       /* 2026-12-01: outline button in the tile language — 1px ink border, 16px radius (tile
-         radius), transparent bg, ink text, cyan border on hover; NOT a filled blue button */
-      .btn-outline { background: transparent !important; color: #141414 !important;
+         radius), transparent bg, ink text, cyan border on hover; NOT a filled blue button.
+         Selectors carry .q-btn so Quasar's own .q-btn rule (loaded after our head HTML) cannot
+         overrule the redesign — same trap as the toggle redesign (wrapper-attribute state) */
+      .q-btn.btn-outline { background: transparent !important; color: #141414 !important;
                      border: 1px solid rgba(20,20,20,0.35) !important; border-radius: 16px !important;
                      box-shadow: none !important; text-transform: none !important; padding: 4px 14px !important; }
-      .btn-outline:hover { border-color: #00BFFF !important; color: #00BFFF !important; }
-      body:has(.dark-shell) .btn-outline { color: #f8f8f8 !important; border-color: rgba(255,255,255,0.4) !important; }
-      /* action rows that happen to be links (e.g. Signup) read as menu items, not tiny blue links */
-      a.action-link { color: #141414 !important; text-decoration: none !important; font-size: 1.0625rem !important; cursor: pointer; }
-      a.action-link:hover { color: #00BFFF !important; }
-      body:has(.dark-shell) a.action-link { color: #f8f8f8 !important; }
-      body:has(.dark-shell) a.action-link:hover { color: #7ea6e0 !important; }
+      .q-btn.btn-outline:hover { border-color: #00BFFF !important; color: #00BFFF !important; }
+      body:has(.dark-shell) .q-btn.btn-outline { color: #f8f8f8 !important; border-color: rgba(255,255,255,0.4) !important; }
+      /* action rows that happen to be links read as menu items, not tiny blue links */
+      a.action-link, a.q-link.action-link { color: #141414 !important; text-decoration: none !important; font-size: 1.0625rem !important; cursor: pointer; background: none !important; }
+      a.action-link:hover, a.q-link.action-link:hover { color: #00BFFF !important; }
+      body:has(.dark-shell) a.action-link, body:has(.dark-shell) a.q-link.action-link { color: #f8f8f8 !important; }
+      body:has(.dark-shell) a.action-link:hover, body:has(.dark-shell) a.q-link.action-link:hover { color: #7ea6e0 !important; }
       .cycle-row { display: flex; align-items: center; line-height: 1.25; }
       /* ON/OFF value chip: fixed width so a 2- vs 3-letter word never shifts the switch (user 2026-11-05) */
       .cycle-value-bin { display: inline-block; min-width: 3ch; }
@@ -924,12 +926,16 @@ def build() -> None:
             ui.element("div").classes("title-spacer").style("height: 26px")   # empty spacer row, title-height
             return ui.column().classes("w-full gap-1" + (" lane-body" if lane else ""))
 
-    def _apply_appearance_live(store, key: str, st: dict) -> None:
+    def _apply_appearance_live(store, key: str, st: dict, pending: "dict | None" = None) -> None:
         """Apply an appearance change IN PLACE, no page reload (user 2026-11-20: the
         reload flashed white). Toggles the dark-shell class and re-tints #tint-layer via
-        JS; presentation swaps rows/tiles via the existing rerender hook."""
+        JS; presentation swaps rows/tiles via the existing rerender hook. `pending` is the
+        not-yet-saved patch — the JS runs BEFORE the fsync'ing save so the tint does not
+        lag the toggle (user 2026-12-01)."""
         from fa_gui import appearance as _ap2
         doc2 = _ap2.load(store)
+        if pending:
+            doc2.update(pending)
         dark = _effective_dark(doc2)
         blur_active = bool(doc2.get("background_blur_requested")) and os.environ.get("LA_GUI_NATIVE") == "1"
         pct = _ap2.resolve_opacity(doc2, blur_active=blur_active)
@@ -1045,10 +1051,11 @@ def build() -> None:
                                 raw = {}
                             if "background_blur_requested" not in raw:
                                 patch["background_blur_requested"] = True
-                        ap.save(store, patch)
-                        v.set_text("ON" if on else "OFF")
+                        # UI first, fsync'ing save second — the toggle must not lag the write
                         if not launch_only:
-                            _apply_appearance_live(store, k, st)
+                            _apply_appearance_live(store, k, st, pending=patch)
+                        v.set_text("ON" if on else "OFF")
+                        ap.save(store, patch)
 
                     sw = ui.checkbox("", value=bool(doc[key]),
                                      on_change=lambda e, k=key, v=val: _set(e.value, k, v)).classes("switch")
@@ -1546,8 +1553,35 @@ def build() -> None:
                     hdr.on("click", _toggle)
                     with box:
                         if url:
-                            ui.link("Signup", url).classes("action-link")
-                        ui.button("Add key", on_click=lambda s=slug: ui.navigate.to(f"/prompt:keys:key:{s}")).classes("btn-outline")
+                            # csl parity phrasing (2026-12-01): "Open {name} signup page"
+                            ui.link(f"Open {name} signup page", url, new_tab=True).classes("action-link")
+                        ui.button("Add key",
+                                  on_click=lambda s=slug: ui.navigate.to(f"/prompt:keys:key:{s}")
+                                  ).props('flat unelevated no-caps').classes("btn-outline")
+                        # csl parity: the third accordion row hides/shows the provider in the
+                        # remote choose-model list (key stays on disk)
+                        _hidden_lbl = {"v": None}
+
+                        def _hide_row(s=slug):
+                            s_set = get_settings()
+                            hidden = list(getattr(s_set, "hidden_providers", None) or [])
+                            if s in hidden:
+                                hidden.remove(s)
+                            else:
+                                hidden.append(s)
+                            s_set.hidden_providers = hidden
+                            if getattr(s_set, "on_hidden_providers_saved", None):
+                                s_set.on_hidden_providers_saved(hidden)
+                            _hidden_lbl["v"].set_text(_hide_label(s))
+
+                        def _hide_label(s=slug):
+                            s_set = get_settings()
+                            hidden = s in set(getattr(s_set, "hidden_providers", None) or [])
+                            return (f"{'Show' if hidden else 'Hide'} this provider in the choose-model list")
+
+                        _hidden_lbl["v"] = ui.label(_hide_label(slug)).classes("menu-item row-action")
+                        _hidden_lbl["v"].props["data-hide-provider"] = slug
+                        _hidden_lbl["v"].on("click", _hide_row)
         if full_path.startswith("runtime_versions:"):
             # csl parity: the version list csl's VersionsScreen shows as an OptionList —
             # clicking a row runs the op for that version (remove confirms first)
