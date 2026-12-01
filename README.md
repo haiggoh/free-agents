@@ -107,6 +107,24 @@ System Settings → Privacy & Security), so use the one-liner, or `bash install-
 Each release also ships `free-agents-<version>.tar.gz`, the same files as the plugin, for offline
 inspection.
 
+### Dependencies: checked and installed at launch (0.68.0)
+
+Whichever route you picked, you end up running `csl` — and `csl` now checks its own runtime
+before launching: bash 4+, a Python 3.10–3.14, the session-picker venv, and `litellm[proxy]`
+(the remote-session proxy). Whatever is missing is installed automatically: Homebrew first when
+it is present, otherwise without Homebrew (micromamba for bash, uv for Python and LiteLLM, pipx
+for LiteLLM when available). No sudo is ever needed, and no-brew installs go under
+`~/.local/share/free-agents/` — user data, never the versioned plugin cache. On an interactive
+terminal you are asked once before anything installs (`--yes` or `FA_AUTO_INSTALL=1` skips the
+question); a non-interactive run prints the exact command to run and exits 3 instead.
+`--help`, `--dry-run` and `--inventory` never install anything. Every route is verified by its
+outcome, not by the installer's exit code, and a failed install exits non-zero naming the item.
+
+The same launch also puts the `free-agents` and `free-agent` aliases of `csl` on your PATH:
+declared in the plugin's `shortcuts` file for get-haiggoh, written by the one-line installer, or
+created on first session start by the plugin's SessionStart hook (newest-copy wrappers in
+`~/.local/bin`; files not written by free-agents are never overwritten).
+
 ## First run
 
 Commands below run in an **ordinary terminal**, not at the Claude Code prompt. `csl` is on your PATH

@@ -1,8 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [0.68.0] — 2026-12-01 — runtime bootstrap: a marketplace install works on a stock Mac
 
-### Added — runtime bootstrap: a marketplace install works on a stock Mac
+### Added
 - **`bin/fa-runtime.sh`** finds or installs the runtime `csl` needs — bash 4+, Python
   3.10–3.14, the picker venv, `litellm[proxy]` — Homebrew first; without brew: micromamba
   (bash), uv (python, litellm), pipx-else-uv-tool for litellm. Every route is verified by
