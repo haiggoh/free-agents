@@ -86,8 +86,8 @@ class TileEmojiCssTests(unittest.TestCase):
                          "user: subdued hover must NOT go full color")
 
     def test_hover_full_theme_scales_up(self):
-        self.assertIn("transform: scale(1.02)", self.src,
-                      "full-color emojis react harder on hover (+2% scale, user 2026-12-01)")
+        self.assertIn(".tile-grid .tile:hover .tile-emoji { filter: brightness(1.25); transform: scale(1.02); }", self.src,
+                      "every tile emoji reacts on hover: brightness + 2% scale (user 2026-12-01)")
 
     def test_hover_noto_swaps_to_color_noto(self):
         self.assertIn(".tile-grid .tile:hover .tile-emoji-noto { font-family: 'NotoColorEmoji';", self.src)
@@ -98,7 +98,7 @@ class TileEmojiCssTests(unittest.TestCase):
         self.assertNotIn("rgba(0,191,255,0.25)", self.src, "user rejected the cyan overlay")
         self.assertIn(".tile:hover { background: #c9ecff !important;", self.src,
                       "full theme: tile background goes solid on hover")
-        self.assertIn(".tile-grid .tile:hover .tile-emoji { filter: brightness(1.25); }", self.src)
+        self.assertIn("filter: brightness(1.25)", self.src)
 
     def test_about_screen_content_rendered(self):
         self.assertIn("isinstance(scr, m.AboutScreen)", self.src,

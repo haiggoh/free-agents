@@ -32,9 +32,9 @@ DEFAULTS: dict[str, Any] = {
     # 2026-11-20: follow the OS light/dark instead of the store's dark_mode (read at window
     # creation, native mode only — blur/vibrancy are native-only); browser mode: no effect
     "follow_system_appearance": True,                # ON by default (user 2026-11-22)
-    # theme option: modern-tile emoji treatment — "noto" (DEFAULT, user 2026-12-01) |
-    # "subdued" (dark near-black light mode) | "full" (Apple color emoji)
-    "tile_emoji_style": "noto",
+    # theme option: modern-tile emoji treatment — "subdued" (DEFAULT again, user 2026-12-01) |
+    # "noto" (mono line-art, color on hover) | "full" (Apple color emoji)
+    "tile_emoji_style": "subdued",
 }
 
 DEFAULT_OPACITY_BLUR_ACTIVE = 25     # user 2026-12-01: translucent default is 25%...

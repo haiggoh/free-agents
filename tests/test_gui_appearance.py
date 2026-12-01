@@ -158,7 +158,7 @@ class StoreTests(unittest.TestCase):
         self.assertIs(ap.DEFAULTS["background_blur_requested"], False)
         self.assertIs(ap.DEFAULTS["dark_mode"], False)
         self.assertIs(ap.DEFAULTS["follow_system_appearance"], True)
-        self.assertEqual(ap.DEFAULTS["tile_emoji_style"], "noto")
+        self.assertEqual(ap.DEFAULTS["tile_emoji_style"], "subdued")
         self.assertEqual(ap.SCHEMA_VERSION, 1)
 
     def test_opacity_default_is_25(self):
