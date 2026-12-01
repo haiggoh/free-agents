@@ -94,6 +94,35 @@ class WatchKeyTests(unittest.TestCase):
         self.assertEqual(k0, nw.watch_key(doc, 100.0), "no change -> no re-apply")
 
 
+class ResolvedDarkStateTests(unittest.TestCase):
+    def setUp(self):
+        nw._state["dark"] = None
+        nw._on_change = None
+
+    def tearDown(self):
+        nw._state["dark"] = None
+        nw._on_change = None
+
+    def test_resolved_dark_and_change_callback(self):
+        self.assertIsNone(nw.resolved_dark())
+        seen = []
+        nw.set_on_change(seen.append)
+        nw._set_resolved(True)
+        self.assertTrue(nw.resolved_dark())
+        self.assertEqual(seen, [True], "callback fires once per change")
+        nw._set_resolved(True)
+        self.assertEqual(seen, [True], "no refire on same value")
+        nw._set_resolved(False)
+        self.assertEqual(seen, [True, False])
+
+    def test_app_uses_the_shared_resolved_dark_in_native_mode(self):
+        src = (Path(__file__).resolve().parents[1] / "bin/fa_gui/app.py").read_text()
+        self.assertIn("nw.resolved_dark()", src,
+                      "the web UI must read the poller's resolved dark, not just doc.dark_mode — "
+                      "else tiles and blur disagree at 0% opacity (user 2026-12-01)")
+        self.assertIn("_effective_dark", src)
+
+
 class ApplyMaterialTests(unittest.TestCase):
     def test_sets_only_when_different_and_walks_subviews(self):
         dark_vev = FakeVEV("old")

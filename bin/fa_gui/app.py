@@ -413,6 +413,22 @@ def build() -> None:
         except Exception:
             return False
 
+    def _effective_dark(doc) -> bool:
+        """The dark mode the UI (dark-shell CSS) and the native blur MATERIAL must agree on.
+        2026-12-01 regression fix: the UI used doc.dark_mode while the material resolved
+        follow_system_appearance -> system, so flipping the app switch changed tiles but not
+        the blur at 0% opacity. Native mode: the vibrancy poller's follow-aware resolution
+        (same process) wins; browser mode has no system appearance -> the stored value."""
+        if os.environ.get("LA_GUI_NATIVE") == "1":
+            try:
+                from fa_gui import native_window as nw
+                rd = nw.resolved_dark()
+                if rd is not None:
+                    return bool(rd)
+            except Exception:
+                pass
+        return bool(doc.get("dark_mode"))
+
     def _tile_emoji_style() -> str:
         """The modern-tile emoji treatment: subdued (default again, user 2026-12-01) | noto | full.
         Read per render like _modern(); any store error -> the default."""
@@ -842,7 +858,20 @@ def build() -> None:
         # dark mode tints dark and marks the shell so the dark tokens apply
         from fa_gui import appearance as _ap
         _doc = _ap.load(_ap.store_path())
-        _dark = bool(_doc["dark_mode"])
+        _dark = _effective_dark(_doc)
+        if os.environ.get("LA_GUI_NATIVE") == "1":
+            # keep the shell class in sync with the native poller's resolved dark (system flips
+            # land here within ~1 s; no restart, no reload)
+            _last = {"dark": _dark}
+            def _sync_dark():
+                d = _effective_dark(_ap.load(_ap.store_path()))
+                if d != _last["dark"]:
+                    _last["dark"] = d
+                    from nicegui import ui as _ui
+                    _ui.run_javascript(
+                        f"var r=document.querySelector('.shell-root');"
+                        f"if(r) r.classList.toggle('dark-shell', {'true' if d else 'false'});")
+            ui.timer(1.0, _sync_dark)
         if _doc["background_translucent"]:
             _tint = "20, 20, 20" if _dark else "255, 255, 255"   # dark tint = dealt ink #141414
             # user 2026-11-08: opacity default is capability-dependent — 80% with active
@@ -873,7 +902,7 @@ def build() -> None:
         JS; presentation swaps rows/tiles via the existing rerender hook."""
         from fa_gui import appearance as _ap2
         doc2 = _ap2.load(store)
-        dark = bool(doc2.get("dark_mode"))
+        dark = _effective_dark(doc2)
         blur_active = bool(doc2.get("background_blur_requested")) and os.environ.get("LA_GUI_NATIVE") == "1"
         pct = _ap2.resolve_opacity(doc2, blur_active=blur_active)
         alpha = _ap2.tint_alpha(pct, blur_active=blur_active)

@@ -50,6 +50,30 @@ def resolve_dark_mode(doc: dict, system_dark: bool) -> bool:
 
 import time
 
+_state = {"dark": None}   # the resolved (follow-aware) dark mode, shared with the web UI
+_on_change = None
+
+
+def resolved_dark():
+    """The follow-aware dark mode the native window currently applies (None before first poll)."""
+    return _state["dark"]
+
+
+def set_on_change(cb) -> None:
+    """cb(dark: bool) fires on the MAIN thread whenever the resolved dark mode changes."""
+    global _on_change
+    _on_change = cb
+
+
+def _set_resolved(dark: bool) -> None:
+    if _state["dark"] != dark:
+        _state["dark"] = dark
+        if _on_change is not None:
+            try:
+                _on_change(dark)
+            except Exception:
+                pass
+
 
 def watch_key(doc: dict, mtime) -> tuple:
     """PURE: what the poller compares. ANY store save (mtime) re-triggers a re-apply, plus the
@@ -106,6 +130,7 @@ def apply_vibrancy_patch() -> None:
                 except Exception:
                     sys_dark = False
                 dark = resolve_dark_mode(doc, sys_dark)
+                _set_resolved(dark)
                 const_name = MATERIAL_BY_NAME[material_name_for(dark)]
                 material = getattr(AppKit, const_name)
                 for sub in self.webview.subviews():
@@ -134,6 +159,7 @@ def apply_vibrancy_patch() -> None:
                     except Exception:
                         sys_dark = False
                     dark = resolve_dark_mode(doc, sys_dark)
+                    _set_resolved(dark)
                     material = getattr(AppKit, MATERIAL_BY_NAME[material_name_for(dark)])
                     _apply_material_to_all_windows(AppKit, material)
                 except Exception:
