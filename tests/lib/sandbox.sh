@@ -27,7 +27,9 @@ LA_TEST_SANDBOX_REPO="${LA_TEST_SANDBOX_REPO:-$(cd -P "$(dirname "${BASH_SOURCE[
 
 # Config files every launcher sources unconditionally. Data files (catalogues, rosters) are
 # opt-in via extra arguments, because their presence changes what config-lib.sh derives.
-LA_TEST_SANDBOX_CONFIG_LIBS=(config-lib.sh emoji.sh)
+# remote-registry.json: since 0.69.0 remote-session.sh reads the paid-provider set from it and
+# aborts when it cannot (a real install always ships it).
+LA_TEST_SANDBOX_CONFIG_LIBS=(config-lib.sh emoji.sh remote-registry.json)
 
 la_test_sandbox() {
   local dest="${1:?la_test_sandbox: destination directory required}"; shift
