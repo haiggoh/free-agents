@@ -309,10 +309,31 @@ _entry_for() { # _entry_for <alias>  -> the roster line, or empty
     done
     return 1
 }
-_visible() { # tier filter: hide trials and paid_only unless asked
+# 0.69.0: providers whose registry tier is `paid` (measured refusing free use). Loaded once from
+# the registry module, newline-wrapped (bash 3.2: no declare -A). A failed lookup ABORTS: showing
+# paid rows as free because the registry could not be read is the failure this guards against.
+PAID_LABEL="💳 paid — fails without credits"
+_PAID_SET=""
+_provider_paid() {
+    if [[ -z "$_PAID_SET" ]]; then
+        local ids
+        ids="$(python3 "$SCRIPT_DIR/remote_provider_registry.py" --tier paid)" || {
+            echo "remote-session: cannot read the paid-provider list from the registry (remote_provider_registry.py --tier paid failed)." >&2
+            exit 1
+        }
+        _PAID_SET=$'\n'"$ids"$'\n'
+    fi
+    [[ "$_PAID_SET" == *$'\n'"$1"$'\n'* ]]
+}
+# _effective_tier <tier> <provider> -> `paid` for every row of a paid provider, else the row tier.
+_effective_tier() {
+    if _provider_paid "$2"; then printf 'paid'; else printf '%s' "$1"; fi
+}
+_visible() { # _visible <tier> [provider]: hide trials, paid and paid_only unless asked
     local tier="$1"
+    [[ -n "${2:-}" ]] && tier="$(_effective_tier "$tier" "$2")"
     [[ "$tier" != "trial" ]] || [[ $INCLUDE_TRIALS -eq 1 ]] || return 1
-    [[ "$tier" != "paid_only" ]] || [[ $SHOW_PAID_ONLY_MODELS -eq 1 ]] || return 1
+    [[ "$tier" != "paid_only" && "$tier" != "paid" ]] || [[ $SHOW_PAID_ONLY_MODELS -eq 1 ]] || return 1
     return 0
 }
 
@@ -330,7 +351,9 @@ _visible() { # tier filter: hide trials and paid_only unless asked
 # generalised to Gemini/Groq/others, which have their own (smaller) quotas.
 _tier_label() {
     local tier="$1" prov="$2"
-    if [[ "$prov" == nvidia && "$tier" == unknown ]]; then
+    if [[ "$tier" == paid || "$tier" == paid_only ]] || _provider_paid "$prov"; then
+        printf '%s' "$PAID_LABEL"
+    elif [[ "$prov" == nvidia && "$tier" == unknown ]]; then
         printf 'no daily cap/40/min'
     else
         printf '%s' "$tier"
@@ -388,7 +411,7 @@ _filtered_aliases() {
     for e in "${LA_REMOTE_AGENTS[@]}"; do
         alias="$(_field "$e" 1)"; prov="$(_field "$e" 2)"; model="$(_field "$e" 3)"
         disp="$(_field "$e" 4)"; tier="$(_field "$e" 5)"
-        _visible "$tier" || continue
+        _visible "$tier" "$prov" || continue
         if [[ $LOCAL_CAPABLE_SHOWN -eq 0 ]]; then
             _lc_is_hidden "$prov" "$model" && continue
         fi
@@ -511,7 +534,7 @@ print_inventory() {
         lc=0; _lc_is_hidden "$prov" "$model" && lc=1
         key=0; case "$(cat "$tmpd/key.$prov" 2>/dev/null)" in 0) key=1 ;; esac
         br=0; _is_broken_hidden "$alias" && br=1
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$alias" "$prov" "$disp" "$tier" "$lc" "$key" "$br" "$model"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$alias" "$prov" "$disp" "$(_effective_tier "$tier" "$prov")" "$lc" "$key" "$br" "$model"
     done
     rm -rf "$tmpd"
 }
@@ -520,7 +543,7 @@ print_list() {
     printf '\n\033[1m%s  REMOTE cloud-API agents\033[0m  (provider quotas/billing apply; catalog listing is not a tool-use test)\n\n' "$SESSION_EMOJI_FREE_API"
     printf '  %-3s %-25s %-37s %-15s %s\n' '#' 'ALIAS' 'DISPLAY' 'TIER' 'KEY'
     local i=0 e alias prov model disp tier keystate
-    local hidden_count=0
+    local hidden_count=0 paid_hidden=0
     # Same treatment as print_inventory (2026-10-29): one cut for the field projection and
     # one parallel keys check per PROVIDER, not per agent.
     local tmpd; tmpd=$(mktemp -d) || return 1
@@ -533,7 +556,7 @@ print_list() {
     # Process substitution, not a pipe: the while must run in THIS shell or the
     # hidden_count counter dies in the subshell and the trailer below lies.
     while IFS='|' read -r alias prov model disp tier; do
-        _visible "$tier" || continue
+        _visible "$tier" "$prov" || { [[ $SHOW_PAID_ONLY_MODELS -eq 0 ]] && [[ "$(_effective_tier "$tier" "$prov")" == paid* ]] && paid_hidden=$((paid_hidden+1)); continue; }
         # This is the same presentation-only filter the interactive menu applies (see
         # session picker) — --list is a display surface too, so it must not show a
         # local-capable model by default just because it bypasses the interactive picker.
@@ -544,10 +567,11 @@ print_list() {
         _is_broken_hidden "$alias" && continue
         i=$((i+1))
         case "$(cat "$tmpd/key.$prov" 2>/dev/null)" in 0) keystate="✓ $prov";; *) keystate="✗ $prov (no key)";; esac
-        printf '  %-3s %-25s %-37s %-15s %s\n' "$i" "$alias" "$disp" "$(_tier_label "$tier" "$prov")" "$keystate"
+        printf '  %-3s %-25s %-37s %-32s %s\n' "$i" "$alias" "$disp" "$(_tier_label "$tier" "$prov")" "$keystate"
     done < <(printf '%s\n' "${LA_REMOTE_AGENTS[@]}" | cut -d'|' -f1-5)
     rm -rf "$tmpd"
     [[ $INCLUDE_TRIALS -eq 0 ]] && printf '\n  (trial-tier agents hidden — pass --include-trials to show them)\n'
+    [[ $paid_hidden -gt 0 ]] && printf '  (%d paid models hidden — pass --show-paid-only to show them, labelled "%s")\n' "$paid_hidden" "$PAID_LABEL"
     if [[ $hidden_count -gt 0 ]]; then
         printf '  (%d local-capable model(s) hidden — pass --local-capable-shown to show them)\n' "$hidden_count"
     fi
@@ -2045,6 +2069,10 @@ if [[ "$ALIAS" == github-models || "$ALIAS" == github ]]; then
     exit 2
 fi
 
+# Load the paid set in THIS shell: lookups inside $(...) subshells inherit it, and a failed
+# read exits the whole run here instead of only a subshell.
+_provider_paid "" || :
+
 case "$MODE" in
     list) print_list; exit 0 ;;
     inventory) print_inventory ${ALIAS:+"$ALIAS"} ${PASSTHRU[@]+"${PASSTHRU[@]}"}; exit $? ;;   # [ALIAS ...] = only those rows
@@ -2095,7 +2123,7 @@ if [[ -z "$ALIAS" && "$MODE" == "launch" ]]; then
                 # Rebuild the visible roster each render.
                 choices=()
                 for e in "${LA_REMOTE_AGENTS[@]}"; do
-                    tier="$(_field "$e" 5)"; _visible "$tier" || continue
+                    tier="$(_field "$e" 5)"; _visible "$tier" "$(_field "$e" 2)" || continue
                     if [[ $LOCAL_CAPABLE_SHOWN -eq 0 ]]; then
                         alias="$(_field "$e" 1)"; prov="$(_field "$e" 2)"; model="$(_field "$e" 3)"
                         _lc_is_hidden "$prov" "$model" && continue
@@ -2128,7 +2156,7 @@ if [[ -z "$ALIAS" && "$MODE" == "launch" ]]; then
                 _box row "  k) Install/set up keys    a) Auto-mode: $(case "$AUTO_MODE_STATE" in 0) echo "blind-trust" ;; 1) echo "classifier" ;; 2) echo "off" ;; esac)"
                 _box row "  t) Telemetry: $( [[ "$TELEMETRY_ENABLED" -eq 1 ]] && echo "ON" || echo "OFF" )    l) Local-capable: $( [[ "$LOCAL_CAPABLE_SHOWN" -eq 1 ]] && echo "SHOWN" || echo "HIDDEN" )"
                 _box row "  m) MCPs: $( [[ "${LA_REMOTE_ENABLE_MCP:-0}" -eq 1 ]] && echo "ENABLED" || echo "DISABLED" )    u) $EMOJI_BROKEN_MODELS Unworking: $( [[ "${SHOW_BROKEN_MODELS:-0}" -eq 1 ]] && echo "SHOWN" || echo "HIDDEN" )"
-                _box row "  p) Paid-only models: $( [[ "$SHOW_PAID_ONLY_MODELS" -eq 1 ]] && echo "SHOWN" || echo "HIDDEN" )"
+                _box row "  p) Paid models: $( [[ "$SHOW_PAID_ONLY_MODELS" -eq 1 ]] && echo "SHOWN" || echo "HIDDEN" )"
                 _box row "  y) Copy a row's launch command    q) Quit"
                 _box bottom
                 printf "Select [1-%d] (h/e/s/f/R/k/a/t/l/m/u/p/q): " "${#choices[@]}" >&2
@@ -2526,6 +2554,8 @@ if [[ "$TIER" == "trial" && $INCLUDE_TRIALS -eq 0 ]]; then
     echo "remote-session: '$ALIAS' is TRIAL tier (not free). Re-run with --include-trials to use it." >&2
     exit 2
 fi
+
+_provider_paid "$PROV" && echo "remote-session: $PAID_LABEL — provider '$PROV' refused free use when re-probed; launching because you named it (see the registry notes)." >&2
 
 "$KEYS" --check "$PROV" >/dev/null 2>&1 || {
     echo "remote-session: no credential for provider '$PROV'." >&2
