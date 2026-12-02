@@ -743,8 +743,37 @@ def strip_leading_name(display: str, note: str) -> str:
     return note
 
 
+PAID_TIERS = ("paid", "paid_only")
+PAID_LABEL = "💳 paid — fails without credits"   # same text as remote-session.sh PAID_LABEL
+
+
+def _paid_providers() -> frozenset:
+    """Registry providers whose tier is `paid` (config/remote-registry.json), read once."""
+    global _PAID_PROVIDERS
+    if _PAID_PROVIDERS is None:
+        import json
+        from pathlib import Path
+        data = json.loads((Path(__file__).resolve().parent.parent / "config" / "remote-registry.json").read_text())
+        _PAID_PROVIDERS = frozenset(p for p, v in data.get("providers", {}).items() if v.get("tier") == "paid")
+    return _PAID_PROVIDERS
+
+
+_PAID_PROVIDERS = None
+
+
+def _catalog_tier(prov: str, pinned) -> str:
+    """The tier a catalog row of `prov` is judged and labelled by: `paid` for a registry-paid
+    provider (even with no pinned roster row), else the first pinned row's tier, else unknown."""
+    if prov in _paid_providers():
+        return "paid"
+    return pinned.tier if pinned else "unknown"
+
+
 def tier_label(tier: str, provider: str) -> str:
     # Quota facts moved to the infobox (user 2026-10-30) — inline row tags are noise.
+    # 0.69.0 exception: a paid model must say so on the row, or users retry a lane that only fails.
+    if tier in PAID_TIERS:
+        return PAID_LABEL
     if tier == "trial":
         return "trial — possible cost"
     return "" if tier == "unknown" else tier
@@ -1845,6 +1874,9 @@ def _agent_remote_filters(settings, agent) -> bool:
     if (s.remote_filters or {}).get("large_context_only") and agent.context is not None \
             and agent.context <= LARGE_CONTEXT_THRESHOLD:
         return False
+    # 0.69.0: paid models (a registry-paid provider, or a paid_only row) are HIDDEN by default.
+    if agent.tier in PAID_TIERS and not (s.remote_filters or {}).get("paid_shown"):
+        return False
     return True
 
 
@@ -1923,7 +1955,7 @@ def remote_visibility_counts(settings, agents, catalogs) -> tuple[int, int]:
         have = {a.model_id for a in agents if a.provider == prov
                 and a.model_id != "SELECT" and _agent_visible(settings, a)}
         pinned0 = next((a for a in agents if a.provider == prov and a.model_id != "SELECT"), None)
-        tier = pinned0.tier if pinned0 else "unknown"
+        tier = _catalog_tier(prov, pinned0)
         for c in cat:
             if c.model_id in have:
                 continue
@@ -2106,7 +2138,7 @@ class RemoteScreen(Screen):
         if not cat:
             return []
         have = {a.model_id for a in pinned if a.model_id}
-        tier = pinned[0].tier if pinned else "unknown"
+        tier = _catalog_tier(prov, pinned[0] if pinned else None)
         rows = []
         # Largest first (T6), unknowns last in catalog order; the dedup below is by id
         # membership, so a display-only reordering cannot change which rows survive.
@@ -2532,6 +2564,11 @@ class RemoteFiltersScreen(Screen):
                     lambda: bool((s.remote_filters or {}).get("large_context_only")),
                     lambda v: self._put_remote_filter("large_context_only", bool(v)),
                     labels=("OFF", "ON")),   # 0.62.0 C9, persisted, default ON
+            setting("p", f"💳  Paid models: {'SHOWN' if (s.remote_filters or {}).get('paid_shown') else 'HIDDEN'}",
+                    (False, True),
+                    lambda: bool((s.remote_filters or {}).get("paid_shown")),
+                    lambda v: self._put_remote_filter("paid_shown", bool(v)),
+                    labels=("HIDDEN", "SHOWN")),   # 0.69.0, persisted, default HIDDEN
             Action("x", f"{ec.EMOJI_HIDDEN_REPORT_STR}  Hidden-model report", lambda: Nav("tool:report"), section="tools"),
         ]
         acts += self.nav_actions()
@@ -3828,7 +3865,7 @@ class LowkeyScreen(Screen):
                           f"{param_size_suffix(self.settings, prov, a.model_id or a.alias, a.display)}")
                      for a in pinned]
             have = {a.model_id for a in pinned if a.model_id}
-            tier = pinned[0].tier if pinned else "unknown"
+            tier = _catalog_tier(prov, pinned[0] if pinned else None)
             cat = self.api_catalogs.get(prov) or []
             for c in size_sorted(list(cat), lambda c: catalog_param_size(self.settings, prov, c.model_id)):
                 if c.model_id in have:
