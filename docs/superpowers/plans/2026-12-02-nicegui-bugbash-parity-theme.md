@@ -39,7 +39,7 @@ push the branch as backup only. Prior parity spec: `docs/gui/PARITY-csl.md`,
 **Baseline receipts (2026-12-02):** at `f71d35ef` the GUI suite (`tests/test_gui_*.py
 tests/test_picker_core*.py`) = 22 failing tests (101 incl. subtests), parallel and serial alike;
 b3's "37/37 green" was a subset. `1a392206` (api-keys harmonica fix) adds no new failure.
-Logs: `/tmp/apikeys-probe/baseline-{par,serial}.log` (volatile — copied into `docs/gui/` by A0).
+Logs: `~/ClaudeWorkspace/backups/nicegui-baseline-2026-12-02/baseline-{par,serial}.log` + `.failed` id lists (durable copy outside the repo; A0 distils them into `docs/gui/`).
 
 ## Global Constraints
 
@@ -103,7 +103,7 @@ accordion test came from an unreviewed run.
 
 ### Task A0: Freeze the baseline evidence  `free:session`
 **Files:** Create `docs/gui/baseline-2026-12-02.md`
-- [ ] Copy the failing-test list + first `E` line per test from `/tmp/apikeys-probe/baseline-serial.log` (regenerate with `pytest -p no:xdist -q` at `f71d35ef` if /tmp was cleared). Commit.
+- [ ] Copy the failing-test list + first `E` line per test from `~/ClaudeWorkspace/backups/nicegui-baseline-2026-12-02/baseline-serial.log` (regenerate with `pytest -p no:xdist -q` at `f71d35ef` if /tmp was cleared). Commit.
 
 ### Task A1: Timing flakes → condition waits  `free:session`
 **Files:** Modify `tests/test_gui_qc_round.py` (`test_tint_follows_dark_switch_in_same_paint`), `tests/test_gui_browser.py` (`test_theme_accent_reaches_yellow_and_lime_presets`), `tests/test_gui_playwright.py` (`GuiQuitTests.test_quit_action_shuts_down_the_app`)
