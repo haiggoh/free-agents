@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -1575,9 +1576,10 @@ def build() -> None:
                     # status lines up identically
                     hdr = ui.row().classes("w-full items-center menu-item group-header row-action")
                     hdr.props["data-provider"] = slug
-                    _hdr_lbl = ui.label(f"▸ {name}").classes("grow")
                     _glyph = "✓" if "Saved" in status else "·"
-                    _status_col = ui.label(_glyph).classes("w-10 text-right")
+                    with hdr:   # children INSIDE the clickable row (2efafbd1 left it empty — 2px strip)
+                        _hdr_lbl = ui.label(f"▸ {name}").classes("grow")
+                        _st_lbl = ui.label(_glyph).classes("w-10 text-right provider-status")
                     box = ui.column().classes("w-full gap-1 pl-4")
                     box.props["style"] = "display:none"
 
@@ -1591,7 +1593,7 @@ def build() -> None:
                             # csl parity phrasing (2026-12-01): "Open {name} signup page"
                             ui.link(f"Open {name} signup page", url, new_tab=True).classes("action-link")
 
-                        def _open_add(s=slug, nm=name):
+                        def _open_add(s=slug, nm=name, st=_st_lbl, fl=files):
                             # 2026-12-01: Add key opens an INLINE dialog (csl behavior), not a new
                             # page; the input is tile-styled (.gui-input)
                             from nicegui import ui as _ui
@@ -1618,18 +1620,22 @@ def build() -> None:
                                         warn.set_text(f"Unknown provider: {s}")
                                         return
                                     keys_dir = _P(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
-                                    with mod.Store(keys_dir) as store:
-                                        missing = [n for n in prov.files if store.state(n) == "missing"]
-                                        if not missing:
-                                            warn.set_text(f"{prov.name}: key already saved")
-                                            return
-                                        try:
+                                    try:   # the Store can refuse on OPEN too (symlinked/loose dir) — show it
+                                        with mod.Store(keys_dir) as store:
+                                            missing = [n for n in prov.files if store.state(n) == "missing"]
+                                            if not missing:
+                                                warn.set_text(f"{prov.name}: key already saved")
+                                                return
                                             mod.validate_value(missing[0], val)
                                             store.save_new(missing[0], val)
-                                        except mod.StoreError as exc:
-                                            warn.set_text(f"{missing[0]}: {exc}")
-                                            return
+                                    except mod.StoreError as exc:
+                                        warn.set_text(f"{prov.name}: {exc}")
+                                        return
                                     _ui.notify(f"Saved {missing[0]} for {prov.name}", type="positive")
+                                    try:   # csl parity: status flips live, no reload
+                                        st.set_text("✓" if "Saved" in scr._get_provider_status(s, fl) else "·")
+                                    except Exception as exc:   # never silent: the saved key is fine, the glyph is stale
+                                        print(f"fa_gui: api-keys status refresh failed: {exc!r}", file=sys.stderr)
                                     dlg.close()
 
                                 with _ui.row():
@@ -1637,13 +1643,13 @@ def build() -> None:
                                     _ui.button("Cancel", on_click=dlg.close).props('flat unelevated no-caps').classes("btn-outline")
                             dlg.open()
 
-                        ui.button("Add key", on_click=lambda s=slug, nm=name: _open_add(s, nm)
+                        ui.button("Add key", on_click=lambda f=_open_add: f()   # pin THIS row's handler (late binding hit the last row)
                                   ).props('flat unelevated no-caps').classes("btn-outline")
                         # csl parity: the third accordion row hides/shows the provider in the
                         # remote choose-model list (key stays on disk)
                         _hidden_lbl = {"v": None}
 
-                        def _hide_row(s=slug):
+                        def _hide_row(s=slug, _hidden_lbl=_hidden_lbl):   # bind THIS row's label (late-binding wrote the last row's)
                             s_set = get_settings()
                             hidden = list(getattr(s_set, "hidden_providers", None) or [])
                             if s in hidden:

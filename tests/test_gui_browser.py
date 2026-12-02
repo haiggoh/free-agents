@@ -827,11 +827,13 @@ def test_api_keys_screen_writes_a_key(browser, tmp_path):
         assert slugs, "no provider rows rendered"
         slug = slugs[0]
         provider_row = page.locator(f'[data-provider="{slug}"]')
-        assert "Missing" in provider_row.inner_text()          # status is live from the keys dir
-        provider_row.get_by_text("Add key", exact=False).first.click()
+        status = provider_row.locator(".provider-status")
+        assert status.inner_text() == "·"          # status is live from the keys dir (· missing / ✓ saved)
+        provider_row.click()                       # harmonica: expand, then the contextual Add key
+        page.locator(".apikeys-list").get_by_role("button", name="Add key").first.click()
         page.wait_for_selector(".q-dialog", timeout=10000)
         page.locator(".q-dialog input").fill("test-key-12345")
-        page.locator(".q-dialog button", has_text="Yes").click()
+        page.locator(".q-dialog button", has_text="Save").click()
         deadline = time.time() + 10
         written = []
         while time.time() < deadline and not written:
@@ -840,7 +842,9 @@ def test_api_keys_screen_writes_a_key(browser, tmp_path):
                 time.sleep(0.1)
         assert written, f"no key file written to {keys_dir}"
         # the status flips to Saved without reloading
-        page.wait_for_selector("text=Saved", timeout=5000)
+        page.wait_for_function(
+            f"""()=>document.querySelector('[data-provider="{slug}"] .provider-status').innerText==='✓'""",
+            timeout=5000)
     finally:
         assert srv.stop() == []
 

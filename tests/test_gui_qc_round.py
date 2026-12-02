@@ -93,10 +93,29 @@ def test_api_keys_accordion_rows_clickable_hover_aligned(srv, browser):
     r0.hover()
     page.wait_for_timeout(150)
     assert r0.evaluate("e=>getComputedStyle(e).color") != base_color, "hover must recolour the row"
-    r0.click()
+    # 2026-12-02 regression (2efafbd1): the header row was built without `with hdr:`, so it was an
+    # EMPTY 2px strip holding the click handler while the name/status labels sat beside it; the old
+    # nextElementSibling check passed vacuously. Pin what the user sees and clicks instead.
+    for r in rows:
+        assert r.evaluate("e=>e.getBoundingClientRect().height") >= 16, "header row must not be an empty strip"
+        name, status = r.query_selector_all(":scope > *")[:2]
+        assert name.inner_text().startswith("▸ "), "provider name lives INSIDE the clickable header"
+        assert status.bounding_box()["x"] > name.bounding_box()["x"] + 100, "status sits in the right column"
+    status_x = {round(r.query_selector_all(":scope > *")[1].bounding_box()["x"]) for r in rows}
+    assert len(status_x) == 1, f"status column must line up across rows: {status_x}"
+    add_key = page.locator(".apikeys-list").get_by_role("button", name="Add key").first
+    assert not add_key.is_visible(), "detail starts collapsed"
+    page.get_by_text(r0.inner_text().split("\n")[0].strip(), exact=True).click()   # the visible name text
+    add_key.wait_for(state="visible", timeout=3000)
+    assert r0.query_selector(":scope > *").inner_text().startswith("▾ "), "triangle flips on expand"
+    hide = page.locator("[data-hide-provider]").first
+    before = hide.inner_text()
+    hide.click()
     page.wait_for_timeout(400)
-    detail = r0.evaluate("e=>e.nextElementSibling && e.nextElementSibling.style.display")
-    assert detail != "none", "click must expand the provider's detail rows"
+    assert hide.inner_text() != before, "Hide/Show provider action row must respond to a click"
+    hide.click()   # restore
+    add_key.click()
+    page.get_by_text("(hidden):").wait_for(state="visible", timeout=3000)   # Add-key inline dialog opens
     page.close()
 
 
