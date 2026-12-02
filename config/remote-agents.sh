@@ -130,6 +130,8 @@ LA_REMOTE_AGENTS=(
   "mistral-small|mistral|mistral-small-2603|Mistral Small 2603|unknown|Catalog listed - smaller/faster, 262K context, tools confirmed|256k"
   "mistral-large-4|mistral|mistral-large-4-0|Mistral Large 4|paid_only|Catalog listed - flagship, 1M context, tools confirmed, requires paid subscription|1m"
   "zai|zai|SELECT|ZAI general API (choose model)|unknown|Explicit model required. General API billing; not the GLM Coding Plan endpoint. Tool session untested.|-"
+  "zai-glm-4.5-flash|zai|glm-4.5-flash|Z.ai GLM 4.5 Flash (free)|renewing_free|FREE on the general API (docs.z.ai pricing: \$0 in/out). Re-probe 2026-12-02 answered 200, including a 29 766-token request. Context is below the 262K session floor, so it suits dispatch; tool session untested.|-"
+  "zai-glm-4.7-flash|zai|glm-4.7-flash|Z.ai GLM 4.7 Flash (free)|renewing_free|FREE on the general API (docs.z.ai pricing: \$0 in/out). Re-probe 2026-12-02 answered 200 (always reasons; ~19 s for a short reply). Context is below the 262K session floor, so it suits dispatch; tool session untested.|-"
   "siliconflow|siliconflow|SELECT|SiliconFlow (choose model)|unknown|International .com endpoint. Free and paid models differ; select explicitly. Tool session untested.|-"
   "llm7|llm7|SELECT|LLM7 (choose model)|unknown|Catalog contains free and paid models; inspect pricing and tools. Tool session untested.|-"
   "kilo|kilo|SELECT|Kilo Gateway (choose model)|unknown|Free and paid models differ; inspect catalog pricing. Tool session untested.|-"
