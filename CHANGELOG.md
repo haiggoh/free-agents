@@ -2,6 +2,14 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Test — A1 timing flakes → condition waits
+- The tint/dark same-paint check is now ONE joint `wait_for_function` (dark-shell class + dark tint
+  in a single evaluation), the theme-accent cycle waits for the label and swatch to actually change
+  (no 250/300 ms sleeps), and the Quit test asserts `window.__fa_quit` on the live websocket BEFORE
+  polling for process death. 5× full-suite `-n auto`: tint 5/5; accent timing 5/5 (run 2 failed on
+  the pre-existing `srv.stop()` leftover-child race instead); quit 4/5 — its flag delivery still
+  races `_app.shutdown()` (app-side, needs the A5 fix; diagnostic in the A0–A2 report).
+
 ### Docs — 2026-12-02 baseline frozen for the bug bash (Task A0)
 - `docs/gui/baseline-2026-12-02.md` distils the failing-suite evidence: the 21 failing test ids with
   the first traceback line each (serial run at `f71d35ef` + fresh `-n auto` run), notes

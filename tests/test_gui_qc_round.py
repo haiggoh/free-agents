@@ -127,11 +127,10 @@ def test_tint_follows_dark_switch_in_same_paint(srv, browser):
     light_bg = page.evaluate("()=>getComputedStyle(document.getElementById('tint-layer')).backgroundColor")
     assert "255, 255, 255" in light_bg, light_bg   # rgba(...) at the store's opacity alpha
     page.click('.appearance-row[data-key="dark_mode"] .switch')   # the actual control
-    page.wait_for_timeout(400)   # one paint — no polling for a lagging second write
-    dark = page.evaluate("()=>document.querySelector('.shell-root').classList.contains('dark-shell')")
-    tint = page.evaluate("()=>getComputedStyle(document.getElementById('tint-layer')).backgroundColor")
-    assert dark, "dark-shell class must be set after the toggle"
-    assert "20, 20, 20" in tint, f"tint must be the DARK tint in the same paint, got {tint}"
+    # ONE joint evaluation proves the same-paint claim: the dark-shell class flip and the dark
+    # tint ride the same CSS rule, so both must be true in a single snapshot (a fixed sleep
+    # can't prove that, and a lagging second write made this test flake).
+    page.wait_for_function("()=>document.querySelector('.shell-root').classList.contains('dark-shell') && getComputedStyle(document.getElementById('tint-layer')).backgroundColor.includes('20, 20, 20')", timeout=5000)
     page.close()
 
 

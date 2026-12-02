@@ -655,16 +655,30 @@ def test_theme_accent_reaches_yellow_and_lime_presets(browser, tmp_path):
         row.wait_for(timeout=20000)
         swatch = row.locator(".cycle-swatch")
         seen = {}
+        value = row.locator(".cycle-value").inner_text()
+        last_swatch = swatch.evaluate("el => getComputedStyle(el).backgroundColor")
+        cycled = False
         for _ in range(14):                       # 12 presets + custom: one full lap
-            value = row.locator(".cycle-value").inner_text()
             for name in ("Yellow", "Lime"):
                 if name in value and name not in seen:
-                    time.sleep(0.3)               # the swatch repaint lands a beat after the label
+                    if cycled:
+                        # the swatch repaint lands a beat after the label: wait until the
+                        # colour differs from the previously read one (preset hexes are
+                        # unique), not a fixed sleep
+                        swatch.wait_for_function(
+                            "(el, old) => getComputedStyle(el).backgroundColor !== old",
+                            arg=last_swatch, timeout=10000)
                     seen[name] = swatch.evaluate("el => getComputedStyle(el).backgroundColor")
+                    last_swatch = seen[name]
             if len(seen) == 2:
                 break
+            cycled = True
             row.locator(".cycle-right").click()
-            page.wait_for_timeout(250)
+            # the click's websocket round-trip: the label must move OFF this preset before
+            # the next lap reads it
+            row.locator(".cycle-value").wait_for_function(
+                "(el, old) => el.innerText !== old", arg=value, timeout=10000)
+            value = row.locator(".cycle-value").inner_text()
         assert seen.get("Yellow") == "rgb(255, 215, 0)", seen
         assert seen.get("Lime") == "rgb(173, 255, 47)", seen
     finally:

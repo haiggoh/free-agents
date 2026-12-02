@@ -1076,13 +1076,16 @@ class GuiQuitTests(unittest.TestCase):
                 p.wait_for_selector('.nav-row[data-target="quit"], .action-row:has-text("Quit")',
                                     timeout=180000)
                 p.locator('.nav-row[data-target="quit"], .action-row:has-text("Quit")').first.click()
+                # The flag is delivered by run_javascript on the LIVE websocket BEFORE the
+                # server shuts down; once the process dies the page can reset — assert the
+                # flag with a condition wait FIRST (the old fixed poll checked it only after
+                # process death, so a late JS delivery read as False), then the shutdown.
+                p.wait_for_function("() => window.__fa_quit === true", timeout=10000)
                 deadline = time.time() + 20
                 while time.time() < deadline and app.proc.poll() is None:
                     time.sleep(0.5)
                 self.assertIsNotNone(app.proc.poll(),
                                      "clicking Quit must shut down the GUI server process")
-                self.assertTrue(p.evaluate("() => window.__fa_quit === true"),
-                                "clicking Quit must request window.close() (flag set before shutdown)")
                 browser.close()
         finally:
             app.stop()
