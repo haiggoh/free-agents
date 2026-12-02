@@ -336,12 +336,24 @@ if __name__ == "__main__":
     # CLI surface (standing rule: --help prints usage, unknown args fail loudly — a probe
     # must never run the dump). user 2026-10-29.
     import sys as _sys
+    _usage = "usage: remote_provider_registry.py [--help] [--tier TIER]"
     if any(a in ("-h", "--help") for a in _sys.argv[1:]):
         print("remote_provider_registry.py — print the provider registry as JSON")
-        print("usage: remote_provider_registry.py [--help]")
+        print(_usage)
+        print("  --tier TIER   print the ids of providers with that tier, one per line (e.g. --tier paid)")
+        print("Environment: LA_REMOTE_REGISTRY_JSON  registry JSON override (must exist)")
+        raise SystemExit(0)
+    if _sys.argv[1:2] == ["--tier"] and len(_sys.argv) == 3:
+        _want = _sys.argv[2]
+        _tiers = {RENEWING_FREE, TRIAL, PAID, UNKNOWN, "local", "consumer_web"}
+        if _want not in _tiers:
+            print(f"{_usage}  (unknown tier: {_want}; one of {', '.join(sorted(_tiers))})", file=_sys.stderr)
+            raise SystemExit(2)
+        for _pid in sorted(p for p, v in PROVIDERS.items() if v.tier == _want):
+            print(_pid)
         raise SystemExit(0)
     if _sys.argv[1:]:
-        print(f"usage: remote_provider_registry.py [--help]  (unknown argument: {_sys.argv[1]})", file=_sys.stderr)
+        print(f"{_usage}  (unknown argument: {_sys.argv[1]})", file=_sys.stderr)
         raise SystemExit(2)
     summary = {
         "schema_version": SCHEMA_VERSION,

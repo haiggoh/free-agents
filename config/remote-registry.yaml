@@ -21,7 +21,7 @@ providers:
   cerebras:
     id: cerebras
     display: Cerebras
-    tier: trial
+    tier: paid
     base_url: https://api.cerebras.ai/v1
     chat_path: /chat/completions
     models_path: /models
@@ -36,7 +36,7 @@ providers:
     api_base_mode: none
     generic_openai_base: false
     notes: >-
-      CLASSIFIED AS TRIAL, not permanently free. The router will only select it in include-trials / research-emergency modes.
+      PAID since 0.69.0 (was TRIAL): the trial allowance is exhausted — re-probe 2026-12-02 answered 402 payment_required on both catalog models (gpt-oss-120b, qwen-3.8-27b).
 
   cloudflare:
     id: cloudflare
@@ -152,7 +152,7 @@ providers:
   llm7:
     id: llm7
     display: LLM7
-    tier: unknown
+    tier: paid
     base_url: https://api.llm7.io/v1
     chat_path: /chat/completions
     models_path: /models
@@ -167,7 +167,7 @@ providers:
     generic_openai_base: true
     anthropic_base: https://api.llm7.io
     notes: >-
-      OpenAI-compatible; native Anthropic /v1/messages for SOME models only (GLM-5.3-Flash: "does not support the requested schema", 2026-10-20) -- decided per model at launch. Catalog contains free and paid models; claude-* ids answered 402 "Insufficient balance" on our account (2026-10-20).
+      OpenAI-compatible; native Anthropic /v1/messages for SOME models only (GLM-5.3-Flash: "does not support the requested schema", 2026-10-20) -- decided per model at launch. Catalog contains free and paid models; claude-* ids answered 402 "Insufficient balance" on our account (2026-10-20). PAID since 0.69.0: re-probe 2026-12-02 answered 402 "balance is too low" on deepseek-v4.1-flash and Qwen3.8-Flash, and keyless calls 401.
 
   mistral:
     id: mistral
@@ -274,7 +274,7 @@ providers:
   siliconflow:
     id: siliconflow
     display: SiliconFlow
-    tier: unknown
+    tier: paid
     base_url: https://api.siliconflow.com/v1
     chat_path: /chat/completions
     models_path: "/models?type=text"
@@ -288,7 +288,7 @@ providers:
     api_base_mode: static
     generic_openai_base: true
     notes: >-
-      OpenAI-compatible. International .com endpoint. Free and paid models differ; inspect catalog pricing. 2026-10-20: 402 "account balance is insufficient" even on a zero-priced pick -- may need a top-up, recheck before marking paid-only.
+      OpenAI-compatible. International .com endpoint. Free and paid models differ; inspect catalog pricing. 2026-10-20: 402 "account balance is insufficient" even on a zero-priced pick -- may need a top-up, recheck before marking paid-only. PAID since 0.69.0: re-probe 2026-12-02 answered 402 "account balance is insufficient" on Qwen/Qwen3.5-9B and deepseek-ai/DeepSeek-V4.1-Flash.
 
   streamlake:
     id: streamlake
@@ -331,7 +331,7 @@ providers:
   vercel:
     id: vercel
     display: Vercel Gateway
-    tier: unknown
+    tier: paid
     base_url: https://ai-gateway.vercel.sh/v1
     chat_path: /chat/completions
     models_path: /models
@@ -345,7 +345,7 @@ providers:
     api_base_mode: static
     generic_openai_base: true
     notes: >-
-      OpenAI-compatible. REQUIRES A CREDIT CARD ON FILE even for the free monthly credits: 403 "AI Gateway requires a valid credit card on file to service requests" (2026-10-20).
+      OpenAI-compatible. REQUIRES A CREDIT CARD ON FILE even for the free monthly credits: 403 "AI Gateway requires a valid credit card on file to service requests" (2026-10-20). PAID (card-gated) since 0.69.0: re-probe 2026-12-02 on the $0 model nvidia/nemotron-3.5-lightning-free answered 403 "To use free AI Gateway credit, add a credit card".
 
   zai:
     id: zai
@@ -814,6 +814,24 @@ entries:
     tier: unknown
     notes: >-
       Explicit model required. General API billing; not the GLM Coding Plan endpoint. Tool session untested.
+    autocompact_default: "-"
+
+  - alias: zai-glm-4.5-flash
+    provider: zai
+    model_id: glm-4.5-flash
+    display: Z.ai GLM 4.5 Flash (free)
+    tier: renewing_free
+    notes: >-
+      FREE on the general API (docs.z.ai pricing: $0 in/out). Re-probe 2026-12-02 answered 200, including a 29 766-token request. Context is below the 262K session floor, so it suits dispatch; tool session untested.
+    autocompact_default: "-"
+
+  - alias: zai-glm-4.7-flash
+    provider: zai
+    model_id: glm-4.7-flash
+    display: Z.ai GLM 4.7 Flash (free)
+    tier: renewing_free
+    notes: >-
+      FREE on the general API (docs.z.ai pricing: $0 in/out). Re-probe 2026-12-02 answered 200 (always reasons; ~19 s for a short reply). Context is below the 262K session floor, so it suits dispatch; tool session untested.
     autocompact_default: "-"
 
   - alias: siliconflow
