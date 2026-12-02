@@ -3,8 +3,11 @@
 
 The proxy hook (bin/la_proxy_hooks.py) writes proxy-<port>.midstream.json into RUNDIR when a
 response dies mid-stream. This hook runs at Stop (turn end — fires on its own, no user prompt):
-it prints the note in yellow as hook output and removes the file. Silent exit 0 when there is
-no fresh note, so it costs nothing on normal turns.
+it removes the file and prints `{"decision": "block", "reason": <agent guidance>}` so the session
+CONTINUES by itself (0.68.1 — plain stdout was only displayed and the session waited for the
+user), plus a yellow systemMessage for the user. At most MAX_RESUMES per session within FRESH_S
+(state: proxy-<port>.midstream-resumes.json); after that it only tells the user to continue.
+Silent exit 0 when there is no fresh note, so it costs nothing on normal turns.
 
 Env read: ANTHROPIC_BASE_URL (the session's proxy URL carries the port), LA_REMOTE_RUNDIR / TMPDIR
 (RUNDIR default matches bin/remote-session.sh).
@@ -17,6 +20,7 @@ import time
 from pathlib import Path
 
 FRESH_S = 900  # a note older than this belongs to an earlier turn — drop it quietly
+MAX_RESUMES = 2  # auto-resumes per session within FRESH_S; the next cut waits for the user
 
 
 def main() -> int:
@@ -43,16 +47,55 @@ def main() -> int:
         note.unlink()
     except OSError:
         pass
-    if time.time() - float(data.get("at", 0)) > FRESH_S:
+    now = time.time()
+    if now - float(data.get("at", 0)) > FRESH_S:
         return 0
     yel, rst = "\x1b[33m", "\x1b[0m"
-    print(f"{yel}⚠️  [free-agents] the provider closed the last response mid-stream "
-          f"({data.get('reason', '?')}, {data.get('secs', '?')} s after the last data) — "
-          f"the last tool call may have been lost.{rst}")
-    agent = str(data.get("agent", ""))
-    if agent:
-        print(f"{yel}{agent}{rst}")
+    head = (f"{yel}⚠️  [free-agents] the provider closed the last response mid-stream "
+            f"({data.get('reason', '?')}, {data.get('secs', '?')} s after the last data) — "
+            f"the last tool call may have been lost.{rst}")
+    # 0.68.1: plain stdout is only DISPLAYED — the turn still ended and the session waited for
+    # the user. A Stop hook continues the session only with decision:block (the reason goes to
+    # the model). Capped per session so a call that is cut every time cannot loop forever.
+    session = str(_payload().get("session_id") or "")
+    if not _take_resume(Path(rundir) / f"proxy-{port}.midstream-resumes.json", session, now):
+        print(json.dumps({"systemMessage": f"{head}\n{yel}[free-agents] auto-resumed {MAX_RESUMES}x "
+                                           f"already — reply \"continue\" to resume by hand.{rst}"}))
+        return 0
+    agent = str(data.get("agent", "")) or "[free-agents] the last response was cut mid-stream."
+    print(json.dumps({"decision": "block",
+                      "reason": agent + " Continue the task now from where it stopped.",
+                      "systemMessage": f"{head}\n{yel}[free-agents] resuming automatically.{rst}"}))
     return 0
+
+
+def _payload() -> dict:
+    """The Stop hook's stdin JSON ({} when absent or unreadable)."""
+    try:
+        if sys.stdin is None or sys.stdin.isatty():
+            return {}
+        return json.loads(sys.stdin.read() or "{}")
+    except Exception:
+        return {}
+
+
+def _take_resume(path: Path, session: str, now: float) -> bool:
+    """Count one auto-resume for `session` in the last FRESH_S seconds; False once MAX_RESUMES is
+    reached. Best-effort state: an unreadable file starts a fresh count, never blocks forever."""
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        state = {}
+    recent = [t for t in state.get(session, []) if now - float(t) <= FRESH_S]
+    if len(recent) >= MAX_RESUMES:
+        return False
+    state = {s: ts for s, ts in state.items() if any(now - float(t) <= FRESH_S for t in ts)}
+    state[session] = recent + [now]
+    try:
+        path.write_text(json.dumps(state), encoding="utf-8")
+    except OSError:
+        pass
+    return True
 
 
 if __name__ == "__main__":
