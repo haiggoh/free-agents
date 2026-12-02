@@ -22,19 +22,19 @@
       "tpd": null,
       "dispatch_only": false,
       "reserves_on_request": false,
-      "measured_at": "2026-11-20",
-      "source": "docs/measurements/2026-11-20-remote-quota-probe.md (2 req/min + 40 000 tok/min on codestral; per-minute caps only)"
+      "measured_at": "2026-12-02",
+      "source": "docs/measurements/2026-12-02-session-sized-probe.md (2 req/min + 40 000 tok/min on codestral; cached prompt tokens are NOT charged against the TPM cap: a 44 640-token request cost 14 946)"
     },
     "groq": {
-      "rpm": 1000,
+      "rpm": 30,
       "tpm": 8000,
-      "rpd": null,
+      "rpd": 1000,
       "rpw": null,
-      "tpd": null,
+      "tpd": 200000,
       "dispatch_only": false,
       "reserves_on_request": false,
-      "measured_at": "2026-11-20",
-      "source": "docs/measurements/2026-11-20-remote-quota-probe.md (x-ratelimit headers: 1000 req/min, 8000 tok/min, reset per minute)"
+      "measured_at": "2026-12-02",
+      "source": "docs/measurements/2026-12-02-session-sized-probe.md (Groq docs: x-ratelimit-limit-requests is requests per DAY, not per minute; gpt-oss-120b free: 30 RPM / 1K RPD / 8K TPM / 200K TPD; a 29 839-token request answered 413 'Request too large')"
     },
     "gemini": {
       "rpm": null,
