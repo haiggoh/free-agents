@@ -305,6 +305,32 @@ class SetupTests(unittest.TestCase):
             self.assertNotIn(b"partial-fixture", output)
             self.assertFalse((self.keys / "mistral").exists())
 
+    PAID = {"cerebras", "huggingface", "llm7", "siliconflow", "vercel"}   # 0.69.0 measured set
+
+    def test_paid_flag_matches_the_registry_paid_tier(self):
+        import json
+        reg = json.loads((ROOT / "config" / "remote-registry.json").read_text())["providers"]
+        self.assertEqual({p.slug for p in setup.PROVIDERS if p.paid}, self.PAID)
+        self.assertEqual({p.slug for p in setup.PROVIDERS if p.paid},
+                         {s for s, v in reg.items() if v.get("tier") == "paid"} & {p.slug for p in setup.PROVIDERS})
+
+    def test_missing_sweep_skips_paid_but_a_named_paid_provider_is_selectable(self):
+        with setup.Store(self.keys) as store:
+            missing = {p.slug for p in setup.select("missing", store)}
+            self.assertFalse(missing & self.PAID, missing & self.PAID)
+            self.assertEqual([p.slug for p in setup.select("llm7", store)], ["llm7"])
+
+    def test_list_labels_every_paid_row_and_no_free_row(self):
+        out = self.run_cli("--list").stdout
+        rows = [ln for ln in out.splitlines() if ln[:4].strip().rstrip(")").isdigit()]
+        names = {p.name: p.paid for p in setup.PROVIDERS}
+        seen = 0
+        for ln in rows:
+            name = next(n for n in names if n in ln)
+            self.assertEqual(setup.PAID_LABEL in ln, names[name], ln)
+            seen += 1
+        self.assertEqual(seen, len(setup.PROVIDERS))
+
     def test_retired_github_is_absent_and_cannot_write_a_credential(self):
         result = self.run_cli("--list")
         self.assertNotIn("GitHub", result.stdout)
