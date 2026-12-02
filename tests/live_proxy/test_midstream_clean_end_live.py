@@ -110,7 +110,7 @@ def _assert_clean_end(status, events, expect_split, proxy=None):
         assert "\x1b[33m" in text and text.endswith("\x1b[0m"), text
         assert "6,000 characters" not in text, text
     else:
-        assert 'reply "continue" to resume' in text, text
+        assert "resuming automatically" in text, text   # 0.68.1: the Stop hook resumes the session
     if proxy is not None:
         assert "mid-stream death after" in proxy.log_text(), proxy.log_text()[-800:]
 

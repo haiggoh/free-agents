@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.68.1] — 2026-12-02 — a mid-stream cut no longer strands the session
+
+### Fixed
+- **A provider cutting a response mid-stream (e.g. the 600 s `stream_timeout`) no longer leaves
+  the session waiting for the user.** The proxy already ended the stream cleanly and left a note,
+  but `hooks/midstream-nudge.py` only *printed* it (exit 0) — Claude Code displays plain Stop-hook
+  output and still ends the turn. It now returns `{"decision": "block", "reason": …}`, so the
+  session resumes on its own with the recovery guidance (write large files in parts), plus a
+  yellow line for the user. Interactive and headless (`-p`) sessions both continue.
+- At most **2 automatic resumes per session within 15 min**
+  (`proxy-<port>.midstream-resumes.json`): a call that is cut every time cannot loop; the third
+  cut tells the user to reply "continue".
+- The in-stream hint and the agent guidance no longer tell the model to wait for "continue".
+
+### Changed
+- **`LA_STREAM_TIMEOUT` default 600 s → 1200 s** (`bin/remote-session.sh`, `bin/la_proxy_hooks.py`;
+  user 2026-12-02): fewer cuts of long silent tool calls. Trade-off: a provider that accepts a
+  request and then hangs now fails over after 20 min instead of 10. `LA_STREAM_TIMEOUT=600`
+  restores the old value per launch.
+- Pinned by `tests/test_midstream_nudge.py` (subprocess, asserted on the JSON the hook prints;
+  RED against 0.68.0, and the cap test goes RED with the cap disabled).
+
 ## [0.68.0] — 2026-12-01 — runtime bootstrap: a marketplace install works on a stock Mac
 
 ### Added

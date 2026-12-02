@@ -522,11 +522,11 @@ except ImportError:                                        # mixed fleet, pre-re
           "using 1800 s for the booking bound", file=sys.stderr)
 _raw_stream_timeout = os.environ.get("LA_STREAM_TIMEOUT")
 try:
-    STREAM_TIMEOUT_S = float(_raw_stream_timeout or 600.0)   # "0" (disabled) -> 0: bound 2x queue; default matches remote-session.sh (0.67.3)
+    STREAM_TIMEOUT_S = float(_raw_stream_timeout or 1200.0)   # "0" (disabled) -> 0: bound 2x queue; default matches remote-session.sh (0.68.1)
 except ValueError:
-    STREAM_TIMEOUT_S = 600.0
+    STREAM_TIMEOUT_S = 1200.0
     print(f"la_proxy_hooks: LA_STREAM_TIMEOUT='{_raw_stream_timeout}' is not a number; "
-          "using 600 s for the booking bound", file=sys.stderr)
+          "using 1200 s for the booking bound", file=sys.stderr)
 _RECORD_BOUND = 2.0 * (float(MAX_WAIT_S) + STREAM_TIMEOUT_S)
 
 
@@ -672,11 +672,11 @@ HINT_SPLIT = (_YEL + "[free-agents] The provider closed this response mid-stream
               "after the last data) — the last tool call may have been lost and nothing was written. "
               "Recovery steps follow this turn." + _RST)
 HINT_GENERIC = (_YEL + "[free-agents] The provider closed this response mid-stream ({reason}, {secs} s "
-                "after the last data). The text above may be incomplete; reply \"continue\" to resume." + _RST)
+                "after the last data). The text above may be incomplete; resuming automatically." + _RST)
 HINT_AGENT = ("[free-agents] mid-stream cut ({reason}, {secs} s of silence): the provider's idle "
               "limit closed the response; the last tool call was lost. Write large files in parts — a "
               "first section under 6,000 characters, then append each further section with its own "
-              "Edit call. Do not retry the same oversized call. Reply \"continue\" to resume.")
+              "Edit call. Do not retry the same oversized call.")
 
 
 class _StreamState:

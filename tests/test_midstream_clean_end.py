@@ -55,7 +55,7 @@ class TailTests(unittest.TestCase):
                          ["content_block_start", "content_block_delta", "content_block_stop",
                           "message_delta", "message_stop"])
         self.assertEqual(ev[0]["index"], 2)
-        self.assertIn('reply "continue" to resume', ev[1]["delta"]["text"])
+        self.assertIn("resuming automatically", ev[1]["delta"]["text"])   # 0.68.1: the Stop hook resumes
         self.assertTrue(ev[1]["delta"]["text"].startswith("\x1b[33m"), "generic hint is yellow too")
 
     def test_write_midstream_note_sidecar(self):
