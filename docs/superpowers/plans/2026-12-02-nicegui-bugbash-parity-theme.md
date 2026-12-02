@@ -1,5 +1,12 @@
 # NiceGUI bug bash, csl-parity crawler and reusable theme — Implementation Plan
 
+**Status:** approved
+
+> **Lasting Plans:** when every task below is done, set the Status line to `completed` by running `lasting-plans complete "docs/superpowers/plans/2026-12-02-nicegui-bugbash-parity-theme.md"` as the closing step.
+
+> **Highest granted boundary: PUSH `feat/nicegui-frontend` to origin.** Merge, tag, release, plugin
+> refresh and any change outside the worktree are NOT authorized (user, 2026-12-02).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (native: the executor
 > implements every task in its own session, then ONE final whole-branch review). Steps use
 > checkbox (`- [ ]`) syntax. Milestone QC per `~/.claude/plans/_PLAYBOOKS/Playbook-milestone-qc-offload-test-proof.md`
@@ -44,6 +51,35 @@ Logs: `/tmp/apikeys-probe/baseline-{par,serial}.log` (volatile — copied into `
 - Newest user ruling wins over a test. A test that depends on a default writes the store it assumes; only the test that pins the default itself may rely on it.
 - `bin/fa_gui/theme/**` imports only `nicegui`, `pywebview`/`AppKit` (shell only) and stdlib.
 - Each commit adds its line to `CHANGELOG.md`, matching the branch's existing entries.
+
+## Standing rules for the executor (blunt on purpose — you have no chat history)
+
+1. Work ONLY in `~/ClaudeWorkspace/.wt/fa-nicegui`. Never switch the branch of `~/ClaudeWorkspace/free-agents` (canonical checkout: launchers and the plugin cache resolve through it).
+2. Never merge, tag, release, `claude plugin update`, or edit the plugin cache.
+3. Never run tests against the real `~/.api_keys`, `~/.claude/free-agents/gui-appearance.json` or `~/.claude/settings.json`: every GUI server gets a temp `HOME` (the `Server` helper in `tests/test_gui_qc_round.py` / `tests/test_gui_browser.py` already does this — reuse it). A keys dir must be a `realpath` (macOS `/var` is a symlink and the Store refuses it).
+4. Never kill a process you did not start. GUI test servers are stopped by their own `Server.stop()`; the user's running GUI app (`bin/fa_gui/main.py`, native window) is NOT yours.
+5. Stage by path, never `git add -A`. Pipe test output to a file and read `EXIT:$?`; a pipeline's exit is its last stage's.
+6. A count is not a verdict: name the `FAILED <test id>` lines before attributing a cause (a 2026-12-02 misread took "1 failed, 3 passed" as confirming the wrong test).
+7. An assertion that contradicts a verified fact means inspect the instrument — never weaken the assertion to pass.
+8. Reaching a gate below that needs the user: ask ONE AskUserQuestion naming the gate, the evidence and the options, then STOP that task (continue independent tasks).
+
+## Authority matrix
+
+| Operation | Status |
+|---|---|
+| Edit/commit inside the worktree; run tests with temp HOME; install test-only deps into `~/.local/share/free-agents/gui-venv` | allowed now |
+| `git push origin feat/nicegui-frontend` | allowed after each milestone's receipts are green |
+| Change a test to match an app behaviour (A2/A3 "STALE") | allowed after the ruling commit + quote is recorded in the verdict table; two conflicting rulings → ask: "Test X pins ruling A (commit a), the app follows ruling B (commit b) — which one stands?" |
+| Changing app behaviour a user ruling fixed (defaults, visible-by-default lists, …) | needs separate user permission |
+| Merge / tag / release / plugin refresh / editing files outside the worktree (incl. `.claude/rules`, memory) | prohibited in this plan |
+
+## Phase 0 — forced preflight, read-only, before any mutation  `free:session`
+
+- [ ] Write three sentences: how A (an honest green suite) enables B (a crawler whose failures mean something), how B feeds C (C's barrier reuses `crawl_targets()`), and what M3 delivers.
+- [ ] `git -C ~/ClaudeWorkspace/.wt/fa-nicegui status --porcelain` → empty (*dated observation 2026-12-02 16:00: clean after the plan commit*); `git log --oneline -1`; `git ls-remote origin refs/heads/feat/nicegui-frontend` = HEAD. Dirty paths you did not make → STOP and ask. (`.claude/rules/` holds a git-ignored symlink to the canonical NiceGUI dev rule — leave it.)
+- [ ] `git -C ~/ClaudeWorkspace/free-agents rev-parse --abbrev-ref HEAD` → `main` (canonical untouched).
+- [ ] `~/.local/share/free-agents/gui-venv/bin/python -c "import xdist, playwright, nicegui; print(nicegui.__version__)"` → prints `3.19.x` (*confirmed live 2026-12-02*).
+- [ ] Baseline: full GUI suite `-n auto` → record the FAILED id set and diff it against A0's list; anything new since 2026-12-02 is investigated before A1.
 
 ## Review Focus
 
@@ -169,3 +205,44 @@ Candidates: `test_default_store_means_no_window_args` (`{'transparent': True}` �
 
 ### Milestone M3
 - [ ] Full suite + crawler + barrier green twice; QC dispatch; push; `ls-remote` = HEAD; final whole-branch review (most capable model).
+
+---
+
+## Receipts (every milestone appends here: command, expected observation, exit, invariant)
+
+A receipt that did not run is written "NOT RUN", never as passed. On an unexpected failure: stop the
+phase, diagnose, fix, rerun, and paste BOTH runs' result lines.
+
+## Side effects in this plan
+
+- Installs into the gui-venv (A-phase deps only; name each in the receipt).
+- Browser test servers bind free ports and write only under their temp HOME; the crawler clicks every
+  row — launch rows MUST be stubbed (`FA_GUI_LAUNCH_STUB`, `FA_GUI_TERMINAL_STUB`, `CSL_SELF`,
+  `CSL_REMOTE_LAUNCHER`, `LA_URL_OPENER`) or a click opens real terminals, browsers or downloads.
+  B1's preflight: grep `bin/fa_gui/app.py` for every `subprocess`/`Popen`/`open_url`/`dispatch_launch`
+  call site and confirm each is behind one of those stubs before the first crawl run.
+- `git push` (allowed per the matrix).
+
+## Adversarial review
+
+- Crawler clicks a launch/download row unstubbed → "effect: dom" reads green → real terminal windows / model downloads on the user's machine → rule: B1 preflight grep above → receipt: stub logs non-empty, no new Terminal windows (`osascript -e 'count windows of app "Terminal"'` before = after).
+- "Fix" a stale-looking test by asserting the CURRENT output → suite green → a real regression pinned as correct → rule: A2's ruling commit + quote per row → receipt: the verdict table.
+- Barrier AST scan misses an alias form → test green while a raw `_ui.button` ships → stock widget returns → rule: planted alias fixtures in C3 → receipt: the planted test RED then GREEN.
+- Theme move changes rendering subtly → tests green (they read classes, not pixels) → visible drift → rule: C1 before/after screenshots → receipt: pixel diff 0.
+- Green-but-inert crawler (selector matches nothing) → "every row has an effect" over zero rows → rule: assert ≥1 row per target and the planted dead row RED → receipt: per-target row counts.
+- Dirty user work missing from a new worktree → none expected (do all work in the existing worktree) → rule 1.
+- Secrets in receipts → a key value pasted from a test dir → rule: tests use synthetic keys (`test-key-12345`), receipts never print key files.
+
+## Final delivery questions (answer in the closing message)
+
+What is implemented vs only planned (Phase D is planned only)? Which receipts actually ran? Is every
+user file outside the worktree untouched? Did the run stop at PUSH? Blockers, stated plainly.
+
+## Closing step
+
+The plan is committed on `feat/nicegui-frontend` itself (not a docs-only branch), so it rides that
+branch's eventual merge — no separate docs branch to reap. Flip the status on the branch and push:
+
+```bash
+lasting-plans complete "docs/superpowers/plans/2026-12-02-nicegui-bugbash-parity-theme.md"
+```
