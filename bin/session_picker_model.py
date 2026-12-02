@@ -3638,12 +3638,17 @@ class APIKeysScreen(Screen):
     def _rebuild_groups(self):
         """Rebuild accordion groups based on _show_all_providers flag."""
         groups = []
+        paid = {p.slug for p in KEY_PROVIDERS if getattr(p, "paid", False)}
+        show_paid = getattr(self, "_show_paid_providers", False)
         for i, (slug, name, _shortcut, _url, key_files) in enumerate(self.PROVIDERS):
             # Skip providers after NVIDIA if not showing all
             if i > 0 and not getattr(self, '_show_all_providers', False):
                 continue
+            # 0.69.0: paid providers are hidden until "Paid providers" is toggled, then labelled.
+            if slug in paid and not show_paid:
+                continue
             status = self._get_provider_status(slug, key_files)
-            label = f"{name}: {status}"
+            label = f"{name}: {status}" + (f"  {PAID_LABEL}" if slug in paid else "")
             # Visual separator AFTER NVIDIA (before Google): a Group with no items
             # and an empty label renders as a blank row. Placed at index 1 (after NVIDIA).
             if i == 1:
@@ -3658,6 +3663,12 @@ class APIKeysScreen(Screen):
                     Item(f"add:{slug}", f"Add {name} key"),
                     Item(*self._hide_item(slug)),
                 ]
+            ))
+        if paid:
+            groups.append(Group(
+                "__paid__",
+                f"💳 Paid providers (need credits): {'SHOWN' if show_paid else 'HIDDEN'}",
+                [Item("paid:toggle", "Hide paid providers" if show_paid else "Show paid providers")],
             ))
         # Add "More providers" item if not showing all
         if not getattr(self, '_show_all_providers', False):
@@ -3695,6 +3706,11 @@ class APIKeysScreen(Screen):
             # Toggle more providers visibility
             self._show_all_providers = not getattr(self, '_show_all_providers', False)
             self._rebuild_groups()
+            return None
+        elif sel == "paid:toggle":
+            self._show_paid_providers = not getattr(self, "_show_paid_providers", False)
+            self._rebuild_groups()
+            self.accordion.open_group = "__paid__"
             return None
         elif sel.startswith("hide:") or sel.startswith("show:"):
             # 0.50.0: hide/show this provider in the remote choose-model list. Reversible;

@@ -24,6 +24,10 @@ class Provider:
     files: tuple
     note: str = "session available; choose model"
     optional: bool = False
+    paid: bool = False   # 0.69.0: = registry tier paid (refused free use when re-probed 2026-12-02)
+
+
+PAID_LABEL = "💳 paid — fails without credits"   # same text as remote-session.sh / the csl picker
 
 
 # Flat filenames match existing credentials. No secrets or inferred model access here.
@@ -53,11 +57,11 @@ PROVIDERS = (
     Provider("siliconflow", "SiliconFlow", "https://cloud.siliconflow.com/account/ak",
              "Sign up, then Create API Key. Later, select a zero-priced model. An account with a zero "
              "balance was refused (402 \"balance is insufficient\") even on a zero-priced model.",
-             ("siliconflow",)),
+             ("siliconflow",), paid=True),
     Provider("llm7", "LLM7", "https://dash.llm7.io",
              "Sign in to the dashboard and create or copy your API token. Claude-family and other paid "
              "models need balance (402); pick one of the free models. Free models have a DAILY token "
-             "quota (429 \"Daily token quota exceeded\").", ("llm7",)),
+             "quota (429 \"Daily token quota exceeded\").", ("llm7",), paid=True),
     Provider("kilo", "Kilo", "https://app.kilo.ai",
              "Sign in to your personal account. Open Your Profile; copy the API key at the bottom.",
              ("kilo",)),
@@ -66,14 +70,14 @@ PROVIDERS = (
              "Vercel requires a CREDIT CARD ON FILE before the gateway serves ANY request, "
              "free credits included (403 \"requires a valid credit card\" otherwise). Add one under "
              "Billing first, then select your team and Create key in AI Gateway.",
-             ("vercel",), "credit card required, even for free credits"),
+             ("vercel",), "credit card required, even for free credits", paid=True),
     Provider("sambanova", "SambaNova", "https://cloud.sambanova.ai/dashboard",
              "Sign up, open API Keys, and create a key. Without a payment method on file it answers "
              "402 \"A payment method is required\".",
              ("sambanova",), "optional credits; choose model", True),
     Provider("cerebras", "Cerebras", "https://cloud.cerebras.ai/platform/",
              "Open API Keys and create a key. Check current trial or account credits.",
-             ("cerebras",), "optional trial; session available", True),
+             ("cerebras",), "optional trial; session available", True, paid=True),
     Provider("nvidia", "NVIDIA", "https://build.nvidia.com/settings/api-keys",
              "Sign in, then generate an API key. Check the account's available API credits.",
              ("nvidia",), "account credits; session available", True),
@@ -83,7 +87,7 @@ PROVIDERS = (
     Provider("huggingface", "Hugging Face", "https://huggingface.co/settings/tokens",
              "Create a fine-grained token with \"Make calls to Inference Providers\". Free accounts get "
              "no monthly credits (PRO: $2/month); calls fail with 402 once credits run out.",
-             ("huggingface",), "paid credits; choose model", True),
+             ("huggingface",), "paid credits; choose model", True, paid=True),
 )
 
 
@@ -298,8 +302,9 @@ class TerminalInput:
 
 def select(text, store):
     if text.lower() == "missing":
-        # Optional trials and regional accounts remain deliberate individual choices.
-        return [p for p in PROVIDERS if not p.optional and any(store.state(n) == "missing" for n in p.files)]
+        # Optional trials, regional accounts and paid providers remain deliberate individual choices.
+        return [p for p in PROVIDERS if not p.optional and not p.paid
+                and any(store.state(n) == "missing" for n in p.files)]
     result = []
     for item in re.split(r"[,\s]+", text.strip().lower()):
         provider = next((p for i, p in enumerate(PROVIDERS, 1)
@@ -317,7 +322,8 @@ def show(store):
     for i, provider in enumerate(PROVIDERS, 1):
         if provider.optional and not PROVIDERS[i - 2].optional:
             print("\nOptional accounts (select individually):")
-        print(f" {i:2}) {provider.name:23} {store.status(provider):21} {provider.note}")
+        note = f"{PAID_LABEL}; {provider.note}" if provider.paid else provider.note
+        print(f" {i:2}) {provider.name:23} {store.status(provider):21} {note}")
 
 
 def wizard(store, providers, terminal=None):

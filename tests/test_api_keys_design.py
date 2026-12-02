@@ -70,10 +70,10 @@ class APIKeysDesignTests(unittest.TestCase):
     def test_only_one_group_expanded_at_a_time(self):
         """Accordion allows only one group open at a time."""
         api_keys = m.APIKeysScreen(self.settings)
-        # Expand second group
-        api_keys.accordion.expand("cerebras")
-        self.assertEqual(api_keys.accordion.open_group, "cerebras")
-        # Expand third group - should close cerebras
+        # Expand second group (0.69.0: a free provider; paid ones are hidden by default)
+        api_keys.accordion.expand("gemini")
+        self.assertEqual(api_keys.accordion.open_group, "gemini")
+        # Expand third group - should close gemini
         api_keys.accordion.expand("cloudflare")
         self.assertEqual(api_keys.accordion.open_group, "cloudflare")
 
@@ -119,6 +119,9 @@ class APIKeysDesignTests(unittest.TestCase):
         """0.38.1: Vercel answers 403 "requires a valid credit card on file" even for free credits.
         The requirement must be on the accordion row AND in the steps shown at the key prompt."""
         api_keys = m.APIKeysScreen(self.settings)
+        # 0.69.0: Vercel is paid (card-gated), so it is listed once paid providers are shown.
+        api_keys.accordion.selected_id = "paid:toggle"
+        api_keys.activate_selected()
         row = next(g.label for g in api_keys.groups() if g.id == "vercel")
         self.assertIn("credit card", row)
         steps = next(p.steps for p in m.KEY_PROVIDERS if p.slug == "vercel")
@@ -339,6 +342,35 @@ class RemoteScreenTests(unittest.TestCase):
         remote = m.RemoteScreen(self.settings, [])
         keys = {a.key for a in remote.actions()}
         self.assertIn("y", keys)
+
+
+class APIKeysPaidProvidersTests(unittest.TestCase):
+    """0.69.0: paid providers are hidden from API Keys Setup by default, labelled when shown."""
+    PAID = {"cerebras", "huggingface", "llm7", "siliconflow", "vercel"}
+
+    def test_paid_hidden_by_default_and_a_toggle_row_says_so(self):
+        scr = m.APIKeysScreen(m.Settings())
+        ids = {g.id for g in scr.groups()}
+        self.assertFalse(ids & self.PAID, ids & self.PAID)
+        toggle = next(g for g in scr.groups() if g.id == "__paid__")
+        self.assertIn("Paid providers", toggle.label)
+        self.assertEqual([i.id for i in toggle.items], ["paid:toggle"])
+
+    def test_toggle_shows_paid_groups_labelled_and_back(self):
+        scr = m.APIKeysScreen(m.Settings())
+        scr.accordion.open_group = "__paid__"
+        scr.accordion.selected_id = "paid:toggle"
+        scr.activate_selected()
+        shown = {g.id: g.label for g in scr.groups() if g.id in self.PAID}
+        self.assertEqual(set(shown), self.PAID)
+        for slug, label in shown.items():
+            self.assertIn(m.PAID_LABEL, label, slug)
+        free = [g.label for g in scr.groups() if g.id == "nvidia"]
+        self.assertNotIn(m.PAID_LABEL, free[0])
+        scr.accordion.open_group = "__paid__"
+        scr.accordion.selected_id = "paid:toggle"
+        scr.activate_selected()
+        self.assertFalse({g.id for g in scr.groups()} & self.PAID)
 
 
 if __name__ == "__main__":

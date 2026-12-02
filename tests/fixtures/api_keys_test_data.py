@@ -103,7 +103,8 @@ def _wizard_providers():
     spec = importlib.util.spec_from_file_location("setup_api_keys_fixture", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return [(p.slug, p.name) for p in mod.PROVIDERS]
+    # 0.69.0: paid providers are hidden from the screen's DEFAULT view (shown via "Paid providers").
+    return [(p.slug, p.name) for p in mod.PROVIDERS if not getattr(p, "paid", False)]
 
 
 _FIRST = ["nvidia", "gemini", "groq"]
