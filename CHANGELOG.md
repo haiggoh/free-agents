@@ -2,6 +2,12 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Docs — 2026-12-02 baseline frozen for the bug bash (Task A0)
+- `docs/gui/baseline-2026-12-02.md` distils the failing-suite evidence: the 21 failing test ids with
+  the first traceback line each (serial run at `f71d35ef` + fresh `-n auto` run), notes
+  `test_api_keys_screen_writes_a_key` as fixed by `1a392206`, the two A1 timing flakes, and the one
+  failure new since the serial baseline.
+
 ### Changed — tile emoji: hover treatment + wrap-centered alignment; About renders; real launches (Task 10)
 - Tile emojis sit in a flex wrap that centers the glyph in the space above the bottom-aligned
   label: one-line labels keep the centered look, each extra wrapped line shrinks the wrap so
