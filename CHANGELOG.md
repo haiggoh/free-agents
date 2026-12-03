@@ -18,6 +18,16 @@
   OFF (user 2026-12-01, e6f9631f); opaque is the explicit store choice. Mutation-proven: killing the
   transparent branch turns the test RED; restore GREEN.
 
+### Test — A3: lane-list tests re-pinned to open-by-default (ruling 3443bcd9, 2026-12-01)
+- Lane lists AND provider groups are visible/expanded by default now, so the tests' "Choose
+  model" reveal-clicks collapsed the list and timed out on hidden rows. Removed those clicks
+  and the group clicks (9 tests across test_gui_playwright.py / test_gui_browser.py).
+  `test_two_clients_have_independent_state` now asserts the click FOLDS client 1's list while
+  client 2's stays open — per-client isolation preserved under the new default.
+  `test_go_launch_and_nav_stay_top_level` seeds its store via `GuiApp(pre_config=…)` because
+  `get_settings()` caches at server start since ecd7d3f9.
+- RED before: 9 failed; GREEN after: 11 passed (EXIT:0).
+
 ### Test — A4: capability-coverage cluster re-pinned (2 test drifts; adapter + model were correct)
 - `test_typed_setting_rendered_as_select_not_button`: predicate `a.choices is not None` →
   `if a.choices:` (`Action.choices` default became `()` in 5b8254b3, so `is not None` was always

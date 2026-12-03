@@ -185,7 +185,7 @@ class GuiPlaywrightTests(unittest.TestCase):
         p = self.page()
         p.click('.nav-row[data-target="remote"]')
         p.wait_for_selector(".gui-search input", timeout=240000)
-        p.locator(".action-row", has_text="Choose model").first.click()
+        # lane lists are open by default since 3443bcd9 — no reveal click
         p.wait_for_selector(".lane-list .group-header", timeout=240000)
         p.locator(".lane-list .group-header").first.click()     # expand the provider group
         p.wait_for_selector(".model-row", state="visible", timeout=120000)
@@ -212,7 +212,7 @@ class GuiPlaywrightTests(unittest.TestCase):
         shell = p.locator(".lane-shell")
         self.assertLessEqual(shell.evaluate("e=>e.scrollHeight"), shell.evaluate("e=>e.clientHeight") + 1,
                              "norm: the window must not scroll")
-        p.locator(".action-row", has_text="Choose model").first.click()
+        # lane lists are open by default since 3443bcd9 — no reveal click
         p.wait_for_selector(".lane-list .group-header", timeout=120000)
         p.locator(".lane-list .group-header").first.click()      # expand provider group
         p.wait_for_selector(".model-row", state="visible", timeout=120000)
@@ -376,7 +376,7 @@ class GuiPlaywrightTests(unittest.TestCase):
         p = self.page()
         p.click('.nav-row[data-target="remote"]')
         p.wait_for_selector(".gui-search input", timeout=240000)
-        p.locator(".action-row", has_text="Choose model").first.click()
+        # lane lists are open by default since 3443bcd9 — no reveal click
         p.wait_for_selector(".lane-list .group-header", timeout=240000)
         self.expand_provider_groups(p)
         p.locator(".model-row").first.click()
@@ -398,14 +398,17 @@ class GuiPlaywrightTests(unittest.TestCase):
         p2 = self.page()
         p2.goto(self.app.base + "/remote")
         p2.wait_for_selector('.action-row:has-text("Choose model")', timeout=180000)
+        # lane lists are OPEN by default since 3443bcd9 — the click now FOLDS the list
+        style1 = (p1.locator(".lane-list").get_attribute("style") or "").replace(" ", "")
+        self.assertNotIn("display:none", style1, "lane list is open by default (3443bcd9)")
         p1.locator('.action-row:has-text("Choose model")').first.click()
         p1.wait_for_timeout(700)
         style1 = (p1.locator(".lane-list").get_attribute("style") or "").replace(" ", "")
-        self.assertNotIn("display:none", style1,
-                         "client 1's own Choose-model click must reveal ITS list")
+        self.assertIn("display:none", style1,
+                      "client 1's own Choose-model click must fold ITS list (open by default)")
         style2 = (p2.locator(".lane-list").get_attribute("style") or "").replace(" ", "")
-        self.assertIn("display:none", style2,
-                      "client 2's list must stay hidden — untouched by client 1's click")
+        self.assertNotIn("display:none", style2,
+                         "client 2's list must stay open — untouched by client 1's click")
         p1.close()
         p2.close()
 
@@ -1085,10 +1088,10 @@ class GuiGroupDefaultTests(unittest.TestCase):
     def test_go_launch_and_nav_stay_top_level(self):
         # user 2026-11-05: "Go launch" sits directly above "Choose model" (csl order), and
         # Back-to-Home / Switch-lane must NEVER be hidden inside a folded group
-        app = GuiApp(REMOTE_INV)
+        # get_settings() caches at server start since ecd7d3f9 — seed the store via pre_config
+        app = GuiApp(REMOTE_INV, pre_config={"session-menu.local.json":
+            '{"schema_version": 2, "last_launched": {"local_session": "qwen-3.8-operator"}}'})
         try:
-            (app.cfg / "session-menu.local.json").write_text(
-                '{"schema_version": 2, "last_launched": {"local_session": "qwen-3.8-operator"}}')
             from playwright.sync_api import sync_playwright
             with sync_playwright() as pw:
                 browser = pw.chromium.launch()

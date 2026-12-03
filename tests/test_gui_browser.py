@@ -381,7 +381,7 @@ def test_local_missing_row_offers_cleanup_and_unregisters(browser, tmp_path):
     try:
         page = browser.new_page()
         page.goto(f"{srv.url}local")
-        page.get_by_text("Choose model", exact=False).first.click()   # reveal the lane list (csl parity)
+        # lane list is open by default since 3443bcd9 — no reveal click
         page.wait_for_selector('[data-missing="ghost-alias"]', timeout=15000)
         page.locator('[data-missing="ghost-alias"]').click()
         page.wait_for_selector(".q-dialog", timeout=10000)
@@ -960,9 +960,7 @@ def test_large_context_only_filter_applies_to_the_remote_list(browser, tmp_path)
 
     def listed():
         page.goto(f"{srv.url}remote")
-        page.get_by_text("Choose model", exact=False).first.click()
-        page.locator('[data-group="nvidia"]').first.click()
-        page.wait_for_selector("text=Agent Large", timeout=20000)
+        page.wait_for_selector("text=Agent Large", timeout=20000)   # groups start expanded (2026-12-01)
         return sorted(x.get_attribute("data-model") for x in page.locator("[data-model]").all())
     try:
         page = browser.new_page()
@@ -996,8 +994,9 @@ def test_remote_row_infobox_is_csls_info_text_with_limits(browser, tmp_path, mon
     try:
         page = browser.new_page()
         page.goto(f"{srv.url}remote")
-        page.get_by_text("Choose model", exact=False).first.click()
-        page.locator('[data-group="nvidia"]').first.click()
+        # provider groups start EXPANDED since 2026-12-01 — no clicks needed; wait for the
+        # prefetch paint (it repaints the list once) to land before hovering
+        page.wait_for_selector('[data-model="test/large-ctx"]', timeout=20000)
         page.locator('[data-model="test/large-ctx"]').first.hover()
         page.wait_for_selector("#infobox:has-text('Context: 1,048,576')", timeout=10000)
         text = page.inner_text("#infobox")
@@ -1032,9 +1031,7 @@ def test_remote_filter_applies_to_the_remote_list(browser, tmp_path):
     try:
         page = browser.new_page()
         page.goto(f"{srv.url}remote")
-        page.get_by_text("Choose model", exact=False).first.click()   # reveal the list (csl parity)
-        page.locator('[data-group="openrouter"]').first.click()      # expand the provider group
-        page.wait_for_selector("text=Agent OK", timeout=20000)
+        page.wait_for_selector("text=Agent OK", timeout=20000)   # groups start expanded (2026-12-01)
         models = page.locator("[data-model]")
         assert models.count() == 2 and "Agent Trial" in page.inner_text("body")
         page.goto(f"{srv.url}remote_filters")
@@ -1043,8 +1040,6 @@ def test_remote_filter_applies_to_the_remote_list(browser, tmp_path):
         trials = page.locator(".cycle-row", has_text="Limited trials")
         trials.locator(".cycle-value").click()
         page.goto(f"{srv.url}remote")
-        page.get_by_text("Choose model", exact=False).first.click()
-        page.locator('[data-group="openrouter"]').first.click()
         page.wait_for_selector("text=Agent OK", timeout=20000)
         models = page.locator("[data-model]")
         ids = [m.get_attribute("data-model") for m in models.all()]
@@ -1053,8 +1048,6 @@ def test_remote_filter_applies_to_the_remote_list(browser, tmp_path):
         page.goto(f"{srv.url}remote_filters")
         page.locator(".cycle-row", has_text="Limited trials").locator(".cycle-value").click()
         page.goto(f"{srv.url}remote")
-        page.get_by_text("Choose model", exact=False).first.click()
-        page.locator('[data-group="openrouter"]').first.click()
         page.wait_for_selector("text=Agent Trial", timeout=20000)
         models = page.locator("[data-model]")
         ids = [m.get_attribute("data-model") for m in models.all()]
