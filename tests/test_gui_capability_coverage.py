@@ -63,6 +63,9 @@ class CapabilityCoverage(unittest.TestCase):
             for a in scr.actions():
                 if a.section == "hidden":
                     continue
+                # 5b8254b3 (2026-11-07): Action.choices default became () — `is not None` was
+                # always true after that; empty tuple means NO choices (adapter.py:85 fixed
+                # for the same drift)
                 if a.choices:
                     sid = semantic_id(scr, a)
                     kinds = [c.kind for c in adapter.render_plan(scr) if c.action_id == sid]
@@ -98,6 +101,8 @@ class CapabilityCoverage(unittest.TestCase):
                 sid = semantic_id(scr, a)
                 with self.subTest(target=target, action=sid):
                     c = plan[sid]
+                    # 49e654f7 (2026-11-17): "tool: rows dispatch their CLI argv (csl parity,
+                    # browser-proven)" — they render as kind=button carrying the target
                     expected = "button" if str(a.nav_target).startswith("tool:") else "nav"
                     self.assertEqual(c.kind, expected)
                     self.assertEqual(getattr(c, "target", ""), a.nav_target,
