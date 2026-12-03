@@ -2,6 +2,12 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Fix — B1 crawler: one retry on the signup-popup observation
+- ~1 in 15 rapid target=_blank popups misses expect_page's event window headless (measured
+  on the api_keys accordion: 'Open Kilo signup page' once never fired). The anchor branch
+  retries the observation once — the link's effect is idempotent and popups are closed at
+  once by the context handler — with the listener-based poll as the existing safety net.
+
 ### Test — B1 crawler: B2 findings table (known-dead / known-missing gates, dynamic xfail)
 - The crawl's genuine findings are recorded per (target, sandbox) as gated expectations:
   when a crawl finds ONLY the known findings, the param xfails with the B2 reason; any NEW

@@ -381,13 +381,21 @@ class Crawl:
             if locator.evaluate("el => el.tagName === 'A' && /^https?:/.test(el.href || '')"):
                 # a real anchor's href IS its observable — headless target=_blank popups
                 # are only reliably observable via expect_page (probe 2026-12-03: the
-                # event does not dispatch while a blocking sleep holds the event loop)
-                try:
-                    with page.context.expect_page(timeout=5000):
-                        locator.click(timeout=4000)
+                # event does not dispatch while a blocking sleep holds the event loop).
+                # One retry: ~1 in 15 rapid popups misses the event window (measured on
+                # the api_keys accordion; the link's effect is idempotent and popups are
+                # closed at once by the context handler).
+                opened = False
+                for _try in range(2):
+                    try:
+                        with page.context.expect_page(timeout=6000):
+                            locator.click(timeout=4000)
+                        opened = True
+                        break
+                    except Exception:
+                        continue
+                if opened:
                     return "url"
-                except Exception:
-                    pass          # no popup — fall through to the generic poll
             else:
                 locator.click(timeout=4000)
         except Exception:
