@@ -2,6 +2,16 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Test — A2: eight stale Playwright tests re-pinned to their user rulings
+- Store-assuming tests now write `background_translucent: False` explicitly (translucent DEFAULTS
+  ON — user 2026-12-01, e6f9631f): dealt-direction + dark-mode ground pins, the tint-layer "off"
+  part, and the blur-defaults-on-enable toggle (user 2026-11-08). Theme screen pins the
+  display labels `Compatibility`/`Tiles menu` (f81de9e7), the ON default, and opacity 25 → floor 0
+  (2026-11-19) → 5. Modern mode: tool tiles (Lowkey/Download) pinned by label + their navigation
+  to /lowkey and /download (3443bcd9); cloud config pinned as csl-parity cycle rows (dae819d0).
+  Every rewritten assertion mutation-proven RED→GREEN; fixed-sleep store reads replaced with
+  condition waits (one latent race found by a post-mutation rerun).
+
 ### Test — A2: the default-store window-args test pins the round-3 ruling
 - `test_default_store_means_no_window_args` → `test_default_store_means_transparent_window_args`: a
   default appearance store now yields `window_args == {"transparent": True}` — translucent ON, blur

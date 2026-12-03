@@ -439,6 +439,19 @@ class GuiPlaywrightTests(unittest.TestCase):
                          "arrows while typing in the search input must not step the row")
         p.close()
 
+    def _await_store_key(self, app_file, key, expected, timeout=10):
+        # switch saves land AFTER the value label flips (set_text precedes ap.save in _set),
+        # so a label wait cannot prove the write — poll the store file itself, bounded
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                if json.loads(app_file.read_text()).get(key) == expected:
+                    return
+            except ValueError:
+                pass
+            time.sleep(0.05)
+        self.fail(f"store key {key!r} never became {expected!r} within {timeout}s")
+
     def test_theme_screen_gui_appearance_section(self):
         # Phase 4 UI: the theme screen carries a GUI-only appearance section bound to the
         # appearance store — presentation cycle, translucency switch, opacity cycle (50..100,
@@ -460,28 +473,45 @@ class GuiPlaywrightTests(unittest.TestCase):
 
         pres = p.locator('.appearance-row[data-key="presentation"]')
         pval = pres.locator(".cycle-value")
-        self.assertEqual(pval.inner_text(), "compatibility")
+        # f81de9e7 (user 2026-11-22): the cycle shows display labels — "Compatibility" /
+        # "Tiles menu" — while the STORE keeps the raw values (asserted below)
+        self.assertEqual(pval.inner_text(), "Compatibility")
         pres.locator(".cycle-right").click()
-        p.wait_for_timeout(500)
-        self.assertEqual(pval.inner_text(), "modern")
+        # cycle handler saves BEFORE the label flips — the label condition proves the write
+        p.wait_for_function(
+            "() => document.querySelector('.appearance-row[data-key=\"presentation\"] .cycle-value')"
+            ".textContent === 'Tiles menu'", timeout=5000)
+        self.assertEqual(pval.inner_text(), "Tiles menu")
         doc = json.loads(app_file.read_text())
         self.assertEqual(doc["presentation"], "modern", "cycle persists to the appearance store")
 
+        # round-3 default (user 2026-12-01, e6f9631f): translucent starts ON in the UI
+        self.assertEqual(p.locator('.appearance-row[data-key="background_translucent"] .cycle-value').inner_text(),
+                         "ON", "translucent default ON (round 3, e6f9631f)")
         sw = p.locator('.appearance-row[data-key="background_translucent"] .switch')
         sw.click()
-        p.wait_for_timeout(500)
+        self._await_store_key(app_file, "background_translucent", False)
         doc = json.loads(app_file.read_text())
-        self.assertIs(doc["background_translucent"], True)
+        self.assertIs(doc["background_translucent"], False,
+                      "toggling OFF from the default persists to the appearance store")
 
         op = p.locator('.appearance-row[data-key="background_opacity_pct"]')
-        for _ in range(12):                            # click left well past the 50 floor
-            op.locator(".cycle-left").click()
-            p.wait_for_timeout(120)
-        doc = json.loads(app_file.read_text())
-        self.assertEqual(doc["background_opacity_pct"], 50, "opacity clamps at the 50 floor")
+        # absent key -> the UI resolves and shows the round-3 default 25 (e6f9631f: 25%
+        # with or without blur)
+        self.assertEqual(op.locator(".cycle-value").inner_text(), "25",
+                         "opacity resolves to the round-3 default 25")
+        for _ in range(12):                            # click left well past the 0 floor
+            op.locator(".cycle-left").click()          # clicks queue; each saves before its label flips
+        p.wait_for_function(
+            "() => document.querySelector('.appearance-row[data-key=\"background_opacity_pct\"] .cycle-value')"
+            ".textContent === '0'", timeout=10000)
+        self.assertEqual(json.loads(app_file.read_text())["background_opacity_pct"], 0,
+                         "opacity clamps at the 0 floor (user 2026-11-19: 0% = raw material)")
         op.locator(".cycle-right").click()
-        p.wait_for_timeout(300)
-        self.assertEqual(json.loads(app_file.read_text())["background_opacity_pct"], 55)
+        p.wait_for_function(
+            "() => document.querySelector('.appearance-row[data-key=\"background_opacity_pct\"] .cycle-value')"
+            ".textContent === '5'", timeout=5000)
+        self.assertEqual(json.loads(app_file.read_text())["background_opacity_pct"], 5)
 
         # semantic store untouched by all of the above
         self.assertFalse((Path(self.app.cfg) / "session-menu.local.json").exists()
@@ -492,7 +522,7 @@ class GuiPlaywrightTests(unittest.TestCase):
         p.goto(self.app.base + "/theme_config")
         p.wait_for_selector('.appearance-row[data-key="presentation"]', timeout=180000)
         self.assertEqual(p.locator('.appearance-row[data-key="presentation"] .cycle-value').inner_text(),
-                         "modern", "presentation persists across reload")
+                         "Tiles menu", "presentation persists across reload (f81de9e7 label)")
         p.close()
 
     def test_modern_presentation_renders_tiles_with_same_nav(self):
@@ -505,7 +535,13 @@ class GuiPlaywrightTests(unittest.TestCase):
             p = self.page()                  # home in modern mode
             tiles = p.locator(".tile")
             tiles.first.wait_for(state="visible", timeout=180000)
-            modern_targets = sorted(t.get_attribute("data-target") or "" for t in tiles.all())
+            # 3443bcd9 (user 2026-12-01): tool:lowkey / tool:download are TILES that navigate
+            # to their GUI pages — button-rendered (49e654f7), so WITHOUT a data-target.
+            # Nav parity holds for the remaining tiles; the two tool tiles are pinned by
+            # label below and by their navigation after the remote click.
+            tile_infos = [(t.get_attribute("data-target"), t.inner_text()) for t in tiles.all()]
+            modern_targets = sorted(a for a, _txt in tile_infos if a)
+            extra_texts = sorted(txt for a, txt in tile_infos if not a)
             p.close()
             app_file.write_text(defaults)
             p2 = self.page()                 # home in compat mode
@@ -515,12 +551,25 @@ class GuiPlaywrightTests(unittest.TestCase):
             p2.close()
             self.assertEqual(modern_targets, compat_targets,
                              "modern tiles must expose the same nav targets as compat rows")
+            self.assertEqual(len(extra_texts), 2,
+                             "exactly the two tool tiles (lowkey, download) lack a nav target")
+            self.assertIn("Lowkey", extra_texts[0],
+                          "the Lowkey tool tile has no nav target (button-rendered, 49e654f7)")
+            self.assertIn("Download local models", extra_texts[1],
+                          "the Download tool tile has no nav target")
             # and a tile click navigates
             app_file.write_text(json.dumps({"schema_version": 1, "presentation": "modern"}))
             p3 = self.page()
             p3.locator('.tile[data-target="remote"]').first.click()
             p3.wait_for_selector(".gui-search input", timeout=180000)
             self.assertIn("/remote", p3.url)
+            # 3443bcd9 (user 2026-12-01): the tool tiles navigate to their GUI pages
+            p3.goto(self.app.base + "/home")
+            p3.locator('.tile:has-text("Lowkey")').first.click()
+            p3.wait_for_url("**/lowkey", timeout=30000)
+            p3.goto(self.app.base + "/home")
+            p3.locator('.tile:has-text("Download")').first.click()
+            p3.wait_for_url("**/download", timeout=30000)
             p3.close()
         finally:
             app_file.write_text(defaults)   # never leak presentation into other tests
@@ -604,7 +653,10 @@ class GuiPlaywrightTests(unittest.TestCase):
             lane_box = lane.first.bounding_box()
             self.assertAlmostEqual(lane_box["width"], lane_box["height"], delta=4,
                                    msg="2x2 lane tiles must be square")
-            lowkey = p.locator('.tile-wide[data-target="lowkey"]')
+            # by LABEL, not data-target: since 49e654f7 tool: rows render as buttons (no
+            # data-target) and 3443bcd9 (user 2026-12-01) makes the Lowkey tile NAVIGATE —
+            # the wide-2x1 metro ruling (0d74b265, 2026-11-08) is about size, not the attr
+            lowkey = p.locator('.tile-wide:has-text("Lowkey")')
             self.assertGreater(lowkey.count(), 0, "Lowkey must be a wide 2x1 tile")
             self.assertIn("span 2", lowkey.first.evaluate("e => getComputedStyle(e).gridColumn"))
             self.assertNotIn("span 2", lowkey.first.evaluate("e => getComputedStyle(e).gridRow"))
@@ -697,7 +749,11 @@ class GuiPlaywrightTests(unittest.TestCase):
         # Direction "achromatic-ledger" (seed 666057615): ground #f8f8f8, surface #ffffff,
         # ink #141414, one hue #1d5fbf, gap 12, radius-card 8, body 14px, no rest shadows.
         app_file = Path(self.app.tmp.name) / "gui-appearance.json"
-        defaults = json.dumps({"schema_version": 1, "presentation": "modern"})
+        # round-3 default (user 2026-12-01, e6f9631f) is translucent ON: the ground then lives
+        # on #tint-layer and html/body go transparent. These token pins are about the OPAQUE
+        # path, so the store is written explicitly — only a default-pinning test relies on a default.
+        defaults = json.dumps({"schema_version": 1, "presentation": "modern",
+                               "background_translucent": False})
         try:
             app_file.write_text(defaults)
             p = self.page()
@@ -798,8 +854,14 @@ class GuiPlaywrightTests(unittest.TestCase):
             p.close()
 
             p = open("/cloud_config")
+            # csl parity (user ask dae819d0: key t cycles the timeout tier; 11ef488a: plan
+            # routing check) turned the cloud OPTIONS into cycle rows — cycles render as
+            # text rows after the grid, never as tiles. The grid keeps the button rows
+            # (probe check = wide per policy) and Back-to-Home (1x1, excluded below).
             tiles = p.locator(".tile").all()
-            self.assertGreater(len(tiles), 2)
+            self.assertGreaterEqual(len(tiles), 2)
+            self.assertGreater(p.locator(".cycle-row").count(), 0,
+                               "cloud options are csl-parity cycle rows, not tiles")
             for t in tiles:
                 tgt = t.get_attribute("data-target") or ""
                 if tgt in ("back", "home"):
@@ -835,28 +897,34 @@ class GuiPlaywrightTests(unittest.TestCase):
         # user 2026-11-08: enabling translucency defaults the blur request ON (unless the
         # user already chose explicitly); both apply on next launch.
         app_file = Path(self.app.tmp.name) / "gui-appearance.json"
-        defaults = json.dumps({"schema_version": 1, "presentation": "compatibility"})
+        defaults = json.dumps({"schema_version": 1, "presentation": "compatibility",
+                               "background_translucent": False})
         try:
+            # translucent written EXPLICITLY False: it DEFAULTS ON (round 3, user 2026-12-01,
+            # e6f9631f), so the click below is an ENABLE — the 2026-11-08 ruling under test
+            # ("enabling translucency defaults the blur request ON") needs the off start state
             app_file.write_text(defaults)   # no blur key -> default applies
             p = self.page()
             p.goto(self.app.base + "/theme_config")
             p.wait_for_selector('.appearance-row[data-key="background_translucent"] .switch',
                                 timeout=180000)
             p.locator('.appearance-row[data-key="background_translucent"] .switch').click()
-            p.wait_for_timeout(500)
+            self._await_store_key(app_file, "background_translucent", True)
             doc = json.loads(app_file.read_text())
             self.assertIs(doc["background_translucent"], True)
             self.assertIs(doc["background_blur_requested"], True,
                           "blur request defaults ON when translucency is enabled")
             p.close()
-            # explicit prior choice is respected
-            app_file.write_text(json.dumps({"schema_version": 1, "background_blur_requested": False}))
+            # explicit prior choice is respected (start translucent OFF explicitly — it
+            # defaults ON, e6f9631f — so the click is again an ENABLE)
+            app_file.write_text(json.dumps({"schema_version": 1, "background_translucent": False,
+                                            "background_blur_requested": False}))
             p = self.page()
             p.goto(self.app.base + "/theme_config")
             p.wait_for_selector('.appearance-row[data-key="background_translucent"] .switch',
                                 timeout=180000)
             p.locator('.appearance-row[data-key="background_translucent"] .switch').click()
-            p.wait_for_timeout(500)
+            self._await_store_key(app_file, "background_translucent", True)
             doc = json.loads(app_file.read_text())
             self.assertIs(doc["background_blur_requested"], False,
                           "an explicit blur choice must not be overridden")
@@ -887,6 +955,9 @@ class GuiPlaywrightTests(unittest.TestCase):
         defaults = json.dumps({"schema_version": 1, "presentation": "compatibility"})
 
         def probe(doc):
+            doc = dict(doc, background_translucent=False)   # ground pins are the OPAQUE path —
+            # translucency defaults ON (user 2026-12-01, e6f9631f) and would move the ground
+            # onto #tint-layer; these probes write the store explicitly instead
             app_file.write_text(json.dumps(doc))
             p = self.page()
             p.wait_for_selector(".nav-row", timeout=180000)
@@ -936,8 +1007,11 @@ class GuiPlaywrightTests(unittest.TestCase):
                     html_bg = p.evaluate("getComputedStyle(document.documentElement).backgroundColor")
                     self.assertEqual(html_bg, "rgba(0, 0, 0, 0)", "root must be transparent")
                     p.close()
-            # translucent off -> no tint layer at all
-            app_file.write_text(defaults)
+            # translucent off -> no tint layer at all. Store written EXPLICITLY: translucent
+            # DEFAULTS ON (round 3, user 2026-12-01, e6f9631f) — only a default-pinning test
+            # may rely on a default.
+            app_file.write_text(json.dumps({"schema_version": 1, "presentation": "compatibility",
+                                            "background_translucent": False}))
             p = self.page()
             p.wait_for_selector(".nav-row", timeout=180000)
             self.assertEqual(p.locator("#tint-layer").count(), 0,
