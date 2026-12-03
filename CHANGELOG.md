@@ -2,6 +2,17 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Test — B1: the csl-parity crawler (`tests/test_gui_parity_crawl.py`)
+- Crawls every screen reachable from home — `crawl_targets()` derives 22 targets by BFS over
+  `picker_core` nav_targets + `adapter.TOOL_PAGES` (never a literal list) — in two sandboxes
+  (empty HOME; seeded inventory/key/runtime) with all seven test stubs set, and asserts per
+  screen: (1) every label csl shows is on the rendered page (emoji + cycle chrome normalised),
+  (2) every clickable row shows an observable effect (url/dialog/dom/stub) with no server
+  Traceback and ≥ 1 clicked row per target — the dead-row detector for the 2026-12-02
+  api-keys bug class. Findings are xfail(strict) B2 input, not fixed here.
+- Planted positive: with `FA_GUI_TEST_PLANT_DEAD_ROW=1` the crawler flags exactly the planted
+  handler-less row on /home.
+
 ### Test — B1: planted dead row behind `FA_GUI_TEST_PLANT_DEAD_ROW=1`
 - `/home` renders one extra `.row-action` ("Planted dead row") with NO click handler when the
   env var is set — test-only plant for the crawler's dead-row detector (the 2026-12-02
