@@ -47,6 +47,9 @@ case "$row" in *"$LABEL"*) check 1 "free row carries NO paid label" ;; *) check 
 
 LA_REMOTE_REGISTRY_JSON=/nonexistent/registry.json "$RS" --inventory >/dev/null 2>&1
 [ $? -ne 0 ];                                     check $? "an unreadable registry aborts --inventory (never lists paid rows as free)"
+out="$(LA_REMOTE_REGISTRY_JSON=/nonexistent/registry.json "$RS" --list 2>&1)"; rc=$?
+[ "$rc" -ne 0 ];                                  check $? "an unreadable registry aborts --list too (rc=$rc)"
+case "$out" in *"LLM7 (choose model)"*) check 1 "the aborted --list printed no rows" ;; *) check 0 "the aborted --list printed no rows" ;; esac
 SH="$KD/shim"; mkdir -p "$SH"; REALPY="$(command -v python3)"
 printf '#!/bin/sh\ncase "$*" in *"--tier paid"*) echo x >> "%s/paid-calls" ;; esac\nexec "%s" "$@"\n' "$KD" "$REALPY" > "$SH/python3"
 chmod +x "$SH/python3"

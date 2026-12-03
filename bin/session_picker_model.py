@@ -769,6 +769,12 @@ def _catalog_tier(prov: str, pinned) -> str:
     return pinned.tier if pinned else "unknown"
 
 
+def paid_tag(tier: str) -> str:
+    """'  · 💳 paid — fails without credits' for a paid row, else '' — the suffix every row
+    builder that does not go through tier_label (catalog rows, Lowkey's API list) appends."""
+    return f"  · {PAID_LABEL}" if tier in PAID_TIERS else ""
+
+
 def tier_label(tier: str, provider: str) -> str:
     # Quota facts moved to the infobox (user 2026-10-30) — inline row tags are noise.
     # 0.69.0 exception: a paid model must say so on the row, or users retry a lane that only fails.
@@ -2156,7 +2162,8 @@ class RemoteScreen(Screen):
             # the model's own name with its MAKER, not the provider's raw id (user
             # 2026-10-22: the group header already names the provider); the info box keeps
             # the exact id.
-            rows.append(Item(probe.alias, f"{name}{self._size_suffix(prov, c.model_id, name)}{lane_tag(prov, c.model_id)}"))
+            rows.append(Item(probe.alias, f"{name}{self._size_suffix(prov, c.model_id, name)}{lane_tag(prov, c.model_id)}"
+                                          f"{paid_tag(probe.tier)}"))
         return rows
 
     def _catalog_local_capable(self, prov: str, model_id: str) -> bool:
@@ -3878,7 +3885,8 @@ class LowkeyScreen(Screen):
                           if matches_query(self.search, a.model_id or a.alias, a.display)]
             items = [Item(f"{a.provider}:{a.model_id or a.alias}",
                           f"{a.display or a.model_id or a.alias} ({PROVIDER_LABELS.get(prov, prov)})"
-                          f"{param_size_suffix(self.settings, prov, a.model_id or a.alias, a.display)}")
+                          f"{param_size_suffix(self.settings, prov, a.model_id or a.alias, a.display)}"
+                          f"{paid_tag(a.tier)}")
                      for a in pinned]
             have = {a.model_id for a in pinned if a.model_id}
             tier = _catalog_tier(prov, pinned[0] if pinned else None)
@@ -3894,7 +3902,8 @@ class LowkeyScreen(Screen):
                 if self.search and not matches_query(self.search, c.model_id, name):
                     continue
                 items.append(Item(f"{CATALOG_PREFIX}{prov}:{c.model_id}",
-                                  f"  {name}{param_size_suffix(self.settings, prov, c.model_id, name)}"))
+                                  f"  {name}{param_size_suffix(self.settings, prov, c.model_id, name)}"
+                                  f"{paid_tag(probe.tier)}"))
             if self.search and not items:
                 continue                         # a search shows only providers with a match
             if items:
