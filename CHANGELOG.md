@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.68.2] — 2026-12-03 — `--inventory ALIAS ...` returns only the rows a caller shows
+
+### Added
+- **`remote-session.sh --inventory [ALIAS ...]`.** A caller that displays only a few models can
+  now ask for just those. With aliases it prints their TSV rows in the order requested and
+  key-checks only their providers. An unknown alias is a usage error: exit 2, nothing on stdout,
+  `remote-session: unknown alias: X` on stderr. Without aliases the full roster is printed
+  exactly as before, so the session picker is unaffected.
+- Motivated by motion-pipeline's Add-motion-graphics screen, which shows a 4-model ladder but
+  waited for the whole roster. Measured 2026-12-03 under load ~10: 4 aliases took 1.1–5.6 s,
+  the full roster 13.9 s. The remaining floor is script start-up (~1.4–1.8 s).
+- Pinned by `tests/test_inventory_aliases.py`, which runs a sandboxed `bin/` + `config/` with a
+  recording `remote-keys.sh` stub. It asserts row order, that only the requested providers are
+  key-checked, and the unknown-alias exit 2.
+
 ## [0.68.1] — 2026-12-02 — a mid-stream cut no longer strands the session
 
 ### Fixed
