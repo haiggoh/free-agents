@@ -200,7 +200,9 @@ exit 0
         self.assertFalse((self.root / 'curl-argv').exists())
 
     def test_direct_remote_entry_without_local_config(self):
-        result = self.run_cli('remote', '--list', '--include-trials', csl=True)
+        # 0.69.0: cerebras (the shipped trial row) is registry-paid now, hidden unless paid rows
+        # are asked for — --show-paid-only keeps this listing covering every provider's key column.
+        result = self.run_cli('remote', '--list', '--include-trials', '--show-paid-only', csl=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         # Model names lead with the MAKER, not the provider (0.40.0), so the provider is
         # asserted in the KEY column ("✓ cloudflare") and the models by their own names.
