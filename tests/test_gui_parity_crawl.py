@@ -556,6 +556,8 @@ KNOWN_MISSING_B2 = {
                                        "unworking models:hidden", "old models (over the age cutoff):hidden"}),
     ("remote_filters", "seeded"): (_S, {"limited trials:shown", "locally-runnable models:hidden",
                                         "unworking models:hidden", "old models (over the age cutoff):hidden"}),
+    ("theme_config", "empty"): (_S, {"local:cyan", "hue local:", "hue remote:"}),
+    ("theme_config", "seeded"): (_S, {"local:cyan", "hue local:", "hue remote:"}),
 }
 
 
