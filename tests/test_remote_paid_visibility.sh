@@ -45,17 +45,17 @@ case "$row" in *"$LABEL"*) check 0 "paid_only row carries the paid label" ;; *) 
 row="$(printf '%s\n' "$all" | grep 'Mistral Large 4 (Le Chonk)')"
 case "$row" in *"$LABEL"*) check 1 "free row carries NO paid label" ;; *) check 0 "free row carries NO paid label" ;; esac
 
-LA_REMOTE_REGISTRY_JSON=/nonexistent/registry.json "$RS" --inventory >/dev/null 2>&1
-[ $? -ne 0 ];                                     check $? "an unreadable registry aborts --inventory (never lists paid rows as free)"
-out="$(LA_REMOTE_REGISTRY_JSON=/nonexistent/registry.json "$RS" --list 2>&1)"; rc=$?
-[ "$rc" -ne 0 ];                                  check $? "an unreadable registry aborts --list too (rc=$rc)"
-case "$out" in *"LLM7 (choose model)"*) check 1 "the aborted --list printed no rows" ;; *) check 0 "the aborted --list printed no rows" ;; esac
+# The paid set comes from the generated roster (LA_PAID_PROVIDERS), so remote-session.sh needs no
+# registry module at runtime: sandboxes that copy only a few bin/ files must keep working.
+inv2="$(LA_REMOTE_REGISTRY_JSON=/nonexistent/registry.json "$RS" --inventory 2>&1)"; rc=$?
+[ "$rc" -eq 0 ];                                  check $? "--inventory does not depend on the registry JSON (rc=$rc)"
+[ "$(printf '%s\n' "$inv2" | awk -F'\t' '$1=="llm7" {print $4}')" = paid ]; check $? "...and still reports llm7 as paid"
 SH="$KD/shim"; mkdir -p "$SH"; REALPY="$(command -v python3)"
-printf '#!/bin/sh\ncase "$*" in *"--tier paid"*) echo x >> "%s/paid-calls" ;; esac\nexec "%s" "$@"\n' "$KD" "$REALPY" > "$SH/python3"
+printf '#!/bin/sh\ncase "$*" in *remote_provider_registry*) echo x >> "%s/reg-calls" ;; esac\nexec "%s" "$@"\n' "$KD" "$REALPY" > "$SH/python3"
 chmod +x "$SH/python3"
 PATH="$SH:$PATH" "$RS" --inventory >/dev/null 2>&1
-n=$(wc -l < "$KD/paid-calls" 2>/dev/null | tr -d ' '); n=${n:-0}
-[ "$n" -eq 1 ];                                   check $? "--inventory asks the registry for the paid set exactly once (asked $n times)"
+n=$(wc -l < "$KD/reg-calls" 2>/dev/null | tr -d ' '); n=${n:-0}
+[ "$n" -eq 0 ];                                   check $? "--inventory never spawns the registry module (spawned $n times)"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

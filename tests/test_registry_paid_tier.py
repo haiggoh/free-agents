@@ -52,6 +52,18 @@ class PaidTier(unittest.TestCase):
         self.assertIn("--tier", r.stdout)
 
 
+class PaidSetReachesTheBashRoster(unittest.TestCase):
+    """remote-session.sh reads the paid set from the GENERATED roster (config/remote-agents.sh),
+    which it already sources, so it needs no registry module at runtime (sandboxes copy only the
+    bin/ files a test needs — 307 sandbox aborts in the 2026-12-03 gate)."""
+
+    def test_generated_roster_defines_the_registry_paid_set(self):
+        r = subprocess.run(["bash", "-c", '. "$1" >/dev/null 2>&1; printf %s "${LA_PAID_PROVIDERS-UNSET}"',
+                            "_", str(REPO / "config" / "remote-agents.sh")], capture_output=True, text=True)
+        self.assertNotEqual(r.stdout, "UNSET", "remote-agents.sh does not define LA_PAID_PROVIDERS")
+        self.assertEqual(sorted(r.stdout.split()), sorted(PAID))
+
+
 class ZaiFreeRoster(unittest.TestCase):
     def test_zai_free_flash_models_are_on_the_roster(self):
         roster = (REPO / "config" / "remote-agents.sh").read_text()

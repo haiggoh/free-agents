@@ -309,21 +309,12 @@ _entry_for() { # _entry_for <alias>  -> the roster line, or empty
     done
     return 1
 }
-# 0.69.0: providers whose registry tier is `paid` (measured refusing free use). Loaded once from
-# the registry module, newline-wrapped (bash 3.2: no declare -A). A failed lookup ABORTS: showing
-# paid rows as free because the registry could not be read is the failure this guards against.
+# 0.69.0: providers whose registry tier is `paid` (measured refusing free use). The generated
+# roster (config/remote-agents.sh, from remote-registry.yaml) sets LA_PAID_PROVIDERS; a
+# space-wrapped match needs no subprocess and no registry module at runtime.
 PAID_LABEL="💳 paid — fails without credits"
-_PAID_SET=""
 _provider_paid() {
-    if [[ -z "$_PAID_SET" ]]; then
-        local ids
-        ids="$(python3 "$SCRIPT_DIR/remote_provider_registry.py" --tier paid)" || {
-            echo "remote-session: cannot read the paid-provider list from the registry (remote_provider_registry.py --tier paid failed)." >&2
-            exit 1
-        }
-        _PAID_SET=$'\n'"$ids"$'\n'
-    fi
-    [[ "$_PAID_SET" == *$'\n'"$1"$'\n'* ]]
+    [[ -n "$1" && " ${LA_PAID_PROVIDERS:-} " == *" $1 "* ]]
 }
 # _effective_tier <tier> <provider> -> `paid` for every row of a paid provider, else the row tier.
 _effective_tier() {
@@ -2068,10 +2059,6 @@ if [[ "$ALIAS" == github-models || "$ALIAS" == github ]]; then
     _available github
     exit 2
 fi
-
-# Load the paid set in THIS shell: lookups inside $(...) subshells inherit it, and a failed
-# read exits the whole run here instead of only a subshell.
-_provider_paid "" || :
 
 case "$MODE" in
     list) print_list; exit 0 ;;
