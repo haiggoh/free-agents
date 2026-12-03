@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.69.0] — 2026-12-04 — paid providers hidden by default and labelled
+
+### Changed
+- **Providers that refuse free use are now marked `paid` and their models are hidden by default.**
+  Re-probed 2026-12-02 with a model each provider itself lists as free: cerebras (402
+  payment_required), llm7 (402 balance), siliconflow (402 account balance), huggingface (402
+  credits) and vercel (403, free credit needs a card on file) carry `tier: paid` in
+  `config/remote-registry.yaml`. Wherever one is shown it reads **`💳 paid — fails without
+  credits`**, so a lane that can only fail is never mistaken for a free one:
+  - `remote-session.sh`: `--list`, `--inventory` (column 4 is `paid`) and the numbered menu hide them
+    behind `--show-paid-only` / the `p) Paid models` row; `--list` says how many are hidden; a
+    direct launch of a paid provider prints the label.
+  - csl: a new Remote filter **`p` Paid models** (default HIDDEN, saved); pinned rows, catalog rows
+    and Lowkey's API list all carry the label.
+  - API Keys Setup and `install/setup-api-keys.py`: paid providers sit behind a
+    **💳 Paid providers (need credits)** toggle, the wizard's `missing` sweep skips them (naming one
+    still works) and `--list` labels each paid row. Wizard numbering is unchanged.
+- **Groq limits corrected:** `x-ratelimit-limit-requests` is requests per DAY (Groq docs), so
+  `config/provider-limits.json` now reads 30 RPM / 1000 RPD / 8000 TPM / 200 000 tokens per day. A
+  session-sized (30 000-token) request answers 413, so Groq cannot carry a full session.
+
+### Added
+- **Z.ai's free models on the roster:** `zai-glm-4.5-flash` and `zai-glm-4.7-flash` (both answer
+  200, 4.5 took a 30 000-token request). Earlier "Z.AI is not free" came from probing a paid model.
+- `remote_provider_registry.py --tier TIER` lists providers by tier; the generated roster now
+  carries `LA_PAID_PROVIDERS`.
+- `docs/measurements/2026-12-02-session-sized-probe.md`: session-sized probes and the known-free
+  re-probe behind every verdict above (Kilo's 401 is an expired key, not pricing).
+
 ## [0.68.2] — 2026-12-03 — `--inventory ALIAS ...` returns only the rows a caller shows
 
 ### Added
