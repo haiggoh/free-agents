@@ -35,6 +35,8 @@
   every `tests/test_gui_*` test (`main.py:132` sets `LA_GUI_NATIVE` in-process); planted
   positive in `tests/test_gui_env_guard.py` (RED with the guard disabled, serial run).
 - RED before: 3 failed; GREEN after: 5 passed (EXIT:0).
+  Follow-up: the guard fixture must `yield` for non-GUI tests too (it is autouse) — the first
+  full-suite run caught 9 setup errors on test_picker_core* ("did not yield a value").
 
 ### Test — A3: lane-list tests re-pinned to open-by-default (ruling 3443bcd9, 2026-12-01)
 - Lane lists AND provider groups are visible/expanded by default now, so the tests' "Choose

@@ -229,6 +229,7 @@ def _restore_environ_for_gui_tests(request):
     env leaks from the GUI app. Planted positive: tests/test_gui_env_guard.py (serial run;
     under xdist the two tests may land on different workers, which passes vacuously)."""
     if "/test_gui_" not in str(request.node.fspath):
+        yield   # autouse fixtures must yield for every test, not just GUI ones
         return
     before = dict(os.environ)
     yield
