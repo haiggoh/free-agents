@@ -446,7 +446,7 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertTrue(any(str(d['model_name']).startswith('la-fallback') for d in deps),
                         f'{alias}: fixture has no fallback deployment to check')
         self.assertEqual({d['model_name']: d['litellm_params'].get('stream_timeout') for d in deps},
-                         {d['model_name']: 600 for d in deps})  # 0.67.3 default
+                         {d['model_name']: 1200 for d in deps})  # 0.68.1 default
         self.assertEqual(doc['router_settings']['retry_policy'].get('TimeoutErrorRetries'), 0)
 
         r, doc = write({'LA_STREAM_TIMEOUT': '45'})

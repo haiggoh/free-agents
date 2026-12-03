@@ -41,7 +41,7 @@
 #   LA_PORT_LOCK_WAIT_S           seconds to wait for the port-allocation lock held by a
 #                                 concurrent launcher (default 60; whole seconds, else an error)
 #   LA_STREAM_TIMEOUT             seconds a model may stay SILENT before its request fails over
-#                                 to the fallback chain (default 600; 0 disables; time queued in
+#                                 to the fallback chain (default 1200; 0 disables; time queued in
 #                                 the rate limiter is never counted; invalid = launch refused)
 #   LA_REMOTE_ENABLE_MCP=1        enable MCPs for free-API sessions (default: 0, disabled)
 #   LA_REMOTE_CLAUDE_SETTINGS     path to per-session settings JSON (merged with blind-trust settings
@@ -1333,11 +1333,12 @@ _stream_timeout_line() { # sets LA_STREAM_TIMEOUT_LINE ("" = disabled); invalid 
     # time queued in our own rate limiter (tests/live_proxy/test_stream_timeout.py proves both).
     # Default 600 s (0.67.3, was 300): a large Write/Edit's arguments are silent until the whole
     # call lands, so 300 s cut legitimate long tool calls mid-stream. A first reply on a large
-    # prompt was measured at 210 s.
-    local v="${LA_STREAM_TIMEOUT-600}"
+    # prompt was measured at 210 s. 0.68.1: 1200 s (user 2026-12-02) — fewer cuts of long silent
+    # tool calls; the cost is a truly hung provider now fails over after 20 min instead of 10.
+    local v="${LA_STREAM_TIMEOUT-1200}"
     LA_STREAM_TIMEOUT_LINE=""
     if [[ ! "$v" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-        echo "remote-session: LA_STREAM_TIMEOUT='$v' is not a number of seconds (0 disables; default 600)" >&2
+        echo "remote-session: LA_STREAM_TIMEOUT='$v' is not a number of seconds (0 disables; default 1200)" >&2
         return 1
     fi
     if [[ "$v" =~ ^0+([.]0+)?$ ]]; then

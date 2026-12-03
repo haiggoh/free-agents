@@ -93,6 +93,29 @@ class StreamAdapterTests(unittest.TestCase):
             self.assertTrue(mod.check_stream_adapter())
         self.assertEqual(err.getvalue(), "")
 
+    def test_signature_delta_belongs_in_thinking_blocks(self):
+        # LiteLLM 1.112 closes a thinking block with a signature_delta — legal Anthropic SSE. The
+        # checker must accept it there and still flag it (or a thinking_delta) in a text block.
+        mod = load_hooks()
+
+        def feed(events):
+            mod.litellm_adapter = lambda _name: (lambda **_kw: iter(events))
+            return mod.stream_mismatches([])[0]
+
+        def start(i, t):
+            return {"type": "content_block_start", "index": i, "content_block": {"type": t}}
+
+        def delta(i, t, **kw):
+            return {"type": "content_block_delta", "index": i, "delta": {"type": t, **kw}}
+
+        self.assertEqual(feed([start(0, "thinking"), delta(0, "thinking_delta", thinking="a"),
+                               delta(0, "signature_delta", signature="s"),
+                               start(1, "text"), delta(1, "text_delta", text="Hi")]), [])
+        self.assertEqual(feed([start(0, "text"), delta(0, "signature_delta", signature="s")]),
+                         ["signature_delta into text"])
+        self.assertEqual(feed([start(0, "text"), delta(0, "thinking_delta", thinking="x")]),
+                         ["thinking_delta into text"])
+
     def test_mutation_check_warns_on_buggy_adapter(self):
         # Planted positive: simulate the 1.91 bug (a thinking_delta inside a text block) and the
         # check must fail LOUDLY with the upgrade hint -- otherwise a passing check proves nothing.
