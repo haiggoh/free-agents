@@ -2,6 +2,12 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Fix — B1 crawler: per-target row counts print before the xfail gates
+- The green-but-inert guard's per-target evidence (rows clicked, effect histogram) printed
+  after the gate logic, so gated params never surfaced their counts. The print now happens
+  immediately after the scan; Phase C's barrier tests reuse the crawler and need the counts
+  for every target.
+
 ### Fix — B1 crawler: one retry on the signup-popup observation
 - ~1 in 15 rapid target=_blank popups misses expect_page's event window headless (measured
   on the api_keys accordion: 'Open Kilo signup page' once never fired). The anchor branch

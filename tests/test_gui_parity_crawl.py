@@ -599,6 +599,10 @@ def test_every_row_has_an_effect(crawl, target):
     mark = len(crawl.tb)      # only THIS test's stdout slice is judged
     rows = crawl.scan(target)
     crawl.drain()
+    # print BEFORE any gating: the green-but-inert guard's per-target evidence must
+    # surface even when the param then xfails on known findings
+    print(f"CRAWL /{target}: {len(rows)} rows -> "
+          f"{dict(Counter(e for _, e in rows))}")
     assert rows, f"/{target}: the crawler clicked zero rows (green-but-inert)"
     dead = [(d.rsplit("|", 1)[-1].strip(), d) for d, e in rows if e is None]
     if dead:
@@ -621,8 +625,6 @@ def test_every_row_has_an_effect(crawl, target):
                          "click lands in this test's stdout window")
         Path(f"/tmp/b1-server-tb-{target.replace(':', '_')}.log").write_text(crawl.tb)
         assert not bad, f"/{target}: server-side app traceback(s): {bad[0][-2500:]}"
-    print(f"CRAWL /{target}: {len(rows)} rows -> "
-          f"{dict(Counter(e for _, e in rows))}")
 
 
 def test_crawler_flags_planted_dead_row(browser):
