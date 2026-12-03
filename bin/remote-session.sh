@@ -30,7 +30,8 @@
 #   remote-session.sh <alias> --prompt-file <path>  # the launch's first prompt, from a file
 #   remote-session.sh <alias> --prompt <text>       # the launch's first prompt, inline
 #                             # (C0: a launch without its first prompt yields an idle session)
-#   remote-session.sh --inventory          # machine-readable roster for the picker (TSV)
+#   remote-session.sh --inventory [ALIAS ...]  # machine-readable roster for the picker (TSV);
+#                             # with aliases: only those rows, in that order (unknown alias = exit 2)
 #
 # Environment:
 #   LA_API_KEYS_DIR             credential dir (default ~/.api_keys)
@@ -474,7 +475,11 @@ _sync_state() {
 # Unfiltered on purpose: the picker applies the trial / local-capable visibility toggles
 # itself, so flipping one never needs a re-run. Reads key PRESENCE only, never a secret.
 print_inventory() {
-    local e alias prov model disp tier lc key br
+    # [ALIAS ...] (2026-12-03): a caller that shows only a few models (motion-pipeline's 4-model
+    # ladder) asks only for those — their rows in the REQUESTED order, keys checked only for
+    # THEIR providers; an unknown alias is a usage error (exit 2, nothing printed). No aliases =
+    # the full roster, unchanged.
+    local e alias prov model disp tier lc key br want
     # Broken status is reported regardless of SHOW_BROKEN_MODELS (the picker owns the toggle).
     local SHOW_BROKEN_MODELS=0
     # Fields project in ONE cut, and the key check runs once per PROVIDER in parallel
@@ -482,13 +487,27 @@ print_inventory() {
     # agent — ~30s of subprocess wall time on this roster (measured 2026-10-29). The
     # parallel form pays max(check) instead of sum(checks).
     local tmpd; tmpd=$(mktemp -d) || return 1
-    printf '%s\n' "${LA_REMOTE_AGENTS[@]}" | cut -d'|' -f2 | sort -u > "$tmpd/providers"
+    if [[ $# -gt 0 ]]; then
+        : > "$tmpd/roster"
+        for want in "$@"; do
+            e=$(printf '%s\n' "${LA_REMOTE_AGENTS[@]}" | awk -F'|' -v a="$want" '$1 == a { print; exit }')
+            if [[ -z "$e" ]]; then
+                echo "remote-session: unknown alias: $want (see remote-session.sh --list)" >&2
+                rm -rf "$tmpd"
+                return 2
+            fi
+            printf '%s\n' "$e" >> "$tmpd/roster"
+        done
+    else
+        printf '%s\n' "${LA_REMOTE_AGENTS[@]}" > "$tmpd/roster"
+    fi
+    cut -d'|' -f2 "$tmpd/roster" | sort -u > "$tmpd/providers"
     while IFS= read -r prov; do
         [[ -n "$prov" ]] || continue
         ( "$KEYS" --check "$prov" >/dev/null 2>&1; echo "$?" > "$tmpd/key.$prov" ) &
     done < "$tmpd/providers"
     wait
-    printf '%s\n' "${LA_REMOTE_AGENTS[@]}" | cut -d'|' -f1-5 | while IFS='|' read -r alias prov model disp tier; do
+    cut -d'|' -f1-5 "$tmpd/roster" | while IFS='|' read -r alias prov model disp tier; do
         lc=0; _lc_is_hidden "$prov" "$model" && lc=1
         key=0; case "$(cat "$tmpd/key.$prov" 2>/dev/null)" in 0) key=1 ;; esac
         br=0; _is_broken_hidden "$alias" && br=1
@@ -2028,7 +2047,7 @@ fi
 
 case "$MODE" in
     list) print_list; exit 0 ;;
-    inventory) print_inventory; exit 0 ;;
+    inventory) print_inventory ${ALIAS:+"$ALIAS"} ${PASSTHRU[@]+"${PASSTHRU[@]}"}; exit $? ;;   # [ALIAS ...] = only those rows
     stop) stop_proxy "${STOP_ARGS[@]+"${STOP_ARGS[@]}"}"; exit 0 ;;
     models)
         ENTRY="$(_entry_for "$ALIAS")" || { echo 'remote-session: --models needs a known alias' >&2; exit 2; }
