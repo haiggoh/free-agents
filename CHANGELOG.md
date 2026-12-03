@@ -2,6 +2,12 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Test — A2: the default-store window-args test pins the round-3 ruling
+- `test_default_store_means_no_window_args` → `test_default_store_means_transparent_window_args`: a
+  default appearance store now yields `window_args == {"transparent": True}` — translucent ON, blur
+  OFF (user 2026-12-01, e6f9631f); opaque is the explicit store choice. Mutation-proven: killing the
+  transparent branch turns the test RED; restore GREEN.
+
 ### Test — A1 timing flakes → condition waits
 - The tint/dark same-paint check is now ONE joint `wait_for_function` (dark-shell class + dark tint
   in a single evaluation), the theme-accent cycle waits for the label and swatch to actually change

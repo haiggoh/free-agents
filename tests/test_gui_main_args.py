@@ -79,12 +79,16 @@ class NativeWindowArgsTests(unittest.TestCase):
         self.assertEqual(self.nicegui.app.native.window_args, {},
                          "browser mode must never imply desktop window args")
 
-    def test_default_store_means_no_window_args(self):
-        # no file -> defaults -> opaque window, empty args
+    def test_default_store_means_transparent_window_args(self):
+        # no file -> defaults. Round-3 ruling (user 2026-12-01, e6f9631f): background
+        # translucency defaults ON at 25% opacity, the blur request stays OFF — so the
+        # native window is created transparent WITHOUT vibrancy. Opaque is now the
+        # explicit choice (write background_translucent: False), not the default.
         rc = self.main.main(["--native"])
         self.assertEqual(rc, 0)
         self.assertNotIn("window_args", self.calls[0])
-        self.assertEqual(self.nicegui.app.native.window_args, {})
+        self.assertEqual(self.nicegui.app.native.window_args, {"transparent": True},
+                         "default store (round 3, 2026-12-01): translucent ON, blur OFF")
 
 
 if __name__ == "__main__":
