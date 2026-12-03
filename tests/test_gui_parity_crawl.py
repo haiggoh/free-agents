@@ -216,12 +216,20 @@ def _wait_ready(page) -> None:
 
 
 def _body_text(page) -> str:
-    # body text WITHOUT #infobox: Playwright's click hovers first and model-row mouseenter
-    # writes the hover box — that must never read as the click's dom effect
+    # LIVE body text, minus #infobox (Playwright's click hovers first; model-row
+    # mouseenter writes the hover box — it must never read as the click's dom effect).
+    # The infobox is hidden via `visibility` for the read: innerText is rendered-text, so
+    # hidden elements contribute nothing. NOT a detached clone — a clone's innerText falls
+    # back to textContent (no layout for detached nodes), which INCLUDES display:none
+    # subtrees and made every show/hide toggle read as "no dom change" (probe 4:
+    # lane-list flipped to display:none while the cloned text length stayed 3991).
     return page.evaluate(
-        "() => { const c = document.body.cloneNode(true);"
-        " c.querySelectorAll('#infobox').forEach(e => e.remove());"
-        " return c.innerText; }")
+        "() => { const ib = document.getElementById('infobox');"
+        " const prev = ib ? ib.style.visibility : null;"
+        " if (ib) { ib.style.visibility = 'hidden'; }"
+        " const t = document.body.innerText;"
+        " if (ib) { ib.style.visibility = prev || ''; }"
+        " return t; }")
 
 
 def _wait_stable(page, timeout: float = 4000.0, interval: float = 0.25) -> None:
@@ -318,17 +326,21 @@ class Crawl:
                 break
             self.tb += chunk.decode("utf-8", "replace")
 
-    def tb_blocks(self) -> "list[str]":
-        """One entry per server-side traceback (text from each marker to the next)."""
+    def tb_blocks(self, since: int = 0) -> "list[str]":
+        """One entry per server-side traceback (text from each marker to the next),
+        in the stdout accumulated SINCE byte offset `since` (per-test window — the
+        buffer is module-scoped, so an earlier test's traceback must not fail later
+        tests on the same server)."""
+        text = self.tb[since:]
         marker = "Traceback (most recent call last)"
-        blocks, idx = [], self.tb.find(marker)
+        blocks, idx = [], text.find(marker)
         while idx != -1:
-            nxt = self.tb.find(marker, idx + len(marker))
-            blocks.append(self.tb[idx:nxt if nxt != -1 else len(self.tb)])
+            nxt = text.find(marker, idx + len(marker))
+            blocks.append(text[idx:nxt if nxt != -1 else len(text)])
             idx = nxt
         return blocks
 
-    def app_tracebacks(self) -> "list[str]":
+    def app_tracebacks(self, since: int = 0) -> "list[str]":
         """Tracebacks whose frames reach APP code (bin/fa_gui, picker_core,
         session_picker_model). Crawler artifacts ignored: starlette's 'No response
         returned' (the next goto aborts a page request mid-handler) and NiceGUI's
@@ -337,7 +349,7 @@ class Crawl:
         server, not app crashes."""
         app_markers = ("bin/fa_gui/", "bin/picker_core", "bin/session_picker_model")
         artifacts = ("Client has been deleted but is still being used",)
-        return [b for b in self.tb_blocks()
+        return [b for b in self.tb_blocks(since)
                 if any(mk in b for mk in app_markers)
                 and not any(a in b for a in artifacts)]
 
@@ -487,12 +499,13 @@ def test_every_csl_label_is_on_the_gui_page(crawl, target):
 
 @pytest.mark.parametrize("target", TARGETS)
 def test_every_row_has_an_effect(crawl, target):
+    mark = len(crawl.tb)      # only THIS test's stdout slice is judged
     rows = crawl.scan(target)
     crawl.drain()
     assert rows, f"/{target}: the crawler clicked zero rows (green-but-inert)"
     dead = [d for d, e in rows if e is None]
     assert not dead, f"/{target}: dead rows (no observable effect): {dead}"
-    bad = crawl.app_tracebacks()
+    bad = crawl.app_tracebacks(since=mark)
     if bad:      # full server stdout, for post-mortem (last writer wins across params)
         Path(f"/tmp/b1-server-tb-{target.replace(':', '_')}.log").write_text(crawl.tb)
     assert not bad, f"/{target}: server-side app traceback(s): {bad[0][-2500:]}"

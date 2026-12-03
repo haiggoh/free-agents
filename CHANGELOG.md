@@ -2,6 +2,17 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Fix — B1 crawler: live innerText for the dom-effect check; per-test stdout window
+- The dom-effect check read `innerText` on a DETACHED clone of body — a detached node's
+  innerText falls back to textContent (no layout), which includes display:none subtrees,
+  so every show/hide toggle (lane "Choose model", chooser reveals) read as "no dom change"
+  and its row was flagged dead. The check now reads the live document with the #infobox
+  hidden via `visibility` for the instant of the read (probe 4: the lane list flipped to
+  display:none in 0.5 s while the cloned text length stayed 3991).
+- The server-stdout traceback check is windowed per test (`since=len(tb)` at scan start):
+  the buffer lives on the module-scoped crawl server, so one early traceback used to fail
+  every later test on that server.
+
 ### Fix — B1 crawler: stable element keys, popup-aware anchors, artifact-filtered tb check
 - Element keys no longer include innerText: a click legitimately changes a cycle value, so
   the re-locate step after the next rebuild could not find the element ("row not
