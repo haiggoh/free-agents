@@ -26,6 +26,7 @@ from pathlib import Path
 import session_picker_model as m
 import picker_core as pc
 import catalog_overlay as co
+from fa_gui.adapter import TOOL_PAGES
 
 # Cache-kind -> loader, mirroring the Textual picker's LOADERS map (session_picker.py:1371)
 # plus its versions:/rcat: prefixes, so every screen that build_screen declares a prefetch
@@ -785,7 +786,7 @@ def build() -> None:
                 # (Action.nav_target metadata) — run() is NEVER called at render time
                 # (the auto-sync mutation of 2026-11-05 must not recur via a nav row).
                 # Tool panels that have a real GUI screen get mapped to it (lowkey, download)
-                target = {"tool:lowkey": "lowkey", "tool:download": "download"}.get(c.target, c.target)
+                target = TOOL_PAGES.get(c.target, c.target)
                 # ui.link for real SPA navigation; .menu-item CSS overrides the link look.
                 # Phase 5: modern presentation renders the same link as a large emoji tile.
                 if c.target == "quit":
@@ -852,10 +853,10 @@ def build() -> None:
             # csl's run_tool: rl-reset confirms through prompt:rl-reset first
             from nicegui import ui as _ui
             _ui.navigate.to("/prompt:rl-reset")
-        elif isinstance(res, m.Nav) and res.target in ("tool:lowkey", "tool:download"):
+        elif isinstance(res, m.Nav) and res.target in TOOL_PAGES:
             # 2026-12-01: these two tool panels HAVE GUI pages — navigate, don't dispatch
             from nicegui import ui as _ui
-            _ui.navigate.to("/" + {"tool:lowkey": "lowkey", "tool:download": "download"}[res.target])
+            _ui.navigate.to("/" + TOOL_PAGES[res.target])
         elif isinstance(res, m.Nav) and res.target.startswith("tool:"):
             # tool: rows RUN a command in csl (never navigate) — dispatch the argv
             argv = pc.tool_argv(res.target, get_settings().runtime_backend,

@@ -2,6 +2,11 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Refactor — B1: tool-page mapping lifted to `fa_gui.adapter.TOOL_PAGES`
+- The `{"tool:lowkey": "lowkey", "tool:download": "download"}` dict existed inline at both
+  app.py call sites (render-time nav target and run-time navigate). One source now: adapter
+  (imports no NiceGUI), so the B1 csl-parity crawler can consume the same mapping.
+
 ### Test — A2: eight stale Playwright tests re-pinned to their user rulings
 - Store-assuming tests now write `background_translucent: False` explicitly (translucent DEFAULTS
   ON — user 2026-12-01, e6f9631f): dealt-direction + dark-mode ground pins, the tint-layer "off"
