@@ -144,7 +144,9 @@ def stream_mismatches(chunks):
             open_types[ev["index"]] = ev["content_block"]["type"]
         if ev.get("type") == "content_block_delta":
             dt, bt = ev["delta"]["type"], open_types.get(ev["index"])
-            if (dt == "thinking_delta") != (bt == "thinking"):
+            # a thinking block carries thinking_delta AND its closing signature_delta (LiteLLM 1.112
+            # emits the latter — legal Anthropic SSE); either delta in any other block is the bug
+            if (dt in ("thinking_delta", "signature_delta")) != (bt == "thinking"):
                 errors.append(f"{dt} into {bt}")
             text += ev["delta"].get("text", "")
             thinking += ev["delta"].get("thinking", "")

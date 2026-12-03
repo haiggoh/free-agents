@@ -14,6 +14,14 @@
   cut tells the user to reply "continue".
 - The in-stream hint and the agent guidance no longer tell the model to wait for "continue".
 
+- **LiteLLM 1.112 no longer trips a false "mixed-chunk bug" alarm.** 1.112 closes every thinking
+  block with a `signature_delta` (legal Anthropic SSE); the startup stream-adapter check counted any
+  non-`thinking_delta` inside a thinking block as the old bug, so every proxy start printed
+  "WARNING installed LiteLLM still has the mixed-chunk bug … Upgrade" and the litellm pre-flight
+  gate went red on an unchanged tree (failing on 0.68.0's `main` too). A thinking block may now
+  carry `thinking_delta` or `signature_delta`; either one in any other block is still flagged
+  (`test_signature_delta_belongs_in_thinking_blocks`).
+
 ### Changed
 - **`LA_STREAM_TIMEOUT` default 600 s → 1200 s** (`bin/remote-session.sh`, `bin/la_proxy_hooks.py`;
   user 2026-12-02): fewer cuts of long silent tool calls. Trade-off: a provider that accepts a
