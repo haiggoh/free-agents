@@ -2,6 +2,17 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Test — B1 crawler: B2 findings table (known-dead / known-missing gates, dynamic xfail)
+- The crawl's genuine findings are recorded per (target, sandbox) as gated expectations:
+  when a crawl finds ONLY the known findings, the param xfails with the B2 reason; any NEW
+  finding fails the test normally, and a B2 fix un-gates the param (self-healing — chosen
+  over xfail(strict=True) marks because the dead sets differ per sandbox, which would
+  XPASS-fail a strict mark on the healthier sandbox).
+- csl_labels coerces rich `Text` labels (theme swatch rows) to their plain text — the
+  theme_config label test crashed norm() on a Text object before this.
+- Gate matching is case-insensitive (norm preserves case; the first gate table never fired
+  because its keys were lowercase).
+
 ### Fix — B1 crawler: live innerText for the dom-effect check; per-test stdout window
 - The dom-effect check read `innerText` on a DETACHED clone of body — a detached node's
   innerText falls back to textContent (no layout), which includes display:none subtrees,
