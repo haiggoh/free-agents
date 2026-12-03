@@ -40,6 +40,7 @@ EMOJI_TEMPERATURE="🌡️"     # temperature preset (picker `o`, bash remote me
 EMOJI_THINKING="🧠"         # session thinking toggle (picker `j`, both lanes)
 EMOJI_GO_LAUNCH="🚀"       # picker `g`: launch the last-launched model
 EMOJI_TRIALS="🔖"          # picker remote `h`: limited-trial providers shown/hidden
+EMOJI_PAID="💳"            # paid providers/models: the "paid — fails without credits" label + filter rows
 EMOJI_LOCAL_CAPABLE="🏷️"   # picker remote `f`: locally-runnable models shown/hidden
 EMOJI_HIDDEN_REPORT="📋"   # hidden-model report (picker `x`, bash `R`)
 EMOJI_FILTER="🔍"           # filter submenu (picker remote `y`)

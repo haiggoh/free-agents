@@ -312,7 +312,7 @@ _entry_for() { # _entry_for <alias>  -> the roster line, or empty
 # 0.69.0: providers whose registry tier is `paid` (measured refusing free use). The generated
 # roster (config/remote-agents.sh, from remote-registry.yaml) sets LA_PAID_PROVIDERS; a
 # space-wrapped match needs no subprocess and no registry module at runtime.
-PAID_LABEL="💳 paid — fails without credits"
+PAID_LABEL="${EMOJI_PAID:-💳} paid — fails without credits"   # EMOJI_PAID: config/emoji.sh (sourced above)
 _provider_paid() {
     [[ -n "$1" && " ${LA_PAID_PROVIDERS:-} " == *" $1 "* ]]
 }

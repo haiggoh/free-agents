@@ -52,6 +52,7 @@ class APIKeysScreenTests(unittest.TestCase):
         # "hidden" annotation — the Hide/Show item inside its group states the toggle
         self.assertIn("nvidia", {g.id for g in scr.accordion.groups})
         scr._show_all_providers = True
+        scr._show_paid_providers = True   # 0.69.0: paid providers sit behind their own toggle
         scr._rebuild_groups()
         listed = [g.id for g in scr.accordion.groups if g.id in prov]
         self.assertEqual(len(listed), len(prov),

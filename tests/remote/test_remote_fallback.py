@@ -167,7 +167,8 @@ check(set(core.PROVIDERS) == {"gemini", "groq", "openrouter", "cloudflare",
                               "zai", "siliconflow", "llm7", "kilo", "vercel",
                               "sambanova", "modelscope", "streamlake", "huggingface"},
       "all seventeen providers are declared from remote-registry.yaml")
-check(core.get("cerebras").tier == core.TRIAL, "cerebras is classified TRIAL (not free)")
+check(core.get("cerebras").tier == core.PAID,
+      "cerebras is classified PAID (trial exhausted: 402 on 2026-12-02; 0.69.0)")
 check(core.IMPLEMENTED == {"gemini", "nvidia", "groq", "openrouter", "cloudflare",
                            "mistral", "zai", "siliconflow", "llm7", "kilo",
                            "vercel", "sambanova", "modelscope", "streamlake", "huggingface"},
@@ -515,8 +516,8 @@ check(_yaml_aliases > 0 and len(reg.ENTRIES) == _yaml_aliases,
       "registry parsed every model entry in remote-registry.yaml (%d)" % _yaml_aliases)
 check(reg.get("gemini").tier == reg.RENEWING_FREE,
       "registry tier: gemini = renewing_free")
-check(reg.get("cerebras").tier == reg.TRIAL,
-      "registry tier: cerebras = trial (not free)")
+check(reg.get("cerebras").tier == reg.PAID,
+      "registry tier: cerebras = paid (trial exhausted, 402 on 2026-12-02; 0.69.0)")
 check("github" in reg.PROVIDERS,
       "registry includes github (declared, not implemented)")
 check("github" not in reg.IMPLEMENTED,

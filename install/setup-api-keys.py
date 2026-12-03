@@ -27,7 +27,18 @@ class Provider:
     paid: bool = False   # 0.69.0: = registry tier paid (refused free use when re-probed 2026-12-02)
 
 
-PAID_LABEL = "💳 paid — fails without credits"   # same text as remote-session.sh / the csl picker
+def _paid_emoji() -> str:
+    """EMOJI_PAID from config/emoji.sh — the one emoji source the picker and remote-session.sh
+    read too; this installer stays standalone, so it reads the line instead of importing bin/."""
+    try:
+        text = (Path(__file__).resolve().parent.parent / "config" / "emoji.sh").read_text(encoding="utf-8")
+        m = re.search(r'^EMOJI_PAID="([^"]*)"', text, re.M)
+        return m.group(1) if m else "💳"
+    except OSError:
+        return "💳"
+
+
+PAID_LABEL = f"{_paid_emoji()} paid — fails without credits"   # same text as remote-session.sh / the csl picker
 
 
 # Flat filenames match existing credentials. No secrets or inferred model access here.

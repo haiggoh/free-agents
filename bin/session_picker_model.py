@@ -744,7 +744,7 @@ def strip_leading_name(display: str, note: str) -> str:
 
 
 PAID_TIERS = ("paid", "paid_only")
-PAID_LABEL = "💳 paid — fails without credits"   # same text as remote-session.sh PAID_LABEL
+PAID_LABEL = f"{ec.EMOJI_PAID_STR} paid — fails without credits"   # same text as remote-session.sh PAID_LABEL
 
 
 def _paid_providers() -> frozenset:
@@ -770,7 +770,7 @@ def _catalog_tier(prov: str, pinned) -> str:
 
 
 def paid_tag(tier: str) -> str:
-    """'  · 💳 paid — fails without credits' for a paid row, else '' — the suffix every row
+    """'  · ' + PAID_LABEL for a paid row, else '' — the suffix every row
     builder that does not go through tier_label (catalog rows, Lowkey's API list) appends."""
     return f"  · {PAID_LABEL}" if tier in PAID_TIERS else ""
 
@@ -2571,7 +2571,7 @@ class RemoteFiltersScreen(Screen):
                     lambda: bool((s.remote_filters or {}).get("large_context_only")),
                     lambda v: self._put_remote_filter("large_context_only", bool(v)),
                     labels=("OFF", "ON")),   # 0.62.0 C9, persisted, default ON
-            setting("p", f"💳  Paid models: {'SHOWN' if (s.remote_filters or {}).get('paid_shown') else 'HIDDEN'}",
+            setting("p", f"{ec.EMOJI_PAID_STR}  Paid models: {'SHOWN' if (s.remote_filters or {}).get('paid_shown') else 'HIDDEN'}",
                     (False, True),
                     lambda: bool((s.remote_filters or {}).get("paid_shown")),
                     lambda v: self._put_remote_filter("paid_shown", bool(v)),
@@ -3674,7 +3674,7 @@ class APIKeysScreen(Screen):
         if paid:
             groups.append(Group(
                 "__paid__",
-                f"💳 Paid providers (need credits): {'SHOWN' if show_paid else 'HIDDEN'}",
+                f"{ec.EMOJI_PAID_STR} Paid providers (need credits): {'SHOWN' if show_paid else 'HIDDEN'}",
                 [Item("paid:toggle", "Hide paid providers" if show_paid else "Show paid providers")],
             ))
         # Add "More providers" item if not showing all

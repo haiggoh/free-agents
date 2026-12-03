@@ -5060,6 +5060,22 @@
       "source": "roster alias",
       "reason": "no catalog entry fetched for this provider and no HF value; filter treats unknown context as shown-tagged"
     },
+    "zai:glm-4.5-flash": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": false,
+      "source": "docs/measurements/2026-12-02-session-sized-probe.md (200 on a 29 766-token request)",
+      "reason": "zai's /models catalog does not list this free id, so no catalog context is recorded; filter treats unknown context as shown-tagged"
+    },
+    "zai:glm-4.7-flash": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": false,
+      "source": "docs/measurements/2026-12-02-session-sized-probe.md (200 on a short request)",
+      "reason": "zai's /models catalog does not list this free id, so no catalog context is recorded; filter treats unknown context as shown-tagged"
+    },
     "siliconflow:SELECT": {
       "context": null,
       "max_output": null,
