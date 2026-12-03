@@ -15,6 +15,10 @@
   recording `remote-keys.sh` stub. It asserts row order, that only the requested providers are
   key-checked, and the unknown-alias exit 2.
 
+### Fixed
+- `portable/` regenerated for this release: its `.claude-plugin/plugin.json` and
+  `PORTABLE-BUILD.json` now read 0.68.2 (the `test_portable_*` gates failed on the stale 0.68.1 copy).
+
 ## [0.68.1] — 2026-12-02 — a mid-stream cut no longer strands the session
 
 ### Fixed
