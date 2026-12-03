@@ -63,7 +63,7 @@ class CapabilityCoverage(unittest.TestCase):
             for a in scr.actions():
                 if a.section == "hidden":
                     continue
-                if a.choices is not None:
+                if a.choices:
                     sid = semantic_id(scr, a)
                     kinds = [c.kind for c in adapter.render_plan(scr) if c.action_id == sid]
                     with self.subTest(action=sid):
@@ -98,7 +98,8 @@ class CapabilityCoverage(unittest.TestCase):
                 sid = semantic_id(scr, a)
                 with self.subTest(target=target, action=sid):
                     c = plan[sid]
-                    self.assertEqual(c.kind, "nav")
+                    expected = "button" if str(a.nav_target).startswith("tool:") else "nav"
+                    self.assertEqual(c.kind, expected)
                     self.assertEqual(getattr(c, "target", ""), a.nav_target,
                                      "nav RenderedControl must expose the metadata target")
 

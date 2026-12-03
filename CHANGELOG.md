@@ -18,6 +18,14 @@
   OFF (user 2026-12-01, e6f9631f); opaque is the explicit store choice. Mutation-proven: killing the
   transparent branch turns the test RED; restore GREEN.
 
+### Test — A4: capability-coverage cluster re-pinned (2 test drifts; adapter + model were correct)
+- `test_typed_setting_rendered_as_select_not_button`: predicate `a.choices is not None` →
+  `if a.choices:` (`Action.choices` default became `()` in 5b8254b3, so `is not None` was always
+  true; adapter.py:85 was already fixed for the same drift). 69 subfails → green.
+- `test_nav_controls_expose_target`: expected `kind` is `"button"` for `tool:*` nav targets
+  (49e654f7 renders them as buttons carrying the target), `"nav"` otherwise. 8 subfails → green.
+  RED before (77 failed), GREEN after (2 passed, 95 subtests passed).
+
 ### Test — A1 timing flakes → condition waits
 - The tint/dark same-paint check is now ONE joint `wait_for_function` (dark-shell class + dark tint
   in a single evaluation), the theme-accent cycle waits for the label and swatch to actually change
