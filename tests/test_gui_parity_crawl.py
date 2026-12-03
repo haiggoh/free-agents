@@ -141,12 +141,39 @@ assert len(TARGETS) >= 20, TARGETS
 assert {"home", "lowkey", "download", "api_keys"} <= set(TARGETS), TARGETS
 
 
+def _prefetch_loader(kind: str):
+    # mirrors app._loader_for: the kinds build_screen declares are the ones the GUI's
+    # loader loads (and rerenders with) before the page is stable
+    if kind.startswith("versions:"):
+        return lambda: pc.load_versions(kind)
+    if kind.startswith("rcat:"):
+        return lambda: pc.load_remote_catalog(kind)
+    return {"local": pc.load_local_models, "remote": pc.load_remote_agents,
+            "catalog": pc.load_catalog}.get(kind)
+
+
 def csl_labels(target: str) -> list[str]:
-    """The labels csl shows for `target`: the screen's visible actions() rows plus, for
-    APIKeysScreen, its accordion rows (provider + Open-signup / Add-key / hide items) —
-    the plan's "per-screen expanded items". Built in-process from the same core."""
+    """The labels csl shows for `target` at the GUI's STEADY state: the screen rebuilt with
+    the loaded caches the server renders with (build_screen's declared prefetch kinds, plus
+    home's _prewarm kinds — app.py prewarms local/remote/catalog at build and home has no
+    prefetch of its own, so its lane-row counts come from the prewarmed cache; catalog never
+    reaches a label because the GUI passes no catalog_counts), plus, for APIKeysScreen, its
+    accordion rows (provider + Open-signup / Add-key / hide items)."""
     s = pc.build_settings(None, pc.Savers(Path(tempfile.mkdtemp(prefix="fa-csl-labels-"))))
-    scr = pc.build_screen(m.Nav(target, m.HOME_OWNED), s, {}).screen
+    nav = m.Nav(target, m.HOME_OWNED)
+    sb = pc.build_screen(nav, s, {})
+    kinds = set(sb.prefetch)
+    if target == "home":
+        kinds |= {"local", "remote"}
+    cache = {}
+    for kind in sorted(kinds):
+        fn = _prefetch_loader(kind)
+        if fn is not None:
+            try:
+                cache[kind] = fn()
+            except Exception:
+                pass
+    scr = pc.build_screen(nav, s, cache).screen if cache else sb.screen
     labels = [a.label for a in scr.actions()
               if getattr(a, "section", "") != "hidden" and a is not m.MODEL_GROUP
               and a is not m.SETTINGS_GROUP and a.label]
@@ -193,6 +220,20 @@ def _body_text(page) -> str:
         "() => { const c = document.body.cloneNode(true);"
         " c.querySelectorAll('#infobox').forEach(e => e.remove());"
         " return c.innerText; }")
+
+
+def _wait_stable(page, timeout: float = 4000.0, interval: float = 0.25) -> None:
+    """Wait until the page text is unchanged across one interval — the prefetch/prewarm
+    rerender lands a beat after load and must not pollute a label check or a click's dom
+    baseline. Bounded: a page that keeps repainting proceeds after `timeout` ms."""
+    prev = _body_text(page)
+    deadline = time.time() + timeout / 1000
+    while time.time() < deadline:
+        time.sleep(interval)
+        cur = _body_text(page)
+        if cur == prev:
+            return
+        prev = cur
 
 
 def _expand_all(page) -> None:
@@ -266,6 +307,24 @@ class Crawl:
                 break
             self.tb += chunk.decode("utf-8", "replace")
 
+    def tb_blocks(self) -> "list[str]":
+        """One entry per server-side traceback (text from each marker to the next)."""
+        marker = "Traceback (most recent call last)"
+        blocks, idx = [], self.tb.find(marker)
+        while idx != -1:
+            nxt = self.tb.find(marker, idx + len(marker))
+            blocks.append(self.tb[idx:nxt if nxt != -1 else len(self.tb)])
+            idx = nxt
+        return blocks
+
+    def app_tracebacks(self) -> "list[str]":
+        """Tracebacks whose frames reach APP code (bin/fa_gui, picker_core,
+        session_picker_model). Pure-framework blocks — e.g. starlette's
+        'No response returned' when the crawler's next goto aborts a page request
+        mid-handler — are crawler artifacts, not app crashes, and are ignored."""
+        app_markers = ("bin/fa_gui/", "bin/picker_core", "bin/session_picker_model")
+        return [b for b in self.tb_blocks() if any(mk in b for mk in app_markers)]
+
     def url(self, target: str) -> str:
         return self.base if target == "home" else f"{self.base}{target}"
 
@@ -324,7 +383,7 @@ class Crawl:
             els, plan, occ = page.locator(CLICK_SEL), [], Counter()
             for j in range(els.count()):
                 el = els.nth(j)
-                key = page.evaluate(_KEY_JS, el)
+                key = el.evaluate(_KEY_JS)
                 ident = (key, occ[key])
                 occ[key] += 1
                 if (el.get_attribute("data-target") or "") == "quit":
@@ -339,17 +398,19 @@ class Crawl:
         page.goto(self.url(target))
         _wait_ready(page)
         _expand_all(page)
+        _wait_stable(page)
         plan = enumerate_rows()
         out = []
         for ident, desc in plan:
             page.goto(self.url(target))
             _wait_ready(page)
             _expand_all(page)
+            _wait_stable(page)
             els, occ = page.locator(CLICK_SEL), Counter()
             el = None
             for j in range(els.count()):
                 cand = els.nth(j)
-                key = page.evaluate(_KEY_JS, cand)
+                key = cand.evaluate(_KEY_JS)
                 ident2 = (key, occ[key])
                 occ[key] += 1
                 if ident2 == ident:
@@ -391,6 +452,7 @@ def test_every_csl_label_is_on_the_gui_page(crawl, target):
     page.goto(crawl.url(target))
     _wait_ready(page)
     _expand_all(page)
+    _wait_stable(page, timeout=8000)
     text = norm(_body_text(page))
     missing = [lbl for lbl in csl_labels(target) if norm(lbl) and norm(lbl) not in text]
     assert not missing, f"/{target}: labels csl shows that the GUI lacks: {missing}"
@@ -403,7 +465,10 @@ def test_every_row_has_an_effect(crawl, target):
     assert rows, f"/{target}: the crawler clicked zero rows (green-but-inert)"
     dead = [d for d, e in rows if e is None]
     assert not dead, f"/{target}: dead rows (no observable effect): {dead}"
-    assert "Traceback (most recent call last)" not in crawl.tb, crawl.tb[-2000:]
+    bad = crawl.app_tracebacks()
+    if bad:      # full server stdout, for post-mortem (last writer wins across params)
+        Path(f"/tmp/b1-server-tb-{target.replace(':', '_')}.log").write_text(crawl.tb)
+    assert not bad, f"/{target}: server-side app traceback(s): {bad[0][-2500:]}"
     print(f"CRAWL /{target}: {len(rows)} rows -> "
           f"{dict(Counter(e for _, e in rows))}")
 
