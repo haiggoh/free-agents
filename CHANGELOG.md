@@ -2,6 +2,19 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Fix — B1 crawler: stable element keys, popup-aware anchors, artifact-filtered tb check
+- Element keys no longer include innerText: a click legitimately changes a cycle value, so
+  the re-locate step after the next rebuild could not find the element ("row not
+  re-locatable" on every cycle-bearing screen). Keys are now tag+class+data-attributes with
+  an occurrence index.
+- Signup anchors (`target="_blank"`) are clicked inside `expect_page` — headless popups are
+  only observable that way (the event does not dispatch while a blocking sleep holds
+  Playwright's event loop) — and every popup is closed immediately so the crawl never
+  fetches real provider sites.
+- The server-stdout check ignores two goto-storm artifacts (starlette "No response
+  returned"; NiceGUI "Client has been deleted but is still being used") — the crawl's
+  navigation aborts in-flight page builds; app-code tracebacks still fail the test.
+
 ### Test — B1: the csl-parity crawler (`tests/test_gui_parity_crawl.py`)
 - Crawls every screen reachable from home — `crawl_targets()` derives 22 targets by BFS over
   `picker_core` nav_targets + `adapter.TOOL_PAGES` (never a literal list) — in two sandboxes

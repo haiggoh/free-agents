@@ -193,9 +193,12 @@ _NORM_RE = re.compile(
 
 def norm(s: str) -> str:
     """Comparison form: emoji, cycle chrome (< > ▸ ▾) and middle dots removed, whitespace
-    collapsed. The GUI renders cycle values BETWEEN '<' and '>' glyphs, so the raw csl
-    label "name: value" only matches once the chrome is stripped on BOTH sides."""
-    return " ".join(_NORM_RE.sub(" ", s).split())
+    collapsed — INCLUDING the space after a colon: the GUI renders cycle rows from separate
+    DOM fragments ("Thinking:" + "ON", glued with no whitespace in innerText) while csl's
+    label writes "Thinking: ON"; both sides normalise to "thinking:on"."""
+    s = _NORM_RE.sub(" ", s)
+    s = re.sub(r":\s+", ":", s)
+    return " ".join(s.split())
 
 
 CLICK_SEL = (".row-action, .action-row, .model-row, .tile, .cycle-left, .cycle-right, "
@@ -204,8 +207,7 @@ CLICK_SEL = (".row-action, .action-row, .model-row, .tile, .cycle-left, .cycle-r
 _KEY_JS = ("(el) => { const d = el.dataset; const id = d.action || d.target || d.model ||"
            " d.entry || d.provider || d.version || d.group || d.key || d.hideProvider ||"
            " d.missing || d.remove || d.nav;"
-           " return id || (el.tagName + '|' + el.className + '|' +"
-           " (el.innerText || '').slice(0, 60)); }")
+           " return id || (el.tagName + '|' + el.className + '|'); }")
 
 
 def _wait_ready(page) -> None:
@@ -280,7 +282,7 @@ class Crawl:
         self.base = self.srv.url
         self.page = browser.new_page()
         self.popups: list = []
-        self.page.context.on("popup", lambda p: self.popups.append(p))
+        self.page.context.on("popup", self._on_popup)
         self.tb = ""
         self.counts: "dict[str, list]" = {}
 
@@ -296,6 +298,15 @@ class Crawl:
             else:
                 os.environ[k] = v
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _on_popup(self, pg) -> None:
+        # record + close at once: the signup links open REAL provider sites; the event is
+        # the observable, the fetch is not wanted (and would be slow/flaky headless)
+        self.popups.append(pg)
+        try:
+            pg.close()
+        except Exception:
+            pass
 
     def drain(self) -> None:
         stdout = self.srv.proc.stdout
@@ -319,11 +330,16 @@ class Crawl:
 
     def app_tracebacks(self) -> "list[str]":
         """Tracebacks whose frames reach APP code (bin/fa_gui, picker_core,
-        session_picker_model). Pure-framework blocks — e.g. starlette's
-        'No response returned' when the crawler's next goto aborts a page request
-        mid-handler — are crawler artifacts, not app crashes, and are ignored."""
+        session_picker_model). Crawler artifacts ignored: starlette's 'No response
+        returned' (the next goto aborts a page request mid-handler) and NiceGUI's
+        'Client has been deleted but is still being used' warn-once stack (the aborted
+        build's client is gone) — both are the goto-per-click navigation racing the
+        server, not app crashes."""
         app_markers = ("bin/fa_gui/", "bin/picker_core", "bin/session_picker_model")
-        return [b for b in self.tb_blocks() if any(mk in b for mk in app_markers)]
+        artifacts = ("Client has been deleted but is still being used",)
+        return [b for b in self.tb_blocks()
+                if any(mk in b for mk in app_markers)
+                and not any(a in b for a in artifacts)]
 
     def url(self, target: str) -> str:
         return self.base if target == "home" else f"{self.base}{target}"
@@ -347,7 +363,18 @@ class Crawl:
         pre_url, pre_txt = page.url, _body_text(page)
         pre, pop = self._stub_state(), len(self.popups)
         try:
-            locator.click(timeout=4000)
+            if locator.evaluate("el => el.tagName === 'A' && /^https?:/.test(el.href || '')"):
+                # a real anchor's href IS its observable — headless target=_blank popups
+                # are only reliably observable via expect_page (probe 2026-12-03: the
+                # event does not dispatch while a blocking sleep holds the event loop)
+                try:
+                    with page.context.expect_page(timeout=5000):
+                        locator.click(timeout=4000)
+                    return "url"
+                except Exception:
+                    pass          # no popup — fall through to the generic poll
+            else:
+                locator.click(timeout=4000)
         except Exception:
             return None      # zero-size / detached / covered — nothing was clicked
         deadline = time.time() + 5
