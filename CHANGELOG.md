@@ -18,6 +18,24 @@
   OFF (user 2026-12-01, e6f9631f); opaque is the explicit store choice. Mutation-proven: killing the
   transparent branch turns the test RED; restore GREEN.
 
+### Fix — A5: background-prefetch rerender no longer strands page state (one root cause, two bugs)
+- `_refresh_last_scr(scr2)` helper called from all four rerender closures (wire_rerender,
+  `_rerender_about`, `_rerender_theme`, `_dl_rerender`): the process-global `last_scr` now
+  tracks the FRESH screen, so prompt:* dialogs read it correctly — the download review dialog
+  showed "0 queued" after queueing an entry. Replaced only when it already holds a screen of
+  the same type (home never sets `last_scr`). Mutation-proven: removing the call turns the
+  download test RED.
+- `runtime_versions:` version list extracted into `_render_version_list()` plus a rerender
+  wrapper, so the prefetch rerender redraws the version rows (they used to vanish from the
+  rerendered page). Mutation-proven: removing the redraw turns the runtime-versions test RED.
+- `test_app_signals_ready_and_renders_home_from_core`: the ready file fires on websocket
+  connect (shell-first since 2026-12-01), BEFORE the core's rows render — the test now waits
+  for the rows (condition wait) instead of asserting right after the ready file.
+- Hygiene guard: autouse fixture in `tests/conftest.py` snapshots/restores `os.environ` around
+  every `tests/test_gui_*` test (`main.py:132` sets `LA_GUI_NATIVE` in-process); planted
+  positive in `tests/test_gui_env_guard.py` (RED with the guard disabled, serial run).
+- RED before: 3 failed; GREEN after: 5 passed (EXIT:0).
+
 ### Test — A3: lane-list tests re-pinned to open-by-default (ruling 3443bcd9, 2026-12-01)
 - Lane lists AND provider groups are visible/expanded by default now, so the tests' "Choose
   model" reveal-clicks collapsed the list and timed out on hidden rows. Removed those clicks

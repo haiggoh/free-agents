@@ -526,6 +526,15 @@ def build() -> None:
                 return c
         return True if on else False
 
+    def _refresh_last_scr(scr2) -> None:
+        # 2026-12-03 (bug bash A5): rerenders build a FRESH screen, but the process-global
+        # last_scr still pointed at the first one — prompt:* dialogs then read a stale screen
+        # (the download review showed "0 queued"). Replace it only when it already holds a
+        # screen of the same type; home never sets last_scr and must not be taken over.
+        prev = settings_state.get("last_scr")
+        if prev is not None and type(prev) is type(scr2):
+            settings_state["last_scr"] = scr2
+
     def wire_rerender(body, nav, st: dict) -> None:
         """Rebuild a page's rows from a FRESH screen (untyped steppers embed the value in
         their label, which is stale after a step — the csl re-renders the same way)."""
@@ -534,6 +543,7 @@ def build() -> None:
             body.clear()
             with body:
                 render_rows(scr2, st)
+            _refresh_last_scr(scr2)
         st["rerender"] = _rerender
         st["nav"] = nav
 
@@ -1673,30 +1683,48 @@ def build() -> None:
             # csl parity: the version list csl's VersionsScreen shows as an OptionList —
             # clicking a row runs the op for that version (remove confirms first)
             _op = full_path.split(":", 1)[1]
-            _kind = getattr(scr, "inventory_kind", None)
-            _entries = (loader.cache.get(_kind) or []) if _kind else []
-            vlist = ui.column().classes("w-full gap-1")
-            with vlist:
-                for e in _entries:
-                    _v = getattr(e, "version", "") or str(e)
-                    _status = getattr(e, "status", "")
-                    _lbl = f"    {_v}" + (f"  ·  {_status}" if _status else "")
-                    if getattr(e, "pinned", False):
-                        _lbl += "  📌"
-                    r = ui.label(_lbl).classes("menu-item model-row")
-                    r.props["data-version"] = _v
 
-                    def _run_op(v=_v):
-                        if _op == "remove":
-                            # csl confirms a REMOVE through prompt:rt-remove first
-                            _settings_state["pending_tool"] = f"tool:rt-op:remove:{v}"
-                            ui.navigate.to("/prompt:rt-remove")
-                        else:
-                            _argv = pc.tool_argv(f"tool:rt-op:{_op}:{v}", scr.backend, scr)
-                            if _argv and st.get("launch_req"):
-                                st["launch_req"](m.LaunchRequest("tool", ["tool", *_argv], {}, ""))
-                    r.on("click", _run_op)
+            def _render_version_list(b, scr2, _op=_op):
+                # extracted 2026-12-03 (bug bash A5) so the prefetch rerender can redraw the
+                # list — the inline block used to vanish from rerendered pages
+                _kind = getattr(scr2, "inventory_kind", None)
+                _entries = (loader.cache.get(_kind) or []) if _kind else []
+                with b:
+                    vlist = ui.column().classes("w-full gap-1")
+                    with vlist:
+                        for e in _entries:
+                            _v = getattr(e, "version", "") or str(e)
+                            _status = getattr(e, "status", "")
+                            _lbl = f"    {_v}" + (f"  ·  {_status}" if _status else "")
+                            if getattr(e, "pinned", False):
+                                _lbl += "  📌"
+                            r = ui.label(_lbl).classes("menu-item model-row")
+                            r.props["data-version"] = _v
+
+                            def _run_op(v=_v, s2=scr2):
+                                if _op == "remove":
+                                    # csl confirms a REMOVE through prompt:rt-remove first
+                                    _settings_state["pending_tool"] = f"tool:rt-op:remove:{v}"
+                                    ui.navigate.to("/prompt:rt-remove")
+                                else:
+                                    _argv = pc.tool_argv(f"tool:rt-op:{_op}:{v}", s2.backend, s2)
+                                    if _argv and st.get("launch_req"):
+                                        st["launch_req"](m.LaunchRequest("tool", ["tool", *_argv], {}, ""))
+                            r.on("click", _run_op)
+
+            _render_version_list(body, scr)
         wire_rerender(body, m.Nav(full_path, m.HOME_OWNED), st)
+        if full_path.startswith("runtime_versions:"):
+            # wrap AFTER wire_rerender (2026-12-03 A5): the background-prefetch rerender must
+            # rebuild the version list too — the plain rerender drew only the action rows
+            def _rerender_versions():
+                scr2 = pc.build_screen(m.Nav(full_path, m.HOME_OWNED), get_settings(), loader.cache, savers=settings_state.get('savers')).screen
+                body.clear()
+                with body:
+                    render_rows(scr2, st)
+                _render_version_list(body, scr2)
+                _refresh_last_scr(scr2)
+            st["rerender"] = _rerender_versions
         if isinstance(scr, m.AboutScreen):
             # wrap AFTER wire_rerender: a background prefetch must rebuild rows AND the About
             # readout (its counts come from the freshly loaded cache)
@@ -1708,6 +1736,7 @@ def build() -> None:
                 if isinstance(scr2, m.AboutScreen):
                     with body:
                         _render_about(scr2)
+                _refresh_last_scr(scr2)
             st["rerender"] = _rerender_about
         if scr is not None and target not in ("quit", "back"):
             # 2026-12-01: the screen's declared prefetch kinds load in the BACKGROUND and rerender
@@ -1741,6 +1770,7 @@ def build() -> None:
                 with body:
                     render_rows(scr2, st)
                 render_appearance(body, st)
+                _refresh_last_scr(scr2)
             st["rerender"] = _rerender_theme
         if isinstance(scr, m.DownloadScreen):
             # wrap AFTER wire_rerender (it sets st["rerender"]): the plain rebuild only
@@ -1759,5 +1789,6 @@ def build() -> None:
                 with _b:
                     render_rows(scr2, _s)
                     render_download_entries(_b, scr2, _s)
+                _refresh_last_scr(scr2)
             if _base_rerender is not None:
                 st["rerender"] = _dl_rerender

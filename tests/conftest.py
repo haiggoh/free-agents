@@ -221,6 +221,21 @@ def _reassert_live_state_fences(monkeypatch):
     monkeypatch.setenv("LA_USER_STATE_DIR", str(_USER_STATE_FENCE))
 
 
+@pytest.fixture(autouse=True)
+def _restore_environ_for_gui_tests(request):
+    """2026-12-03 (bug bash A5): bin/fa_gui/main.py:132 sets os.environ["LA_GUI_NATIVE"]
+    in-process, so a GUI test can leak env into later tests in the same worker. Snapshot and
+    restore os.environ around every tests/test_gui_* test — the choke point for in-process
+    env leaks from the GUI app. Planted positive: tests/test_gui_env_guard.py (serial run;
+    under xdist the two tests may land on different workers, which passes vacuously)."""
+    if "/test_gui_" not in str(request.node.fspath):
+        return
+    before = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(before)
+
+
 def _snapshot():
     try:
         return _REAL_SETTINGS.read_bytes()
