@@ -2,6 +2,11 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Test — B1: planted dead row behind `FA_GUI_TEST_PLANT_DEAD_ROW=1`
+- `/home` renders one extra `.row-action` ("Planted dead row") with NO click handler when the
+  env var is set — test-only plant for the crawler's dead-row detector (the 2026-12-02
+  api-keys bug class: visible row, inert wiring). Inert in production (env unset).
+
 ### Refactor — B1: tool-page mapping lifted to `fa_gui.adapter.TOOL_PAGES`
 - The `{"tool:lowkey": "lowkey", "tool:download": "download"}` dict existed inline at both
   app.py call sites (render-time nav target and run-time navigate). One source now: adapter

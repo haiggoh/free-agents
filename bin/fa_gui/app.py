@@ -1131,6 +1131,11 @@ def build() -> None:
         await client.connected()
         with body:
             render_rows(scr, st)
+            if os.environ.get("FA_GUI_TEST_PLANT_DEAD_ROW") == "1":
+                # B1 planted positive: a row that renders but has NO click handler —
+                # the dead-row detector must flag exactly this one (the 2026-12-02
+                # api-keys bug class: visible row, inert wiring)
+                ui.label("Planted dead row").classes("menu-item action-row row-action")
         wire_rerender(body, m.Nav("home", m.HOME_OWNED), st)
         ui.label(f"free-agents v{m.plugin_version()}").classes("text-xs italic opacity-50 version-footer")
 
