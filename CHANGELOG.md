@@ -2,6 +2,11 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Test — B2: KNOWN_DEAD_B2 gate emptied after all findings were fixed
+- All 13 B1 findings + the /catalog crash are fixed (report-B2.md; final crawl 88/88 params, 0
+  xfailed). The 4 leftover gate entries (cloud_config probe, theme_config restore-defaults, both
+  sandboxes) are removed so a RE-appearing dead row fails the param again instead of xfailing.
+
 ### Docs — B2: PARITY-csl.md cites the crawler params that prove each ✅
 - A "Crawler proof" section maps every ✅ screen to its proving crawl params
   (`[<sandbox>-<target>]`, both sandboxes green; final state 88/88, no xfails). warn:* is

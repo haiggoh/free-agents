@@ -530,19 +530,9 @@ def crawl(request, browser):
 # the app, the gate no longer matches and the test runs for real. (Dynamic xfail instead of
 # xfail(strict=True) marks because the dead sets differ per sandbox — a strict mark would
 # XPASS-fail on the healthier sandbox.)
-KNOWN_DEAD_B2 = {
-    ("cloud_config", "empty"): ("b2: the eligibility-probe row ('check whether auto mode's "
-                                "safety checks are free here') is inert on click; csl "
-                                "confirms first",
-                                {"check whether auto mode's safety checks are free here"}),
-    ("cloud_config", "seeded"): ("b2: the eligibility-probe row is inert on click; csl "
-                                 "confirms first",
-                                 {"check whether auto mode's safety checks are free here"}),
-    ("theme_config", "empty"): ("b2: 'restore defaults' shows no observable effect on click",
-                                {"restore defaults"}),
-    ("theme_config", "seeded"): ("b2: 'restore defaults' shows no observable effect on click",
-                                 {"restore defaults"}),
-}
+KNOWN_DEAD_B2 = {}  # emptied 2026-12-04: every B1 finding was fixed in B2 (report-B2.md, crawl
+                    # 88/88 with 0 xfailed) — a RE-appearing dead row must FAIL the param again,
+                    # not xfail, so do not re-add fixed entries
 
 KNOWN_MISSING_B2 = {
 }
