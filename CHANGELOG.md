@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **The rtk lane shim no longer exec-loops when two copies of it are on PATH.** A free-API session
+  launched from another free-API session gets both launchers' shim dirs (checkout + plugin cache);
+  each copy skipped only its OWN dir, so `rtk --version` ping-ponged between them forever and never
+  reached the real rtk. Measured 2026-12-04: ~940 such loops, each pinning an MCP server that
+  called `rtk --version` at startup, left orphaned when its session ended — ~37 GB of RAM, swap
+  full, every fork stalling for seconds (GUI suite flakes, the real downloader's `--inventory`
+  125 s wall for 1.8 s CPU). `bin/rtk-lane-shim/rtk` now skips every directory whose `rtk` carries
+  the shim's marker line. `tests/test_rtk_lane.sh`: three new cases (two copies in either order,
+  and with no real rtk) RED before the fix (killed by a 5 s watchdog, rc 137), GREEN after;
+  27 passed, 0 failed. Copies of the OLD shim still loop with each other until both are updated.
+
 ## [0.69.0] — 2026-12-04 — paid providers hidden by default and labelled
 
 ### Changed

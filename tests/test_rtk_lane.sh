@@ -44,6 +44,26 @@ PATH="$SHIM_DIR:$T/empty:$BASE" rtk gain >/dev/null 2>&1; rc=$?
 check "rtk NOT installed: other calls fail like a missing command (127)" "$rc" "127"
 out="$(PATH="$SHIM_DIR:$SHIM_DIR:$T/fake:$BASE" rtk x)"
 check "shim skips itself when listed twice on PATH (no exec loop)" "$out" "REAL x"
+# Two COPIES of the shim in different dirs (a free session launching a free session: the
+# launcher's checkout shim + the parent's plugin-cache shim). Each copy used to skip only its
+# own dir, so they exec'd each other forever (2026-12-04: ~940 looping `rtk --version` + their
+# orphaned MCP parents filled swap). The watchdog turns a loop into a fast failure (rc 137):
+# the ping-pong is exec-only, so the looping process keeps the pid we kill. (perl's alarm
+# does NOT work here — measured: the timer did not survive the exec chain, the suite hung.)
+guarded() {
+    "$@" & local p=$!
+    ( sleep 5; kill -9 "$p" 2>/dev/null ) >/dev/null 2>&1 & local w=$!
+    wait "$p"; local rc=$?
+    kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+    return "$rc"
+}
+mkdir -p "$T/shim2"; cp "$SHIM_DIR/rtk" "$T/shim2/rtk"; chmod +x "$T/shim2/rtk"
+out="$(guarded env PATH="$SHIM_DIR:$T/shim2:$T/fake:$BASE" rtk x 2>&1)"; rc=$?
+check "two shim copies on PATH reach the real rtk (no exec ping-pong)" "$out|$rc" "REAL x|0"
+out="$(guarded env PATH="$T/shim2:$SHIM_DIR:$T/fake:$BASE" rtk x 2>&1)"; rc=$?
+check "two shim copies, other copy first: still the real rtk" "$out|$rc" "REAL x|0"
+guarded env PATH="$SHIM_DIR:$T/shim2:$T/empty:$BASE" rtk x >/dev/null 2>&1; rc=$?
+check "two shim copies, rtk NOT installed: 127, not a loop" "$rc" "127"
 
 echo "remote-session.sh wiring"
 RS="$ROOT/bin/remote-session.sh"

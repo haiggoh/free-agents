@@ -42,6 +42,10 @@ for d in $PATH; do
     [ -n "$d" ] || continue
     [ "$(cd "$d" 2>/dev/null && pwd -P)" = "$SHIM_DIR" ] && continue
     if [ -x "$d/rtk" ] && [ ! -d "$d/rtk" ]; then
+        # skip EVERY copy of this shim, not only our own dir: a free session launched from a
+        # free session has two (checkout + plugin cache), and they exec'd each other forever
+        # (2026-12-04: ~940 looping `rtk --version` processes filled swap via orphaned MCPs)
+        grep -qF 'free-agents lane shim. NOT rtk itself.' "$d/rtk" 2>/dev/null && continue
         exec "$d/rtk" "$@"
     fi
 done
