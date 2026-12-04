@@ -20,6 +20,13 @@
   to cover the child Python's start-up; start-up now has its own 30 s budget and every PTY wait
   scales with `tests/loadscale.py`. New `test_slow_interpreter_start_is_tolerated` plants a 6 s
   start-up with the load scale pinned to x1 (red before the fix and with the start-up budget at 0).
+- **The rate limiter's race negative control no longer fails a loaded gate.**
+  `test_mutation_without_lock_overspends` (lock removed ⇒ must overspend past 40) failed the first
+  0.70.1 ship gate with "40 not greater than 40": under the parallel gate the four spawned workers
+  started so far apart that none overlapped, so there was no race to observe. The workers now meet
+  at a `multiprocessing.Barrier` after their setup. New
+  `test_race_harness_overlaps_even_when_worker_starts_stagger` reproduces the stagger (0.4 s
+  between starts): red with the old harness, green with the barrier.
 
 ## [0.70.0] — 2026-12-04 — a 402 falls over; Mistral joins the paid tier; paid toggle is a top-level row
 

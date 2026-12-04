@@ -27,7 +27,8 @@ spec.loader.exec_module(rl)
 FROZEN = 1_000_000.0
 
 
-def _worker(path, attempts, disable_lock, out):
+def _worker(path, attempts, disable_lock, out, delay=0.0, start=None):
+    time.sleep(delay)                                  # test hook: a staggered start
     if disable_lock:
         rl.fcntl.flock = lambda fd, op: None          # the mutation under test
     bucket = rl.SlidingWindowLimiter(path, rpm=40, clock=lambda: FROZEN)
@@ -39,16 +40,20 @@ def _worker(path, attempts, disable_lock, out):
         return result
 
     bucket._read = slow_read
+    if start is not None:   # 0.70.1: every worker is set up before ANY attempts -- they overlap
+        start.wait(timeout=120)
     got = sum(1 for _ in range(attempts) if bucket.try_acquire() == 0.0)
     out.put(got)
 
 
-def _run(disable_lock):
+def _run(disable_lock, stagger=0.0):
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "state")
         rl.SlidingWindowLimiter(path, rpm=40, clock=lambda: FROZEN).status()  # create, empty
         q = mp.Queue()
-        procs = [mp.Process(target=_worker, args=(path, 30, disable_lock, q)) for _ in range(4)]
+        start = mp.Barrier(4)
+        procs = [mp.Process(target=_worker, args=(path, 30, disable_lock, q, i * stagger, start))
+                 for i in range(4)]
         for p in procs:
             p.start()
         for p in procs:
@@ -169,6 +174,13 @@ class SlidingWindowTests(unittest.TestCase):
     def test_mutation_without_lock_overspends(self):
         # If this ever passes with the lock removed, the race test above proves nothing.
         self.assertGreater(_run(disable_lock=True), 40)
+
+    def test_race_harness_overlaps_even_when_worker_starts_stagger(self):
+        """0.70.1: under a loaded parallel gate the spawned workers started so far apart that
+        one finished its 30 attempts before the next existed -- no race, exactly 40, and the
+        negative control above failed ("40 not greater than 40", ship gate 2026-12-05). A
+        staggered start stands in for that load; the harness must still make them overlap."""
+        self.assertGreater(_run(disable_lock=True, stagger=0.4), 40)
 
 
 class SavedSettingsTests(unittest.TestCase):
