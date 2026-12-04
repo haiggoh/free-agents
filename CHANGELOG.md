@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.70.0] — 2026-12-04 — a 402 falls over; Mistral joins the paid tier; paid toggle is a top-level row
+
+### Fixed
+- **A 402 (Payment Required) no longer ends a dispatch.** `classify()` (in `remote_provider_core.py`
+  and its deliberate twin in `remote_provider_registry.py`) mapped 402 to `malformed`, a hard reason
+  that stopped agent-fallback's whole walk at the first credit-less provider. 402 is now its own
+  class, `payment`: not retried on the same provider, but the walk moves to the next one (pinned
+  model or not). A walk where EVERY provider answers 402 exits 2 (stop), never 3 (retry later).
+  The LiteLLM proxy treats any 402 as an account refusal whatever its body says.
+- **csl no longer crashes on exit with `NoMatches: No nodes match '#policy'`.** A background loader
+  that finished while the picker was tearing down still reached its callback (the event loop was
+  alive, the screens were gone). Every background `call_from_thread` now goes through one helper
+  that drops the callback once the app is closing; live callbacks and live errors are unchanged.
+- csl: on screens whose action pane sits below the list (API Keys Setup, the backend manager), a
+  redraw no longer moves focus from the action you just used to the list.
+
+### Changed
+- **Mistral is `tier: paid`.** Mistral's email: from 2027-01-01 a Free-plan API key answers HTTP 402
+  unless pay-as-you-go credits or a Pro/Teams plan (Vibe is unaffected). It is now hidden by default
+  and labelled like the other paid providers (API Keys Setup, csl's Remote list behind `p` Paid
+  models, `remote-session.sh --list`), but nothing is removed: the `mistral*` aliases, the
+  `mistral-codestral` dispatch entry and Le Chonk's `mistral` alternate stay, so its models work
+  until the day the 402 arrives, and the 402 then falls over (above). Like every paid provider it
+  is no longer in agent-fallback's `research-emergency` mode (which excludes `paid`).
+- **API Keys Setup: "💳 Paid providers (need credits)" is a top-level ON/OFF toggle row** right
+  above Back (`OFF ○——` / `ON ━━━●`), outside the provider list — no longer a list group with a
+  "Show paid providers" sub-entry. Enter, click and ←/→ flip it.
+
 ## [0.69.1] — 2026-12-04 — rtk lane shim no longer exec-loops with two copies on PATH
 
 ### Fixed
