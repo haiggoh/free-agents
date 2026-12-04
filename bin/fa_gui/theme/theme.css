@@ -1,0 +1,182 @@
+
+    @font-face { font-family: 'NotoEmojiMono'; font-style: normal; font-weight: 300 700;
+      font-display: swap; src: url('/assets/NotoEmojiMono.ttf') format('truetype'); }
+    @font-face { font-family: 'NotoColorEmoji'; font-style: normal; font-weight: 400;
+      font-display: swap; src: url('/assets/NotoColorEmoji.woff2') format('woff2'); }
+    
+      /* Tokens from the dealt app direction "achromatic-ledger" (seed 666057615, shell open-plane):
+         ground #f8f8f8, surface #ffffff, ink #141414, one hue #1d5fbf, gap 12, radius 8/6, body 14px */
+      html, body { -webkit-font-smoothing: antialiased !important; text-rendering: optimizeLegibility !important;
+                   font-family: -apple-system, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Segoe UI', Roboto, sans-serif !important;
+                   margin: 0 !important; padding: 0 !important;
+                   background: #ffffff !important; color: #141414 !important; font-size: 14px !important; }   /* clean white FFF ground (user 2026-11-08); dark mode swaps via .dark-shell */
+      .menu-item { color: #141414 !important; text-decoration: none !important; background: none !important;
+                   border: none !important; box-shadow: none !important; padding: 1px 5px; line-height: 1.3; cursor: pointer;
+                   font-size: 17px !important; }   /* non-tile text menu items match tile text size (user 2026-11-09) */
+      .menu-item:hover { color: #00BFFF !important; }   /* csl sky blue accent (user 2026-11-08) */
+      .cycle-arrow { color: #141414 !important; background: none !important; border: none !important;
+                     box-shadow: none !important; padding: 0 3px; cursor: pointer; font-weight: bold; }
+      .cycle-arrow:hover { color: #00BFFF !important; }
+      /* Quasar checkbox wrapper styled as the M3 pill switch. Quasar keeps state on the
+         WRAPPER (aria-checked + q-checkbox__inner--truthy), not the hidden native input,
+         so the visuals key off [aria-checked="true"] and Quasar's own box is hidden. */
+      .switch { width: 34px; height: 18px; border-radius: 9px; background: #bbb; position: relative;
+                cursor: pointer; margin: 0; padding: 0; flex: 0 0 auto;
+                transition: background-color .18s cubic-bezier(.4,0,.2,1); }
+      .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+                border-radius: 50%; background: #fff !important;
+                transition: left .18s cubic-bezier(.4,0,.2,1); pointer-events: none; }   /* no shadow at rest (direction rule) */
+      .switch[aria-checked="true"] { background: #000; }
+      .switch[aria-checked="true"]::after { left: 18px; }
+      .switch .q-checkbox__inner { display: none !important; }
+      .version-footer { position: fixed !important; bottom: 6px !important; left: 0; right: 0; text-align: center; }
+      .btn-flat { box-shadow: none !important; border-radius: 4px !important; padding: 2px 8px !important;
+                  text-transform: none !important; }
+      /* M3 primary action (filled dark, white text) — only for Go launch / Choose model */
+      .btn-primary { background: #000 !important; color: #fff !important; border: none !important;
+                     border-radius: 20px !important; padding: 6px 16px !important; box-shadow: 0 1px 2px rgba(0,0,0,.2) !important; }
+      .btn-primary:hover { background: #333 !important; }
+      /* 2026-12-01: plain buttons are flat ink, not Quasar blue — the design has no blue buttons */
+      .q-btn { box-shadow: none !important; text-transform: none !important; border-radius: 4px !important; }
+      .q-btn--standard:not(.btn-primary) { background: transparent !important; color: #141414 !important; }
+      .q-btn--standard:not(.btn-primary):hover { background: #f0f0f0 !important; }
+      body:has(.dark-shell) .q-btn--standard:not(.btn-primary) { color: #f8f8f8 !important; }
+      body:has(.dark-shell) .q-btn--standard:not(.btn-primary):hover { background: #2a2a2a !important; }
+      /* 2026-12-01: outline button in the tile language — 1px ink border, 16px radius (tile
+         radius), transparent bg, ink text, cyan border on hover; NOT a filled blue button.
+         Selectors carry .q-btn so Quasar's own .q-btn rule (loaded after our head HTML) cannot
+         overrule the redesign — same trap as the toggle redesign (wrapper-attribute state) */
+      .q-btn.btn-outline { background: transparent !important; color: #141414 !important;
+                     border: 1px solid rgba(20,20,20,0.35) !important; border-radius: 16px !important;
+                     box-shadow: none !important; text-transform: none !important; padding: 4px 14px !important; }
+      .q-btn.btn-outline:hover { border-color: #00BFFF !important; color: #00BFFF !important; }
+      body:has(.dark-shell) .q-btn.btn-outline { color: #f8f8f8 !important; border-color: rgba(255,255,255,0.4) !important; }
+      /* action rows that happen to be links read as menu items, not tiny blue links */
+      a.action-link, a.q-link.action-link { color: #141414 !important; text-decoration: none !important; font-size: 1.0625rem !important; cursor: pointer; background: none !important; }
+      a.action-link:hover, a.q-link.action-link:hover { color: #00BFFF !important; }
+      body:has(.dark-shell) a.action-link, body:has(.dark-shell) a.q-link.action-link { color: #f8f8f8 !important; }
+      body:has(.dark-shell) a.action-link:hover, body:has(.dark-shell) a.q-link.action-link:hover { color: #7ea6e0 !important; }
+      /* 2026-12-01: text inputs in the tile language — 16px radius, 1px ink border, tile-surface
+         bg, cyan border on focus (Quasar's default underline/filled look must not overrule) */
+      .gui-input .q-field__control { border-radius: 16px !important; border: 1px solid rgba(20,20,20,0.35) !important;
+                                      background: #ffffff !important; box-shadow: none !important; }
+      .gui-input .q-field__control:before, .gui-input .q-field__control:after { border: none !important; }
+      .gui-input .q-field--focused .q-field__control { border-color: #00BFFF !important; }
+      body:has(.dark-shell) .gui-input .q-field__control { background: #1f1f1f !important; color: #f8f8f8 !important;
+                                                           border-color: rgba(255,255,255,0.4) !important; }
+      /* 2026-12-01: api-keys list aligns with the headline's inset — the accordion is a page-root
+         child, so center it like the shell (max-w-3xl mx-auto p-4) and zero the header rows' extra
+         left padding (menu-item's 1px 5px would offset them) */
+      .apikeys-list { max-width: 48rem; margin: 0 auto; padding-left: 16px !important; padding-right: 16px !important; }
+      .apikeys-list > .group-header { padding-left: 0 !important; }
+      /* 2026-12-01: tint color follows the dark-shell class in the SAME style recalc — no lag */
+      #tint-layer { background: rgba(255,255,255,var(--ta,1)) !important; }
+      body:has(.dark-shell) #tint-layer { background: rgba(20,20,20,var(--ta,1)) !important; }
+      .cycle-row { display: flex; align-items: center; line-height: 1.25; }
+      /* ON/OFF value chip: fixed width so a 2- vs 3-letter word never shifts the switch (user 2026-11-05) */
+      .cycle-value-bin { display: inline-block; min-width: 3ch; }
+      /* the action item itself is the control (csl parity): hover like a link, click = toggle / ▶ */
+      .row-action { cursor: pointer; }
+      .row-action:hover { color: #00BFFF !important; }
+      .tile:focus-visible { outline: 2px solid #00FFFF !important; outline-offset: 2px; }   /* csl cyan focus ring */
+      /* Phase 5 modern presentation (user 2026-11-08): Metro grid — columns+rows, lanes 2x2 /
+         rest 1x1, emoji above wrapping label, card surface; same handlers/targets as rows */
+      /* Metro grid + M3-expressive blend (user rulings 2026-11-08/09): fixed 150px square
+         cells; grid auto-placement reflows neighbours around 2x2/2x1 spans by itself.
+         csl sky-blue hover, cyan focus ring. */
+      .tile-grid { display: grid !important; grid-template-columns: repeat(auto-fill, 150px);
+                   grid-auto-rows: 150px; gap: 12px; width: 100%; margin-bottom: 8px; }
+      .tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+              padding: 16px 12px 14px; border-radius: 16px; font-size: 1.0625rem; text-align: center;   /* label 17px, centered horizontally, bottom-aligned (user 2026-11-09) */
+              background: #ffffff !important; border: 1px solid rgba(20, 20, 20, 0.10) !important; }
+      /* emoji lives in a wrap that takes all the space above the bottom-aligned label and centers
+         the glyph there: one-line labels get the centered look, and each extra wrapped line
+         shrinks the wrap so the emoji rides up (user 2026-12-01). position:relative (not static)
+         on the glyph so the dark-mode ::after silhouette still anchors to it */
+      /* the wrap IS the ui.html div (ui.html renders a div) — the direct flex child of the tile */
+      .tile > .tile-emoji-wrap { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
+      .tile .tile-emoji { position: relative; }
+      .tile .tile-label { display: block; }
+      .tile:not(:has(.tile-emoji)) { justify-content: center; }   /* text-only tiles: text vertically centered (user 2026-11-09) */
+      .tile .tile-label { overflow-wrap: anywhere; line-height: 1.25; }
+      .tile-lg { grid-column: span 2; grid-row: span 2; }       /* Local / Remote / Go launch: square 2x2 */
+      .tile-wide { grid-column: span 2; grid-row: span 1; }     /* Lowkey / backend mgr / API keys / memguard / cloud opts: 2x1 */
+      .tile .tile-emoji { font-size: 3.25rem; line-height: 1; }            /* 1x1 */
+      .tile-wide .tile-emoji { font-size: 3.75rem; }                       /* 2x1 */
+      .tile-lg .tile-emoji { font-size: 7.5rem; }                          /* 2x2 */
+      /* theme accent cycles (2026-11-22 parity): a swatch chip for hex-valued choices */
+      .cycle-swatch { display: inline-block; width: 1em; height: 1em; border-radius: 3px;
+                      margin-right: .4em; vertical-align: middle; border: 1px solid rgba(20,20,20,.2); }
+      .tile:hover { background: #c9ecff !important; border-color: #00BFFF !important; }   /* solid sky tint on hover (user 2026-12-01: full/opaque, no translucent overlay) */
+      body:has(.dark-shell) .tile { background: #1f1f1f !important; border-color: rgba(255, 255, 255, 0.14) !important; }
+      /* 2026-11-21 user pick (lab v5 at real tile size): modern-mode tile emoji is a subdued
+         near-black in light mode (sat 20% + brightness 22%, faint color detail shimmers through)
+         and a bright near-white in dark mode (sat 10% + brightness 1.9 — brightness >1 clamps
+         toward white while the bitmap's own detail scales up first, so rocket/info stay
+         recognizable; inverting the bitmap was rejected as unnatural). Compatibility mode
+         keeps full-color emoji — the tile grid only exists in modern mode. */
+      /* 2026-11-21 theme option (lab v5/v6/v7): the modern-tile emoji treatment is picked per
+         appearance-store tile_emoji_style — subdued (default: dark near-black light mode,
+         near-white dark mode) | noto (mono line-art variable font, theme ink color) |
+         full (Apple color emoji, as before). Scoped to .tile-grid = modern-only. */
+      .tile-grid .tile .tile-emoji-subdued { filter: saturate(0.3) brightness(0.22); }
+      /* dark mode (user 2026-11-22): brightness>1 blew out the bitmap's highlights, so the
+         bitmap stays at full brightness and the white silhouette comes from an overlaid
+         solid-white copy (::after) at 0.6 — dark detail survives, the glyph reads bright */
+      body:has(.dark-shell) .tile-grid .tile .tile-emoji-subdued { filter: none; }
+      body:has(.dark-shell) .tile-grid .tile .tile-emoji-subdued::after {
+        content: attr(data-e); position: absolute; inset: 0;
+        filter: saturate(0.3) brightness(0) invert(1); opacity: 0.75; }
+      /* noto mono line art (variable font, wght 300-700): a CSS monochrome glyph, so it takes
+         the theme's ink color directly — near-black in light, white in dark (dark-shell CSS) */
+      .tile-grid .tile .tile-emoji-noto { font-family: 'NotoEmojiMono'; font-weight: 350; color: #141414; }
+      body:has(.dark-shell) .tile-grid .tile .tile-emoji-noto { color: #f8f8f8; }
+      /* "full" (the default look for compatibility and a pickable option): no rule — Apple color emoji */
+      /* 2026-12-01 hover (user rulings): every emoji gets a brightness bump so tiles feel reactive;
+         subdued keeps a slight desaturation (NOT full color); noto swaps to the COLOR Noto font
+         (Apple's silhouettes differ too much from the mono glyphs); the full theme gets NO cyan
+         overlay — the tile background itself goes solid on hover instead */
+      /* every tile emoji reacts on hover: brightness bump + +2% scale (user 2026-12-01) */
+      .tile-grid .tile:hover .tile-emoji { filter: brightness(1.25); transform: scale(1.02); }
+      /* subdued hover: nearly unfiltered (user 2026-12-01), both modes */
+      .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.98) brightness(0.9) !important; }
+      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.98) !important; }
+      body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued::after { opacity: 0.1; }
+      .tile-grid .tile:hover .tile-emoji-noto { font-family: 'NotoColorEmoji'; color: inherit; }
+      body:has(.dark-shell) .tile:hover { background: #1f4e75 !important; border-color: #00BFFF !important; }
+      .menu-item { font-size: 1.0625rem; }   /* non-tile text menu items match tile text (17px, user 2026-11-09) */
+      /* quit icon swaps ⏻ -> ⏼ on hover (user 2026-11-09) */
+      .tile-quit .icon-on { display: inline !important; }
+      .tile-quit .icon-off { display: none !important; }
+      .tile-quit:hover .icon-on { display: none !important; }
+      .tile-quit:hover .icon-off { display: inline !important; }
+      /* lane pages: fixed-height shell — the model list scrolls internally, the infobox
+         stays pinned to the bottom instead of being overlapped (user 2026-11-05).
+         EMERGENCY ONLY: if the list area would shrink below ~4 rows (groups expanded +
+         short window), the shell itself scrolls — the window scrolls as a last resort,
+         the norm stays fixed-shell (user 2026-11-05 clarification). */
+      .lane-shell { height: 100vh; overflow-y: auto; display: flex; flex-direction: column; }
+      .lane-body { flex: 1 0 auto; min-height: 0; display: flex; flex-direction: column; }
+      .lane-list { flex: 0 1 auto; min-height: 136px; max-height: 60vh; overflow-y: auto; gap: 0 !important; }
+      #infobox { margin-top: auto; }                      /* pinned to the window bottom in the norm */
+      /* tighter rows inside the model list than everywhere else (user 2026-11-05) */
+      .lane-list .model-row { padding: 0 4px !important; line-height: 1.15 !important; }
+      .lane-list .group-header { padding: 0 4px !important; line-height: 1.2 !important; }
+      /* cap the Quasar wrapper chain too — q-page's own 100vh min-height is what made the
+         document 32px taller than the shell and scrollable */
+      body:has(.lane-shell) .q-layout, body:has(.lane-shell) .q-page-container,
+      body:has(.lane-shell) .q-page, body:has(.lane-shell) .nicegui-content { height: 100vh; min-height: 0 !important; overflow: hidden; }
+    
+      html:has(#tint-layer), body:has(#tint-layer),
+      body:has(#tint-layer) #app, body:has(#tint-layer) .q-layout,
+      body:has(#tint-layer) .q-page-container, body:has(#tint-layer) .q-page,
+      body:has(#tint-layer) .nicegui-content { background: transparent !important; }
+      #tint-layer { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+      /* Phase 8 dark tokens (applied only while a .dark-shell page is shown) */
+      body:has(.dark-shell) { background: #141414 !important; color: #f8f8f8 !important; }
+      body:has(.dark-shell) .menu-item { color: #f8f8f8 !important; }
+      body:has(.dark-shell) .menu-item:hover, body:has(.dark-shell) .row-action:hover { color: #7ea6e0 !important; }
+      body:has(.dark-shell) .cycle-arrow { color: #f8f8f8 !important; }
+      body:has(.dark-shell) .cycle-arrow:hover { color: #7ea6e0 !important; }
+      body:has(.dark-shell) .cycle-name, body:has(.dark-shell) .cycle-value { color: #f8f8f8 !important; }
+    

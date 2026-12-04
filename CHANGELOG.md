@@ -2,6 +2,16 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Refactor — C1: theme tokens + light/dark CSS lifted into bin/fa_gui/theme/ (liftable)
+- app.build() now calls theme.install() — adds the merged head `<style>` once (per-process
+  guard), `shared=True` preserved; the cycle-row keydown `<script>` stays in app.py. CSS moved
+  byte-verbatim (AST literal_eval extraction; verified == concat of the three pre-move style
+  bodies). The Phase-6 tint comment moved with the CSS into theme/install.py.
+- Barrier test tests/test_gui_theme_liftable.py: AST over theme/**/*.py flags imports of
+  session_picker_model / picker_core / fa_gui.app / fa_gui.adapter (relative imports
+  resolved); planted fixture (`import picker_core`) must be flagged; real-tree mutation
+  (planted import in install.py) watched RED, restored GREEN.
+
 ### Docs — C1: before-move screenshots pinned (theme-move-before/)
 - Task C1 (liftable theme) evidence: 8 deterministic Playwright shots (home / theme_config /
   api_keys expanded / local, light + dark) of the PRE-move app, via the crawl test's Server +
