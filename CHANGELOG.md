@@ -2,6 +2,34 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Fix — B2: /lowkey chooser observability (empty placeholder, selection marker, launch notify)
+- Toggling "Choose model" on an EMPTY inventory revealed nothing: the chooser now paints an
+  explicit "No models found — nothing to choose" row. The selection was a CSS class only —
+  csl marks it in ROW TEXT, so the selected row now carries a "● " prefix. "Start convo" (and
+  Go-launch-last) with no selection re-rendered into nothing: they now notify "Nothing to
+  launch — select a model first".
+- Harness (B1 misdiagnosis, probes 2-6): /lowkey paints its chooser rows at page build into
+  the display:none column, so _expand_all's `count == 0` reveal never fired and the scan
+  clicked 0x0 hidden elements (timeout -> swallowed -> "dead"). The reveal now keys on
+  VISIBILITY (`first.is_visible()`) with an 8s + retry click. RED: 2 failed in 117.98s
+  (/tmp/b2-lowkey-red.log); GREEN: 2 passed in 101.74s (/tmp/b2-lowkey-green3.log).
+
+### Fix — B2: /cloud_config eligibility probe confirms first, then dispatches (never inline)
+- The row called _run_probe INLINE — blocking up to 330 s with a real request, unconfirmed
+  (csl's own contract: the ConfirmPanel asks first). The GUI now opens a prompt:cloud-probe
+  confirm dialog and dispatches the probe argv through the launch hook (FA_GUI_LAUNCH_STUB
+  in tests). New browser test test_cloud_probe_confirm_dispatches_probe_argv. GREEN:
+  3 passed in 96.32s (/tmp/b2-probe-green.log; both cloud effect params + the new test).
+
+### Fix — B2: theme screens render the SHIPPED theme defaults in tests (user-store leak)
+- Theme resolution is LA_THEME_CONFIG_DIR -> the USER store -> shipped config/: with neither
+  set, the test process read the USER'S real ~/.claude/free-agents/themes (Cyan) while the
+  crawl server (temp HOME) rendered the shipped defaults (Yellow) — the label test compared
+  against real user state (plan rule 3 leak) and crawl clicks could write there. The crawl
+  sandbox now pins LA_THEME_CONFIG_DIR to temp copies of the shipped theme files. The
+  "Restore defaults" row is alive via the run-only rerender. RED: 2 failed, 2 passed in
+  124.08s (/tmp/b2-theme-red.log); GREEN: 4 passed in 130.31s (/tmp/b2-theme-green.log).
+
 ### Fix — B2: /rate_limiter disabled rows render as status lines; Dispatch boost label follows the flip
 - The disabled "Bucket capacity" row (mode ≠ smooth_bucket) rendered as a fully clickable
   cycle whose arrows cycled a value that was never displayed ("unavailable (smooth_bucket

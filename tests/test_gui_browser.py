@@ -276,6 +276,32 @@ def test_launchd_confirm_no_dispatches_nothing(browser, tmp_path):
     assert _launchd_confirm(browser, tmp_path, "Install the weekly check (LaunchAgent)", "install", "No") is None
 
 
+def test_cloud_probe_confirm_dispatches_probe_argv(browser, tmp_path):
+    # csl confirms the eligibility probe before it runs (one small request) and the probe
+    # blocks up to 330 s — the GUI asks first, then dispatches the probe argv (B2, 2026-12-04)
+    stub = tmp_path / "probe.json"
+    srv = Server(env={"FA_GUI_LAUNCH_STUB": str(stub)})
+    try:
+        page = browser.new_page()
+        page.goto(f"{srv.url}cloud_config")
+        page.get_by_text("Check whether auto mode's safety checks are free here",
+                         exact=False).first.click()
+        page.wait_for_selector(".q-dialog", timeout=10000)
+        text = page.locator(".q-dialog").inner_text()
+        assert "free-eligibility probe" in text, text
+        assert not stub.exists(), "opening the prompt must not run the probe"
+        page.locator(".q-dialog button", has_text="Yes").click()
+        deadline = time.time() + 10
+        while time.time() < deadline and not stub.exists():
+            time.sleep(0.1)
+        assert stub.exists(), "probe confirm did not dispatch"
+        argv = json.loads(stub.read_text())["argv"]
+        assert argv[0] == sys.executable and argv[-1] == "--json", argv
+        assert argv[1].endswith("fa-eligibility-probe.py"), argv
+    finally:
+        assert srv.stop() == []
+
+
 def test_catalog_page_adds_and_removes_overlay_row(browser, tmp_path):
     # Task 4 delivery-shaped: the /catalog screen writes the overlay store through
     # catalog_overlay's validated path; the store file (fixture, not the real one)

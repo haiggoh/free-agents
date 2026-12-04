@@ -89,6 +89,18 @@ def _sandbox(tmp: Path, seeded: bool) -> dict:
            "LA_PICKER_HF_WARM_LIMIT": "0",
            "FA_GUI_LAUNCH_STUB": str(tmp / "launch.json"),
            "FA_GUI_TERMINAL_STUB": str(tmp / "terminal.json")}
+    # theme screens resolve LA_THEME_CONFIG_DIR -> the USER store -> shipped config/: pin
+    # the sandbox to COPIES of the shipped defaults, else the label test compares against
+    # the USER'S real ~/.claude/free-agents/themes (plan rule 3 leak — the test process
+    # saw the user's Cyan while the server rendered the shipped Yellow; B2 probe) and
+    # crawl clicks would write into the real store.
+    theme_dir = tmp / "themes"
+    theme_dir.mkdir()
+    for name in ("local-theme.json", "remote-theme.json"):
+        src = ROOT / "config" / name
+        if src.exists():
+            (theme_dir / name).write_text(src.read_text())
+    env["LA_THEME_CONFIG_DIR"] = str(theme_dir)
     for name, body in _STUB_BODIES.items():
         p = tmp / name
         p.write_text("#!/usr/bin/env bash\n" + body.format(log=tmp / f"{name}.log"))
@@ -265,14 +277,22 @@ def _expand_all(page) -> None:
                                       arg=before, timeout=3000)
             except Exception:
                 continue
-    if page.locator("[data-model]").count() == 0:
+    if not page.locator("[data-model]").first.is_visible():
+        # VISIBILITY, not existence: /lowkey paints its chooser rows at page build into the
+        # still-hidden column, so the count is > 0 while every row is 0x0 — the scan then
+        # "clicked" hidden elements (timeout -> swallowed -> dead). B2 probe 2026-12-04.
         cm = page.get_by_text("Choose model", exact=False)
         if cm.count():
-            try:
-                cm.first.click(timeout=2000)
-                page.wait_for_timeout(400)
-            except Exception:
-                pass
+            # 8s + one retry: the 2s click silently swallowed its timeout under machine
+            # load, the lowkey chooser stayed display:none (0x0 rects) and its rows read
+            # as dead — a harness artifact, not an app defect (B2 probe 2026-12-04)
+            for _try in range(2):
+                try:
+                    cm.first.click(timeout=8000)
+                    page.wait_for_timeout(400)
+                    break
+                except Exception:
+                    continue
 
 
 # ------------------------------------------------------------------ crawl harness ----
@@ -501,18 +521,7 @@ def crawl(request, browser):
 # the app, the gate no longer matches and the test runs for real. (Dynamic xfail instead of
 # xfail(strict=True) marks because the dead sets differ per sandbox — a strict mark would
 # XPASS-fail on the healthier sandbox.)
-_T = "both sandboxes"
 KNOWN_DEAD_B2 = {
-    ("local", "empty"): (_T, {"<"}),
-    ("local", "seeded"): (_T, {"<"}),
-    ("remote", "empty"): (_T, {"<"}),
-    ("remote", "seeded"): (_T, {"<"}),
-    ("lowkey", "empty"): ("b2: toggling the chooser on an empty inventory reveals an empty "
-                          "list — no observable effect", {"choose model 📡 🦾", "💬 start convo", "<"}),
-    ("lowkey", "seeded"): ("b2: start convo with no selection is inert; the chooser select "
-                           "effect is a css class + hover box only (csl marks the row in "
-                           "text); one cycle ◀ inert",
-                          {"💬 start convo", "<", "my-model", "agent ok"}),
     ("cloud_config", "empty"): ("b2: the eligibility-probe row ('check whether auto mode's "
                                 "safety checks are free here') is inert on click; csl "
                                 "confirms first",
@@ -526,12 +535,7 @@ KNOWN_DEAD_B2 = {
                                  {"restore defaults"}),
 }
 
-_S = "both sandboxes"
 KNOWN_MISSING_B2 = {
-    ("api_keys", "empty"): (_S, {"add ", "hide ", ":saved", ":missing"}),
-    ("api_keys", "seeded"): (_S, {"add ", "hide ", ":saved", ":missing"}),
-    ("theme_config", "empty"): (_S, {"local:cyan", "hue local:", "hue remote:"}),
-    ("theme_config", "seeded"): (_S, {"local:cyan", "hue local:", "hue remote:"}),
 }
 
 

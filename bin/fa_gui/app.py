@@ -71,6 +71,10 @@ def prompt_payload(target: str, scr) -> dict | None:
         # csl's confirm: the shared rate-limiter state file is deleted once per prompt
         return {"kind": "confirm-rl-reset",
                 "prompt": "Delete the shared rate-limiter state file?"}
+    if target == "prompt:cloud-probe":
+        # csl's ConfirmPanel for the eligibility probe: one small request, asked first
+        return {"kind": "confirm-probe",
+                "prompt": "Run the auto-mode free-eligibility probe? (sends one small request)"}
     if target.startswith("prompt:keys:key:"):
         # csl's typed key prompt (hidden field); the write goes through the same Store
         slug = target.split(":", 3)[3]
@@ -150,6 +154,13 @@ def _confirm_prompt(scr, target: str, st: dict, dlg) -> None:
             _argv = ["python3", "-c",
                      "import rate_limiter as r,os;p=r.DEFAULT_STATE if not os.environ.get('LA_NVIDIA_THROTTLE_STATE') else r.Path(os.environ['LA_NVIDIA_THROTTLE_STATE']);p.unlink(missing_ok=True);print('state file reset')"]
             st["launch_req"](m.LaunchRequest("tool", ["tool", *_argv], {}, ""))
+    elif target == "prompt:cloud-probe":
+        # csl's probe: dispatch the SAME argv the model's _run_probe runs — the launch hook
+        # records it in tests (FA_GUI_LAUNCH_STUB) and surfaces the verdict in production
+        if st.get("launch_req"):
+            import sys as _sys
+            probe_py = Path(m.__file__).resolve().parent / "fa-eligibility-probe.py"
+            st["launch_req"](m.LaunchRequest("tool", ["tool", _sys.executable, str(probe_py), "--json"], {}, ""))
     elif target.startswith("prompt:missing-cleanup:"):
         alias = target.split(":", 2)[2]
         if st.get("launch_req"):
@@ -893,6 +904,14 @@ def build() -> None:
     def _run_action(action, st: dict) -> None:
         if action is None or action.run is None:
             return
+        if action.key == "e" and isinstance(settings_state.get("last_scr"), m.CloudConfigScreen):
+            # csl CONFIRMS the eligibility probe before it runs (the model's own docstring),
+            # and the probe blocks up to 330 s making a real request — the GUI never calls
+            # _run_probe inline: it asks first, then dispatches the argv through the launch
+            # hook (the FA_GUI_LAUNCH_STUB in tests). B2 dead-row finding, 2026-12-04.
+            from nicegui import ui as _ui
+            _ui.navigate.to("/prompt:cloud-probe")
+            return
         res = action.run()
         # DownloadScreen's queue lives in per-client state (st["download_queue"]; the screen
         # is rebuilt per render), so the model's run() mutated only the scratch copy: the
@@ -940,6 +959,11 @@ def build() -> None:
             # (rate limiter's 'Dispatch boost: on') must flip its OWN visible label too —
             # the click toggled the store but the static label never followed (B2, 2026-12-04)
             st["rerender"]()
+            if isinstance(settings_state.get("last_scr"), m.LowkeyScreen) and action.key in ("p", "g"):
+                # a launch with nothing selected (lowkey 'Start convo' / 'Go launch last'):
+                # nothing re-renders, so SAY it — the row must never be silently dead (B2)
+                from nicegui import ui as _ui
+                _ui.notify("Nothing to launch — select a model first", type="warning")
 
     def _cycle_key(e, action, val, st: dict) -> None:
         """Phase 3: keyboard on a FOCUSED cycle row — Left steps -1, Right/Enter/Space
@@ -1473,6 +1497,9 @@ def build() -> None:
                 if payload and payload.get("kind") == "confirm-rl-reset":
                     _ui.label(payload["prompt"])
                     _ui.label("Every free-API lane forgets its recorded request history and cooldowns.")
+                elif payload and payload.get("kind") == "confirm-probe":
+                    _ui.label(payload["prompt"])
+                    _ui.label("The probe run itself surfaces the verdict.")
                 elif payload and payload.get("kind") == "confirm-launchd":
                     _ui.label(payload["prompt"])
                     _ui.label(payload["detail"])
@@ -1624,9 +1651,13 @@ def build() -> None:
                 chooser.clear()
                 with chooser:
                     _sel_now = settings_state.get("lowkey_selection")
+                    _any = False
                     for mdl in (loader.cache.get("local") or []):
+                        _any = True
                         alias = getattr(mdl, "alias", "")
-                        r = ui.label(f"    {alias}").classes(
+                        # csl marks the selection in ROW TEXT (a ● prefix), not a css class
+                        # only — the class was invisible to the dom-effect check (B2, 2026-12-04)
+                        r = ui.label(f"{'● ' if _sel_now == alias else '    '}{alias}").classes(
                             "menu-item model-row" + (" selected" if _sel_now == alias else ""))
                         r.props["data-model"] = alias
                         r.on("click", lambda a=alias: _select(a))
@@ -1635,11 +1666,16 @@ def build() -> None:
                         by_prov.setdefault(getattr(ag, "provider", "?"), []).append(ag)
                     for prov, agents in by_prov.items():
                         for ag in agents:
+                            _any = True
                             iid = f"{prov}:{ag.model_id or ag.alias}"
-                            r = ui.label(f"    {ag.display or ag.alias}").classes(
+                            r = ui.label(f"{'● ' if _sel_now == iid else '    '}{ag.display or ag.alias}").classes(
                                 "menu-item model-row" + (" selected" if _sel_now == iid else ""))
                             r.props["data-model"] = iid
                             r.on("click", lambda a=iid: _select(a))
+                    if not _any:
+                        # an empty inventory must still SHOW the toggle's effect: the chooser
+                        # reveals an explicit empty notice instead of nothing (B2, 2026-12-04)
+                        ui.label("No models found — nothing to choose").classes("menu-item empty-state")
 
             def _toggle_chooser():
                 visible = chooser.props.get("style", "") != "display:none"
