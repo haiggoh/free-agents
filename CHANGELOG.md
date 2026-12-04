@@ -2,6 +2,17 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Fix — B2: /rate_limiter disabled rows render as status lines; Dispatch boost label follows the flip
+- The disabled "Bucket capacity" row (mode ≠ smooth_bucket) rendered as a fully clickable
+  cycle whose arrows cycled a value that was never displayed ("unavailable (smooth_bucket
+  only)"), so every element was inert (the crawler's dead-row finding). A disabled row now
+  renders as a plain status line — text on the page, no arrows, no handlers — exactly how
+  csl treats it.
+- "Dispatch boost: on" toggled the store but its static label never followed: run-only
+  mutator rows now re-render after the action (csl re-renders after every activating
+  keypress). RED: 2 failed in 311.92s (/tmp/b2-rl-red.log, 77 rows, 5 dead); GREEN:
+  2 passed in 167.47s (/tmp/b2-rl-green.log).
+
 ### Fix — B2: cycle/switch rows now render csl's own name+value forms (label parity)
 - The GUI recomputed row values (ON/OFF, first-colon name, int without unit) where csl's
   renderer splits the row's own label. The GUI now mirrors session_picker.py's _split_value

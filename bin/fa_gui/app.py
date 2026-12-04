@@ -773,6 +773,17 @@ def build() -> None:
     def _render_row(c, action, st: dict, tile_cls: str | None = "") -> None:
             # a row is a tile ONLY in modern mode AND when the policy gave it a class (None = text row)
             use_tile = _modern() and tile_cls is not None and c.kind in ("nav", "button")
+            if c.kind in ("select", "toggle") and action is not None and action.step is not None \
+                    and not getattr(c, "enabled", True):
+                # csl parity: a DISABLED row is a status line, not a control (rate limiter's
+                # 'Bucket capacity: unavailable (smooth_bucket only)') — its text stays on the
+                # page, but no arrows and no handlers: the cycle was rendered fully clickable
+                # yet inert (B2 dead-row finding, 2026-12-04). Plain .menu-item only — never a
+                # CLICK_SEL class, or the crawler would flag it dead again.
+                lbl = action.label
+                plain = getattr(lbl, "plain", lbl)
+                ui.label(str(plain) if plain else c.label).classes("menu-item")
+                return
             if c.kind in ("select", "toggle") and action is not None and action.step is not None:
                 choices = list(action.choices) if action.choices is not None else []
                 binary = len(choices) == 2 and set(choices) <= {False, True, 0, 1, None}
@@ -924,6 +935,11 @@ def build() -> None:
             # route it; the catch-all renders prompt:* as a dialog
             from nicegui import ui as _ui
             _ui.navigate.to(f"/{res.target}")
+        elif res is None and st.get("rerender"):
+            # csl re-renders the row after every activating keypress: a run-only mutator
+            # (rate limiter's 'Dispatch boost: on') must flip its OWN visible label too —
+            # the click toggled the store but the static label never followed (B2, 2026-12-04)
+            st["rerender"]()
 
     def _cycle_key(e, action, val, st: dict) -> None:
         """Phase 3: keyboard on a FOCUSED cycle row — Left steps -1, Right/Enter/Space
