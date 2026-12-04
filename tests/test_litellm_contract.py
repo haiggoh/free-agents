@@ -41,6 +41,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))          # for loadscale
 import loadscale   # noqa: E402 — load-scaled timeouts (waypoint pty-litellm-venv-tests-flake)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+from rate_limiter import _cool_key  # noqa: E402 — the product's per-model cooldown key (0.69.1)
 import pytest      # noqa: E402
 
 pytestmark = pytest.mark.load_sensitive  # spawns real litellm proxy processes
@@ -387,7 +389,9 @@ class LiteLLMContract(unittest.TestCase):
             "last_429_time": 0.0,
             # The pre-call hook sees the deployment model WITH its provider prefix
             # (the same string _is_nvidia matches on).
-            "models": ({"nvidia_nim/vendor/chat-model":
+            # The limiter keys cooldowns by _cool_key (since 0.67.1: "nvidia_nim/vendor/x" ->
+            # "vendor/x"); a literal raw key here made test_7/7b red for five releases.
+            "models": ({_cool_key("nvidia_nim/vendor/chat-model"):
                         {"until": time.time() + 300, "n": 3, "last": time.time()}}
                        if cooling else {})}))
         os.symlink(ROOT / "bin/la_proxy_hooks.py", dd / "la_proxy_hooks.py")
@@ -491,7 +495,7 @@ class LiteLLMContract(unittest.TestCase):
         self.assertEqual([r["body"]["model"] for r in self.up.requests],
                          ["vendor/fallback-model-1"],
                          "the cooling primary must not be called upstream")
-        self.assertEqual(st["models"]["nvidia_nim/vendor/chat-model"]["n"], 3,
+        self.assertEqual(st["models"][_cool_key("nvidia_nim/vendor/chat-model")]["n"], 3,
                          "the fast-fail must not feed back into note_429")
         # Exactly ONE slot, the fallback's: the cooling model contributed none (0.40.0), and
         # the fallback's request books once, not twice (0.40.1). The bucket starts full
