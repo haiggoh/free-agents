@@ -1546,7 +1546,7 @@ class Picker(PointerShapeMixin, App):
             if isinstance(self.screen_model, m.AboutScreen):
                 self.render_model()
         try:
-            self.call_from_thread(apply)
+            self._from_thread(apply)
         except RuntimeError:
             pass    # 0.53.0: loop already closed during shutdown — the flake's warning source
 
@@ -1561,7 +1561,7 @@ class Picker(PointerShapeMixin, App):
             if not getattr(self, "pending_prompt", None):
                 self._rerender_keep_focus()
         try:
-            self.call_from_thread(apply)
+            self._from_thread(apply)
         except Exception:
             pass    # loop closed/cancelled during shutdown, as _detect_hw_async
 
@@ -1587,7 +1587,7 @@ class Picker(PointerShapeMixin, App):
             if before != after:
                 self.render_model()
         try:
-            self.call_from_thread(apply)
+            self._from_thread(apply)
         except Exception:
             pass    # 0.53.0: loop closed/cancelled during shutdown (RuntimeError, CancelledError)
 
@@ -1619,7 +1619,7 @@ class Picker(PointerShapeMixin, App):
                     if note:
                         data = load_local_models()         # the registry changed: read it again
                         try:
-                            self.call_from_thread(self._warn_here, note)
+                            self._from_thread(self._warn_here, note)
                         except RuntimeError:
                             pass    # 0.53.0: loop closed during shutdown
         except Exception as exc:              # surfaced as a status warning, never swallowed
@@ -1641,7 +1641,7 @@ class Picker(PointerShapeMixin, App):
                         pass
             m._anthropic_base_providers()   # 0.67.11: its one-time registry parse, here not in a render
         try:
-            self.call_from_thread(self._loaded, kind, data, err)
+            self._from_thread(self._loaded, kind, data, err)
         except RuntimeError:
             pass    # 0.53.0: loop closed during shutdown
         # 0.50.8: deliver the rows FIRST (above), then warm the HF cache in the background —
@@ -1691,7 +1691,7 @@ class Picker(PointerShapeMixin, App):
                 sm.refresh_keep_open()             # 0.55.8 Task 3: keep the open group
                 self.render_model()
         try:
-            self.call_from_thread(apply)
+            self._from_thread(apply)
         except RuntimeError:
             pass    # 0.53.0: loop closed during shutdown
 
@@ -1767,6 +1767,19 @@ class Picker(PointerShapeMixin, App):
             return False
         loading = getattr(self, "_loading", None)
         return loading is None or bool(loading & self.STARTUP_KINDS)   # None: prefetch not started yet
+
+    def _from_thread(self, fn, *args):
+        """call_from_thread for every background thread here: the callback is dropped once the
+        app is closing. Teardown empties the screen stack while the loop still runs, so a late
+        loader's query_one('#policy') raised NoMatches (user report 2026-12-04); callers keep
+        their own `except` for the later closed-loop RuntimeError."""
+        return self.call_from_thread(self._unless_closing, fn, *args)
+
+    def _unless_closing(self, fn, *args):
+        # Runs ON the UI thread, so the check and the callback cannot be split by teardown.
+        if getattr(self, "_closing", False) or not self.is_running:
+            return None
+        return fn(*args)
 
     def _set_policy(self, text):
         pol = self.query_one("#policy", Static)
