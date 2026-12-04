@@ -1175,3 +1175,27 @@ def test_lowkey_session_name_prompt(browser, tmp_path):
         assert json.loads(ap.read_text())["follow_system_appearance"] is True
     finally:
         assert srv.stop() == []
+
+
+def test_run_action_dispatches_on_per_client_screen(monkeypatch):
+    # F5 (2026-12-04): one-letter action keys must dispatch on the CLICKING client's screen
+    # (st["scr"], set by render_rows on every render/rerender), not the process-global
+    # last_scr owned by whichever client built a page LAST. Deterministic unit test:
+    # poison the global last_scr to CloudConfigScreen, then a key-"e" action on a
+    # runtime-screen client must still navigate to the repair page, not the probe.
+    import fa_gui.app as fa_app
+    import picker_core as pc
+    import session_picker_model as m
+    from nicegui import ui as nicegui_ui
+    s = m.Settings()
+    cloud = pc.build_screen(m.Nav("cloud_config", m.HOME_OWNED), s, {}).screen
+    runtime = pc.build_screen(m.Nav("runtime", m.HOME_OWNED), s, {}).screen
+    act = m.Action("e", "Repair", lambda: m.Nav("runtime_versions:repair"), section="tools")
+    nav = []
+    monkeypatch.setattr(nicegui_ui.navigate, "to", lambda url: nav.append(url))
+    monkeypatch.setitem(fa_app.settings_state, "last_scr", cloud)  # another client built this last
+    fa_app._run_action(act, {"scr": runtime})
+    assert nav == ["/runtime_versions:repair"], nav
+    nav.clear()
+    fa_app._run_action(act, {})  # pre-F5 shape (no per-client scr): global last_scr wins
+    assert nav == ["/prompt:cloud-probe"], nav

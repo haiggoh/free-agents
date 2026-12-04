@@ -114,6 +114,17 @@ def dispatch_launch(req) -> None:
 # can read it — build() aliases it into its own scope.
 _settings_state: dict = {}
 
+settings_state = _settings_state  # module-level alias (F5: module-level _run_action reads it)
+
+
+def get_settings():
+    if "settings" not in _settings_state:
+        import session_menu_state as sms
+        cfg = Path(os.environ.get("LA_SESSION_MENU_CONFIG_DIR") or sms.REPO_CONFIG_DIR)
+        _settings_state["savers"] = pc.Savers(cfg)
+        _settings_state["settings"] = pc.build_settings(None, _settings_state["savers"])
+    return _settings_state["settings"]
+
 
 def _runtime_backend() -> str:
     s = _settings_state.get("settings")
@@ -139,13 +150,13 @@ def _confirm_prompt(scr, target: str, st: dict, dlg) -> None:
     if target == "prompt:rt-remove":
         pending = _settings_state.pop("pending_tool", None)
         if pending and st.get("launch_req"):
-            argv = pc.tool_argv(pending, _runtime_backend(), _settings_state.get("last_scr"))
+            argv = pc.tool_argv(pending, _runtime_backend(), st.get("scr") or _settings_state.get("last_scr"))
             if argv:
                 st["launch_req"](m.LaunchRequest("tool", ["tool", *argv], {}, ""))
     elif target in ("prompt:rt-launchd-install", "prompt:rt-launchd-uninstall"):
         # csl's confirm: install/remove the weekly LaunchAgent update check
         _p = prompt_payload(target, scr)
-        _argv = pc.tool_argv(_p["target"], _runtime_backend(), _settings_state.get("last_scr")) if _p else None
+        _argv = pc.tool_argv(_p["target"], _runtime_backend(), st.get("scr") or _settings_state.get("last_scr")) if _p else None
         if _argv and st.get("launch_req"):
             st["launch_req"](m.LaunchRequest("tool", ["tool", *_argv], {}, ""))
     elif target == "prompt:rl-reset":
@@ -176,6 +187,72 @@ def _confirm_prompt(scr, target: str, st: dict, dlg) -> None:
         if isinstance(req, m.LaunchRequest) and st.get("launch_req"):
             st["launch_req"](req)
     dlg.close()
+
+
+def _run_action(action, st: dict) -> None:
+    # module level since 2026-12-04 (F5) so the key-dispatch logic is unit-testable
+    if action is None or action.run is None:
+        return
+    if action.key == "e" and isinstance(st.get("scr") or settings_state.get("last_scr"), m.CloudConfigScreen):
+        # csl CONFIRMS the eligibility probe before it runs (the model's own docstring),
+        # and the probe blocks up to 330 s making a real request — the GUI never calls
+        # _run_probe inline: it asks first, then dispatches the argv through the launch
+        # hook (the FA_GUI_LAUNCH_STUB in tests). B2 dead-row finding, 2026-12-04.
+        from nicegui import ui as _ui
+        _ui.navigate.to("/prompt:cloud-probe")
+        return
+    res = action.run()
+    # DownloadScreen's queue lives in per-client state (st["download_queue"]; the screen
+    # is rebuilt per render), so the model's run() mutated only the scratch copy: the
+    # Clear-queue row was dead with an empty queue and silently broken with rows (B2
+    # finding 3). Sync the clear back + re-render; an already-empty queue notifies.
+    if action.key == "x" and isinstance(st.get("scr") or settings_state.get("last_scr"), m.DownloadScreen):
+        q = st.setdefault("download_queue", [])
+        if q:
+            q.clear()
+            if st.get("rerender"):
+                st["rerender"]()
+        else:
+            from nicegui import ui as _ui
+            _ui.notify("Queue is already empty", type="info")
+        return
+    # "Go launch" returns a LaunchRequest — run it exactly like a model-row click
+    if isinstance(res, m.LaunchRequest) and st.get("launch_req"):
+        st["launch_req"](res)
+    elif isinstance(res, m.Nav) and res.target.startswith("tool:rt-op:remove:"):
+        # csl confirms a REMOVE through prompt:rt-remove before running it — same here
+        _settings_state["pending_tool"] = res.target
+        from nicegui import ui as _ui
+        _ui.navigate.to("/prompt:rt-remove")
+    elif isinstance(res, m.Nav) and res.target == "tool:rl-reset":
+        # csl's run_tool: rl-reset confirms through prompt:rl-reset first
+        from nicegui import ui as _ui
+        _ui.navigate.to("/prompt:rl-reset")
+    elif isinstance(res, m.Nav) and res.target in TOOL_PAGES:
+        # 2026-12-01: these two tool panels HAVE GUI pages — navigate, don't dispatch
+        from nicegui import ui as _ui
+        _ui.navigate.to("/" + TOOL_PAGES[res.target])
+    elif isinstance(res, m.Nav) and res.target.startswith("tool:"):
+        # tool: rows RUN a command in csl (never navigate) — dispatch the argv
+        argv = pc.tool_argv(res.target, get_settings().runtime_backend,
+                            st.get("scr") or settings_state.get("last_scr"))
+        if argv and st.get("launch_req"):
+            st["launch_req"](m.LaunchRequest("tool", ["tool", *argv], {}, ""))
+    elif isinstance(res, m.Nav):
+        # an action that navigates (e.g. Download's Review → prompt:download-review):
+        # route it; the catch-all renders prompt:* as a dialog
+        from nicegui import ui as _ui
+        _ui.navigate.to(f"/{res.target}")
+    elif res is None and st.get("rerender"):
+        # csl re-renders the row after every activating keypress: a run-only mutator
+        # (rate limiter's 'Dispatch boost: on') must flip its OWN visible label too —
+        # the click toggled the store but the static label never followed (B2, 2026-12-04)
+        st["rerender"]()
+        if isinstance(st.get("scr") or settings_state.get("last_scr"), m.LowkeyScreen) and action.key in ("p", "g"):
+            # a launch with nothing selected (lowkey 'Start convo' / 'Go launch last'):
+            # nothing re-renders, so SAY it — the row must never be silently dead (B2)
+            from nicegui import ui as _ui
+            _ui.notify("Nothing to launch — select a model first", type="warning")
 
 
 def build() -> None:
@@ -454,6 +531,8 @@ def build() -> None:
         # csl parity (m.rendered_actions): lane screens fold model/settings rows under two
         # collapsible headers — "🔩 Model settings" / "🛠️ Advanced", triangle before the name,
         # both folded by default. The GUI keeps the rows in the DOM and folds with display:none.
+        st["scr"] = scr   # F5 (2026-12-04): per-client screen for _run_action's key dispatch —
+                           # the process-global last_scr is whichever client built a page LAST
         boxes: dict = {}
         collapsed = st.setdefault("collapsed", {"model": True, "settings": True})
         plan = render_plan(scr)
@@ -714,70 +793,6 @@ def build() -> None:
                     row.on("click", lambda: st["toggle_list"]())   # "Choose model" toggles the list
                 else:
                     row.on("click", lambda a=action: _run_action(a, st))
-
-    def _run_action(action, st: dict) -> None:
-        if action is None or action.run is None:
-            return
-        if action.key == "e" and isinstance(settings_state.get("last_scr"), m.CloudConfigScreen):
-            # csl CONFIRMS the eligibility probe before it runs (the model's own docstring),
-            # and the probe blocks up to 330 s making a real request — the GUI never calls
-            # _run_probe inline: it asks first, then dispatches the argv through the launch
-            # hook (the FA_GUI_LAUNCH_STUB in tests). B2 dead-row finding, 2026-12-04.
-            from nicegui import ui as _ui
-            _ui.navigate.to("/prompt:cloud-probe")
-            return
-        res = action.run()
-        # DownloadScreen's queue lives in per-client state (st["download_queue"]; the screen
-        # is rebuilt per render), so the model's run() mutated only the scratch copy: the
-        # Clear-queue row was dead with an empty queue and silently broken with rows (B2
-        # finding 3). Sync the clear back + re-render; an already-empty queue notifies.
-        if action.key == "x" and isinstance(settings_state.get("last_scr"), m.DownloadScreen):
-            q = st.setdefault("download_queue", [])
-            if q:
-                q.clear()
-                if st.get("rerender"):
-                    st["rerender"]()
-            else:
-                from nicegui import ui as _ui
-                _ui.notify("Queue is already empty", type="info")
-            return
-        # "Go launch" returns a LaunchRequest — run it exactly like a model-row click
-        if isinstance(res, m.LaunchRequest) and st.get("launch_req"):
-            st["launch_req"](res)
-        elif isinstance(res, m.Nav) and res.target.startswith("tool:rt-op:remove:"):
-            # csl confirms a REMOVE through prompt:rt-remove before running it — same here
-            _settings_state["pending_tool"] = res.target
-            from nicegui import ui as _ui
-            _ui.navigate.to("/prompt:rt-remove")
-        elif isinstance(res, m.Nav) and res.target == "tool:rl-reset":
-            # csl's run_tool: rl-reset confirms through prompt:rl-reset first
-            from nicegui import ui as _ui
-            _ui.navigate.to("/prompt:rl-reset")
-        elif isinstance(res, m.Nav) and res.target in TOOL_PAGES:
-            # 2026-12-01: these two tool panels HAVE GUI pages — navigate, don't dispatch
-            from nicegui import ui as _ui
-            _ui.navigate.to("/" + TOOL_PAGES[res.target])
-        elif isinstance(res, m.Nav) and res.target.startswith("tool:"):
-            # tool: rows RUN a command in csl (never navigate) — dispatch the argv
-            argv = pc.tool_argv(res.target, get_settings().runtime_backend,
-                                settings_state.get("last_scr"))
-            if argv and st.get("launch_req"):
-                st["launch_req"](m.LaunchRequest("tool", ["tool", *argv], {}, ""))
-        elif isinstance(res, m.Nav):
-            # an action that navigates (e.g. Download's Review → prompt:download-review):
-            # route it; the catch-all renders prompt:* as a dialog
-            from nicegui import ui as _ui
-            _ui.navigate.to(f"/{res.target}")
-        elif res is None and st.get("rerender"):
-            # csl re-renders the row after every activating keypress: a run-only mutator
-            # (rate limiter's 'Dispatch boost: on') must flip its OWN visible label too —
-            # the click toggled the store but the static label never followed (B2, 2026-12-04)
-            st["rerender"]()
-            if isinstance(settings_state.get("last_scr"), m.LowkeyScreen) and action.key in ("p", "g"):
-                # a launch with nothing selected (lowkey 'Start convo' / 'Go launch last'):
-                # nothing re-renders, so SAY it — the row must never be silently dead (B2)
-                from nicegui import ui as _ui
-                _ui.notify("Nothing to launch — select a model first", type="warning")
 
     def _cycle_key(e, action, val, st: dict) -> None:
         """Phase 3: keyboard on a FOCUSED cycle row — Left steps -1, Right/Enter/Space
@@ -1294,7 +1309,7 @@ def build() -> None:
             # prompt:* dialogs (csl's typed confirmations): the payload comes from the
             # screen that EMITTED the prompt (the last built screen) —
             # build_screen itself has no prompt: target
-            scr = settings_state.get("last_scr") or scr
+            scr = st.get("scr") or settings_state.get("last_scr") or scr
         if target.startswith("prompt:") and scr is not None:
             from nicegui import ui as _ui
             _st = cstate(client)   # the Yes handler dispatches through this client's launch hook
