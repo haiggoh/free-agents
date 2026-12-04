@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.69.1] — 2026-12-04 — rtk lane shim no longer exec-loops with two copies on PATH
 
 ### Fixed
 - **The rtk lane shim no longer exec-loops when two copies of it are on PATH.** A free-API session
