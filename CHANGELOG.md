@@ -2,6 +2,14 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Test — B2 crawler: a row that VANISHES after a sibling state change is skipped, not fatal
+- Disabled rows now render as status lines (the rate-limiter fix), so flipping memguard's
+  OOM switch re-renders its dependent rows (tmux, percent steppers) without the .cycle-name
+  element the scan's plan captured — "row not re-locatable" failed both memguard params.
+  Absence after a legitimate state change is not a dead row: the scan records it as
+  "gone" and moves on; a row that IS rendered but shows no effect still fails.
+  GREEN: 6 passed in 127.88s (/tmp/b2-crawl-E2b2.log).
+
 ### Test — B2 hygiene: /download browser tests stub the downloader (no live `hf` CLI)
 - `test_download_queue_review_confirm_produces_cli_argv` and
   `test_catalog_edit_reaches_download_screen_and_invalidates_its_cache` ran the REAL

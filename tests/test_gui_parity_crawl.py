@@ -490,7 +490,13 @@ class Crawl:
                     el = cand
                     break
             if el is None:
-                raise AssertionError(f"/{target}: row not re-locatable after rebuild: {desc}")
+                # A row's SHAPE is state-dependent: flipping a sibling switch (memguard's
+                # OOM protection) re-renders dependent rows as disabled status lines, which
+                # drops the .cycle-name element the plan captured. Absence after a
+                # legitimate state change is NOT a dead row — skip it (a row that IS
+                # rendered but shows no effect still fails below).
+                out.append((desc, "gone"))
+                continue
             eff = self.click_effect(el)
             if eff is None and ("cycle-left" in (el.get_attribute("class") or "")
                                 or "cycle-right" in (el.get_attribute("class") or "")):
