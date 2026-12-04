@@ -166,11 +166,40 @@ def test_settings_row_click_writes_the_store(browser, tmp_path):
         assert srv.stop() == []
 
 
+def _downloader_stub(tmp_path):
+    # load_catalog runs the REAL install/download-models.sh --inventory (live `hf` CLI) —
+    # the conftest HF fence covers only the picker's own HTTP client, so the /download
+    # browser tests were green Dec 3, red Dec 4 (HF availability), any commit. A stub
+    # emitter makes the catalog deterministic and offline (B1 report, B2 hygiene). The
+    # stub lives at <tmp>/install/download-models.sh so the confirm-dispatch assertion
+    # (argv[0] ends with install/download-models.sh — command_for uses LA_DOWNLOADER
+    # verbatim) holds for the stub exactly as for the real script.
+    stub = tmp_path / "install" / "download-models.sh"
+    stub.parent.mkdir(exist_ok=True)
+    stub.write_text("#!/usr/bin/env bash\n"
+                    "# inventory = #disk line + 5-column TSV rows; the REAL script merges the\n"
+                    "# base catalog with the overlay store ($LA_MODEL_CATALOG_LOCAL) — the stub\n"
+                    "# replicates that merge (no base catalog: the tests' rows are overlay rows)\n"
+                    "if [ \"$1\" = \"--inventory\" ]; then\n"
+                    "  printf '#disk\\t50.0\\t5.0\\n'\n"
+                    "  if [ -n \"$LA_MODEL_CATALOG_LOCAL\" ] && [ -f \"$LA_MODEL_CATALOG_LOCAL\" ]; then\n"
+                    "    while IFS='|' read -r alias name repo rev subdir size groups tier notes serve; do\n"
+                    "      case \"$alias\" in '#'*) continue;; esac\n"
+                    "      [ -z \"$alias\" ] && continue\n"
+                    "      printf '%s\\t%s\\t%s\\t%s\\tABSENT\\n' \"$alias\" \"$name\" \"${size:-0}\" \"${groups:-default}\"\n"
+                    "    done < \"$LA_MODEL_CATALOG_LOCAL\"\n"
+                    "  fi\n"
+                    "  printf 'stub-model\\tStub Model\\t1.5\\tdefault\\tABSENT\\n'\n"
+                    "fi\n")
+    stub.chmod(0o755)
+    return {"LA_DOWNLOADER": str(stub)}
+
+
 def test_download_queue_review_confirm_produces_cli_argv(browser, tmp_path):
     # Task 1/4 delivery-shaped: queue an entry on /download, Review, Yes in the dialog →
     # the launch stub file gets download-models.sh --select <alias>
     stub = tmp_path / "launch.json"
-    srv = Server(env={"FA_GUI_LAUNCH_STUB": str(stub)})
+    srv = Server(env={"FA_GUI_LAUNCH_STUB": str(stub), **_downloader_stub(tmp_path)})
     try:
         page = browser.new_page()
         page.goto(f"{srv.url}download")
@@ -368,7 +397,7 @@ def test_catalog_edit_reaches_download_screen_and_invalidates_its_cache(browser,
     # invalidate the download screen's "catalog" cache (jobs.Loader.load returns cached kinds as-is)
     store = tmp_path / "model-catalog.local.psv"
     store.write_text("# existing\nexisting1|Existing|org/existing|main|ex1|1.0|default|||rapid\n")
-    srv = Server(env={"LA_MODEL_CATALOG_LOCAL": str(store)})
+    srv = Server(env={"LA_MODEL_CATALOG_LOCAL": str(store), **_downloader_stub(tmp_path)})
     try:
         page = browser.new_page()
         page.goto(f"{srv.url}download")

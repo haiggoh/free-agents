@@ -2,6 +2,16 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Test — B2 hygiene: /download browser tests stub the downloader (no live `hf` CLI)
+- `test_download_queue_review_confirm_produces_cli_argv` and
+  `test_catalog_edit_reaches_download_screen_and_invalidates_its_cache` ran the REAL
+  `install/download-models.sh --inventory` (the conftest HF fence covers only the picker's
+  HTTP client) — green Dec 3, red Dec 4 on HF availability alone, at any commit. The tests
+  now stub `LA_DOWNLOADER` with a script at `<tmp>/install/download-models.sh` that emits
+  the inventory TSV and replicates the real script's overlay merge
+  ($LA_MODEL_CATALOG_LOCAL rows), so the confirm-dispatch assertion holds verbatim.
+  GREEN: 2 passed in 21.72s (/tmp/b2-hygiene-green2.log).
+
 ### Fix — B2: api_keys accordion labels carry provider + status text (csl parity)
 - The provider header was "▸ NVIDIA" + a ✓/· glyph column only — csl shows "NVIDIA: ✅ Saved".
   The header now carries the full status text (including the account warning, e.g. Vercel's
