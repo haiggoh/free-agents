@@ -639,8 +639,10 @@ class GroupingTests(unittest.TestCase):
             sc = cls(m.Settings(), owner=m.SUB)
             nav = [a for a in sc.actions() if a.section == "nav"]
             with self.subTest(screen=cls.__name__):
-                self.assertEqual([a.key for a in nav], ["b"])
-                self.assertIs(nav[0].run(), m.BACK)
+                # 0.70.0: API Keys carries the paid-providers ON/OFF toggle right above Back
+                want = ["p", "b"] if cls is m.APIKeysScreen else ["b"]
+                self.assertEqual([a.key for a in nav], want)
+                self.assertIs(nav[-1].run(), m.BACK)
                 self.assertIs(sc.handle_key("escape"), m.BACK)
 
     def test_remote_subheadline_has_no_disclaimer(self):
