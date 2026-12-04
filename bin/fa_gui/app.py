@@ -841,6 +841,20 @@ def build() -> None:
         if action is None or action.run is None:
             return
         res = action.run()
+        # DownloadScreen's queue lives in per-client state (st["download_queue"]; the screen
+        # is rebuilt per render), so the model's run() mutated only the scratch copy: the
+        # Clear-queue row was dead with an empty queue and silently broken with rows (B2
+        # finding 3). Sync the clear back + re-render; an already-empty queue notifies.
+        if action.key == "x" and isinstance(settings_state.get("last_scr"), m.DownloadScreen):
+            q = st.setdefault("download_queue", [])
+            if q:
+                q.clear()
+                if st.get("rerender"):
+                    st["rerender"]()
+            else:
+                from nicegui import ui as _ui
+                _ui.notify("Queue is already empty", type="info")
+            return
         # "Go launch" returns a LaunchRequest — run it exactly like a model-row click
         if isinstance(res, m.LaunchRequest) and st.get("launch_req"):
             st["launch_req"](res)

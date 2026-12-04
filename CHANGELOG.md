@@ -2,6 +2,14 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Fix — B2: /download "Clear queue" was inert (and silently broken with a non-empty queue)
+- The GUI keeps the download queue in per-client state (the screen is rebuilt per render),
+  so the model's `queue.clear()` ran on the scratch copy only: with an empty queue the row
+  did nothing (the crawler's dead-row finding), and with rows it silently failed to clear
+  the visible ✓ markers. The Clear-queue click now syncs the clear into the client state
+  and re-renders; an already-empty queue shows a "Queue is already empty" notification so
+  the row is never without an observable effect.
+
 ### Fix — B2 crash: /catalog 500'd on a fresh HOME (overlay store file missing)
 - `catalog_overlay.read_rows` raised FileNotFoundError when the store did not exist yet, so
   the GUI's /catalog page 500'd before the first add (the crawler caught the traceback in

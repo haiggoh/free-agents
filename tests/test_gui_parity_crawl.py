@@ -513,10 +513,6 @@ KNOWN_DEAD_B2 = {
                            "effect is a css class + hover box only (csl marks the row in "
                            "text); one cycle ◀ inert",
                           {"💬 start convo", "<", "my-model", "agent ok"}),
-    ("download", "empty"): ("b2: 'clear queue' with an empty queue shows no effect",
-                            {"clear queue"}),
-    ("download", "seeded"): ("b2: 'clear queue' with an empty queue shows no effect",
-                             {"clear queue"}),
     ("cloud_config", "empty"): ("b2: the eligibility-probe row ('check whether auto mode's "
                                 "safety checks are free here') is inert on click; csl "
                                 "confirms first",
