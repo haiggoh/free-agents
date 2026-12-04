@@ -2,6 +2,12 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Docs — C1: before-move screenshots pinned (theme-move-before/)
+- Task C1 (liftable theme) evidence: 8 deterministic Playwright shots (home / theme_config /
+  api_keys expanded / local, light + dark) of the PRE-move app, via the crawl test's Server +
+  7-stub sandbox (temp HOME, seeded inventory, pinned theme store). The after-move set must be
+  pixel-identical; comparison is byte-equality first, Pillow per-pixel diff as fallback.
+
 ### Test — B2: KNOWN_DEAD_B2 gate emptied after all findings were fixed
 - All 13 B1 findings + the /catalog crash are fixed (report-B2.md; final crawl 88/88 params, 0
   xfailed). The 4 leftover gate entries (cloud_config probe, theme_config restore-defaults, both
