@@ -68,42 +68,45 @@ class TilePolicyTests(unittest.TestCase):
 
 
 class TileEmojiCssTests(unittest.TestCase):
-    """The tile-emoji presentation rules live in app.py's head HTML — pin the user-visible
-    contracts (2026-12-01): in-flow emoji that rides up per label line, and the hover swap."""
+    """The tile-emoji presentation rules live in bin/fa_gui/theme/theme.css (moved there by
+    C1) — pin the user-visible contracts (2026-12-01): in-flow emoji that rides up per label
+    line, and the hover swap. cls.src still reads app.py for the code assertions."""
 
     @classmethod
     def setUpClass(cls):
-        cls.src = (Path(__file__).resolve().parents[1] / "bin/fa_gui/app.py").read_text()
+        root = Path(__file__).resolve().parents[1]
+        cls.src = (root / "bin/fa_gui/app.py").read_text()           # app-code assertions
+        cls.css = (root / "bin/fa_gui/theme/theme.css").read_text()  # C1: CSS lives here now
 
     def test_emoji_wrap_centers_and_rides_up(self):
-        self.assertNotIn("position: absolute; top: 42%", self.src,
+        self.assertNotIn("position: absolute; top: 42%", self.css,
                          "fixed 42% overlapped wrapped multi-line labels")
-        self.assertIn(".tile > .tile-emoji-wrap { flex: 1 1 auto;", self.src,
+        self.assertIn(".tile > .tile-emoji-wrap { flex: 1 1 auto;", self.css,
                       "the ui.html wrap div is the direct flex child: centered for one line, rides up per extra line")
         self.assertIn(".classes('tile-emoji-wrap')", self.src,
                       "ui.html renders a div — the wrap class must go on that element, not an inner span")
 
     def test_hover_subdued_close_to_unfiltered_both_modes(self):
         # user 2026-12-01: hover is close to unfiltered (not full color, not the old heavy muting)
-        self.assertIn(".tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.98) brightness(0.9) !important; }", self.src)
-        self.assertIn("body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.98) !important; }", self.src)
-        self.assertNotIn(".tile:hover .tile-emoji-subdued { filter: none", self.src,
+        self.assertIn(".tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.98) brightness(0.9) !important; }", self.css)
+        self.assertIn("body:has(.dark-shell) .tile-grid .tile:hover .tile-emoji-subdued { filter: saturate(0.98) !important; }", self.css)
+        self.assertNotIn(".tile:hover .tile-emoji-subdued { filter: none", self.css,
                          "user: subdued hover must NOT go full color")
 
     def test_hover_full_theme_scales_up(self):
-        self.assertIn(".tile-grid .tile:hover .tile-emoji { filter: brightness(1.25); transform: scale(1.02); }", self.src,
+        self.assertIn(".tile-grid .tile:hover .tile-emoji { filter: brightness(1.25); transform: scale(1.02); }", self.css,
                       "every tile emoji reacts on hover: brightness + 2% scale (user 2026-12-01)")
 
     def test_hover_noto_swaps_to_color_noto(self):
-        self.assertIn(".tile-grid .tile:hover .tile-emoji-noto { font-family: 'NotoColorEmoji';", self.src)
-        self.assertIn("NotoColorEmoji.woff2", self.src,
+        self.assertIn(".tile-grid .tile:hover .tile-emoji-noto { font-family: 'NotoColorEmoji';", self.css)
+        self.assertIn("NotoColorEmoji.woff2", self.css,
                       "CBDT ttf does not load as a webfont in all renderers — ship woff2")
 
     def test_hover_full_theme_no_overlay_solid_bg_and_brightness(self):
-        self.assertNotIn("rgba(0,191,255,0.25)", self.src, "user rejected the cyan overlay")
-        self.assertIn(".tile:hover { background: #c9ecff !important;", self.src,
+        self.assertNotIn("rgba(0,191,255,0.25)", self.css, "user rejected the cyan overlay")
+        self.assertIn(".tile:hover { background: #c9ecff !important;", self.css,
                       "full theme: tile background goes solid on hover")
-        self.assertIn("filter: brightness(1.25)", self.src)
+        self.assertIn("filter: brightness(1.25)", self.css)
 
     def test_about_screen_content_rendered(self):
         self.assertIn("isinstance(scr, m.AboutScreen)", self.src,

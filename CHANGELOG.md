@@ -2,6 +2,12 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Test — C1: tile CSS source assertions read theme/theme.css after the move
+- TileEmojiCssTests pinned the stylesheet by reading app.py's source; the C1 move relocated
+  the CSS to bin/fa_gui/theme/theme.css, turning the 5 CSS tests RED (rules gone from
+  app.py). They now read theme.css; the 2 app-code assertions (tile-emoji-wrap ui.html
+  class, AboutScreen render) still read app.py. File serial: 12 passed.
+
 ### Test — C1: after-move screenshots byte-identical (theme-move-after/)
 - The same shots.py run against the moved app: all 8 PNGs byte-identical to
   theme-move-before/ (byte-identical PNG ⇒ pixel-identical; the Pillow per-pixel fallback
