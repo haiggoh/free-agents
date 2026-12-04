@@ -26,7 +26,8 @@ check "$rc" "--inventory exits 0"
 tier_of() { printf '%s\n' "$inv" | awk -F'\t' -v a="$1" '$1==a {print $4; exit}'; }
 [ "$(tier_of llm7)" = paid ];                     check $? "llm7 (paid provider) inventory tier = paid"
 [ "$(tier_of cerebras-oss120)" = paid ];          check $? "cerebras row (was trial) inventory tier = paid"
-[ "$(tier_of mistral-large-4)" = paid_only ];     check $? "paid_only row on a free provider keeps paid_only"
+[ "$(tier_of mistral-large-4)" = paid ];          check $? "mistral row (provider paid since 0.70.0) inventory tier = paid"
+[ "$(tier_of nvidia-mistral-large4)" = unknown ]; check $? "a row on a FREE provider keeps its own tier (Le Chonk on NVIDIA is not caught by the mistral name)"
 [ "$(tier_of nvidia-mistral-large4)" = unknown ]; check $? "free provider row unchanged (unknown)"
 [ "$(tier_of zai-glm-4.5-flash)" = renewing_free ]; check $? "zai free flash row is renewing_free"
 

@@ -67,8 +67,9 @@ class APIKeysScreenTests(unittest.TestCase):
         # assertion on the layout class lives in test_session_picker_pty.py.
         scr = m.APIKeysScreen(m.Settings(), owner=m.HOME_OWNED)
         nav = [a for a in scr.actions() if a.section == "nav"]
-        self.assertEqual([a.key for a in nav], ["b"])
-        self.assertIn("Back to Home", nav[0].label)
+        # 0.70.0 (user 2026-12-04): the paid-providers ON/OFF toggle sits right above Back
+        self.assertEqual([a.key for a in nav], ["p", "b"])
+        self.assertIn("Back to Home", nav[-1].label)
         self.assertEqual(scr.handle_key("b"), m.Nav("home", m.HOME_OWNED))
         # no structural rows pollute the provider list
         self.assertFalse(any(g.id.startswith("__sp") or g.id == "__back__"

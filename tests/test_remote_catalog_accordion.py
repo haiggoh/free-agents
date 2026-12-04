@@ -61,6 +61,7 @@ def cat(*ids, tools=True):
 class CatalogAccordionTests(unittest.TestCase):
     def screen(self, **settings):
         s = m.Settings()
+        s.remote_filters = {"paid_shown": True}   # 0.70.0: the fixture provider (mistral) is tier: paid
         for k, v in settings.items():
             setattr(s, k, v)
         lane = m.RemoteScreen(s, agents(), owner=m.DIRECT_ROOT)
@@ -203,6 +204,7 @@ class CatalogAccordionTests(unittest.TestCase):
 
     def lane_screen(self, agents):
         s = m.Settings()
+        s.remote_filters = {"paid_shown": True}   # 0.70.0: the fixture provider (mistral) is tier: paid
         lane = m.RemoteScreen(s, agents, owner=m.DIRECT_ROOT)
         lane._choose_model_visible = True
         return lane
@@ -269,6 +271,7 @@ class CatalogStaleIterationTests(unittest.TestCase):
 
     def screen(self):
         s = m.Settings()
+        s.remote_filters = {"paid_shown": True}   # 0.70.0: the fixture provider (mistral) is tier: paid
         lane = m.RemoteScreen(s, agents(), owner=m.DIRECT_ROOT)
         lane._choose_model_visible = True
         return lane

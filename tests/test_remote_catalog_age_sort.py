@@ -68,6 +68,7 @@ class AgeFilterTests(unittest.TestCase):
 
     def screen(self, **settings):
         s = m.Settings()
+        s.remote_filters = {"paid_shown": True}   # 0.70.0: the fixture provider (mistral) is tier: paid
         for k, v in settings.items():
             setattr(s, k, v)
         lane = m.RemoteScreen(s, agents(), owner=m.DIRECT_ROOT)
@@ -177,6 +178,7 @@ class SizeSortTests(unittest.TestCase):
 
     def screen(self, **settings):
         s = m.Settings()
+        s.remote_filters = {"paid_shown": True}   # 0.70.0: the fixture provider (mistral) is tier: paid
         for k, v in settings.items():
             setattr(s, k, v)
         lane = m.RemoteScreen(s, agents(), owner=m.DIRECT_ROOT)
@@ -217,7 +219,7 @@ class SizeSortTests(unittest.TestCase):
         pinned = [m.RemoteAgent("gemini-small", "gemini", "Gemini S", "unknown", model_id="g/s-9b"),
                   m.RemoteAgent("gemini-big", "gemini", "Gemini B", "unknown", model_id="g/b-70b")]
         sizes = {"g/s-9b": 9.0, "g/b-70b": 70.0}
-        lane = m.RemoteScreen(m.Settings(model_param_count=lambda prov, mid: sizes.get(mid)),
+        lane = m.RemoteScreen(m.Settings(model_param_count=lambda prov, mid: sizes.get(mid), remote_filters={"paid_shown": True}),
                               agents() + pinned, owner=m.DIRECT_ROOT)
         lane._choose_model_visible = True
         self.assertEqual(self.ids(lane, "gemini"), ["gemini-big", "gemini-small"])
@@ -227,7 +229,7 @@ class SizeSortTests(unittest.TestCase):
                   m.RemoteAgent("p2", "groq", "P2", "unknown", model_id=""),
                   m.RemoteAgent("p3", "groq", "P3", "unknown", model_id="y/second-8b")]
         sizes = {"x/first-3b": 3.0, "y/second-8b": 8.0}
-        lane = m.RemoteScreen(m.Settings(model_param_count=lambda prov, mid: sizes.get(mid)),
+        lane = m.RemoteScreen(m.Settings(model_param_count=lambda prov, mid: sizes.get(mid), remote_filters={"paid_shown": True}),
                               agents() + pinned, owner=m.DIRECT_ROOT)
         lane._choose_model_visible = True
         self.assertEqual(self.ids(lane, "groq"), ["p3", "p1", "p2"])
