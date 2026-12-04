@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.70.1] — 2026-12-05 — the cooldown failover proof runs in the gate again
+
+### Fixed
+- **`test_litellm_contract.py::test_7/7b` were red since 0.67.1, and no gate saw it.** They
+  planted a cooling model under the RAW key `nvidia_nim/vendor/chat-model`, but 0.67.1
+  (`ac0f120b`) made the limiter key every per-model cooldown by `_cool_key`, which drops the
+  leading segment of a three-part name (`vendor/chat-model`). The lookup missed, the primary
+  was called, the tests failed. **The product was not affected**: booking, lookup and settle all
+  use `_cool_key`, and the booking-side unit test passes on LiteLLM 1.112.1. The fixture now
+  derives its key from `rate_limiter._cool_key`. (Traced with hook instrumentation: the hook sees
+  the prefixed model; the bucket answered `cooling=0.0`. Not a LiteLLM 1.112 regression.)
+- **The cooldown failover is now proven inside a gate.** The contract file is `load_sensitive`,
+  which every gate deselects. New `tests/live_proxy/test_cooling_primary_failover.py` runs in
+  the always-on live_proxy gate: a cooling primary with a production-shaped three-segment name
+  gets ZERO upstream hits and the fallback answers. Mutation-checked: a raw-key lookup in
+  `model_cooling` turns it (and test_7/7b) red.
+- **PTY setup tests no longer flake on a loaded or cold machine.** Their 4/5/10 s waits also had
+  to cover the child Python's start-up; start-up now has its own 30 s budget and every PTY wait
+  scales with `tests/loadscale.py`. New `test_slow_interpreter_start_is_tolerated` plants a 6 s
+  start-up with the load scale pinned to x1 (red before the fix and with the start-up budget at 0).
+
 ## [0.70.0] — 2026-12-04 — a 402 falls over; Mistral joins the paid tier; paid toggle is a top-level row
 
 ### Fixed
