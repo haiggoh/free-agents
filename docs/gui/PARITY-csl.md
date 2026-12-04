@@ -45,8 +45,41 @@ the nav target but no `@ui.page` exists for it.
 | hidden-model report | `tool:report` | ✅ the row dispatches the report CLI (browser-proven) | — |
 | prompts (session name, rt-remove, download review) | `prompt:*` | ✅ browser click-throughs: download queue → review dialog → confirm argv (`test_download_queue_review_confirm_produces_cli_argv`), rt-remove confirm before the op (`test_runtime_versions_rows_dispatch_ops`), session-name dialog (`test_lowkey_chooser_selection_rides_the_launch`), launchd install/uninstall (`test_launchd_*_confirm_*`) | — |
 | settings write path (all screens) | savers | ✅ fixed d33c609: every build_screen call passes savers; browser test clicks /rate_limiter's ▶ and asserts session-menu.local.json changes | — |
-| warnings | `warn:*` | ✅ notice page (message + Back-to-Home; the versions keep-one-core guard's warn: nav routes to it) | — |
-| quit | — | ✅ handled in app.py (target == "quit") | — |
+| warnings | `warn:*` | ◐ notice page (message + Back-to-Home) with a browser proof (`test_gui_browser.py` warn: route, 2026-11-22) — the crawler skips `warn:` nav kinds, so no crawl row proves it | a crawl param for warn:* pages |
+| quit | — | ✅ handled in app.py (target == "quit"; browser-proven by `test_quit_action_shuts_down_the_app`) — the crawler excludes the Quit row by design (its handler shuts the server down) | — |
+
+## Crawler proof (Task B1/B2 — 2026-12-04)
+
+The ✅ rows above are proven by the csl-parity crawler, `tests/test_gui_parity_crawl.py`:
+it derives every screen reachable from home (BFS over `picker_core` nav_targets +
+`adapter.TOOL_PAGES` — 22 targets), renders each in TWO sandboxes (empty HOME and seeded),
+and asserts (1) every label csl shows is on the page (emoji + cycle chrome normalised) and
+(2) every clickable row shows an observable effect (url/dialog/dom/stub) with no app-code
+server traceback. Param ids are `[<sandbox>-<target>]`; both sandboxes green per target.
+Final state (B2, commits 85720641..d4840887): **88/88 crawl params passed, 0 xfailed**
+(chunked serial runs `/tmp/b2-crawl-{L,E1a,E1b,E2a,E2b2,E3a,E3b,E4,E5}.log`; the gate
+tables KNOWN_DEAD_B2/KNOWN_MISSING_B2 are empty — no known findings remain).
+
+| Screen | Proving crawl params (both sandboxes green) |
+|---|---|
+| home | `test_every_csl_label_is_on_the_gui_page[*-home]`, `test_every_row_has_an_effect[*-home]` |
+| local / remote sessions | `[*-local]`, `[*-remote]` (both tests) |
+| lowkey | `[*-lowkey]` (both tests; chooser rows ● -marked in text) |
+| download | `[*-download]` (both tests; overlay /catalog reachable, no 500 on a fresh HOME) |
+| about | `[*-about]` (both tests) |
+| api keys | `[*-api_keys]` (both tests; headers "NVIDIA: ✅ Saved", "Add <Name> key") |
+| rate limiter | `[*-rate_limiter]` (both tests; disabled rows are status lines) |
+| memguard | `[*-memguard]` (both tests) |
+| cloud session config | `[*-cloud_config]` (both tests; probe row confirms then dispatches) |
+| theme config | `[*-theme_config]` (both tests; shipped theme defaults pinned in the sandbox) |
+| remote filters | `[*-remote_filters]` (both tests; SHOWN/HIDDEN value forms) |
+| runtime manager / versions | `[*-runtime_manager]`, `[*-runtime_versions:<op>]` (effect test) |
+| runtime + launchd | `[*-runtime]`, `[*-runtime_launchd]` (effect test) |
+| prompts | the `dialog` effects inside the `[*-api_keys]` / `[*-download]` effect params + the browser click-throughs already cited per row |
+
+Not crawl-proven (kept ✅ on browser-test evidence only): the hidden-model report row
+(`tool:report` — `test_hidden_model_report_row_dispatches`) and quit — the crawler skips
+`tool:`/`quit` rows by design; `warn:*` is downgraded to ◐ above for the same reason.
 
 ## Special functionality: local model list registration & update
 

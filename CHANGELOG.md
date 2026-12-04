@@ -2,6 +2,13 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Docs — B2: PARITY-csl.md cites the crawler params that prove each ✅
+- A "Crawler proof" section maps every ✅ screen to its proving crawl params
+  (`[<sandbox>-<target>]`, both sandboxes green; final state 88/88, no xfails). warn:* is
+  downgraded to ◐ (the crawler skips warn: nav kinds; a browser test covers the route) and
+  the tool:report / quit rows keep ✅ on their browser-test evidence, noted as not
+  crawl-proven.
+
 ### Test — B2 crawler: a row that VANISHES after a sibling state change is skipped, not fatal
 - Disabled rows now render as status lines (the rate-limiter fix), so flipping memguard's
   OOM switch re-renders its dependent rows (tmux, percent steppers) without the .cycle-name
