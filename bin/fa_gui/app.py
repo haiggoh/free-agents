@@ -1704,12 +1704,14 @@ def build() -> None:
                     # 2026-12-01 alignment: header is a 2-column row — provider name flush with
                     # the headline, checkmark in its own fixed-width right column so every row's
                     # status lines up identically
-                    hdr = ui.row().classes("w-full items-center menu-item group-header row-action")
+                    hdr = ui.row().classes("w-full items-center flex-nowrap menu-item group-header row-action")
                     hdr.props["data-provider"] = slug
                     _glyph = "✓" if "Saved" in status else "·"
                     with hdr:   # children INSIDE the clickable row (2efafbd1 left it empty — 2px strip)
-                        _hdr_lbl = ui.label(f"▸ {name}").classes("grow")
-                        _st_lbl = ui.label(_glyph).classes("w-10 text-right provider-status")
+                        # csl parity: the header CARRIES the status text ("NVIDIA: ✅ Saved") —
+                        # a glyph-only column said nothing (B2 label finding, 2026-12-04)
+                        _hdr_lbl = ui.label(f"▸ {name}: {status}").classes("grow min-w-0")
+                        _st_lbl = ui.label(_glyph).classes("w-10 text-right provider-status shrink-0")
                     box = ui.column().classes("w-full gap-1 pl-4")
                     box.props["style"] = "display:none"
 
@@ -1723,7 +1725,7 @@ def build() -> None:
                             # csl parity phrasing (2026-12-01): "Open {name} signup page"
                             ui.link(f"Open {name} signup page", url, new_tab=True).classes("action-link")
 
-                        def _open_add(s=slug, nm=name, st=_st_lbl, fl=files):
+                        def _open_add(s=slug, nm=name, st=_st_lbl, fl=files, hl=_hdr_lbl, o=open_):
                             # 2026-12-01: Add key opens an INLINE dialog (csl behavior), not a new
                             # page; the input is tile-styled (.gui-input)
                             from nicegui import ui as _ui
@@ -1763,7 +1765,9 @@ def build() -> None:
                                         return
                                     _ui.notify(f"Saved {missing[0]} for {prov.name}", type="positive")
                                     try:   # csl parity: status flips live, no reload
-                                        st.set_text("✓" if "Saved" in scr._get_provider_status(s, fl) else "·")
+                                        new_status = scr._get_provider_status(s, fl)
+                                        st.set_text("✓" if "Saved" in new_status else "·")
+                                        hl.set_text(("▾ " if o["v"] else "▸ ") + f"{nm}: {new_status}")
                                     except Exception as exc:   # never silent: the saved key is fine, the glyph is stale
                                         print(f"fa_gui: api-keys status refresh failed: {exc!r}", file=sys.stderr)
                                     dlg.close()
@@ -1773,7 +1777,7 @@ def build() -> None:
                                     _ui.button("Cancel", on_click=dlg.close).props('flat unelevated no-caps').classes("btn-outline")
                             dlg.open()
 
-                        ui.button("Add key", on_click=lambda f=_open_add: f()   # pin THIS row's handler (late binding hit the last row)
+                        ui.button(f"Add {name} key", on_click=lambda f=_open_add: f()   # pin THIS row's handler (late binding hit the last row)
                                   ).props('flat unelevated no-caps').classes("btn-outline")
                         # csl parity: the third accordion row hides/shows the provider in the
                         # remote choose-model list (key stays on disk)
@@ -1792,9 +1796,12 @@ def build() -> None:
                             _hidden_lbl["v"].set_text(_hide_label(s))
 
                         def _hide_label(s=slug):
+                            # csl parity (0.51.0 user): the toggle STATES its current side —
+                            # "Hide nvidia in the choose-model list (currently shown)"
                             s_set = get_settings()
                             hidden = s in set(getattr(s_set, "hidden_providers", None) or [])
-                            return (f"{'Show' if hidden else 'Hide'} this provider in the choose-model list")
+                            return (f"{'Show' if hidden else 'Hide'} {s} in the choose-model list "
+                                    f"({'currently hidden' if hidden else 'currently shown'})")
 
                         _hidden_lbl["v"] = ui.label(_hide_label(slug)).classes("menu-item row-action")
                         _hidden_lbl["v"].props["data-hide-provider"] = slug

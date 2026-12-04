@@ -106,15 +106,18 @@ def _sandbox(tmp: Path, seeded: bool) -> dict:
         p.write_text("#!/usr/bin/env bash\n" + body.format(log=tmp / f"{name}.log"))
         p.chmod(0o755)
         env[_STUB_ENV[name]] = str(p)
+    # BOTH sandboxes get a keys dir: the provider statuses are read from LA_API_KEYS_DIR,
+    # and without it csl_labels (test process) saw the USER'S REAL ~/.api_keys while the
+    # server rendered its (empty) temp dir — the same leak class as the theme store.
+    keys = tmp / "keys"
+    keys.mkdir(mode=0o700)
+    os.chmod(keys, 0o700)
     if seeded:
         # one saved key for the FIRST provider (its real key-file name), under a REALPATH
         # keys dir — the Store refuses a symlinked one (macOS /var)
         slug, _name, _sc, _url, files = m.APIKeysScreen.PROVIDERS[0]
-        keys = tmp / "keys"
-        keys.mkdir(mode=0o700)
-        os.chmod(keys, 0o700)
         (keys / files[0]).write_text("test-key-12345")
-        env["LA_API_KEYS_DIR"] = str(keys.resolve())
+    env["LA_API_KEYS_DIR"] = str(keys.resolve())
     return env
 
 

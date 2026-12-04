@@ -2,6 +2,18 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Fix — B2: api_keys accordion labels carry provider + status text (csl parity)
+- The provider header was "▸ NVIDIA" + a ✓/· glyph column only — csl shows "NVIDIA: ✅ Saved".
+  The header now carries the full status text (including the account warning, e.g. Vercel's
+  "needs credit card"); the Save dialog refreshes the header text live. "Add key" is now
+  "Add <Name> key" and the hide row states the slug and its side — "Hide nvidia in the
+  choose-model list (currently shown)". Layout: flex-nowrap + min-w-0 + shrink-0 keep the
+  right status column aligned (the long Vercel label squeezed the glyph 12px off). The
+  crawl sandbox also pins LA_API_KEYS_DIR for the EMPTY sandbox — csl_labels read the
+  USER'S real ~/.api_keys (all "Saved") while the server rendered its empty temp dir.
+  RED: 2 failed in 39.94s (/tmp/b2-apikeys-red.log); GREEN: 3 passed in 24.17s
+  (/tmp/b2-apikeys-green5.log).
+
 ### Fix — B2: /lowkey chooser observability (empty placeholder, selection marker, launch notify)
 - Toggling "Choose model" on an EMPTY inventory revealed nothing: the chooser now paints an
   explicit "No models found — nothing to choose" row. The selection was a CSS class only —

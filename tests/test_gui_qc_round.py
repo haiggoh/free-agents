@@ -103,7 +103,7 @@ def test_api_keys_accordion_rows_clickable_hover_aligned(srv, browser):
         assert status.bounding_box()["x"] > name.bounding_box()["x"] + 100, "status sits in the right column"
     status_x = {round(r.query_selector_all(":scope > *")[1].bounding_box()["x"]) for r in rows}
     assert len(status_x) == 1, f"status column must line up across rows: {status_x}"
-    add_key = page.locator(".apikeys-list").get_by_role("button", name="Add key").first
+    add_key = page.locator(".apikeys-list").get_by_role("button").filter(has_text="Add ").first   # "Add <Name> key" (B2 csl parity)
     assert not add_key.is_visible(), "detail starts collapsed"
     page.get_by_text(r0.inner_text().split("\n")[0].strip(), exact=True).click()   # the visible name text
     add_key.wait_for(state="visible", timeout=3000)

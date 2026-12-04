@@ -872,7 +872,8 @@ def test_api_keys_screen_writes_a_key(browser, tmp_path):
         status = provider_row.locator(".provider-status")
         assert status.inner_text() == "·"          # status is live from the keys dir (· missing / ✓ saved)
         provider_row.click()                       # harmonica: expand, then the contextual Add key
-        page.locator(".apikeys-list").get_by_role("button", name="Add key").first.click()
+        # the button names the provider now (csl parity, B2): "Add <Name> key"
+        page.locator(".apikeys-list").get_by_role("button").filter(has_text="Add ").first.click()
         page.wait_for_selector(".q-dialog", timeout=10000)
         page.locator(".q-dialog input").fill("test-key-12345")
         page.locator(".q-dialog button", has_text="Save").click()
