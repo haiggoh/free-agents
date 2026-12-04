@@ -141,7 +141,7 @@ LA_REMOTE_AGENTS=(
   "streamlake|streamlake|SELECT|Streamlake (choose model)|unknown|Select a catalog model; https://console.streamlake.ai/console/wanqing/api-key. Tool session untested.|-"
   "huggingface|huggingface|SELECT|Hugging Face (choose model)|paid_only|Select a catalog model; needs Inference credits (free accounts have none, PRO: 2 USD/month). https://huggingface.co/settings/tokens. Tool session untested.|-"
 )
-LA_PAID_PROVIDERS="cerebras huggingface llm7 siliconflow vercel"
+LA_PAID_PROVIDERS="cerebras huggingface llm7 mistral siliconflow vercel"
 # <<< generated roster <<<
 
 # Which spoofed Claude ids the proxy should answer to. Claude Code asks for these

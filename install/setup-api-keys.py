@@ -59,8 +59,9 @@ PROVIDERS = (
              "Copy Account ID from the account dashboard (Workers AI > Use REST API).",
              ("cloudflare", "cloudflare-account-id"), "session available"),
     Provider("mistral", "Mistral", "https://console.mistral.ai/home?profile_dialog=api-keys",
-             "Sign up, open API Keys in your profile, and create a Studio key for your free plan.",
-             ("mistral",)),
+             "Sign up, open API Keys in your profile, and create a Studio key. The Free plan's "
+             "API access ends 2027-01-01 (HTTP 402 after that unless you add pay-as-you-go credits).",
+             ("mistral",), paid=True),
     Provider("zai", "Z.AI", "https://z.ai/manage-apikey/apikey-list",
              "Create an API key. Later, use only models currently listed as zero-priced. A key with no "
              "balance or resource package answers \"Insufficient balance\" (code 1113) on every model.",

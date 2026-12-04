@@ -346,7 +346,7 @@ class RemoteScreenTests(unittest.TestCase):
 
 class APIKeysPaidProvidersTests(unittest.TestCase):
     """0.69.0: paid providers are hidden from API Keys Setup by default, labelled when shown."""
-    PAID = {"cerebras", "huggingface", "llm7", "siliconflow", "vercel"}
+    PAID = {"cerebras", "huggingface", "llm7", "mistral", "siliconflow", "vercel"}
 
     def test_paid_hidden_by_default_and_a_toggle_row_says_so(self):
         scr = m.APIKeysScreen(m.Settings())

@@ -162,7 +162,7 @@
     "mistral": {
       "id": "mistral",
       "display": "Mistral",
-      "tier": "unknown",
+      "tier": "paid",
       "base_url": "https://api.mistral.ai/v1",
       "chat_path": "/chat/completions",
       "models_path": "/models",
@@ -179,7 +179,7 @@
       "litellm_prefix": "mistral",
       "api_base_mode": "none",
       "generic_openai_base": true,
-      "notes": "OpenAI-compatible via mistral/ LiteLLM prefix. Free and paid tiers; verify per account."
+      "notes": "OpenAI-compatible via mistral/ LiteLLM prefix. PAID since 0.70.0: Mistral's email (2026-12) ends API use on the Free plan -- from 2027-01-01 a Free-plan key answers HTTP 402 unless pay-as-you-go credits or a Pro/Teams plan (Vibe is unaffected). Kept fully wired so its models work until that day; the 402 then falls over to the next provider."
     },
     "modelscope": {
       "id": "modelscope",

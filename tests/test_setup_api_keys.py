@@ -305,7 +305,7 @@ class SetupTests(unittest.TestCase):
             self.assertNotIn(b"partial-fixture", output)
             self.assertFalse((self.keys / "mistral").exists())
 
-    PAID = {"cerebras", "huggingface", "llm7", "siliconflow", "vercel"}   # 0.69.0 measured set
+    PAID = {"cerebras", "huggingface", "llm7", "mistral", "siliconflow", "vercel"}   # 0.69.0 measured set
 
     def test_paid_flag_matches_the_registry_paid_tier(self):
         import json

@@ -15,7 +15,7 @@ sys.path.insert(0, str(REPO / "bin"))
 import remote_provider_registry as reg  # noqa: E402
 
 CLI = REPO / "bin" / "remote_provider_registry.py"
-PAID = {"cerebras", "huggingface", "llm7", "siliconflow", "vercel"}
+PAID = {"cerebras", "huggingface", "llm7", "mistral", "siliconflow", "vercel"}
 
 
 def run(*args, env=None):
