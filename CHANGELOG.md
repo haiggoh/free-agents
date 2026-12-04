@@ -2,6 +2,12 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Test — C1: after-move screenshots byte-identical (theme-move-after/)
+- The same shots.py run against the moved app: all 8 PNGs byte-identical to
+  theme-move-before/ (byte-identical PNG ⇒ pixel-identical; the Pillow per-pixel fallback
+  never fired), compare exit 0. theme.css verified byte-equal to the concatenation of the
+  three pre-move `<style>` bodies at HEAD.
+
 ### Refactor — C1: theme tokens + light/dark CSS lifted into bin/fa_gui/theme/ (liftable)
 - app.build() now calls theme.install() — adds the merged head `<style>` once (per-process
   guard), `shared=True` preserved; the cycle-row keydown `<script>` stays in app.py. CSS moved
