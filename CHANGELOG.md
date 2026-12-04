@@ -11,6 +11,9 @@
 - `test_catalog_edit_reaches_download_screen_and_invalidates_its_cache` waited 15 s for the
   catalog prefetch; at shared-box load 20-45 that flaked (15 s timeout). Bounds raised to 60 s —
   a documented environment allowance, the selector assertions are unchanged. Serial: 1 passed.
+- Prefetch test now stubs `LA_DOWNLOADER` (offline fixed-TSV catalog): the real script forks +
+  hits the live `hf` CLI; under the 2026-12-04 swap thrash (75.6/76.8 GB swap, 7.5M swapouts) a
+  fork stalls for seconds. Module: 13 passed in 0.84s. Same hygiene class as B2's 3f933baa.
 
 ### Docs — B2: PARITY-csl.md cites the crawler params that prove each ✅
 - A "Crawler proof" section maps every ✅ screen to its proving crawl params

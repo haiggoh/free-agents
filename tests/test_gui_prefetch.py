@@ -6,7 +6,10 @@ Textual picker's LOADERS (session_picker.py:1371) plus its versions:/rcat: prefi
 Runs under the GUI venv (FA_GUI_PY) because fa_gui.app imports nicegui; the gate invokes
 it with that interpreter (GUI_TESTS in .rtc/pre-flight.sh).
 """
+import os
+import tempfile
 import unittest
+from pathlib import Path
 
 import picker_core as pc
 import session_picker_model as m
@@ -52,12 +55,33 @@ class PrefetchMapTests(unittest.TestCase):
         build1 = pc.build_screen(m.Nav("download", m.HOME_OWNED), settings, cache)
         self.assertEqual(build1.prefetch, ("catalog",))
         fn = _loader_for(build1.prefetch[0])
-        catalog_data = fn()          # (entries, free_gb, headroom_gb), like csl's load_catalog
+        # offline: stub LA_DOWNLOADER — the real script forks + hits the live hf CLI; under
+        # swap thrash a fork stalls for seconds (measured 2026-12-04). Same hygiene class as
+        # the B2 browser-test stub (3f933baa).
+        with tempfile.TemporaryDirectory() as td:
+            stub = Path(td) / "install" / "download-models.sh"
+            stub.parent.mkdir()
+            stub.write_text("#!/usr/bin/env bash\n"
+                            "if [ \"$1\" = \"--inventory\" ]; then\n"
+                            "  printf '#disk\\t50.0\\t5.0\\n'\n"
+                            "  printf 'stub-model\\tStub Model\\t1.5\\tdefault\\tABSENT\\n'\n"
+                            "fi\n")
+            stub.chmod(0o755)
+            old = os.environ.get("LA_DOWNLOADER")
+            os.environ["LA_DOWNLOADER"] = str(stub)
+            try:
+                catalog_data = fn()  # (entries, free_gb, headroom_gb), like csl's load_catalog
+            finally:
+                if old is None:
+                    os.environ.pop("LA_DOWNLOADER", None)
+                else:
+                    os.environ["LA_DOWNLOADER"] = old
         cache["catalog"] = catalog_data
         build2 = pc.build_screen(m.Nav("download", m.HOME_OWNED), settings, cache)
         entries = catalog_data[0]
-        self.assertGreater(len(entries), 0, "catalog loader returned no entries on this machine")
+        self.assertGreater(len(entries), 0, "catalog loader returned no entries")
         self.assertEqual(len(build2.screen.entries), len(entries))
+        self.assertEqual(entries[0].alias, "stub-model")  # the stub's row, not the live CLI
 
 
 class PromptDialogTests(unittest.TestCase):
