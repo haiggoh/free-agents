@@ -22,6 +22,9 @@ from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import loadscale  # noqa: E402  tests/ dir, same pattern as test_shell_suites
+
 pytest.importorskip("nicegui", reason="GUI venv only (install/setup-gui.sh --dev)")
 pw = pytest.importorskip("playwright.sync_api", reason="GUI venv --dev only")
 
@@ -401,8 +404,8 @@ def test_catalog_edit_reaches_download_screen_and_invalidates_its_cache(browser,
     try:
         page = browser.new_page()
         page.goto(f"{srv.url}download")
-        # 60s bounds: documented load allowance — server start + catalog prefetch flake 15s at load 20-45
-        page.wait_for_selector('[data-entry="existing1"]', timeout=60000)   # catalog cache populated
+        # load-scaled bounds: server start + catalog prefetch flake at shared-box load (loadscale.current_scale())
+        page.wait_for_selector('[data-entry="existing1"]', timeout=int(60000 * loadscale.current_scale()))   # catalog cache populated
         page.locator('[data-nav="catalog"]').click()                         # nav reaches /catalog
         page.wait_for_selector('[data-add="alias"]', timeout=60000)
         page.locator('[data-add="alias"]').fill("gui-added")
@@ -414,7 +417,7 @@ def test_catalog_edit_reaches_download_screen_and_invalidates_its_cache(browser,
         page.get_by_text("Add", exact=True).click()
         page.wait_for_selector('[data-remove="gui-added"]', timeout=60000)
         page.goto(f"{srv.url}download")                                      # cache was popped -> re-read
-        page.wait_for_selector('[data-entry="gui-added"]', timeout=60000)    # fresh row visible
+        page.wait_for_selector('[data-entry="gui-added"]', timeout=int(60000 * loadscale.current_scale()))    # fresh row visible
     finally:
         assert srv.stop() == []
 
