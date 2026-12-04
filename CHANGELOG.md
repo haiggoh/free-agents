@@ -2,6 +2,14 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Fix — F5: action-key dispatch is per-client, not process-global
+- `_run_action` keyed one-letter actions off the process-global `last_scr` (whichever client
+  built a page last), so two clients could collide (e.g. runtime's Repair key "e" opened the
+  cloud-probe dialog). `render_rows` now sets per-client `st["scr"]` on every render/rerender
+  and all click-path reads prefer it (`last_scr` stays as fallback). `_run_action` moved to
+  module level for a deterministic unit test (`settings_state`/`get_settings` hoisted too):
+  `test_run_action_dispatches_on_per_client_screen` GREEN on the fix, RED on pre-fix code.
+
 ### Test — C1: tile CSS source assertions read theme/theme.css after the move
 - TileEmojiCssTests pinned the stylesheet by reading app.py's source; the C1 move relocated
   the CSS to bin/fa_gui/theme/theme.css, turning the 5 CSS tests RED (rules gone from
