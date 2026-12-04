@@ -341,6 +341,12 @@ class TestOverlayWrite:
         with pytest.raises(co.OverlayWriteError):
             co.read_rows(p)
 
+    def test_read_rows_missing_file_is_empty(self, tmp_path):
+        # a fresh HOME has no store yet: /catalog must render an empty list, not 500
+        # (B2 crash finding — the GUI's paint_rows called read_rows unconditionally)
+        import catalog_overlay as co
+        assert co.read_rows(tmp_path / NAME) == []
+
     def test_add_then_remove_roundtrip(self, tmp_path):
         import catalog_overlay as co
         p = tmp_path / NAME

@@ -2,6 +2,14 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Fix — B2 crash: /catalog 500'd on a fresh HOME (overlay store file missing)
+- `catalog_overlay.read_rows` raised FileNotFoundError when the store did not exist yet, so
+  the GUI's /catalog page 500'd before the first add (the crawler caught the traceback in
+  the stdout window of the test after /download's "Edit overlay catalog" click). read_rows
+  now returns [] for a missing store — the same `.exists()` guard add_row/remove_row always
+  had; unit test added. The crawler's CATALOG_TB_GLYPHS xfail gate is removed: any app-code
+  traceback now fails its param.
+
 ### Fix — B1 crawler: per-target row counts print before the xfail gates
 - The green-but-inert guard's per-target evidence (rows clicked, effect histogram) printed
   after the gate logic, so gated params never surfaced their counts. The print now happens

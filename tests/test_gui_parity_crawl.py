@@ -501,8 +501,6 @@ def crawl(request, browser):
 # the app, the gate no longer matches and the test runs for real. (Dynamic xfail instead of
 # xfail(strict=True) marks because the dead sets differ per sandbox — a strict mark would
 # XPASS-fail on the healthier sandbox.)
-CATALOG_TB_GLYPHS = ("model-catalog.local.psv", "FileNotFoundError")
-
 _T = "both sandboxes"
 KNOWN_DEAD_B2 = {
     ("local", "empty"): (_T, {"<"}),
@@ -619,10 +617,6 @@ def test_every_row_has_an_effect(crawl, target):
         assert not dead, f"/{target}: dead rows (no observable effect): {[d for _, d in dead]}"
     bad = crawl.app_tracebacks(since=mark)
     if bad:
-        if all(all(g in b for g in CATALOG_TB_GLYPHS) for b in bad):
-            pytest.xfail("B2: /catalog raises FileNotFoundError when the overlay store is "
-                         "missing — the traceback from /download's 'Edit overlay catalog' "
-                         "click lands in this test's stdout window")
         Path(f"/tmp/b1-server-tb-{target.replace(':', '_')}.log").write_text(crawl.tb)
         assert not bad, f"/{target}: server-side app traceback(s): {bad[0][-2500:]}"
 

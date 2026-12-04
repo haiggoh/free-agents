@@ -33,7 +33,11 @@ class OverlayWriteError(ValueError):
 
 def read_rows(path: Path) -> "list[dict]":
     """Parse the overlay store: '#' comment lines skipped, one dict per data row.
-    Malformed rows (wrong field count) raise — a half-written file must not pass silently."""
+    Malformed rows (wrong field count) raise — a half-written file must not pass silently.
+    A missing store IS an empty one ([]): the GUI's /catalog renders before the first add
+    (a fresh HOME 500'd here — B2 finding, 2026-12-04)."""
+    if not Path(path).exists():
+        return []
     rows = []
     for n, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
