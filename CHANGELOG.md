@@ -2,6 +2,20 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Fix — B2: cycle/switch rows now render csl's own name+value forms (label parity)
+- The GUI recomputed row values (ON/OFF, first-colon name, int without unit) where csl's
+  renderer splits the row's own label. The GUI now mirrors session_picker.py's _split_value
+  exactly (`_csl_split`): explicit Action.head wins, then a typed row's choice_label(value()),
+  then the label's last ': ' — so the page shows ENABLED (Load MCPs), the long Auto-sync
+  name with its "(no prompts)" qualifier, "ON (agent: loaded)", the cloud annotations
+  ("ON — plans need free:/cloud: route tags", "ONLY local agents (opt-in)"), the memguard
+  "≥85% / ≥93% / 3s" values and the remote_filters SHOWN/HIDDEN forms. In-place click
+  updates prefer the FRESH screen's own label (same mechanism csl re-renders with); the
+  switch fallback maps the value through the row's labels table.
+- RED: all 10 label params (local/remote/cloud_config/memguard/remote_filters × 2
+  sandboxes) failed on exactly the gated labels (10 failed in 38.47s,
+  /tmp/b2-labels-red.log); GREEN: 10 passed in 29.70s (/tmp/b2-labels-green.log).
+
 ### Fix — B2: /download "Clear queue" was inert (and silently broken with a non-empty queue)
 - The GUI keeps the download queue in per-client state (the screen is rebuilt per render),
   so the model's `queue.clear()` ran on the scratch copy only: with an empty queue the row

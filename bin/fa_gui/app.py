@@ -442,6 +442,46 @@ def build() -> None:
                 return m.NOT_SET_LABEL
         return v
 
+    def _csl_split(action):
+        """(head, value) exactly as csl's renderer splits a cycle row (session_picker.py
+        _split_value): an explicit Action.head wins; a typed row's choice_label(value())
+        wins; else the label's last ': '. The screen is freshly built at render, so the
+        label's own text IS csl's text — the parity forms (ENABLED, 'ON (agent: loaded)',
+        'ON — plans need free:/cloud: route tags', '≥85%', 'SHOWN'). Plain strings only:
+        rich (swatch) rows keep the _label_value_html path."""
+        lbl = action.label if action is not None else None
+        plain = lbl.plain if hasattr(lbl, "plain") else (str(lbl) if lbl else "")
+        explicit = getattr(action, "head", None)
+        if explicit:
+            return plain[:len(explicit)].strip().rstrip(":").strip(), plain[len(explicit):].strip()
+        if getattr(action, "choice_label", None) is not None and getattr(action, "value", None) is not None:
+            try:
+                v = action.choice_label(action.value())
+            except Exception:
+                v = None
+            if v is not None:
+                name = getattr(action, "name", "")
+                head = name if name else (plain.rsplit(": ", 1)[0] if ": " in plain else plain)
+                return str(head).strip(), str(v)
+        if ": " in plain:
+            head, val = plain.rsplit(": ", 1)
+            return head.strip(), val.strip()
+        return plain.strip(), ""
+
+    def _binary_form(action) -> str:
+        """The row's own display form for its CURRENT on/off value (labels table), e.g.
+        ENABLED/SHOWN — used for in-place switch updates where no fresh screen exists.
+        Falls back to ON/OFF."""
+        try:
+            v = action.value() if action.value else None
+            if v is not None and action.choices and action.labels and v in list(action.choices):
+                i = list(action.choices).index(v)
+                if i < len(action.labels):
+                    return str(action.labels[i])
+        except Exception:
+            pass
+        return _binary_label(action)
+
     def _binary_on(action) -> bool:
         # None counts as ON: rows like thinking store None for their ON/default state
         # (csl label "ON (default)"); only an explicit False/0 is OFF
@@ -741,9 +781,10 @@ def build() -> None:
                     # wrapper's aria-checked (the hidden native input never checks), and the CSS
                     # keys off .switch[aria-checked="true"] for the track fade + knob slide
                     with ui.row().classes("cycle-row items-center gap-2 w-full"):
-                        name = (action.name or action.label.split(":")[0]) if action else c.label
+                        head, val_txt = _csl_split(action) if action is not None else ("", "")
+                        name = head or ((action.name or action.label.split(":")[0]) if action else c.label)
                         name_lbl = ui.label(f"{name}:").classes("cycle-name row-action")
-                        ui_label_val = ui.label(_binary_label(action)).classes("cycle-value cycle-value-bin row-action")
+                        ui_label_val = ui.label(val_txt or _binary_label(action)).classes("cycle-value cycle-value-bin row-action")
                         sw = ui.checkbox("", value=_binary_on(action),
                                          on_change=lambda e, a=action, v=ui_label_val: _toggle_binary(a, e.value, v)).classes("switch")
                         sw.props["aria-label"] = name
@@ -757,7 +798,8 @@ def build() -> None:
                         ui_label_val.on("click", _row_toggle)
                 else:
                     # csl order: <name>: < value >  — arrow between end of item and the state
-                    name = (action.name or action.label.split(":")[0]) if action else c.label
+                    head, val_txt = _csl_split(action) if action is not None else ("", "")
+                    name = head or ((action.name or action.label.split(":")[0]) if action else c.label)
                     with ui.row().classes("cycle-row items-center gap-1 w-full") as crow:
                         crow.props["data-action"] = c.action_id   # stable row identity across rerenders
                         name_lbl = ui.label(f"{name}:").classes("cycle-name row-action")
@@ -769,7 +811,7 @@ def build() -> None:
                             with val:
                                 ui.html(val_html)
                         else:
-                            val = ui.label(str(_cycle_value(action))).classes("cycle-value row-action")
+                            val = ui.label(val_txt if val_txt else str(_cycle_value(action))).classes("cycle-value row-action")
                         right = ui.label(">").classes("cycle-arrow cycle-right")
                         left.on("click", lambda a=action, v=val: _cycle(a, v, -1, st))
                         right.on("click", lambda a=action, v=val: _cycle(a, v, +1, st))
@@ -903,6 +945,7 @@ def build() -> None:
             st["rerender"]()
             return
         nav = st.get("nav")
+        fresh_scr = None
         if st.get("rerender") and nav is not None:
             # Rebuild ONLY when the fresh screen's RENDERED control set differs — dependent
             # rows (Classifier exists only while auto_mode == classifier) require the rebuild,
@@ -922,7 +965,12 @@ def build() -> None:
             with val:
                 ui.html(html)
         else:
-            val.set_text(str(_cycle_value(action)))
+            # csl parity: the FRESH screen's own label carries the new value in csl's form
+            # (ENABLED / "ON (agent: loaded)" / "≥85%"); computed value as the fallback
+            fa = next((a for a in fresh_scr.actions()
+                       if a.key == action.key and a.step is not None), None) if fresh_scr is not None else None
+            _, fresh_val = _csl_split(fa) if fa is not None else ("", "")
+            val.set_text(fresh_val if fresh_val else str(_cycle_value(action)))
 
     def _toggle_binary(action, on, val=None) -> None:
         # set the EXACT choice via put when the row is typed — stepping a (None, False) list
@@ -935,7 +983,7 @@ def build() -> None:
                     break
                 action.step(1)
         if val is not None:
-            val.set_text(_binary_label(action))   # ON/OFF next to the switch, in sync with it
+            val.set_text(_binary_form(action))   # the row's own form (ENABLED/SHOWN/…), in sync
 
     def render_shell(title: str, subtitle: str, lane: bool = False):
         # Phase 6/8: the single tint layer, live from the appearance store on every page;

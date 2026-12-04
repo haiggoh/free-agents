@@ -524,40 +524,12 @@ KNOWN_DEAD_B2 = {
                                 {"restore defaults"}),
     ("theme_config", "seeded"): ("b2: 'restore defaults' shows no observable effect on click",
                                  {"restore defaults"}),
-    ("rate_limiter", "empty"): ("b2: the disabled 'bucket capacity' row renders as an "
-                                "interactive cycle but is inert; the 'dispatch boost: on' "
-                                "action-row toggles the store but its static label never "
-                                "reflects the flip",
-                                {"bucket capacity:", "unavailable (smooth_bucket only)",
-                                 "dispatch boost: on", "<", ">"}),
-    ("rate_limiter", "seeded"): ("b2: the disabled 'bucket capacity' row renders as an "
-                                 "interactive cycle but is inert; the 'dispatch boost: on' "
-                                 "action-row toggles the store but its static label never "
-                                 "reflects the flip",
-                                 {"bucket capacity:", "unavailable (smooth_bucket only)",
-                                  "dispatch boost: on", "<", ">"}),
 }
 
 _S = "both sandboxes"
 KNOWN_MISSING_B2 = {
-    ("local", "empty"): (_S, {"load mcps in session:enabled", "auto-sync local registry",
-                              "auto-launch a free successor"}),
-    ("local", "seeded"): (_S, {"load mcps in session:enabled", "auto-sync local registry",
-                               "auto-launch a free successor"}),
-    ("remote", "empty"): (_S, {"load mcps in session:enabled", "auto-launch a free successor"}),
-    ("remote", "seeded"): (_S, {"load mcps in session:enabled", "auto-launch a free successor"}),
     ("api_keys", "empty"): (_S, {"add ", "hide ", ":saved", ":missing"}),
     ("api_keys", "seeded"): (_S, {"add ", "hide ", ":saved", ":missing"}),
-    ("cloud_config", "empty"): (_S, {"plan routing check:on", "local sessions:only local agents"}),
-    ("cloud_config", "seeded"): (_S, {"plan routing check:on", "local sessions:only local agents"}),
-    ("memguard", "empty"): (_S, {"compact idle sessions at ram:", "compact the largest session at once at ram:",
-                                 "quiet time before the guard types into a session:"}),
-    ("memguard", "seeded"): (_S, {"compact idle sessions at ram:", "compact the largest session at once at ram:",
-                                  "quiet time before the guard types into a session:"}),
-    ("remote_filters", "empty"): (_S, {"limited trials:shown", "locally-runnable models:hidden",
-                                       "unworking models:hidden", "old models (over the age cutoff):hidden"}),
-    ("remote_filters", "seeded"): (_S, {"limited trials:shown", "locally-runnable models:hidden",
-                                        "unworking models:hidden", "old models (over the age cutoff):hidden"}),
     ("theme_config", "empty"): (_S, {"local:cyan", "hue local:", "hue remote:"}),
     ("theme_config", "seeded"): (_S, {"local:cyan", "hue local:", "hue remote:"}),
 }
