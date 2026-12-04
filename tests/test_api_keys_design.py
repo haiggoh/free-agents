@@ -120,8 +120,7 @@ class APIKeysDesignTests(unittest.TestCase):
         The requirement must be on the accordion row AND in the steps shown at the key prompt."""
         api_keys = m.APIKeysScreen(self.settings)
         # 0.69.0: Vercel is paid (card-gated), so it is listed once paid providers are shown.
-        api_keys.accordion.selected_id = "paid:toggle"
-        api_keys.activate_selected()
+        next(a for a in api_keys.actions() if a.key == "p").run()
         row = next(g.label for g in api_keys.groups() if g.id == "vercel")
         self.assertIn("credit card", row)
         steps = next(p.steps for p in m.KEY_PROVIDERS if p.slug == "vercel")
@@ -348,29 +347,41 @@ class APIKeysPaidProvidersTests(unittest.TestCase):
     """0.69.0: paid providers are hidden from API Keys Setup by default, labelled when shown."""
     PAID = {"cerebras", "huggingface", "llm7", "mistral", "siliconflow", "vercel"}
 
-    def test_paid_hidden_by_default_and_a_toggle_row_says_so(self):
+    def _toggle(self, scr):
+        return next(a for a in scr.actions() if a.key == "p")
+
+    def test_paid_hidden_by_default_and_toggle_is_a_top_level_row_not_a_harmonica_entry(self):
         scr = m.APIKeysScreen(m.Settings())
         ids = {g.id for g in scr.groups()}
         self.assertFalse(ids & self.PAID, ids & self.PAID)
-        toggle = next(g for g in scr.groups() if g.id == "__paid__")
-        self.assertIn("Paid providers", toggle.label)
-        self.assertEqual([i.id for i in toggle.items], ["paid:toggle"])
+        # user 2026-12-04: NOT a harmonica group/sub-entry any more
+        self.assertNotIn("__paid__", ids)
+        self.assertFalse(any(i.id == "paid:toggle" for g in scr.groups() for i in g.items))
+        acts = scr.actions()
+        keys = [a.key for a in acts]
+        t = self._toggle(scr)
+        self.assertEqual(keys.index("p") + 1, keys.index("b"), "toggle sits right above Back")
+        self.assertEqual(t.section, "nav", "same pane as Back, outside the harmonica")
+        self.assertEqual(t.labels, ("OFF", "ON"))          # a binary ON/OFF toggle row
+        self.assertIsNotNone(t.step)
+        self.assertIn("Paid providers", t.label)
+        self.assertTrue(t.label.endswith(": OFF"), t.label)
 
-    def test_toggle_shows_paid_groups_labelled_and_back(self):
+    def test_toggle_shows_paid_groups_labelled_and_back_both_directions(self):
         scr = m.APIKeysScreen(m.Settings())
-        scr.accordion.open_group = "__paid__"
-        scr.accordion.selected_id = "paid:toggle"
-        scr.activate_selected()
+        self._toggle(scr).run()                            # Enter / click
         shown = {g.id: g.label for g in scr.groups() if g.id in self.PAID}
         self.assertEqual(set(shown), self.PAID)
         for slug, label in shown.items():
             self.assertIn(m.PAID_LABEL, label, slug)
         free = [g.label for g in scr.groups() if g.id == "nvidia"]
         self.assertNotIn(m.PAID_LABEL, free[0])
-        scr.accordion.open_group = "__paid__"
-        scr.accordion.selected_id = "paid:toggle"
-        scr.activate_selected()
+        self.assertTrue(self._toggle(scr).label.endswith(": ON"))   # the row states its state
+        step = self._toggle(scr).step
+        assert step is not None
+        step(-1)                                           # Left arrow flips a binary row too
         self.assertFalse({g.id for g in scr.groups()} & self.PAID)
+        self.assertTrue(self._toggle(scr).label.endswith(": OFF"))
 
 
 if __name__ == "__main__":

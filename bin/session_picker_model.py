@@ -3635,12 +3635,24 @@ class APIKeysScreen(Screen):
     def actions(self):
         # No static actions - all actions are via accordion items
         # Add Back at bottom (matching other menus - Back to Home for HOME_OWNED, BACK for SUB)
+        acts = []
+        if any(getattr(p, "paid", False) for p in KEY_PROVIDERS):
+            # user 2026-12-04: a top-level ON/OFF row beside Back, outside the harmonica —
+            # no longer a harmonica group with a "Show paid providers" sub-entry.
+            on = getattr(self, "_show_paid_providers", False)
+            acts.append(setting("p", f"{ec.EMOJI_PAID_STR} Paid providers (need credits): {'ON' if on else 'OFF'}",
+                                (False, True), lambda: getattr(self, "_show_paid_providers", False),
+                                self._set_show_paid, section="nav", labels=("OFF", "ON")))
         if self.owner == HOME_OWNED:
-            acts = [Action("b", f"{ec.EMOJI_HOME_STR} Back to Home", lambda: Nav("home", HOME_OWNED), section="nav")]
+            acts.append(Action("b", f"{ec.EMOJI_HOME_STR} Back to Home", lambda: Nav("home", HOME_OWNED), section="nav"))
         else:
-            acts = [Action("b", f"{ec.EMOJI_HOME_STR} Back", lambda: BACK, section="nav")]
+            acts.append(Action("b", f"{ec.EMOJI_HOME_STR} Back", lambda: BACK, section="nav"))
         check_action_table(acts)
         return acts
+
+    def _set_show_paid(self, value: bool) -> None:
+        self._show_paid_providers = bool(value)
+        self._rebuild_groups()
 
     def _rebuild_groups(self):
         """Rebuild accordion groups based on _show_all_providers flag."""
@@ -3670,12 +3682,6 @@ class APIKeysScreen(Screen):
                     Item(f"add:{slug}", f"Add {name} key"),
                     Item(*self._hide_item(slug)),
                 ]
-            ))
-        if paid:
-            groups.append(Group(
-                "__paid__",
-                f"{ec.EMOJI_PAID_STR} Paid providers (need credits): {'SHOWN' if show_paid else 'HIDDEN'}",
-                [Item("paid:toggle", "Hide paid providers" if show_paid else "Show paid providers")],
             ))
         # Add "More providers" item if not showing all
         if not getattr(self, '_show_all_providers', False):
@@ -3713,11 +3719,6 @@ class APIKeysScreen(Screen):
             # Toggle more providers visibility
             self._show_all_providers = not getattr(self, '_show_all_providers', False)
             self._rebuild_groups()
-            return None
-        elif sel == "paid:toggle":
-            self._show_paid_providers = not getattr(self, "_show_paid_providers", False)
-            self._rebuild_groups()
-            self.accordion.open_group = "__paid__"
             return None
         elif sel.startswith("hide:") or sel.startswith("show:"):
             # 0.50.0: hide/show this provider in the remote choose-model list. Reversible;

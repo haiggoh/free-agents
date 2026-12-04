@@ -2138,6 +2138,8 @@ class Picker(PointerShapeMixin, App):
         if show_models and has_groups and rendered and (
                 all(a.section == "nav" for a in rendered)
                 or isinstance(sm, m.RuntimeManagerScreen)):
+            rows_node = self.query_one("#rows")
+            already_below = list(layout.children).index(actions_list) > list(layout.children).index(rows_node)
             layout.move_child(actions_list, after=self.query_one("#gap"))
             # The pane moved below the rows: rows take focus and a valid highlight, so arrow
             # navigation starts in the content. (Before, the pane on top held focus and the
@@ -2146,7 +2148,9 @@ class Picker(PointerShapeMixin, App):
             if rows_w.display and rows_w.option_count:
                 if rows_w.highlighted is None:
                     rows_w.highlighted = 0
-                if self.focused is actions_list:
+                # Only when the pane has JUST moved: a redraw after a row in the moved pane was
+                # used (the API Keys paid toggle, 2026-12-04) must leave focus on that row.
+                if self.focused is actions_list and not already_below:
                     rows_w.focus()
         else:
             layout.move_child(actions_list, before=self.query_one("#search"))
