@@ -7,6 +7,11 @@
   xfailed). The 4 leftover gate entries (cloud_config probe, theme_config restore-defaults, both
   sandboxes) are removed so a RE-appearing dead row fails the param again instead of xfailing.
 
+### Test — M2 load allowance: catalog-edit test waits at 60s
+- `test_catalog_edit_reaches_download_screen_and_invalidates_its_cache` waited 15 s for the
+  catalog prefetch; at shared-box load 20-45 that flaked (15 s timeout). Bounds raised to 60 s —
+  a documented environment allowance, the selector assertions are unchanged. Serial: 1 passed.
+
 ### Docs — B2: PARITY-csl.md cites the crawler params that prove each ✅
 - A "Crawler proof" section maps every ✅ screen to its proving crawl params
   (`[<sandbox>-<target>]`, both sandboxes green; final state 88/88, no xfails). warn:* is

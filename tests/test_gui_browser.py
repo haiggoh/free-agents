@@ -401,9 +401,10 @@ def test_catalog_edit_reaches_download_screen_and_invalidates_its_cache(browser,
     try:
         page = browser.new_page()
         page.goto(f"{srv.url}download")
-        page.wait_for_selector('[data-entry="existing1"]', timeout=15000)   # catalog cache populated
+        # 60s bounds: documented load allowance — server start + catalog prefetch flake 15s at load 20-45
+        page.wait_for_selector('[data-entry="existing1"]', timeout=60000)   # catalog cache populated
         page.locator('[data-nav="catalog"]').click()                         # nav reaches /catalog
-        page.wait_for_selector('[data-add="alias"]', timeout=15000)
+        page.wait_for_selector('[data-add="alias"]', timeout=60000)
         page.locator('[data-add="alias"]').fill("gui-added")
         page.locator('[data-add="name"]').fill("GUI Added")
         page.locator('[data-add="repo"]').fill("org/new")
@@ -411,9 +412,9 @@ def test_catalog_edit_reaches_download_screen_and_invalidates_its_cache(browser,
         page.locator('[data-add="groups"]').fill("default")
         page.locator('[data-add="serve"]').fill("rapid")
         page.get_by_text("Add", exact=True).click()
-        page.wait_for_selector('[data-remove="gui-added"]', timeout=10000)
+        page.wait_for_selector('[data-remove="gui-added"]', timeout=60000)
         page.goto(f"{srv.url}download")                                      # cache was popped -> re-read
-        page.wait_for_selector('[data-entry="gui-added"]', timeout=15000)    # fresh row visible
+        page.wait_for_selector('[data-entry="gui-added"]', timeout=60000)    # fresh row visible
     finally:
         assert srv.stop() == []
 
