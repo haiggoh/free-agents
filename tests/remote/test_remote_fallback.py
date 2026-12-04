@@ -229,6 +229,11 @@ check(core.classify(410, body="prohibited by safety policy") == "policy",
       "410 + policy wording still -> policy")
 check(cls(410, "reached its end of life and is no longer available") is False,
       "model_eol is NOT retriable — a retired model fails on every fallback too")
+# A 402 is the ACCOUNT's refusal (Mistral Free plan from 2027-01-01, credit-less providers),
+# whatever its body says — Mistral's exact wording is unknown until it happens.
+check(core.classify(402, body="") == "payment", "402 (empty body) -> payment, NOT malformed")
+check(core.classify(402, body='{"detail":"Payment Required"}') == "payment", "402 + body -> payment")
+check(cls(402, "") is False, "payment is NOT retriable on the same provider (the walk advances instead)")
 # retriable verdicts
 check(cls(429, "rate limit"), "quota is retriable (fail over)")
 check(cls(500, "rate limit"), "transient is retriable")
@@ -504,6 +509,8 @@ print("%d passed, %d failed" % (passed, failed))
 # ===========================================================================
 print("== remote-provider-registry: YAML round-trip ==")
 reg = load("reg", "remote_provider_registry.py")
+check(reg.classify(402, body="") == "payment",
+      "registry twin of classify(): 402 -> payment, same as remote_provider_core")
 # The registry loaded from config/remote-registry.yaml should have the same
 # provider count and tier distribution as when we verify against it directly.
 check(len(reg.PROVIDERS) == 17,

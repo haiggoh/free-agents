@@ -298,6 +298,9 @@ def classify(status, body="", error=""):
         # A bare 500/502/503 with no distinguishing body: treat as transient,
         # BUT the router's hard attempt ceiling prevents a retry storm.
         return "transient"
+    if status == 402:
+        # Same rule as remote_provider_core.py (deliberately duplicated): a 402 is "payment".
+        return "payment"
     if status == 401 or status == 403:
         return "auth"
     if status == 413:

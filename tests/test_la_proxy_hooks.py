@@ -820,6 +820,12 @@ class AccountErrorTests(unittest.TestCase):
             with self.subTest(prov):
                 self.assertTrue(self.mod.is_account_error(status, text))
 
+    def test_any_402_is_an_account_error_whatever_its_wording(self):
+        # Mistral's Free-plan refusal (from 2027-01-01) has no known text yet: the STATUS decides.
+        for text in ("", "Payment Required", '{"object":"error","message":"unknown wording"}'):
+            with self.subTest(text):
+                self.assertTrue(self.mod.is_account_error(402, text))
+
     def test_rate_limits_are_not_account_errors(self):
         for status, text in self.NOT_ACCOUNT:
             with self.subTest(text):

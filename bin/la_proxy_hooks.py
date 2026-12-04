@@ -420,7 +420,9 @@ OFFLINE_DETAIL = ("network unreachable from here (wifi off?) — the provider ca
 def is_account_error(status, text: str) -> bool:
     """True for refusals a retry cannot fix soon: account/billing, a daily quota, a too-large request."""
     text = text or ""
-    if status in (402, 403, 429, 400, None) and _ACCOUNT.search(text):
+    if status == 402:   # Payment Required IS the account refusal, whatever the body says
+        return True
+    if status in (403, 429, 400, None) and _ACCOUNT.search(text):
         return True
     return status in (413, 429, 400, None) and bool(_DAILY_QUOTA.search(text) or _TOO_LARGE.search(text))
 

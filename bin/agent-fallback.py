@@ -355,6 +355,10 @@ def main(argv=None):
             # the same provider (same EOL id); advance. A pinned model stays a hard stop.
             if eclass == "model_eol" and not a.model:
                 break
+            # A 402 is THIS provider's account refusing (no credits): another provider's account
+            # is unaffected, pinned model or not. Advance; never retry the same paywall.
+            if eclass == "payment":
+                break
             # Only retry the SAME provider on a retriable reason, and only within
             # the ceiling. A hard reason (auth / malformed / policy / partial /
             # transport / offline) STOPS the whole walk: the contract above forbids

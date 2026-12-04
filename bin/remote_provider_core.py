@@ -169,6 +169,11 @@ def classify(status, body="", error=""):
         # A bare 500/502/503 with no distinguishing body: treat as transient,
         # BUT the router's hard attempt ceiling prevents a retry storm.
         return "transient"
+    if status == 402:
+        # Payment Required: THIS account has no credits (Mistral Free plan from 2027-01-01,
+        # llm7/siliconflow/huggingface). The status alone decides — bodies vary and Mistral's is
+        # unknown. Not retriable here, but the router advances to the next provider on it.
+        return "payment"
     if status == 401 or status == 403:
         return "auth"
     if status == 413:
