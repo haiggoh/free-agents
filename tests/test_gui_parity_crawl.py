@@ -493,9 +493,10 @@ class Crawl:
                 # A row's SHAPE is state-dependent: flipping a sibling switch (memguard's
                 # OOM protection) re-renders dependent rows as disabled status lines, which
                 # drops the .cycle-name element the plan captured. Absence after a
-                # legitimate state change is NOT a dead row — skip it (a row that IS
-                # rendered but shows no effect still fails below).
-                out.append((desc, "gone"))
+                # legitimate state change is NOT a dead row — but ONLY on GONE_OK targets
+                # (F1: the skip used to be unbounded, so an all-gone target passed green).
+                # Everywhere else a vanishing row is dead: (desc, None) lands in `dead`.
+                out.append((desc, "gone" if target in GONE_OK else None))
                 continue
             eff = self.click_effect(el)
             if eff is None and ("cycle-left" in (el.get_attribute("class") or "")
@@ -537,6 +538,11 @@ KNOWN_DEAD_B2 = {}  # emptied 2026-12-04: every B1 finding was fixed in B2 (repo
 KNOWN_MISSING_B2 = {
 }
 
+# F1 (2026-12-04, peer review 02983bc5): targets whose row SHAPE is legitimately
+# state-dependent (a sibling switch re-renders dependent rows as status lines). A "gone"
+# row on any OTHER target is a dead row, not a skip — an all-gone target must not pass.
+GONE_OK = {"memguard"}
+
 
 # --------------------------------------------------------------------------- tests ----
 
@@ -573,6 +579,8 @@ def test_every_row_has_an_effect(crawl, target):
     print(f"CRAWL /{target}: {len(rows)} rows -> "
           f"{dict(Counter(e for _, e in rows))}")
     assert rows, f"/{target}: the crawler clicked zero rows (green-but-inert)"
+    live = [e for _, e in rows if e not in (None, "gone")]
+    assert live, f"/{target}: every clicked row was dead or vanished (green-but-inert, F1)"
     dead = [(d.rsplit("|", 1)[-1].strip(), d) for d, e in rows if e is None]
     if dead:
         gate = KNOWN_DEAD_B2.get((target, crawl.sandbox))
