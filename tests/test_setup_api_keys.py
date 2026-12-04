@@ -15,6 +15,18 @@ from unittest.mock import patch
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # for loadscale
+import loadscale  # noqa: E402 — load-scaled waits (waypoint pty-litellm-venv-tests-flake)
+
+# 0.69.1: the child Python's START-UP is not what these PTY tests measure; on a loaded or
+# cold machine it alone outran the 4 s step budget. Start-up gets its own budget; both scale
+# with the load average at call time.
+STARTUP_S = 30
+
+
+def _budget(seconds: float) -> float:
+    return seconds * loadscale.current_scale()
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "install/setup-api-keys.py"
 spec = importlib.util.spec_from_file_location("setup_api_keys", SCRIPT)
@@ -167,7 +179,7 @@ class SetupTests(unittest.TestCase):
                       {**os.environ, "HOME": str(self.home), "LA_API_KEYS_DIR": str(self.keys)})
         output = b""
         stage = 0
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + _budget(STARTUP_S + 10)
         secret = b"terminal-fixture-only"
         try:
             while time.monotonic() < deadline:
@@ -214,7 +226,8 @@ class SetupTests(unittest.TestCase):
 
         def expect(token, timeout=4):
             nonlocal position
-            deadline = time.monotonic() + timeout
+            # the first prompt also waits out the child's start-up
+            deadline = time.monotonic() + _budget(timeout + (STARTUP_S if not output else 0))
             while time.monotonic() < deadline:
                 found = output.find(token, position)
                 if found >= 0:
@@ -291,6 +304,25 @@ class SetupTests(unittest.TestCase):
             expect(b"\x1b[?2004l")
             self.assertNotIn(b"Providers [Enter to quit]", output)
 
+    def test_slow_interpreter_start_is_tolerated(self):
+        """0.69.1 (waypoint free-agents-test-setup-api): the PTY waits used to count the child
+        Python's START-UP against a 4 s step budget, so a loaded or cold machine failed with
+        'Expected terminal message: Finish:'. A sitecustomize that sleeps 6 s stands in for a
+        slow start; the flow must still complete. The load scale is pinned to x1 so ONLY the
+        start-up budget can make this pass (at load 6.6 the x3.3 scale alone covered 6 s and a
+        STARTUP_S = 0 mutant stayed green — measured 2026-12-04)."""
+        slow = Path(self.home) / "slow-start"
+        slow.mkdir()
+        (slow / "sitecustomize.py").write_text("import time\ntime.sleep(6)\n")
+        with patch.dict(os.environ, {"PYTHONPATH": str(slow)}), \
+                patch.object(loadscale, "current_scale", return_value=1.0):
+            with self.terminal("mistral") as (fd, expect, _output):
+                expect(b"Finish:")
+                os.write(fd, b"\n")
+                expect(b"Enter skips provider):")
+                os.write(fd, b"partial-fixture\x03")
+                expect(b"Setup stopped.")
+
     def test_cancel_restores_terminal_echo_and_canonical_input(self):
         import termios
         with self.terminal("mistral") as (fd, expect, output):
@@ -349,7 +381,7 @@ class SetupTests(unittest.TestCase):
             os.execve(sys.executable, [sys.executable, str(SCRIPT), "mistral"],
                       {**os.environ, "HOME": str(self.home), "LA_API_KEYS_DIR": str(self.keys)})
         output = b""
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + _budget(STARTUP_S + 5)
         stage = 0
         secret = b"automatic-fixture-only"
         try:
