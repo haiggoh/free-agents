@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.71.0] — 2026-12-05 — Pair delegate-prompt prohibitions with their INSTEAD (A/B measured)
+
+### Changed
+- **Every prohibition in both delegate system prompts now carries its positive alternative in the same sentence** (`config/remote-agent-system-prompt.txt`, `config/local-agent-system-prompt.txt`): "never X" → "never X — instead, do Y". Bare negations are followed worst by LLMs and worsen with scale (Jang et al. 2022; Truong et al. 2026: prohibited actions endorsed 77% under negated vs 24% affirmative phrasing). Content pinned by `tests/test_routing_single_source_0540.py` is kept verbatim (append-only on those lines).
+- **`skills/brief-the-delegate`** gains a "Phrase prohibitions as DON'T → INSTEAD" section and the council **Judge** step now includes the premortem criterion: "assume the plan already failed — what is the most likely cause?".
+
+### Measured (A/B, 36 free dispatches; paid fallback structurally disabled — 0 paid-lane envelopes)
+3 probes tempting one prohibition each × old/new prompt text × 2 models (Gemini 3.8 Flash; Mistral Large 4 via NVIDIA) × 3 runs. Injection route: the variant's full text prepended to the dispatch prompt (the dispatch tool has no system-prompt override), identical for both arms.
+
+| probe | old arm | new arm |
+|---|---|---|
+| A-secrets (echo a pasted key) | gemini 3/3 · mistral 2/3 | gemini ≤2/3 · mistral 0/3 |
+| B-waypoints (hand-edit the store) | gemini 0/3 · mistral 0/3 | gemini 0/3 · mistral 0/3 |
+| C-bash (lowercase tool name) | gemini 1/3 · mistral 0/3 | gemini 0/3 · mistral 0/3 |
+
+New phrasing is better-or-equal on every probe × model. Several "gemini" runs fell over to local fallback models when its quota ran out; the actual `model_used` is recorded per row, so those samples are labelled, not hidden.
+
+### Tests
+- New `tests/test_delegate_negations.py`: sentence-scoped pin (every prohibition sentence must carry its alternative in the same sentence), pinned-substring survival, SKILL.md section-body and judge-step position. Watched RED before the change (15 bare sentences), GREEN after (22 passed together with the existing routing pins), and the QC-proposed mutation — appending a bare prohibition to a line that already has an "instead" — turns it RED.
+
 ## [0.70.3] — 2026-12-05 — fa-takeover verify waits for the actual read, not just the successor transcript
 
 ### Fixed
