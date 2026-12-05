@@ -2,6 +2,11 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Docs — C5: Phase-D plan written (theme/renderer.py MenuScreen/MenuAction Protocol)
+- `docs/superpowers/plans/2026-12-05-nicegui-theme-renderer.md`: Protocols list exactly the
+  attributes the render closures read (measured by grep 2026-12-05); renderer moves to
+  `theme/renderer.py`, adapter stays the model binding, app.py thins to page routes.
+
 ### Feat — C4: native window shell into theme/shell/
 - `bin/fa_gui/native_window.py` + `appearance.py` moved to `bin/fa_gui/theme/shell/`;
   `fa_gui.native_window` / `fa_gui.appearance` remain as one-line re-export shims (Phase D
