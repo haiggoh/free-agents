@@ -262,6 +262,9 @@ def build() -> None:
     from fa_gui.jobs import STALE, Loader
 
     from fa_gui.theme import install
+    from fa_gui.theme.widgets import (
+        outline_button, action_link, menu_row, switch, cycle_row, text_input, harmonica, HarmonicaRow
+    )
 
     install()   # C1: tokens + light/dark CSS live in bin/fa_gui/theme/ (liftable)
     ui.add_head_html("""<script>
@@ -695,19 +698,20 @@ def build() -> None:
                     # native checkbox styled as the M3 pill switch; Quasar keeps state in the
                     # wrapper's aria-checked (the hidden native input never checks), and the CSS
                     # keys off .switch[aria-checked="true"] for the track fade + knob slide
+                    head, val_txt = _csl_split(action) if action is not None else ("", "")
+                    name = head or ((action.name or action.label.split(":")[0]) if action else c.label)
                     with ui.row().classes("cycle-row items-center gap-2 w-full"):
-                        head, val_txt = _csl_split(action) if action is not None else ("", "")
-                        name = head or ((action.name or action.label.split(":")[0]) if action else c.label)
                         name_lbl = ui.label(f"{name}:").classes("cycle-name row-action")
                         ui_label_val = ui.label(val_txt or _binary_label(action)).classes("cycle-value cycle-value-bin row-action")
-                        sw = ui.checkbox("", value=_binary_on(action),
-                                         on_change=lambda e, a=action, v=ui_label_val: _toggle_binary(a, e.value, v)).classes("switch")
+                        sw = switch(_binary_on(action), lambda on, a=action, v=ui_label_val: _toggle_binary(a, on, v))
                         sw.props["aria-label"] = name
                         def _row_toggle(a=action, s=sw, v=ui_label_val):
                             # click on the item == the switch: sync its visual, apply the value.
                             # _toggle_binary puts the EXACT choice, so a double fire is a no-op.
                             new_on = not _binary_on(a)
                             s.set_value(new_on)
+                            if hasattr(s, '_sync_aria'):
+                                s._sync_aria(new_on)
                             _toggle_binary(a, new_on, v)
                         name_lbl.on("click", _row_toggle)
                         ui_label_val.on("click", _row_toggle)
@@ -715,29 +719,30 @@ def build() -> None:
                     # csl order: <name>: < value >  — arrow between end of item and the state
                     head, val_txt = _csl_split(action) if action is not None else ("", "")
                     name = head or ((action.name or action.label.split(":")[0]) if action else c.label)
-                    with ui.row().classes("cycle-row items-center gap-1 w-full") as crow:
-                        crow.props["data-action"] = c.action_id   # stable row identity across rerenders
-                        name_lbl = ui.label(f"{name}:").classes("cycle-name row-action")
-                        left = ui.label("<").classes("cycle-arrow cycle-left")
-                        val_html = _label_value_html(action) if action is not None else None
-                        if val_html is not None:
-                            # rich value (theme swatch): HTML, rebuilt on every cycle
+                    # Use the cycle_row widget for standard cycle rows
+                    val_html = _label_value_html(action) if action is not None else None
+                    if val_html is not None:
+                        # Rich value (theme swatch): HTML, rebuilt on every cycle - keep custom rendering
+                        with ui.row().classes("cycle-row items-center gap-1 w-full") as crow:
+                            crow.props["data-action"] = c.action_id
+                            name_lbl = ui.label(f"{name}:").classes("cycle-name row-action")
+                            left = ui.label("<").classes("cycle-arrow cycle-left")
                             val = ui.element("div").classes("cycle-value row-action")
                             with val:
                                 ui.html(val_html)
-                        else:
-                            val = ui.label(val_txt if val_txt else str(_cycle_value(action))).classes("cycle-value row-action")
-                        right = ui.label(">").classes("cycle-arrow cycle-right")
-                        left.on("click", lambda a=action, v=val: _cycle(a, v, -1, st))
-                        right.on("click", lambda a=action, v=val: _cycle(a, v, +1, st))
-                        # csl parity: clicking the action item itself == Enter/click == ▶ (+1)
-                        name_lbl.on("click", lambda a=action, v=val: _cycle(a, v, +1, st))
-                        val.on("click", lambda a=action, v=val: _cycle(a, v, +1, st))
-                    # Phase 3 keyboard contract: the row is focusable; while IT is focused,
-                    # ArrowLeft/Right step and Enter/Space activate (+1 like click). Keys in
-                    # the search input never reach here (the handler is on the row only).
-                    crow.props('tabindex="0"')
-                    crow.on("keydown", lambda e, a=action, v=val: _cycle_key(e, a, v, st))
+                            right = ui.label(">").classes("cycle-arrow cycle-right")
+                            left.on("click", lambda a=action, v=val: _cycle(a, v, -1, st))
+                            right.on("click", lambda a=action, v=val: _cycle(a, v, +1, st))
+                            name_lbl.on("click", lambda a=action, v=val: _cycle(a, v, +1, st))
+                            val.on("click", lambda a=action, v=val: _cycle(a, v, +1, st))
+                        crow.props('tabindex="0"')
+                        crow.on("keydown", lambda e, a=action, v=val: _cycle_key(e, a, v, st))
+                    else:
+                        # Standard cycle row - use the widget
+                        value_text = val_txt if val_txt else str(_cycle_value(action))
+                        crow = cycle_row(name, value_text, lambda d, a=action, v_st=st: _cycle(a, None, d, v_st))
+                        crow.props["data-action"] = c.action_id
+                        # The widget handles its own click/keyboard handlers
             elif c.kind == "nav":
                 # Continuation plan Phase 1: the route comes from RenderedControl.target
                 # (Action.nav_target metadata) — run() is NEVER called at render time
@@ -1273,6 +1278,38 @@ def build() -> None:
                 _ui.button("Add", on_click=_on_add)
             paint_rows()
 
+    if os.environ.get("FA_GUI_TEST_WIDGETS") == "1":
+        # C2 test-only page: mounts every theme widget with a VISIBLE effect per widget
+        # (counter labels / aria-checked / expanded body) so delivery tests assert real
+        # effects, not handler logs. Never renders in production (env unset).
+        @ui.page("/test_widgets")
+        def test_widgets_page():
+            from fa_gui.theme.widgets import (outline_button, action_link, menu_row, switch,
+                                              cycle_row, text_input, harmonica, HarmonicaRow)
+            counters = {"btn": 0, "menu": 0, "cycle": 2}
+            with ui.column().classes('w-full gap-4'):
+                btn_lbl = ui.label('btn clicks: 0').props('data-test="btn-count"')
+                def _btn(c=counters, lbl=btn_lbl):
+                    c['btn'] += 1
+                    lbl.set_text(f'btn clicks: {c["btn"]}')
+                outline_button('Save', _btn)
+                action_link('Sign up', 'https://example.com/signup')
+                menu_lbl = ui.label('menu clicks: 0').props('data-test="menu-count"')
+                def _menu(c=counters, lbl=menu_lbl):
+                    c['menu'] += 1
+                    lbl.set_text(f'menu clicks: {c["menu"]}')
+                menu_row('Hide provider', _menu, data={'hide-provider': 'test'})
+                switch(False, lambda on: None).props('data-test="switch"')
+                cyc_lbl = ui.label('cycle: 2').props('data-test="cycle-count"')
+                def _cyc(d, c=counters, lbl=cyc_lbl):
+                    c['cycle'] = (c['cycle'] + d) % 5
+                    lbl.set_text(f'cycle: {c["cycle"]}')
+                cycle_row('Tier', '2', _cyc).props('data-test="cycle"')
+                text_input('API Key', password=True).props('data-test="input"')
+                harmonica([HarmonicaRow('key1', 'Provider One', '✓ Saved', lambda: ui.label('Body content')),
+                           HarmonicaRow('key2', 'Provider Two', '· Missing', lambda: ui.label('Body two'))]
+                          ).props('data-test="harmonica"')
+
     @ui.page("/{full_path:path}")
     async def screen_or_catchall(client, full_path: str):
         # registered LAST so it never shadows the real routes. Known screen targets render
@@ -1523,45 +1560,26 @@ def build() -> None:
             # 2026-12-01 csl parity: a harmonica (accordion) — one collapsible row per provider,
             # triangle header with live Saved/Missing status, detail expands with signup link
             # and the contextual Add key
-            with ui.column().classes("w-full gap-1 apikeys-list"):
-                for slug, name, _sc, url, files in scr.PROVIDERS:
-                    try:
-                        status = scr._get_provider_status(slug, files)
-                    except Exception:
-                        status = "Unknown"
-                    open_ = {"v": False}
-                    # 2026-12-01 alignment: header is a 2-column row — provider name flush with
-                    # the headline, checkmark in its own fixed-width right column so every row's
-                    # status lines up identically
-                    hdr = ui.row().classes("w-full items-center flex-nowrap menu-item group-header row-action")
-                    hdr.props["data-provider"] = slug
-                    _glyph = "✓" if "Saved" in status else "·"
-                    with hdr:   # children INSIDE the clickable row (2efafbd1 left it empty — 2px strip)
-                        # csl parity: the header CARRIES the status text ("NVIDIA: ✅ Saved") —
-                        # a glyph-only column said nothing (B2 label finding, 2026-12-04)
-                        _hdr_lbl = ui.label(f"▸ {name}: {status}").classes("grow min-w-0")
-                        _st_lbl = ui.label(_glyph).classes("w-10 text-right provider-status shrink-0")
-                    box = ui.column().classes("w-full gap-1 pl-4")
-                    box.props["style"] = "display:none"
+            _api_status_refs = {}   # slug -> harmonica status-label holder (refreshed on save)
+            rows = []
+            for slug, name, _sc, url, files in scr.PROVIDERS:
+                try:
+                    status = scr._get_provider_status(slug, files)
+                except Exception:
+                    status = "Unknown"
 
-                    def _toggle(h=hdr, hl=_hdr_lbl, b=box, o=open_):
-                        o["v"] = not o["v"]
-                        hl.set_text(("▾ " if o["v"] else "▸ ") + hl.text[2:])
-                        b.props["style"] = "" if o["v"] else "display:none"
-                    hdr.on("click", _toggle)
-                    with box:
-                        if url:
-                            # csl parity phrasing (2026-12-01): "Open {name} signup page"
-                            ui.link(f"Open {name} signup page", url, new_tab=True).classes("action-link")
-
-                        def _open_add(s=slug, nm=name, st=_st_lbl, fl=files, hl=_hdr_lbl, o=open_):
-                            # 2026-12-01: Add key opens an INLINE dialog (csl behavior), not a new
-                            # page; the input is tile-styled (.gui-input)
+                # Build the body content for this provider
+                def _make_build_body(s=slug, nm=name, u=url, fl=files):
+                    def _build_body():
+                        # signup link
+                        if u:
+                            action_link(f"Open {nm} signup page", u)
+                        # Add key dialog
+                        def _open_add():
                             from nicegui import ui as _ui
                             with _ui.dialog() as dlg, _ui.card().classes("w-full max-w-md"):
                                 _ui.label(f"API key/token for {nm} (hidden):").classes("text-lg font-bold")
-                                field = _ui.input("key").classes("w-full gui-input")
-                                field.props('type="password"')
+                                field = text_input("key", password=True)
                                 warn = _ui.label("").classes("text-red-500")
 
                                 def _save():
@@ -1581,7 +1599,7 @@ def build() -> None:
                                         warn.set_text(f"Unknown provider: {s}")
                                         return
                                     keys_dir = _P(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
-                                    try:   # the Store can refuse on OPEN too (symlinked/loose dir) — show it
+                                    try:
                                         with mod.Store(keys_dir) as store:
                                             missing = [n for n in prov.files if store.state(n) == "missing"]
                                             if not missing:
@@ -1593,26 +1611,23 @@ def build() -> None:
                                         warn.set_text(f"{prov.name}: {exc}")
                                         return
                                     _ui.notify(f"Saved {missing[0]} for {prov.name}", type="positive")
-                                    try:   # csl parity: status flips live, no reload
-                                        new_status = scr._get_provider_status(s, fl)
-                                        st.set_text("✓" if "Saved" in new_status else "·")
-                                        hl.set_text(("▾ " if o["v"] else "▸ ") + f"{nm}: {new_status}")
-                                    except Exception as exc:   # never silent: the saved key is fine, the glyph is stale
-                                        print(f"fa_gui: api-keys status refresh failed: {exc!r}", file=sys.stderr)
+                                    # Refresh the header status live via the widget's status_ref
+                                    ref = _api_status_refs.get(s)
+                                    if ref is not None and ref.get("v") is not None:
+                                        ref["v"].set_text("✓")
                                     dlg.close()
 
                                 with _ui.row():
-                                    _ui.button("Save", on_click=_save).props('flat unelevated no-caps').classes("btn-outline")
-                                    _ui.button("Cancel", on_click=dlg.close).props('flat unelevated no-caps').classes("btn-outline")
+                                    outline_button("Save", _save)
+                                    outline_button("Cancel", dlg.close)
                             dlg.open()
 
-                        ui.button(f"Add {name} key", on_click=lambda f=_open_add: f()   # pin THIS row's handler (late binding hit the last row)
-                                  ).props('flat unelevated no-caps').classes("btn-outline")
-                        # csl parity: the third accordion row hides/shows the provider in the
-                        # remote choose-model list (key stays on disk)
-                        _hidden_lbl = {"v": None}
+                        outline_button(f"Add {nm} key", _open_add)
 
-                        def _hide_row(s=slug, _hidden_lbl=_hidden_lbl):   # bind THIS row's label (late-binding wrote the last row's)
+                        # Hide/show provider row
+                        hidden_lbl = {"v": None}
+
+                        def _hide_row(s=slug, hidden_lbl=hidden_lbl):
                             s_set = get_settings()
                             hidden = list(getattr(s_set, "hidden_providers", None) or [])
                             if s in hidden:
@@ -1622,19 +1637,25 @@ def build() -> None:
                             s_set.hidden_providers = hidden
                             if getattr(s_set, "on_hidden_providers_saved", None):
                                 s_set.on_hidden_providers_saved(hidden)
-                            _hidden_lbl["v"].set_text(_hide_label(s))
+                            hidden_lbl["v"].set_text(_hide_label(s))
 
                         def _hide_label(s=slug):
-                            # csl parity (0.51.0 user): the toggle STATES its current side —
-                            # "Hide nvidia in the choose-model list (currently shown)"
                             s_set = get_settings()
                             hidden = s in set(getattr(s_set, "hidden_providers", None) or [])
                             return (f"{'Show' if hidden else 'Hide'} {s} in the choose-model list "
                                     f"({'currently hidden' if hidden else 'currently shown'})")
 
-                        _hidden_lbl["v"] = ui.label(_hide_label(slug)).classes("menu-item row-action")
-                        _hidden_lbl["v"].props["data-hide-provider"] = slug
-                        _hidden_lbl["v"].on("click", _hide_row)
+                        menu_row(_hide_label(slug), _hide_row, data={"hide-provider": slug})
+                    return _build_body
+
+                ref = {}
+                rows.append(HarmonicaRow(slug, f"{name}: {status}", "✓" if "Saved" in status else "·",
+                                         _make_build_body(s=slug, nm=name, u=url, fl=files),  # factory -> body fn
+                                         status_ref=ref))
+                _api_status_refs[slug] = ref
+
+            with ui.column().classes("w-full gap-1 apikeys-list"):
+                harmonica(rows)
         if full_path.startswith("runtime_versions:"):
             # csl parity: the version list csl's VersionsScreen shows as an OptionList —
             # clicking a row runs the op for that version (remove confirms first)

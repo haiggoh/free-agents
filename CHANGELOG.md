@@ -2,6 +2,16 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Feat — C2: liftable theme widget components (bin/fa_gui/theme/widgets.py)
+- `outline_button`, `action_link`, `menu_row`, `switch`, `cycle_row`, `text_input`, and
+  `harmonica(HarmonicaRow)` with the plan's exact signatures; all app.py call sites ported
+  (api_keys harmonica, Save/Cancel/Add-key buttons, signup links, Hide row, cycle/switch rows).
+- Widget fixes found by testing: switch wrapper's `aria-checked` now syncs on toggle; harmonica
+  bodies build eagerly (late-append broke on prefetch rerender); `HarmonicaRow.status_ref` lets
+  the api_keys save path flip the header status live. Test-only page `/test_widgets` gated by
+  `FA_GUI_TEST_WIDGETS=1`; 8 delivery tests + 7 unit contract tests, all green; api_keys/
+  download/rate_limiter browser tests green after the port.
+
 ### Fix — F5: action-key dispatch is per-client, not process-global
 - `_run_action` keyed one-letter actions off the process-global `last_scr` (whichever client
   built a page last), so two clients could collide (e.g. runtime's Repair key "e" opened the
