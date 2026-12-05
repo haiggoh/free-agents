@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.70.2] — unreleased
+## [0.70.2] — 2026-12-05 — a resumed session gets a takeover again on its next budget wall
 
 ### Fixed
 - **A session resumed after its first takeover never got a second one.** `fa-takeover auto`
