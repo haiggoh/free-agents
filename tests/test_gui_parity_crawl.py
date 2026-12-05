@@ -551,6 +551,8 @@ def test_every_csl_label_is_on_the_gui_page(crawl, target):
     page = crawl.page
     page.goto(crawl.url(target))
     _wait_ready(page)
+    # wait for rows/headers to exist before expanding (prefetch rerender can land after ready)
+    page.wait_for_selector("[data-provider], .group-header, .action-row, .model-row, .empty-state, .gui-input", timeout=20000)
     _expand_all(page)
     _wait_stable(page, timeout=8000)
     text = norm(_body_text(page))

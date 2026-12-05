@@ -108,15 +108,17 @@ def cycle_row(name: str, value: str, on_step: Callable[[int], None]) -> ui.row:
     row = ui.row().classes('cycle-row items-center gap-1 w-full')
     row.props['data-action'] = name
     with row:
-        ui.label(f'{name}:').classes('cycle-name row-action')
+        name_lbl = ui.label(f'{name}:').classes('cycle-name row-action')
         left = ui.label('<').classes('cycle-arrow cycle-left')
         val = ui.label(value).classes('cycle-value row-action')
         right = ui.label('>').classes('cycle-arrow cycle-right')
+        name_lbl.on('click', lambda os=on_step: os(+1))  # csl parity: name click = +1 like value
         left.on('click', lambda os=on_step: os(-1))
         right.on('click', lambda os=on_step: os(+1))
         val.on('click', lambda os=on_step: os(+1))  # csl parity: click value = right arrow
     row.props('tabindex="0"')
     row.on('keydown', lambda e, os=on_step: _cycle_key(e, os))
+    row.value_label = val   # callers point _cycle's label-update at the VISIBLE value
     return row
 
 

@@ -754,7 +754,7 @@ def build() -> None:
                     else:
                         # Standard cycle row - use the widget
                         value_text = val_txt if val_txt else str(_cycle_value(action))
-                        crow = cycle_row(name, value_text, lambda d, a=action, v_st=st: _cycle(a, None, d, v_st))
+                        crow = cycle_row(name, value_text, lambda d, a=action, s=st: _cycle(a, crow.value_label, d, s))
                         crow.props["data-action"] = c.action_id
                         # The widget handles its own click/keyboard handlers
             elif c.kind == "nav":
@@ -1649,7 +1649,7 @@ def build() -> None:
                         # Hide/show provider row
                         hidden_lbl = {"v": None}
 
-                        def _hide_row(s=slug, hidden_lbl=hidden_lbl):
+                        def _hide_row(s=s, hidden_lbl=hidden_lbl):   # s = factory-bound slug (loop var is late)
                             s_set = get_settings()
                             hidden = list(getattr(s_set, "hidden_providers", None) or [])
                             if s in hidden:
@@ -1661,13 +1661,13 @@ def build() -> None:
                                 s_set.on_hidden_providers_saved(hidden)
                             hidden_lbl["v"].set_text(_hide_label(s))
 
-                        def _hide_label(s=slug):
+                        def _hide_label(s=s):
                             s_set = get_settings()
                             hidden = s in set(getattr(s_set, "hidden_providers", None) or [])
                             return (f"{'Show' if hidden else 'Hide'} {s} in the choose-model list "
                                     f"({'currently hidden' if hidden else 'currently shown'})")
 
-                        menu_row(_hide_label(slug), _hide_row, data={"hide-provider": slug})
+                        hidden_lbl["v"] = menu_row(_hide_label(s), _hide_row, data={"hide-provider": s})
                     return _build_body
 
                 ref = {}

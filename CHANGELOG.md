@@ -2,6 +2,12 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Fix — M3 regression sweep (C2/C3 port fallout, found by the crawler)
+- harmonica hide-row bound the loop variable late (wrong provider's label) and its label
+  update was dropped (`hidden_lbl["v"]` never assigned); cycle rows passed `None` as the
+  value label so clicks had no visible effect and the name label had no handler; the crawl
+  label test expanded before prefetch rendered the headers. All fixed; crawl params green.
+
 ### Docs — C5: Phase-D plan written (theme/renderer.py MenuScreen/MenuAction Protocol)
 - `docs/superpowers/plans/2026-12-05-nicegui-theme-renderer.md`: Protocols list exactly the
   attributes the render closures read (measured by grep 2026-12-05); renderer moves to
