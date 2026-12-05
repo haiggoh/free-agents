@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.70.3] — unreleased
+## [0.70.3] — 2026-12-05 — fa-takeover verify waits for the actual read, not just the successor transcript
 
 ### Fixed
 - **`fa-takeover verify` could false-fail a cold-started successor.** The wait loop broke as
