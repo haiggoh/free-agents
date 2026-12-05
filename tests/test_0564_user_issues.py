@@ -104,22 +104,23 @@ class VibrancyMaterialTests(unittest.TestCase):
         # 2026-11-20 spec: light -> mediumLight, dark -> ultraDark (spike-verified in Task 5)
         # 2026-11-20 user iteration: at 0% opacity mediumLight vs ultraDark were too close —
         # light mode takes the BRIGHTEST material (Light); dark stays at the darkest (ultraDark)
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin" / "fa_gui"))
-        from fa_gui.native_window import material_name_for
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+        from fa_gui.theme.shell.native_window import material_name_for
         self.assertEqual(material_name_for(True), "ultraDark")
         self.assertEqual(material_name_for(False), "light")
 
     def test_follow_system_key_defaults_off_and_validates(self):
-        import fa_gui.appearance as ap
-        self.assertIs(ap.DEFAULTS["follow_system_appearance"], False)
+        from fa_gui.theme.shell.appearance import DEFAULTS, save
         import tempfile
+        # user 2026-11-22 ruling: follow-system is ON by default (the old False pin was stale)
+        self.assertIs(DEFAULTS["follow_system_appearance"], True)
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "a.json"
             with self.assertRaises(ValueError):
-                ap.save(p, {"follow_system_appearance": "yes"})
+                save(p, {"follow_system_appearance": "yes"})
 
     def test_dark_mode_resolution_store_wins_by_default(self):
-        from fa_gui.native_window import resolve_dark_mode, is_system_dark
+        from fa_gui.theme.shell.native_window import resolve_dark_mode, is_system_dark
         # store wins when follow_system_appearance is off (the default)
         self.assertTrue(resolve_dark_mode({"dark_mode": True, "follow_system_appearance": False}, system_dark=False))
         self.assertFalse(resolve_dark_mode({"dark_mode": False, "follow_system_appearance": False}, system_dark=True))
@@ -133,21 +134,21 @@ class VibrancyMaterialTests(unittest.TestCase):
     @unittest.skipUnless(_HAVE_PYWEBVIEW, "pywebview lives only in the GUI venv")
     def test_patch_applies_idempotently_and_marks_wrapper(self):
         import webview
-        from fa_gui import native_window as nw
+        from fa_gui.theme.shell.native_window import apply_vibrancy_patch
         from webview.platforms import cocoa
-        nw.apply_vibrancy_patch()
+        apply_vibrancy_patch()
         self.assertTrue(getattr(cocoa.BrowserView.__init__, "_fa_vibrancy_patch", False))
         wrapped = cocoa.BrowserView.__init__
-        nw.apply_vibrancy_patch()   # idempotent: no double wrap
+        apply_vibrancy_patch()   # idempotent: no double wrap
         self.assertIs(cocoa.BrowserView.__init__, wrapped)
 
     def test_patch_without_pywebview_is_a_noop(self):
         # runs everywhere: with webview present it is popped from sys.modules for the call
         import sys as _sys
-        from fa_gui import native_window as nw
+        from fa_gui.theme.shell.native_window import apply_vibrancy_patch
         saved = _sys.modules.pop("webview", None)
         try:
-            nw.apply_vibrancy_patch()   # must not raise without pywebview
+            apply_vibrancy_patch()   # must not raise without pywebview
         finally:
             if saved is not None:
                 _sys.modules["webview"] = saved

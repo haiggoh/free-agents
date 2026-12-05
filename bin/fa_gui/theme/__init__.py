@@ -1,4 +1,52 @@
-"""fa_gui theme — tokens + light/dark CSS, liftable to any NiceGUI project (plan C1)."""
+"""fa_gui theme — tokens + light/dark CSS, widget components, native shell (liftable)."""
 from .install import install
+from .shell import (
+    MATERIAL_BY_NAME,
+    material_name_for,
+    is_system_dark,
+    resolve_dark_mode,
+    resolved_dark,
+    set_on_change,
+    watch_key,
+    resolved_dark_from_disk,
+    apply_vibrancy_patch,
+    SCHEMA_VERSION,
+    DEFAULTS,
+    DEFAULT_OPACITY_BLUR_ACTIVE,
+    DEFAULT_OPACITY_NO_BLUR,
+    resolve_opacity,
+    tint_alpha,
+    PRESENTATIONS,
+    TILE_EMOJI_STYLES,
+    store_path,
+    load,
+    native_window_args,
+    save,
+)
 
-__all__ = ["install"]
+__all__ = [
+    "install",
+    # native_window
+    "MATERIAL_BY_NAME",
+    "material_name_for",
+    "is_system_dark",
+    "resolve_dark_mode",
+    "resolved_dark",
+    "set_on_change",
+    "watch_key",
+    "resolved_dark_from_disk",
+    "apply_vibrancy_patch",
+    # appearance
+    "SCHEMA_VERSION",
+    "DEFAULTS",
+    "DEFAULT_OPACITY_BLUR_ACTIVE",
+    "DEFAULT_OPACITY_NO_BLUR",
+    "resolve_opacity",
+    "tint_alpha",
+    "PRESENTATIONS",
+    "TILE_EMOJI_STYLES",
+    "store_path",
+    "load",
+    "native_window_args",
+    "save",
+]

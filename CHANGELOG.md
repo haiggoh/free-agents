@@ -2,6 +2,14 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Feat — C4: native window shell into theme/shell/
+- `bin/fa_gui/native_window.py` + `appearance.py` moved to `bin/fa_gui/theme/shell/`;
+  `fa_gui.native_window` / `fa_gui.appearance` remain as one-line re-export shims (Phase D
+  removes them). Liftable test covers `theme/shell/`; barrier excludes it (pywebview/AppKit
+  allowed there). `test_two_windows_dark_sidecar_isolated` pins the two-store sidecar
+  isolation. Also fixed a stale default pin in test_0564 (follow_system_appearance is ON by
+  the 2026-11-22 ruling).
+
 ### Feat — C3: default-widget barrier + design-delta record
 - `FORBIDDEN_DEFAULTS` + `THEMED_BUTTON_CLASSES` in `theme/widgets.py`; AST scanner in
   `tests/test_gui_theme_barrier.py` flags any stock `ui.button/switch/input/...` outside

@@ -14,8 +14,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin" / "fa_gui"))
-import native_window as nw  # noqa: E402
+from fa_gui.theme.shell import native_window as nw  # noqa: E402
 
 
 class FakeVEV:

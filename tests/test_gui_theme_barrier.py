@@ -146,10 +146,10 @@ def scan_forbidden_calls(source: str, package: str = "") -> list[tuple[int, str]
 # ------------------------------------------------------------------ test 1: no stock widgets ----
 
 def test_no_stock_widgets_outside_theme():
-    """AST over bin/fa_gui/**/*.py except theme/widgets.py; resolves every nicegui alias
+    """AST over bin/fa_gui/**/*.py except theme/widgets.py and theme/shell/; resolves every nicegui alias
     and flags calls to any FORBIDDEN_DEFAULTS key."""
     py_files = sorted(p for p in SRC.rglob("*.py")
-                      if "__pycache__" not in p.parts and p != THEME_WIDGETS)
+                      if "__pycache__" not in p.parts and p != THEME_WIDGETS and "theme/shell" not in p.parts)
     assert py_files, "no source files to scan — is the package missing?"
 
     all_hits: list[tuple[str, int, str]] = []  # (file, line, forbidden)
