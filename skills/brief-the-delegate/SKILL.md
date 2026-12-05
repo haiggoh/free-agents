@@ -29,6 +29,10 @@ If the delegate needs to generate large amounts of text (e.g., boilerplate, list
 1. **Identify risky claims:** Mark any assertion that requires verification (e.g., "this file exists", "this function is called").
 2. **Require evidence:** Ask the delegate to provide the source or proof for these claims.
 
+## Phrase prohibitions as DON'T → INSTEAD
+
+Every "never X" / "do not X" in a brief gets its positive alternative in the same sentence: "Don't X — instead, do Y". Bare negations are followed worst by open models (prohibited actions endorsed 77% under negated vs 24% affirmative phrasing; Truong et al. 2026). Keep the prohibition; add the INSTEAD.
+
 ## Example
 ```json
 {
@@ -44,7 +48,7 @@ If the delegate needs to generate large amounts of text (e.g., boilerplate, list
 ## Briefing a council (planner + cross-family judge) for lasting decisions
 For a *lasting* decision or a plan — not a mechanical edit — convene two delegates instead of one:
 1. **Planner:** gets the question plus the full relevant context; ask for the plan and its reasoning.
-2. **Judge:** gets the *plan* plus adversarial criteria, and must come from a **different model
+2. **Judge:** gets the *plan* plus adversarial criteria — including the premortem "assume the plan already failed — what is the most likely cause?" — and must come from a **different model
    family** than the planner — a same-family judge shares the planner's blind spots.
 3. **Decide independently:** synthesize both outputs with your own reasoning; neither delegate's
    output is the decision, and a judge that merely agrees is not a check. If no cross-family model
