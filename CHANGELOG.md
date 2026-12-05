@@ -2,6 +2,17 @@
 
 ## [unreleased] — feat/nicegui-frontend GUI work (2026-11-19/20, user-tested in the native window)
 
+### Feat — C3: default-widget barrier + design-delta record
+- `FORBIDDEN_DEFAULTS` + `THEMED_BUTTON_CLASSES` in `theme/widgets.py`; AST scanner in
+  `tests/test_gui_theme_barrier.py` flags any stock `ui.button/switch/input/...` outside
+  `theme/widgets.py` (all alias forms incl. plain `import nicegui.ui`); rendered sweep over
+  every `crawl_targets()` route in light+dark asserts no banned Quasar classes and themed,
+  un-styled buttons; `theme/README.md` records the design delta per widget with rulings.
+- Ported the last raw call sites (prompt-dialog Yes/No, search input, appearance switches,
+  selftest button); mutation-proven: a planted raw `ui.button` turns the AST test RED.
+- Fixed along the way: `nav_link` import, `_ui` imports dropped from two functions, switch
+  row toggles driving the wrapper's `aria-checked` directly (widget contract).
+
 ### Feat — C2: liftable theme widget components (bin/fa_gui/theme/widgets.py)
 - `outline_button`, `action_link`, `menu_row`, `switch`, `cycle_row`, `text_input`, and
   `harmonica(HarmonicaRow)` with the plan's exact signatures; all app.py call sites ported

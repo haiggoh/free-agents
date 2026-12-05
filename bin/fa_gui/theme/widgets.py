@@ -10,6 +10,27 @@ from typing import Callable
 from nicegui import ui
 
 
+# ------------------------------------------------------------------------- default-widget barrier ----
+# Stock NiceGUI calls we intentionally redesigned. Any call to these outside
+# bin/fa_gui/theme/widgets.py is a regression — the barrier test (C3) flags it.
+# Each entry: stock call path -> reason (user ruling + date/commit).
+FORBIDDEN_DEFAULTS: dict[str, str] = {
+    "ui.button": "flat outline buttons (no caps/shadow/primary blue) — user 2026-11-04, 41ac29c2",
+    "ui.switch": "aria-checked wrapper pill switch (stock q-toggle resisted restyling) — ea31a619",
+    "ui.toggle": "cycle_row widget with < value > and left/right arrows — user 2026-11-04",
+    "ui.checkbox": "used inside switch wrapper; raw checkbox not exposed — 2026-11-04",
+    "ui.expansion": "harmonica widget replaces q-expansion-item — user 2026-12-01, 41ac29c2",
+    "ui.input": "tile-styled gui-input class — user 2026-11-04, 41ac29c2",
+    "ui.select": "cycle_row / appearance_cycle replace q-select — user 2026-11-04",
+    "ui.radio": "never used; binary choices use switch — user 2026-11-04",
+    "ui.slider": "never used; numeric steppers use cycle arrows — user 2026-11-04",
+    "ui.link": "action_link (external, new tab) or nav_link (internal SPA) — 2026-12-02, 41ac29c2",
+}
+
+# The only button class our theme allows; every rendered .q-btn must carry this.
+THEMED_BUTTON_CLASSES = ("btn-outline",)
+
+
 @dataclass(frozen=True)
 class HarmonicaRow:
     """One collapsible row for the harmonica (accordion) widget.
@@ -37,6 +58,21 @@ def outline_button(text: str, on_click: Callable[[], None]) -> ui.button:
 def action_link(text: str, url: str) -> ui.link:
     """Link that opens in a new tab with action-link class."""
     return ui.link(text, url, new_tab=True).classes('action-link')
+
+
+def nav_link(text: str, target: str, on_click: Callable[[], None] | None = None) -> ui.link:
+    """Internal SPA navigation link with menu-item styling.
+
+    Uses NiceGUI's ui.link for proper <a> tag semantics and SPA routing.
+    If on_click is provided, it's called in addition to navigation.
+    """
+    def _handler():
+        if on_click:
+            on_click()
+    link = ui.link(text, target).classes('menu-item action-row nav-row')
+    if on_click:
+        link.on('click', _handler)
+    return link
 
 
 def menu_row(text: str, on_click: Callable[[], None], data: dict[str, str] | None = None) -> ui.label:
@@ -92,9 +128,10 @@ def _cycle_key(e, on_step: Callable[[int], None]) -> None:
         on_step(+1)
 
 
-def text_input(label: str, password: bool = False) -> ui.input:
-    """Tile-styled input with gui-input class."""
-    inp = ui.input(label).classes('w-full gui-input')
+def text_input(label: str, password: bool = False, placeholder: str = "",
+               cls: str = 'w-full gui-input') -> ui.input:
+    """Tile-styled input (gui-input class by default; pass cls for variants like gui-search)."""
+    inp = ui.input(label, placeholder=placeholder).classes(cls)
     if password:
         inp.props('type="password"')
     return inp

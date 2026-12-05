@@ -84,7 +84,8 @@ def build_selftest_page() -> None:
         await client.connected()
         write(connected=True)
 
-        ui.button("Round trip", on_click=click).props('id="roundtrip"')
+        from fa_gui.theme.widgets import outline_button
+        outline_button("Round trip", click).props('id="roundtrip"')
 
 
 def main(argv: list[str]) -> int:

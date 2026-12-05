@@ -278,7 +278,7 @@ def build() -> None:
 
     from fa_gui.theme import install
     from fa_gui.theme.widgets import (
-        outline_button, action_link, menu_row, switch, cycle_row, text_input, harmonica, HarmonicaRow
+        outline_button, action_link, menu_row, switch, cycle_row, text_input, harmonica, HarmonicaRow, nav_link
     )
 
     install()   # C1: tokens + light/dark CSS live in bin/fa_gui/theme/ (liftable)
@@ -521,8 +521,8 @@ def build() -> None:
         table. A click re-renders so the ✓ markers and the review row's count update."""
         from nicegui import ui as _ui
         with body:
-            _ui.label("Catalog (click to queue)").classes("group-header")
-            nav = _ui.button("✏️ Edit overlay catalog", on_click=lambda: _ui.navigate.to("/catalog"))
+            ui.label("Catalog (click to queue)").classes("group-header")
+            nav = outline_button("✏️ Edit overlay catalog", on_click=lambda: ui.navigate.to("/catalog"))
             nav.props["data-nav"] = "catalog"
             for alias, e in sorted(scr.entries.items()):
                 queued = alias in scr.queue
@@ -721,12 +721,11 @@ def build() -> None:
                         sw = switch(_binary_on(action), lambda on, a=action, v=ui_label_val: _toggle_binary(a, on, v))
                         sw.props["aria-label"] = name
                         def _row_toggle(a=action, s=sw, v=ui_label_val):
-                            # click on the item == the switch: sync its visual, apply the value.
-                            # _toggle_binary puts the EXACT choice, so a double fire is a no-op.
+                            # click on the item == the switch: sync the wrapper's aria-checked
+                            # (the widget's contract), apply the value. _toggle_binary puts the
+                            # EXACT choice, so a double fire is a no-op.
                             new_on = not _binary_on(a)
-                            s.set_value(new_on)
-                            if hasattr(s, '_sync_aria'):
-                                s._sync_aria(new_on)
+                            s.props['aria-checked'] = str(new_on).lower()
                             _toggle_binary(a, new_on, v)
                         name_lbl.on("click", _row_toggle)
                         ui_label_val.on("click", _row_toggle)
@@ -786,12 +785,12 @@ def build() -> None:
                     row.props["data-target"] = "quit"
                     row.on("click", _quit_app)
                 elif use_tile:
-                    row = ui.link("", f"/{target}").classes(
+                    row = nav_link("", f"/{target}").classes(
                         "tile menu-item action-row nav-row" + (f" {tile_cls}" if tile_cls else ""))
                     _tile_label(row, c.label)
                     row.props["data-target"] = target
                 else:
-                    row = ui.link(c.label, f"/{target}").classes("menu-item action-row nav-row")
+                    row = nav_link(c.label, f"/{target}").classes("menu-item action-row nav-row")
                     row.props["data-target"] = target
             else:
                 lbl = action.label if action is not None else None
@@ -1048,13 +1047,12 @@ def build() -> None:
                         v.set_text("ON" if on else "OFF")
                         ap.save(store, patch)
 
-                    sw = ui.checkbox("", value=bool(doc[key]),
-                                     on_change=lambda e, k=key, v=val: _set(e.value, k, v)).classes("switch")
+                    sw = switch(bool(doc[key]), lambda on, k=key, v=val: _set(on, k, v))
 
                     def _row_toggle(k=key, v=val, s=sw):
                         # csl parity: clicking the name or the value acts like the switch
                         new_on = not ap.load(store).get(k, False)
-                        s.set_value(new_on)
+                        s.props['aria-checked'] = str(new_on).lower()   # wrapper IS the state
                         _set(new_on, k, v)
 
                     name_lbl.on("click", _row_toggle)
@@ -1105,7 +1103,7 @@ def build() -> None:
                 render_rows(scr, st)
             wire_rerender(body, m.Nav(target, m.HOME_OWNED), st)
             with body:
-                search = ui.input(placeholder="type to filter models").classes("gui-search w-full")
+                search = text_input("", placeholder="type to filter models", cls="gui-search w-full")
                 list_box = ui.column().classes("w-full gap-1 lane-list")
                 # 2026-12-01: lane lists are VISIBLE by default — csl's lane screens show the
                 # roster directly ("Choose model" only toggles in the lowkey chooser)
@@ -1236,8 +1234,8 @@ def build() -> None:
         await client.connected()
         body = render_shell("Local model catalog (overlay store)", "")
         with body:
-            _ui.label(str(store)).classes("text-xs opacity-70")
-            rows_box = _ui.column().classes("w-full gap-1")
+            ui.label(str(store)).classes("text-xs opacity-70")
+            rows_box = ui.column().classes("w-full gap-1")
 
             def paint_rows():
                 rows_box.clear()
@@ -1245,14 +1243,14 @@ def build() -> None:
                     try:
                         rows = co.read_rows(store)
                     except co.OverlayWriteError as e:
-                        _ui.label(f"invalid store: {e}").classes("text-red-500")
+                        ui.label(f"invalid store: {e}").classes("text-red-500")
                         rows = []
                     for r in rows:
-                        with _ui.row().classes("menu-item w-full"):
-                            _ui.label(f"{r['alias']}  ·  {r['name']}  ·  {r['size_gb']} GB  [{r['serve']}]")
+                        with ui.row().classes("menu-item w-full"):
+                            ui.label(f"{r['alias']}  ·  {r['name']}  ·  {r['size_gb']} GB  [{r['serve']}]")
                             async def _on_rm(a=r["alias"]):
                                 await remove_row(a)
-                            rm = _ui.button("✕", on_click=_on_rm)
+                            rm = outline_button("✕", on_click=_on_rm)
                             rm.props["data-remove"] = r["alias"]
             async def _refresh_catalog_cache():
                 # repopulate OFF the UI thread after the pop: a cache-miss load on the next
@@ -1281,16 +1279,16 @@ def build() -> None:
                 loader.cache.pop("catalog", None)
                 paint_rows()
                 await _refresh_catalog_cache()
-            with _ui.row().classes("w-full gap-2"):
-                a = _ui.input("alias").props('data-add="alias"')
-                n = _ui.input("display name").props('data-add="name"')
-                rp = _ui.input("hf repo").props('data-add="repo"')
-                sz = _ui.input("size GB").props('data-add="size"')
-                gr = _ui.input("groups (comma)").props('data-add="groups"')
-                sv = _ui.input("serve (rapid|vllm-mlx|…)").props('data-add="serve"')
+            with ui.row().classes("w-full gap-2"):
+                a = text_input("alias").props('data-add="alias"')
+                n = text_input("display name").props('data-add="name"')
+                rp = text_input("hf repo").props('data-add="repo"')
+                sz = text_input("size GB").props('data-add="size"')
+                gr = text_input("groups (comma)").props('data-add="groups"')
+                sv = text_input("serve (rapid|vllm-mlx|…)").props('data-add="serve"')
                 async def _on_add():
                     await add_row(a.value, n.value, rp.value, sz.value, gr.value, sv.value)
-                _ui.button("Add", on_click=_on_add)
+                outline_button("Add", on_click=_on_add)
             paint_rows()
 
     if os.environ.get("FA_GUI_TEST_WIDGETS") == "1":
@@ -1346,7 +1344,7 @@ def build() -> None:
             _b = render_shell("Warning", "")
             with _b:
                 ui.label(_msg).classes("menu-item text-red-500").props('data-warn="msg"')
-                ui.link("🏠 Back to Home", "/home").classes("menu-item nav-row").props('data-target="home"')
+                nav_link("🏠 Back to Home", "/home").classes("menu-item nav-row").props('data-target="home"')
             return
         if target not in ("quit", "back"):          # not pages — handled by the launcher
             try:
@@ -1401,17 +1399,15 @@ def build() -> None:
                         _ui.notify("launchd unchanged — nothing was run")
                         dlg.close()
                     with _ui.row():
-                        _ui.button("Yes", on_click=lambda: _confirm_prompt(scr, target, _st, dlg))
-                        _ui.button("No", on_click=_launchd_no)
+                        outline_button("Yes", lambda: _confirm_prompt(scr, target, _st, dlg))
+                        outline_button("No", _launchd_no)
                     dlg.open()
                     return
                 elif payload and payload.get("kind") == "input":
                     # typed prompt (prompt:session / prompt:oneshot / prompt:keys:key):
                     # Yes validates exactly like csl and applies the value
                     _ui.label(payload["prompt"])
-                    field = _ui.input("text").classes("w-full")
-                    if payload.get("password"):
-                        field.props('type="password"')
+                    field = text_input("text", password=bool(payload.get("password")))
                     warn = _ui.label("").classes("text-red-500")
 
                     def _save_api_key(slug: str, value: str) -> str:
@@ -1469,22 +1465,22 @@ def build() -> None:
 
                     field.on("keydown", lambda e: e.action == "Enter" and _submit_input())
                     with _ui.row():
-                        _ui.button("Yes", on_click=_submit_input)
-                        _ui.button("No", on_click=dlg.close)
+                        outline_button("Yes", _submit_input)
+                        outline_button("No", dlg.close)
                     dlg.open()
                     return
                 else:
                     _ui.label("Confirm?")
                 with _ui.row():
-                    _ui.button("Yes", on_click=lambda: _confirm_prompt(scr, target, _st, dlg))
-                    _ui.button("No", on_click=dlg.close)
+                    outline_button("Yes", lambda: _confirm_prompt(scr, target, _st, dlg))
+                    outline_button("No", dlg.close)
             dlg.open()
             return
         if scr is None:
             with ui.column().classes("w-full max-w-3xl mx-auto p-6 gap-3"):
                 ui.label(f"/{full_path}").classes("text-2xl font-bold")
                 ui.label("This screen is not built yet.").classes("text-sm opacity-70")
-                ui.link("🏠 Back to Home", "/home").classes("menu-item")
+                nav_link("🏠 Back to Home", "/home").classes("menu-item")
             return
         loader.leave_page(client=client.id)     # Phase 2: this client's old page is gone
         st = cstate(client)
