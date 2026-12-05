@@ -78,8 +78,8 @@ def browser():
 def test_api_keys_accordion_rows_clickable_hover_aligned(srv, browser):
     page = browser.new_page()
     page.goto(srv.url + "api_keys")
-    page.wait_for_selector(".apikeys-list > .group-header", timeout=30000)
-    rows = page.query_selector_all(".apikeys-list > .group-header")
+    page.wait_for_selector(".apikeys-list .group-header", timeout=30000)   # harmonica nests headers one level down
+    rows = page.query_selector_all(".apikeys-list .group-header")
     assert len(rows) >= 5, f"provider rows present: {len(rows)}"
     title_x = page.query_selector(".shell-root > div").bounding_box()["x"]  # headline (ui.label renders a div)
     for r in rows[:3]:

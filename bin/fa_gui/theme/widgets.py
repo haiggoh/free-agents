@@ -89,12 +89,13 @@ def switch(on: bool, on_toggle: Callable[[bool], None]) -> ui.element:
     """M3 pill switch: native checkbox styled via CSS.
     State lives on the wrapper's aria-checked (Quasar 3.19).
     """
-    wrapper = ui.element('div').classes('switch-wrapper')
+    # a <label> wrapper: clicking anywhere on the pill toggles the checkbox natively
+    wrapper = ui.element('label').classes('switch-wrapper switch')   # .switch + aria-checked both on the wrapper
     with wrapper:
         def _on_change(e, ot=on_toggle, w=wrapper):
             w.props['aria-checked'] = str(e.value).lower()   # wrapper state IS the contract
             ot(e.value)
-        cb = ui.checkbox('', value=on, on_change=_on_change).classes('switch')
+        cb = ui.checkbox('', value=on, on_change=_on_change)
         cb.props['aria-label'] = 'toggle'
         cb.props['role'] = 'switch'
         wrapper.props['aria-checked'] = str(on).lower()

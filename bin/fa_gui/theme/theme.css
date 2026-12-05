@@ -68,7 +68,7 @@
          child, so center it like the shell (max-w-3xl mx-auto p-4) and zero the header rows' extra
          left padding (menu-item's 1px 5px would offset them) */
       .apikeys-list { max-width: 48rem; margin: 0 auto; padding-left: 16px !important; padding-right: 16px !important; }
-      .apikeys-list > .group-header { padding-left: 0 !important; }
+      .apikeys-list .group-header { padding-left: 0 !important; }   /* harmonica nests headers one level down (C2) */
       /* 2026-12-01: tint color follows the dark-shell class in the SAME style recalc — no lag */
       #tint-layer { background: rgba(255,255,255,var(--ta,1)) !important; }
       body:has(.dark-shell) #tint-layer { background: rgba(20,20,20,var(--ta,1)) !important; }

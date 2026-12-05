@@ -66,8 +66,8 @@ def test_switch_aria_checked(widgets_page):
     p = widgets_page
     wrapper = p.locator('[data-test="switch"]')
     assert wrapper.get_attribute("aria-checked") == "false"
-    # the native input stays hidden (Quasar); the visible .q-checkbox wrapper is the click target
-    wrapper.locator('.q-checkbox').click()
+    # the pill wrapper is the visible click target (the native input stays hidden)
+    wrapper.click()
     wrapper.wait_for_function("(el) => el.getAttribute('aria-checked') === 'true'", timeout=5000)
     assert wrapper.get_attribute("aria-checked") == "true"
 
