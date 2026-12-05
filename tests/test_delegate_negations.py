@@ -1,9 +1,10 @@
 """Delegate prompts must pair every prohibition with its positive alternative.
 
-Evidence (canonical copy: lasting-plans skills/plan-airtight/references/inversion-evidence.md):
-bare negations are followed worst by LLMs and worsen with scale (Jang et al. 2022);
-open models endorsed prohibited actions 77% under negated vs 24% under affirmative
-phrasing (Truong et al. 2026). The rule: keep the prohibition, add the INSTEAD.
+Sentence-scoped, not line-scoped: one INSTEAD must not license a second bare
+prohibition in another sentence of the same line (milestone-QC finding
+2026-12-05, out-of-family review). Evidence: bare negations are followed worst
+by LLMs (Jang 2022; Truong 2026: 77% vs 24%); see lasting-plans
+skills/plan-airtight/references/inversion-evidence.md.
 """
 import re
 import unittest
@@ -16,20 +17,25 @@ PROMPTS = [
 ]
 BRIEF = ROOT / "skills" / "brief-the-delegate" / "SKILL.md"
 
-PROHIBITION = re.compile(r"(?i)\b(never|do not|don't)\b")
-# A prohibition line is paired when it also carries a positive alternative:
-# the word "instead", an arrow, or an imperative "do <verb>" that is not "do not".
-MARKER = re.compile(r"(?i)instead|→|\bdo (?!not\b)[a-z-]+")
+PROHIBITION = re.compile(r"(?i)\b(never|do not|don't|must not|shall not|avoid)\b")
+# A prohibition sentence is paired when it carries the word "instead", an
+# arrow, or an em-dash alternative clause ("— split it").
+MARKER = re.compile(r"(?i)instead|→|(?<=— )[A-Za-z]")
+SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def bare_sentences(text):
+    return [s for s in SENTENCE.split(text)
+            if s.strip() and PROHIBITION.search(s) and not MARKER.search(s)]
 
 
 class DelegateNegationTests(unittest.TestCase):
-    def test_no_bare_prohibition_line(self):
+    def test_no_bare_prohibition_sentence(self):
         bare = []
         for p in PROMPTS:
-            for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-                if PROHIBITION.search(line) and not MARKER.search(line):
-                    bare.append("%s:%d: %s" % (p.name, n, line[:80]))
-        self.assertEqual(bare, [], "prohibition lines without an alternative: %s" % bare)
+            for s in bare_sentences(p.read_text(encoding="utf-8")):
+                bare.append("%s: %s" % (p.name, s[:80]))
+        self.assertEqual(bare, [], "bare prohibition sentences: %s" % bare)
 
     def test_pinned_prompt_content_survives(self):
         # pinned by tests/test_routing_single_source_0540.py — these substrings
@@ -39,10 +45,22 @@ class DelegateNegationTests(unittest.TestCase):
                        "Never retry the same oversized call after that error — split it."):
             self.assertIn(needle, raw)
 
-    def test_brief_the_delegate_pairs_and_premortens(self):
+    def test_brief_section_pairs_prohibitions(self):
         sk = BRIEF.read_text(encoding="utf-8")
-        self.assertIn("## Phrase prohibitions as DON'T → INSTEAD", sk)
-        self.assertIn("assume the plan already failed", sk)
+        start = sk.index("## Phrase prohibitions as DON'T → INSTEAD")
+        end = sk.index("\n## ", start)
+        section = sk[start:end]
+        self.assertGreater(len(section), 100, "section gutted, header only")
+        self.assertEqual(bare_sentences(section), [],
+                         "section example must itself pair its prohibition")
+
+    def test_premortem_sits_in_judge_step(self):
+        sk = BRIEF.read_text(encoding="utf-8")
+        council = sk.index("## Briefing a council")
+        phrase = sk.index("assume the plan already failed")
+        decide = sk.index("3. **Decide", council)
+        self.assertLess(council, phrase)
+        self.assertLess(phrase, decide, "premortem phrase left the Judge step")
 
 
 if __name__ == "__main__":
