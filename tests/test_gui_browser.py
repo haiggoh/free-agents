@@ -1198,4 +1198,33 @@ def test_run_action_dispatches_on_per_client_screen(monkeypatch):
     assert nav == ["/runtime_versions:repair"], nav
     nav.clear()
     fa_app._run_action(act, {})  # pre-F5 shape (no per-client scr): global last_scr wins
-    assert nav == ["/prompt:cloud-probe"], nav
+    assert nav and nav[0].startswith("/prompt:cloud-probe/"), nav   # F6: token suffix appended
+
+
+def test_prompt_carries_emitting_screen_in_token():
+    # F6 (2026-12-05): a prompt: dialog must read the screen that EMITTED it, carried in the
+    # navigation token — not the process-global last_scr (another tab's screen) nor the
+    # global pending_tool.
+    import fa_gui.app as fa_app
+    import picker_core as pc
+    import session_picker_model as m
+    s = m.Settings()
+    download = pc.build_screen(m.Nav("download", m.HOME_OWNED), s, {}).screen
+    runtime = pc.build_screen(m.Nav("runtime", m.HOME_OWNED), s, {}).screen
+    old = fa_app.settings_state.get("last_scr")
+    fa_app.settings_state["last_scr"] = download   # another client owns the global
+    try:
+        url = fa_app._go_prompt("rt-remove", runtime, pending="tool:rt-op:remove:1.2.3")
+        path = url.lstrip("/")
+        target, token = path.split("/", 1)
+        assert url.startswith("/prompt:rt-remove/") and target == "prompt:rt-remove"
+        # the prompt page (catch-all) pops the token: same parse as app.py
+        src_scr, pending = fa_app._prompt_src.pop(token)
+        assert src_scr is runtime, "prompt payload must come from the emitting (runtime) screen"
+        assert pending == "tool:rt-op:remove:1.2.3"
+        assert fa_app.settings_state.get("last_scr") is download   # global untouched
+    finally:
+        if old is None:
+            fa_app.settings_state.pop("last_scr", None)
+        else:
+            fa_app.settings_state["last_scr"] = old

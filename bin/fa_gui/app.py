@@ -126,6 +126,18 @@ def get_settings():
     return _settings_state["settings"]
 
 
+_prompt_src: dict = {}   # F6 (2026-12-05): token -> (emitting screen, pending_tool) — carried
+                         # across the prompt navigation in the path, NOT in process-global state
+
+
+def _go_prompt(target: str, scr, pending: "str | None" = None) -> str:
+    """URL for a prompt: dialog that carries the emitting screen (+pending tool) in the path."""
+    from uuid import uuid4
+    token = uuid4().hex
+    _prompt_src[token] = (scr, pending)
+    return f"/prompt:{target}/{token}"
+
+
 def _runtime_backend() -> str:
     s = _settings_state.get("settings")
     return getattr(s, "runtime_backend", "rapid-mlx") if s else "rapid-mlx"
@@ -199,7 +211,7 @@ def _run_action(action, st: dict) -> None:
         # _run_probe inline: it asks first, then dispatches the argv through the launch
         # hook (the FA_GUI_LAUNCH_STUB in tests). B2 dead-row finding, 2026-12-04.
         from nicegui import ui as _ui
-        _ui.navigate.to("/prompt:cloud-probe")
+        _ui.navigate.to(_go_prompt("cloud-probe", st.get("scr") or settings_state.get("last_scr")))
         return
     res = action.run()
     # DownloadScreen's queue lives in per-client state (st["download_queue"]; the screen
@@ -221,13 +233,13 @@ def _run_action(action, st: dict) -> None:
         st["launch_req"](res)
     elif isinstance(res, m.Nav) and res.target.startswith("tool:rt-op:remove:"):
         # csl confirms a REMOVE through prompt:rt-remove before running it — same here
-        _settings_state["pending_tool"] = res.target
         from nicegui import ui as _ui
-        _ui.navigate.to("/prompt:rt-remove")
+        _ui.navigate.to(_go_prompt("rt-remove", st.get("scr") or settings_state.get("last_scr"),
+                                   pending=res.target))
     elif isinstance(res, m.Nav) and res.target == "tool:rl-reset":
         # csl's run_tool: rl-reset confirms through prompt:rl-reset first
         from nicegui import ui as _ui
-        _ui.navigate.to("/prompt:rl-reset")
+        _ui.navigate.to(_go_prompt("rl-reset", st.get("scr") or settings_state.get("last_scr")))
     elif isinstance(res, m.Nav) and res.target in TOOL_PAGES:
         # 2026-12-01: these two tool panels HAVE GUI pages — navigate, don't dispatch
         from nicegui import ui as _ui
@@ -242,7 +254,10 @@ def _run_action(action, st: dict) -> None:
         # an action that navigates (e.g. Download's Review → prompt:download-review):
         # route it; the catch-all renders prompt:* as a dialog
         from nicegui import ui as _ui
-        _ui.navigate.to(f"/{res.target}")
+        if res.target.startswith("prompt:"):
+            _ui.navigate.to(_go_prompt(res.target[len("prompt:"):], st.get("scr") or settings_state.get("last_scr")))
+        else:
+            _ui.navigate.to(f"/{res.target}")
     elif res is None and st.get("rerender"):
         # csl re-renders the row after every activating keypress: a run-only mutator
         # (rate limiter's 'Dispatch boost: on') must flip its OWN visible label too —
@@ -1142,7 +1157,7 @@ def build() -> None:
                                     continue
                                 mrow = ui.label(f"    {alias}  —  weights missing from disk").classes("menu-item model-row missing-row")
                                 mrow.props["data-missing"] = alias
-                                mrow.on("click", lambda a=alias: ui.navigate.to(f"/prompt:missing-cleanup:{a}"))
+                                mrow.on("click", lambda a=alias: ui.navigate.to(_go_prompt(f"missing-cleanup:{a}", scr)))
                         if not any_shown:
                             msg = ("No local models on disk yet — download some first"
                                    if target == "local" else
@@ -1317,6 +1332,12 @@ def build() -> None:
         # the catch-all with Back-to-Home — never a dead end.
         await client.connected()
         target = full_path
+        _ptoken = None
+        if "/" in target:   # F6: /prompt:<x>/<token> — split off the prompt-source token
+            _head, _tail = target.split("/", 1)
+            if _tail in _prompt_src:
+                _ptoken = _tail
+                target = _head
         scr = None
         if target.startswith("warn:"):
             # csl's warn: rows append the text to state_warnings (a notice); the GUI
@@ -1343,9 +1364,14 @@ def build() -> None:
         if st.get("launch_req") is None:
             st["launch_req"] = dispatch_launch
         if target.startswith("prompt:"):
-            # prompt:* dialogs (csl's typed confirmations): the payload comes from the
-            # screen that EMITTED the prompt (the last built screen) —
-            # build_screen itself has no prompt: target
+            # F6: the emitting screen + pending tool ride in the path token (per-client safe);
+            # fall back to this client's st["scr"], then the global, only for tokenless prompts
+            if _ptoken is not None:
+                _pscr, _ppending = _prompt_src.pop(_ptoken, (None, None))
+                if _ppending is not None:
+                    _settings_state["pending_tool"] = _ppending
+                if _pscr is not None:
+                    scr = _pscr
             scr = st.get("scr") or settings_state.get("last_scr") or scr
         if target.startswith("prompt:") and scr is not None:
             from nicegui import ui as _ui
@@ -1681,8 +1707,8 @@ def build() -> None:
                             def _run_op(v=_v, s2=scr2):
                                 if _op == "remove":
                                     # csl confirms a REMOVE through prompt:rt-remove first
-                                    _settings_state["pending_tool"] = f"tool:rt-op:remove:{v}"
-                                    ui.navigate.to("/prompt:rt-remove")
+                                    ui.navigate.to(_go_prompt("rt-remove", st.get("scr") or settings_state.get("last_scr"),
+                                                             pending=f"tool:rt-op:remove:{v}"))
                                 else:
                                     _argv = pc.tool_argv(f"tool:rt-op:{_op}:{v}", s2.backend, s2)
                                     if _argv and st.get("launch_req"):
