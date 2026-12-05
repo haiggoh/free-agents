@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.70.3] — unreleased
+
+### Fixed
+- **`fa-takeover verify` could false-fail a cold-started successor.** The wait loop broke as
+  soon as the successor's transcript existed (the launch prompt already names the handoff),
+  then checked for the nonce tool_result once. On a slow Terminal cold start the Read had
+  not landed yet, so verify printed `READ: no`, exited 5, and permanently recorded
+  `"verify": "timeout"` in launch.json while the successor read the handoff seconds later.
+  The loop now re-polls until the nonce actually enters the transcript (or the deadline
+  hits). Pre-existing since 458b0c99 (2026-11-19); found by the independent dispatch review
+  of the 0.70.2 milestone and confirmed against the code. New regression test lands the read
+  mid-wait (red on the old loop, green on the fix, mutation-checked both ways), plus a guard
+  that a never-read handoff still ends `READ: no` / exit 5 at the deadline.
+
 ## [0.70.2] — 2026-12-05 — a resumed session gets a takeover again on its next budget wall
 
 ### Fixed
