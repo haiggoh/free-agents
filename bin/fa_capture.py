@@ -369,7 +369,20 @@ def build_package(transcript_path: str, *, cwd=None, dest_route: str,
     bytes_total = len(instr_text) + sum(len(e[2]) for e in recent)
     bytes_included = len(instr_text) + sum(len(e[2]) for e in included)
 
-    takeover_id = "tk-" + now.astimezone(timezone.utc).strftime("%Y%m%d%H%M%S") + "-" + secrets.token_hex(4)
+    sid = _session_id(records, transcript_path)
+    title, title_source = session_title(records, sid)
+    if scanner is not None and title_source != "id":
+        try:
+            if scanner(title):  # a scanned title never reaches prompt/window/dir name
+                title, title_source = f"session {sid[:8]}", "id"
+        except Exception:
+            pass
+    project, branch, src_cwd = session_project_branch(records, cwd)
+
+    # 0.71.0 Task 3: keep the tk-<stamp>-<hex8> prefix (every lookup globs tk-*), append
+    # -<project>-<slug> so the directory says what the takeover is about.
+    takeover_id = ("tk-" + now.astimezone(timezone.utc).strftime("%Y%m%d%H%M%S") + "-"
+                   + secrets.token_hex(4) + "-" + _slugify(project) + "-" + _slugify(title))
     nonce = secrets.token_hex(8)
     manifest = {
         "schema_version": 1,
@@ -378,13 +391,16 @@ def build_package(transcript_path: str, *, cwd=None, dest_route: str,
         "created_at": now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         "reason": reason,
         "source": {
-            "session_id": _session_id(records, transcript_path),
+            "session_id": sid,
             # realpath: _successor_transcript compares against globbed realpaths, so a
             # capture made through a symlink must still identify the source session
             "transcript_path": os.path.realpath(transcript_path),
             "transcript_sha256": hashlib.sha256(Path(transcript_path).read_bytes()).hexdigest(),
             "line_count": len(records) + malformed,
             "malformed": malformed,
+            # 0.71.0 Task 3: human-legible parent identity
+            "title": title, "title_source": title_source, "project": project,
+            "branch": branch, "cwd": cwd or src_cwd,
         },
         "dest": {"route": dest_route, "window_tokens": dest_window_tokens,
                  "budget_tokens": budget_tokens},
@@ -403,8 +419,14 @@ def build_package(transcript_path: str, *, cwd=None, dest_route: str,
 def _render_handoff(takeover_id, nonce, reason, errors, manifest, instructions,
                     included, pending, todos, files, mode: str = "reconcile") -> str:
     g = manifest["git"]
+    src = manifest["source"]
+    title = src.get("title") or f"session {str(src.get('session_id'))[:8]}"
+    project = src.get("project") or "unknown"
+    branch = src.get("branch")
+    loc = f"{project} ({branch})" if branch else str(project)
     lines = []
-    lines.append(f"# Takeover package {takeover_id}")
+    # 0.71.0 Task 3: the H1 names what is taken over, not a cryptic id
+    lines.append(f"# Takeover of {title} ({loc}) — from session {str(src.get('session_id'))[:8]}")
     lines.append("")
     lines.append(f"TAKEOVER-NONCE: {nonce}")
     lines.append("")
@@ -572,31 +594,123 @@ def latest_package_for_session(root, session_id: str):
     return best
 
 
-def source_topic(transcript_path: str, session_id: str) -> str:
-    """D9: the source session's title (last customTitle record) becomes the successor's
-    opening topic. A generic "<username>-<suffix>" title is dropped ONLY on an exact
-    whole-string match — the bare username is never surfaced. Control chars/newlines are
-    stripped; the topic is cut at 60 chars (character boundary). Fallback: session <8>."""
-    sid8 = str(session_id)[:8]
-    title = None
-    try:
-        records, _malformed = fa_transcript.load_records(transcript_path)
-        for _ln, rec in records:
-            ct = rec.get("customTitle")
-            if isinstance(ct, str) and ct.strip():
-                title = ct
-    except Exception:
-        title = None
-    if not title:
-        return f"session {sid8}"
-    clean = re.sub(r"[\x00-\x1f\x7f]", "", title).strip()
+def _is_meta_record(rec) -> bool:
+    """Structural harness-injection check (origin/meta flags), without the text-prefix
+    part: <command-*> envelopes are stripped and usable, <bash-*> etc. are not."""
+    if rec.get("isMeta") or rec.get("isCompactSummary") or rec.get("isVisibleInTranscriptOnly"):
+        return True
+    origin = rec.get("origin")
+    if isinstance(origin, dict) and origin.get("kind") not in (None, "human"):
+        return True
+    return rec.get("promptSource") == "system"
+
+
+def meaningful_prompt_text(text: str) -> str:
+    """Strip Claude Code command-envelope elements from a title fallback. Mirrors the
+    /resume picker's _meaningful_prompt_text, re-implemented here (no cross-repo import)."""
+    cleaned = re.sub(r"(?is)<command-(?:name|message|args)\b[^>]*>.*?</command-(?:name|message|args)>", " ", text)
+    cleaned = re.sub(r"(?is)<command-(?:name|message|args)\b[^>]*/>", " ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def session_title(records, session_id: str):
+    """(title, title_source) with the same precedence as Claude Code's /resume picker
+    (cc-transcript compact_session_title): last customTitle > last aiTitle > last summary >
+    first meaningful user prompt > `session <id8>`. A customTitle that is exactly
+    '<username>-<suffix>' is skipped (the username is no title). Control chars stripped,
+    cut at 60 chars."""
+    custom = ai = summary = first = None
+    for _ln, rec in records:
+        # customTitle/aiTitle are FIELDS (on user records or their own record types),
+        # matching cc-transcript's outer_type mapping — not only type=="...-title" records
+        ct = rec.get("customTitle")
+        if isinstance(ct, str) and ct.strip():
+            custom = ct
+        at = rec.get("aiTitle")
+        if isinstance(at, str) and at.strip():
+            ai = at
+        if isinstance(rec.get("summary"), str) and rec["summary"].strip():
+            summary = rec["summary"]
+        if first is None and rec.get("type") == "user" and not _is_meta_record(rec):
+            text = fa_transcript.message_text(rec)
+            content = (rec.get("message") or {}).get("content", [])
+            has_tool_result = isinstance(content, list) and any(
+                isinstance(b, dict) and b.get("type") == "tool_result" for b in content)
+            if text.strip() and not has_tool_result:
+                # strip command envelopes FIRST (the picker uses them), then skip any
+                # remaining harness-injection prefix (bash/task-notification echoes)
+                cand = meaningful_prompt_text(text)
+                if cand and not cand.startswith(fa_transcript._INJECTION_PREFIXES):
+                    first = cand
     try:
         user = getpass.getuser()
     except Exception:
         user = None  # env -i without USER: the generic-username match simply never fires
-    if user and re.fullmatch(re.escape(user) + r"-\S+", clean):
-        return f"session {sid8}"
-    return clean[:60]
+    for src, val in (("custom", custom), ("ai", ai), ("summary", summary), ("prompt", first)):
+        if not val:
+            continue
+        clean = re.sub(r"[\x00-\x1f\x7f]", "", val).strip()
+        if src == "custom" and user and re.fullmatch(re.escape(user) + r"-\S+", clean):
+            continue  # username-suffix is not a title; fall through to the next source
+        return clean[:60], src
+    return f"session {str(session_id)[:8]}", "id"
+
+
+def source_topic(transcript_path: str, session_id: str) -> str:
+    """D9 + 0.71.0 Task 3: the source session's title via session_title (was customTitle only)."""
+    try:
+        records, _malformed = fa_transcript.load_records(transcript_path)
+    except Exception:
+        records = []
+    return session_title(records, session_id)[0]
+
+
+def _repo_of(path):
+    """(toplevel_name, branch) when path is inside a git repo, else None. Read-only."""
+    if not path:
+        return None
+    p = Path(path)
+    if not p.is_dir():
+        p = p.parent
+    try:
+        top = subprocess.run(["git", "-C", str(p), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=10)
+        if top.returncode != 0:
+            return None
+        br = subprocess.run(["git", "-C", str(p), "branch", "--show-current"],
+                            capture_output=True, text=True, timeout=10)
+        return Path(top.stdout.strip()).name, (br.stdout.strip() or None)
+    except Exception:
+        return None
+
+
+def session_project_branch(records, cwd):
+    """(project, branch, cwd_used). project: git toplevel name of the last cwd inside a
+    repo; else the repo of the most recent tool-input file_path inside a repo (sessions
+    often sit in ~ and work in a worktree); else the cwd basename. branch: that repo's
+    branch at capture time, else the transcript's last non-HEAD gitBranch, else None."""
+    last_cwd = next((rec.get("cwd") for _ln, rec in reversed(records)
+                     if isinstance(rec.get("cwd"), str) and rec.get("cwd")), None)
+    use_cwd = last_cwd or cwd
+    branch_hint = next((rec.get("gitBranch") for _ln, rec in reversed(records)
+                        if isinstance(rec.get("gitBranch"), str)
+                        and rec.get("gitBranch") not in ("", "HEAD")), None)
+    if use_cwd:
+        r = _repo_of(use_cwd)
+        if r:
+            return r[0], r[1] or branch_hint, use_cwd
+    # cwd not a repo (often ~): the repo of the most recent tool-input file_path
+    for fp in reversed(fa_transcript.files_touched(records)):
+        r = _repo_of(fp)
+        if r:
+            return r[0], r[1] or branch_hint, use_cwd
+    return ((Path(use_cwd).name or "unknown") if use_cwd else "unknown"), branch_hint, use_cwd
+
+
+def _slugify(text: str) -> str:
+    """Lowercase ascii [a-z0-9-], <= 30 chars — safe for a directory-name suffix."""
+    s = re.sub(r"[^a-z0-9-]+", "-", str(text).lower()).strip("-")
+    return s[:30] or "session"
 
 
 def _main(argv):

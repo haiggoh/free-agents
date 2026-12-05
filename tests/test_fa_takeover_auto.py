@@ -322,9 +322,9 @@ def test_first_prompt_leads_with_source_topic(tmp_path, monkeypatch):
     assert ft.main(["auto", pkg.takeover_id]) == 0
     argv = win_argv(sink)
     prompt = argv[argv.index("--prompt") + 1]
-    assert prompt.startswith('Continue "Fix parser timeout" — ')
+    assert prompt.startswith('Continue tmp — "Fix parser timeout" — ')
     assert str(root / pkg.takeover_id / "handoff.md") in prompt
-    # no recoverable title -> the `session <8>` fallback, rendered without quotes
+    # no custom/ai title -> the first meaningful prompt (picker precedence), quoted
     pkg2, _r2 = make_package(tmp_path / "b", transcript=FIX / "budget_wall.jsonl")
     sink2 = tmp_path / "sink2.jsonl"
     auto_env(tmp_path, monkeypatch, sink2)
@@ -332,7 +332,7 @@ def test_first_prompt_leads_with_source_topic(tmp_path, monkeypatch):
     assert ft.main(["auto", pkg2.takeover_id]) == 0
     argv2 = win_argv(sink2)
     prompt2 = argv2[argv2.index("--prompt") + 1]
-    assert prompt2.startswith("Continue session sess-bw — ")
+    assert prompt2.startswith('Continue tmp — "keep going" — ')
 
 
 def test_generic_username_title_is_not_surfaced(tmp_path, monkeypatch):
@@ -352,7 +352,8 @@ def test_generic_username_title_is_not_surfaced(tmp_path, monkeypatch):
     assert ft.main(["auto", pkg.takeover_id]) == 0
     argv = win_argv(sink)
     prompt = argv[argv.index("--prompt") + 1]
-    assert prompt.startswith("Continue session sess-bw — ")
+    # generic <user>-<suffix> customTitle is skipped; the first prompt becomes the title
+    assert prompt.startswith('Continue tmp — "keep going" — ')
     # the generic title form must not leak into argv (the tmp PATH may contain the username,
     # so assert on the title, not the bare name)
     assert f'"{user}-05"' not in prompt and f"{user}-05" not in prompt.split(" — ")[0]
@@ -371,7 +372,7 @@ def test_generic_username_title_is_not_surfaced(tmp_path, monkeypatch):
     assert ft.main(["auto", pkg2.takeover_id]) == 0
     argv2 = win_argv(sink2)
     prompt2 = argv2[argv2.index("--prompt") + 1]
-    assert f'Continue "Fix {user} auth" — ' == prompt2[: len(f'Continue "Fix {user} auth" — ')]
+    assert f'Continue tmp — "Fix {user} auth" — ' == prompt2[: len(f'Continue tmp — "Fix {user} auth" — ')]
     # exact-match boundary: "<user>-05 notes" is NOT a whole-string match -> kept intact
     tr3 = tmp_path / "boundary.jsonl"
     tr3.write_text(json.dumps({"type": "user", "sessionId": "sess-bw", "customTitle": f"{user}-05 notes",
@@ -387,7 +388,7 @@ def test_generic_username_title_is_not_surfaced(tmp_path, monkeypatch):
     assert ft.main(["auto", pkg3.takeover_id]) == 0
     argv3 = win_argv(sink3)
     prompt3 = argv3[argv3.index("--prompt") + 1]
-    assert prompt3.startswith(f'Continue "{user}-05 notes" — ')
+    assert prompt3.startswith(f'Continue tmp — "{user}-05 notes" — ')
 
 
 # --- D9/D10: no launch-time name; session-title-prefix untouched --------------------
@@ -527,6 +528,60 @@ def test_late_verdict_abort_frees_the_claim_for_a_later_wall(tmp_path, monkeypat
     second, _ = make_package(tmp_path)  # a later, plain wall of the same session
     assert ft.main(["auto", second.takeover_id]) == 0
     assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 1
+
+
+# --- 0.71.0 Task 3: human-legible takeovers (prompt, window title, H1, list) --------
+
+def _pkg_with_cwd(tmp_path, cwd, transcript=None):
+    root = tmp_path / "takeovers"
+    route = fa_capture.resolve_takeover_route(None)
+    tr = str(transcript or FIX / "budget_wall.jsonl")
+    pkg = fa_capture.build_package(tr, cwd=str(cwd), dest_route=route.alias,
+                                   dest_window_tokens=route.window_tokens,
+                                   base_overhead_tokens=fa_capture.DEFAULT_BASE_OVERHEAD_TOKENS,
+                                   reason="budget wall test", scanner=None, mode="continue")
+    fa_capture.write_package(pkg, root)
+    return pkg, root
+
+
+def test_prompt_names_project_branch_title(tmp_path, monkeypatch):
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "feat-x"], cwd=repo, check=True)
+    pkg, root = _pkg_with_cwd(tmp_path, repo, FIX / "budget_wall_titled.jsonl")
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    argv = win_argv(sink)
+    prompt = argv[argv.index("--prompt") + 1]
+    assert prompt.startswith('Continue proj (feat-x) — "Fix parser timeout" — ')
+
+
+def test_window_title_is_recorded_in_sink(tmp_path, monkeypatch):
+    import emoji_constants as ec
+    pkg, root = make_package(tmp_path, transcript=FIX / "budget_wall_titled.jsonl")
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    (win,) = [r for r in window_records(sink) if r.get("kind") == "window"]
+    assert win["window_title"] == f"{ec.SESSION_EMOJI_FREE_API_STR} takeover: tmp — Fix parser timeout"
+
+
+def test_handoff_h1_names_title_and_project(tmp_path):
+    pkg, _ = make_package(tmp_path, transcript=FIX / "budget_wall_titled.jsonl")
+    assert pkg.handoff_md.splitlines()[0] == \
+        "# Takeover of Fix parser timeout (tmp) — from session sess-bw"
+
+
+def test_list_shows_title_project_branch(tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "feat-x"], cwd=repo, check=True)
+    pkg, root = _pkg_with_cwd(tmp_path, repo, FIX / "budget_wall_titled.jsonl")
+    auto_env(tmp_path, monkeypatch, tmp_path / "sink.jsonl")
+    assert ft.main(["list"]) == 0
+    out = capsys.readouterr().out
+    assert pkg.takeover_id in out and "Fix parser timeout" in out and "proj" in out and "feat-x" in out
 
 
 # --- 0.71.0 Task 2: recovered source is skipped; a failed start releases the claim --

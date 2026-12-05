@@ -28,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import effort_resolve
+import emoji_constants
 import fa_capture
 import fa_transcript
 import session_menu_state as sms
@@ -51,9 +52,11 @@ EXIT_OK, EXIT_USAGE, EXIT_REFUSED, EXIT_NOT_FOUND, EXIT_NOT_DELIVERED, EXIT_NO_T
 LAUNCH_PROMPT = ("Read {handoff} first and follow it exactly: adopt its standing rules, "
                  "produce the reconciliation, then wait.")
 
-# D3/D6: the AUTO successor's initial prompt leads with the source session's topic (D9) and
-# drops plan mode. The `session <8>` fallback renders WITHOUT quotes (see _auto_prompt).
-AUTO_LAUNCH_PROMPT = ('Continue "{topic}" — read {handoff} first and follow it exactly: '
+# D3/D6 + 0.71.0 Task 3: the AUTO successor's prompt leads with project (branch) and the
+# source session's title (Claude Code auto-names the successor from its first prompt, so
+# this also gives the session a readable name). The `session <8>` fallback renders
+# WITHOUT quotes (see _auto_prompt).
+AUTO_LAUNCH_PROMPT = ('Continue {loc} — {topic} — read {handoff} first and follow it exactly: '
                       'adopt its standing rules for the whole session, write the reconciliation, '
                       'then continue autonomously from its Next action.')
 
@@ -159,23 +162,31 @@ def _menu_config_dir() -> Path:
     return sms.config_dir()
 
 
-def _auto_prompt(topic: str, handoff: Path) -> str:
+def _auto_prompt(topic: str, handoff: Path, project: str = "unknown", branch=None) -> str:
+    """0.71.0 Task 3: `Continue <project> (<branch>) — <title>`. The `session <8>` fallback
+    renders WITHOUT quotes. (replace, not .format: the title may contain braces.)"""
+    loc = f"{project} ({branch})" if branch else str(project)
+    body = AUTO_LAUNCH_PROMPT.replace("{loc}", loc).replace("{handoff}", str(handoff))
     if topic.startswith("session "):
-        return AUTO_LAUNCH_PROMPT.replace('"{topic}"', "{topic}").format(topic=topic, handoff=handoff)
-    return AUTO_LAUNCH_PROMPT.format(topic=topic, handoff=handoff)
+        return body.replace("{topic}", topic)
+    return body.replace("{topic}", f'"{topic}"')
 
 
-def _open_terminal_window(argv: list) -> None:
+def _open_terminal_window(argv: list, window_title=None) -> None:
     """The ONE window-open path: with FA_NOTIFY_SINK set, append {"kind":"window","argv":...}
     to the sink (the test fence) and return; otherwise open a REAL Terminal window via
-    osascript (a launchd watcher has no TTY — launch-remote-window.sh refuses headless)."""
+    osascript (a launchd watcher has no TTY — launch-remote-window.sh refuses headless).
+    0.71.0 Task 3: window_title sets the tab's custom title (recorded in the sink in tests)."""
     sink = os.environ.get("FA_NOTIFY_SINK") or None  # an EMPTY sink is unset (env -i passthrough)
     if sink is not None:
         parent = Path(sink).parent
         if not parent.is_dir():
             raise SystemExit(f"fa-takeover: FA_NOTIFY_SINK={sink!r} — its directory does not exist")
+        rec = {"kind": "window", "argv": argv}
+        if window_title:
+            rec["window_title"] = window_title
         with open(sink, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"kind": "window", "argv": argv}) + "\n")
+            fh.write(json.dumps(rec) + "\n")
         return
     script = " ".join(shlex.quote(c) for c in argv)
     esc = script.replace("\\", "\\\\").replace('"', '\\"')
@@ -183,6 +194,11 @@ def _open_terminal_window(argv: list) -> None:
     subprocess.run(["osascript", "-e", f'tell application "Terminal" to do script "{esc}"'],
                    check=False, env=clean)
     subprocess.run(["osascript", "-e", 'tell application "Terminal" to activate'], check=False, env=clean)
+    if window_title:
+        esc_t = window_title.replace("\\", "\\\\").replace('"', '\\"')
+        subprocess.run(["osascript", "-e",
+                        'tell application "Terminal" to set custom title of '
+                        f'(selected tab of front window) to "{esc_t}"'], check=False, env=clean)
 
 
 def _claim_holder(claim: Path):
@@ -369,11 +385,27 @@ def cmd_auto(args) -> int:
     route = manifest["dest"]["route"]
     effort = args.effort or effort_resolve._last_launch(route) or "max"
     handoff = pkg_dir / "handoff.md"
-    topic = fa_capture.source_topic(manifest["source"]["transcript_path"], source_sid)
+    # 0.71.0 Task 3: human-legible takeover — title/project/branch from the manifest; an
+    # OLD package (no title field) is re-derived and re-scanned before it reaches a prompt,
+    # window title or directory-derived name.
+    src = manifest.get("source") or {}
+    topic = src.get("title")
+    if not topic:
+        topic = fa_capture.source_topic(src.get("transcript_path") or "", source_sid)
+        scan = fa_capture.external_secret_scanner()
+        if scan is not None:
+            try:
+                if scan(topic):
+                    topic = f"session {str(source_sid)[:8]}"
+            except Exception:
+                pass
+    project = src.get("project") or "unknown"
+    branch = src.get("branch")
+    window_title = f"{emoji_constants.SESSION_EMOJI_FREE_API_STR} takeover: {project} — {topic}"
     argv = [os.environ.get("FA_TAKEOVER_LAUNCHER") or str(DEFAULT_LAUNCHER),
-            route, "--effort", effort, "--prompt", _auto_prompt(topic, handoff), "--"]
+            route, "--effort", effort, "--prompt", _auto_prompt(topic, handoff, project, branch), "--"]
     try:
-        _open_terminal_window(argv)  # no --permission-mode plan on the AUTO path (D6)
+        _open_terminal_window(argv, window_title=window_title)  # no --permission-mode plan on the AUTO path (D6)
     except SystemExit:
         raise
     except Exception as e:
@@ -535,8 +567,10 @@ def cmd_list(args) -> int:
         tag = f"\t(superseded by {sup})" if sup else ""
         try:
             m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+            src = m.get("source") or {}
             rows.append(f"{m['takeover_id']}\t{m.get('created_at', '?')}\t"
-                        f"{m['dest']['route']}\t{m.get('reason', '')[:80]}{tag}")
+                        f"{m['dest']['route']}\t{src.get('title', '?')}\t{src.get('project', '?')}\t"
+                        f"{src.get('branch') or '-'}\t{m.get('reason', '')[:60]}{tag}")
         except Exception:
             rows.append(f"{d.name}\t(unreadable manifest){tag}")
 

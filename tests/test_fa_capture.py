@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -129,7 +130,8 @@ def test_nonce_line_present_and_hash_in_manifest(tmp_path):
     assert pkg.manifest["nonce_sha256"] == hashlib.sha256(nonce.encode()).hexdigest()
     assert pkg.takeover_id.startswith("tk-20261119")
     import re
-    assert re.fullmatch(r"tk-\d{14}-[0-9a-f]{8}", pkg.takeover_id)
+    # 0.71.0 Task 3: tk-<stamp>-<hex8> prefix kept, -<project>-<slug> appended
+    assert re.fullmatch(r"tk-\d{14}-[0-9a-f]{8}(-[a-z0-9-]+){2}", pkg.takeover_id)
 
 
 # --- interface coverage ------------------------------------------------------
@@ -369,3 +371,139 @@ def test_default_route_without_usable_preference_fails_loudly(tmp_path, monkeypa
     _prefs(tmp_path, monkeypatch, ["no-such-alias"])
     with pytest.raises(ValueError, match="session-preferences"):
         fa_capture.resolve_takeover_route(None)
+
+
+# --- 0.71.0 Task 3: human-legible takeovers (title precedence, project, names) -----
+
+def _tr(tmp_path, recs):
+    p = tmp_path / "t.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    return p
+
+
+def _user(text="keep going", **kw):
+    r = {"type": "user", "uuid": "u1", "sessionId": "sess-t",
+         "timestamp": "2026-11-19T03:00:00.000Z", "message": {"role": "user", "content": text}}
+    r.update(kw)
+    return r
+
+
+def _wall():
+    return {"type": "assistant", "uuid": "a1", "sessionId": "sess-t",
+            "timestamp": "2026-11-19T03:00:01.000Z", "isApiErrorMessage": True,
+            "apiErrorStatus": 422,
+            "message": {"role": "assistant", "model": "claude-opus-5-5",
+                        "content": [{"type": "text",
+                                     "text": "API Error: 422 Budget has been exceeded! Key=Test-Key"}]}}
+
+
+def _build(tmp_path, tr, **kw):
+    kwargs = dict(cwd=str(tmp_path), dest_route="nvidia-glm53", dest_window_tokens=1_000_000,
+                  base_overhead_tokens=200, reason="t", scanner=None, now=NOW)
+    kwargs.update(kw)
+    return fa_capture.build_package(str(tr), **kwargs)
+
+
+def test_topic_uses_ai_title_when_no_custom_title(tmp_path):
+    """The common paid-session case: only an aiTitle record -> that title, not session <id8>."""
+    tr = _tr(tmp_path, [_user(),
+                        {"type": "ai-title", "sessionId": "sess-t", "aiTitle": "Paid provider research"},
+                        _wall()])
+    pkg = _build(tmp_path, tr)
+    src = pkg.manifest["source"]
+    assert src["title"] == "Paid provider research"
+    assert src["title_source"] == "ai"
+    assert src["project"] == tmp_path.name  # cwd not a repo -> cwd basename
+    assert src["branch"] is None
+    assert src["cwd"] == str(tmp_path)
+
+
+def test_topic_precedence_matches_the_resume_picker(tmp_path):
+    base = [_user("first prompt here"),
+            {"type": "summary", "sessionId": "sess-t", "summary": "the summary title"},
+            {"type": "ai-title", "sessionId": "sess-t", "aiTitle": "the ai title"},
+            dict(_user("second prompt", uuid="u2"), customTitle="My custom title"),
+            _wall()]
+    records, _m = fa_capture.fa_transcript.load_records(_tr(tmp_path, base))
+    assert fa_capture.session_title(records, "sess-t") == ("My custom title", "custom")
+    no_custom = [r for r in base if not r.get("customTitle")]
+    records, _m = fa_capture.fa_transcript.load_records(_tr(tmp_path, no_custom))
+    assert fa_capture.session_title(records, "sess-t") == ("the ai title", "ai")
+    no_ai = [r for r in no_custom if r.get("type") != "ai-title"]
+    records, _m = fa_capture.fa_transcript.load_records(_tr(tmp_path, no_ai))
+    assert fa_capture.session_title(records, "sess-t") == ("the summary title", "summary")
+    no_summary = [r for r in no_ai if "summary" not in r]
+    records, _m = fa_capture.fa_transcript.load_records(_tr(tmp_path, no_summary))
+    assert fa_capture.session_title(records, "sess-t") == ("first prompt here", "prompt")
+
+
+def test_topic_prefers_ai_title_over_generic_custom_title(tmp_path):
+    import getpass
+    user = getpass.getuser()
+    tr = _tr(tmp_path, [dict(_user(), customTitle=f"{user}-2d"),
+                        {"type": "ai-title", "sessionId": "sess-t", "aiTitle": "Real ai title"},
+                        _wall()])
+    records, _m = fa_capture.fa_transcript.load_records(str(tr))
+    assert fa_capture.session_title(records, "sess-t") == ("Real ai title", "ai")
+
+
+def test_topic_falls_back_to_first_prompt_then_id(tmp_path):
+    tr = _tr(tmp_path, [_user('  <command-name>deploy</command-name> do the thing  '), _wall()])
+    records, _m = fa_capture.fa_transcript.load_records(str(tr))
+    assert fa_capture.session_title(records, "sess-t") == ("do the thing", "prompt")
+    assert fa_capture.session_title([(2, _wall())], "sess-t") == ("session sess-t", "id")
+
+
+def test_project_from_tool_file_path_when_cwd_is_home(tmp_path):
+    repo = tmp_path / "proj-repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "topic-branch"], cwd=repo, check=True)
+    f = repo / "src.py"
+    f.write_text("x")
+    recs = [_user(),
+            {"type": "assistant", "sessionId": "sess-t",
+             "message": {"role": "assistant", "content": [
+                 {"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": str(f)}}]}},
+            _wall()]
+    pkg = _build(tmp_path, _tr(tmp_path, recs))  # cwd=tmp_path is NOT a repo
+    src = pkg.manifest["source"]
+    assert src["project"] == "proj-repo"
+    assert src["branch"] == "topic-branch"
+
+
+def test_package_name_keeps_tk_prefix_and_adds_slug(tmp_path):
+    tr = _tr(tmp_path, [_user(),
+                        {"type": "ai-title", "sessionId": "sess-t", "aiTitle": "Fix Parser Timeout! 2026"},
+                        _wall()])
+    pkg = _build(tmp_path, tr)
+    tid = pkg.takeover_id
+    assert re.fullmatch(r"tk-\d{14}-[0-9a-f]{8}-[a-z0-9-]+-[a-z0-9-]+", tid), tid
+    pslug = re.sub(r"[^a-z0-9-]+", "-", tmp_path.name.lower()).strip("-")[:30]
+    assert tid.endswith(f"-{pslug}-fix-parser-timeout-2026")
+
+
+def test_new_names_still_found_by_lookup(tmp_path):
+    root = tmp_path / "takeovers"
+    old = root / "tk-20200101000000-deadbeef"  # old-style name, no slug
+    old.mkdir(parents=True)
+    (old / "manifest.json").write_text(json.dumps({"source": {"session_id": "sess-bw"}}))
+    pkg = _build(tmp_path, FIX / "budget_wall.jsonl")
+    fa_capture.write_package(pkg, root)
+    names = sorted(d.name for d in root.glob("tk-*"))
+    assert names == ["tk-20200101000000-deadbeef", pkg.takeover_id]
+    assert fa_capture.latest_package_for_session(root, "sess-bw") == pkg.takeover_id
+
+
+def test_subject_is_secret_scanned(tmp_path):
+    """A key-shaped string in the title never reaches the manifest, the dir name or the H1."""
+    def scanner(text):
+        return ["sk-ant-live"] if "sk-ant-" in text else []
+    tr = _tr(tmp_path, [_user(),
+                        {"type": "ai-title", "sessionId": "sess-t", "aiTitle": "deploy with sk-ant-abc123 now"},
+                        _wall()])
+    pkg = _build(tmp_path, tr, scanner=scanner)
+    src = pkg.manifest["source"]
+    assert src["title"] == "session sess-t" and src["title_source"] == "id"
+    assert "sk-ant-" not in pkg.takeover_id
+    assert "sk-ant-" not in json.dumps(src)
+    assert "sk-ant-" not in pkg.handoff_md.splitlines()[0]
