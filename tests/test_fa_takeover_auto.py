@@ -633,6 +633,51 @@ def test_failed_start_releases_claim(tmp_path, monkeypatch):
     assert lj.get("outcome") == "NOT_STARTED"
 
 
+def test_not_started_release_keeps_a_newer_claim(tmp_path, monkeypatch):
+    """M2 F1: pkg1 launched, pkg2 launched after a resume (claim now names pkg2);
+    pkg1's verify timing out must NOT release pkg2's live claim."""
+    first, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", first.takeover_id]) == 0
+    second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
+    assert ft.main(["auto", second.takeover_id]) == 0
+    assert (root / ".launched" / "sess-bw").read_text().strip() == second.takeover_id
+    assert ft.main(["verify", first.takeover_id, "--timeout", "2"]) == 5  # no successor for pkg1
+    assert (root / ".launched" / "sess-bw").read_text().strip() == second.takeover_id  # kept
+    lj1 = json.loads((root / first.takeover_id / "launch.json").read_text())
+    assert lj1.get("outcome") == "NOT_STARTED"
+
+
+def test_verify_keeps_terminal_outcome_of_unlaunched_package(tmp_path, monkeypatch):
+    """M2 F3: a SOURCE_RECOVERED package is terminal; verify must not relabel it NOT_STARTED."""
+    pkg, root = make_package(tmp_path, transcript=_recovered_after_wall_transcript(tmp_path))
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 3
+    assert ft.main(["verify", pkg.takeover_id, "--timeout", "2"]) == 5
+    lj = json.loads((root / pkg.takeover_id / "launch.json").read_text())
+    assert lj["outcome"] == "SOURCE_RECOVERED" and lj["verify"] == "not_launched"
+
+
+def test_recovered_check_degrades_to_launch_without_wall_timestamp(tmp_path, monkeypatch):
+    """M2 F4: missing wall-timestamp evidence -> NOT recovered -> launch (pinned decision:
+    the wall record exists and the package was already built, so fail open)."""
+    recs = [json.loads(ln) for ln in (FIX / "budget_wall.jsonl").read_text().splitlines() if ln.strip()]
+    for r in recs:
+        r.pop("timestamp", None)
+    recs.append({"type": "assistant", "sessionId": "sess-bw", "uuid": "a9",
+                 "message": {"role": "assistant", "model": "claude-opus-5-5",
+                             "content": [{"type": "text", "text": "reply without timestamp"}]}})
+    tr = tmp_path / "no-ts.jsonl"
+    tr.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    pkg, root = make_package(tmp_path, transcript=tr)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 0  # fail-open: launches
+    assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 1
+
+
 def test_successful_start_keeps_claim(tmp_path, monkeypatch):
     pkg, root = make_package(tmp_path)
     sink = tmp_path / "sink.jsonl"

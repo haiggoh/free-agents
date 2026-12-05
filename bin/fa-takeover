@@ -336,6 +336,8 @@ def cmd_auto(args) -> int:
             prev = _claim_holder(claim)
             if attempt == 1 and prev and prev != args.takeover_id and \
                     _resumed_since(root / prev, manifest["source"].get("transcript_path")):
+                if _claim_holder(claim) != prev:
+                    continue  # M2 F2: the claim changed under us — re-evaluate, never steal it
                 try:  # retire the old episode's claim; only ONE racer wins the rename
                     os.rename(claim, launched / f"{source_sid}.{prev}")
                     continue
@@ -347,17 +349,19 @@ def cmd_auto(args) -> int:
     # 0.71.0 Task 2: the source replied after its own wall -> it recovered; skip the launch
     # and release the claim so a LATER wall can launch.
     if _source_recovered_after_wall(manifest["source"].get("transcript_path")):
-        try:
-            (launched / source_sid).unlink()
-        except OSError:
-            pass
         outcome = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
                    "route": manifest["dest"]["route"], "requested_route": manifest["dest"]["route"],
                    "outcome": "SOURCE_RECOVERED", "verify": "not_launched",
                    "window": "none", "successor_session_id": None, "actual_model": "unverified"}
+        # M2 F5: record the outcome BEFORE releasing the claim (a crash between must not
+        # leave a released claim with no recorded outcome)
         fa_capture._write_file_durable(pkg_dir / "launch.json",
                                        json.dumps(outcome, indent=2, sort_keys=True) + "\n")
         os.chmod(pkg_dir / "launch.json", 0o600)
+        try:
+            (launched / source_sid).unlink()
+        except OSError:
+            pass
         print(f"fa-takeover: source session {str(source_sid)[:8]} recovered after its wall — "
               f"no successor launched; claim released", file=sys.stderr)
         return EXIT_REFUSED
@@ -367,18 +371,18 @@ def cmd_auto(args) -> int:
     wall_id = _wall_id_for_package(root, pkg_dir, manifest, source_sid)
     verdict = _keyswitch_verdict(wall_id)
     if verdict in ("swapped", "stop"):
-        try:
-            (launched / source_sid).unlink()
-        except OSError:
-            pass
         abort = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
                  "route": manifest["dest"]["route"], "requested_route": manifest["dest"]["route"],
                  "wall_id": wall_id, "outcome": "ABORTED_BY_KEYSWITCH",
                  "keyswitch_verdict": verdict, "verify": "aborted_by_keyswitch",
                  "window": "none", "successor_session_id": None, "actual_model": "unverified"}
-        fa_capture._write_file_durable(pkg_dir / "launch.json",
+        fa_capture._write_file_durable(pkg_dir / "launch.json",  # M2 F5: record before release
                                        json.dumps(abort, indent=2, sort_keys=True) + "\n")
         os.chmod(pkg_dir / "launch.json", 0o600)
+        try:
+            (launched / source_sid).unlink()
+        except OSError:
+            pass
         print(f"fa-takeover: launch aborted — keyswitch verdict {verdict!r} for wall {wall_id}; "
               f"claim released", file=sys.stderr)
         return EXIT_REFUSED
@@ -447,7 +451,9 @@ def _record_launch(pkg_dir: Path, succ, read_line, records) -> None:
         lj = json.loads(lp.read_text(encoding="utf-8"))
     except Exception:
         lj = {}
-    lj["verify"] = "DELIVERED+READ" if (succ and read_line is not None) else "timeout"
+    # M2 F3: never overwrite a terminal verify value (not_launched / aborted_by_keyswitch)
+    if lj.get("verify") in (None, "pending"):
+        lj["verify"] = "DELIVERED+READ" if (succ and read_line is not None) else "timeout"
     lj["successor_session_id"] = Path(succ).stem if succ else None
     mk = fa_transcript.identity_marker(records) if succ else None
     lj["actual_model"] = mk.model if (mk and mk.model) else "unverified"
@@ -516,17 +522,22 @@ def cmd_verify(args) -> int:
     if not succ:
         # 0.71.0 Task 2: the window opened but no successor session ever started — record
         # NOT_STARTED and release the claim, but only when it still names THIS package.
-        try:
-            lp = pkg_dir / "launch.json"
-            lj = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else {}
-            lj["outcome"] = "NOT_STARTED"
-            fa_capture._write_file_durable(lp, json.dumps(lj, indent=2, sort_keys=True) + "\n")
-        except Exception:
-            pass
+        # M2 F3: only stamp packages that were actually launched (verify pending/timeout);
+        # a SOURCE_RECOVERED / ABORTED_BY_KEYSWITCH outcome is terminal and must not be
+        # relabelled, and a manual launch (no launch.json) must not gain a bare one.
+        lp = pkg_dir / "launch.json"
+        if lp.exists():
+            try:
+                lj = json.loads(lp.read_text(encoding="utf-8"))
+                if lj.get("verify") in (None, "pending", "timeout"):
+                    lj["outcome"] = "NOT_STARTED"
+                    fa_capture._write_file_durable(lp, json.dumps(lj, indent=2, sort_keys=True) + "\n")
+            except Exception:
+                pass
         claim = root / ".launched" / ((manifest.get("source") or {}).get("session_id") or "unknown")
         try:
             if claim.is_file() and claim.read_text(encoding="utf-8").strip() == pkg_dir.name:
-                claim.unlink()
+                claim.unlink()  # M2 F1: only when the claim still names THIS package
         except OSError:
             pass
         print("DELIVERED: no")
