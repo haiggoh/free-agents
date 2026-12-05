@@ -50,7 +50,9 @@ USAGE = ("budget-wall-capture.py — budget-wall takeover capture (worker; runs 
          "Env: FA_TAKEOVER_DIR, FA_TAKEOVER_ROUTE, FA_TAKEOVER_ALLOW_LOOPBACK, ANTHROPIC_BASE_URL, "
          "FA_KEYSWITCH_BIN (override joyia-keyswitch; set-but-missing aborts loudly: no package), "
          "FA_KEYSWITCH_TIMEOUT_S (consult timeout, default 3, must be in [2, 5]; invalid aborts "
-         "loudly: no package, payload parked in .failed/).")
+         "loudly: no package, payload parked in .failed/), "
+         "FA_ENSURE_WATCHER (0/1, default 1; 0 = test fence: never install/uninstall the launchd "
+         "agent from the SessionStart hook).")
 
 _FROM_WATCHER = False  # set by main() when --from-watcher is passed
 
@@ -280,6 +282,28 @@ def main(argv=None) -> int:
                         f.unlink()
                 except Exception:
                     pass
+        if not _FROM_WATCHER:
+            # 0.71.0 Task 4: the opt-out setting governs the watcher at EVERY session start
+            # (NOT the --from-watcher path — launchd has no session to show a notice).
+            # FA_ENSURE_WATCHER=0 is the test fence: hook tests must never reach the real
+            # launchctl (their HOME is a tmp dir, so a "missing" agent would look installable).
+            try:
+                raw = os.environ.get("FA_ENSURE_WATCHER")
+                if raw not in (None, "", "0", "1"):
+                    raise ValueError(f"FA_ENSURE_WATCHER must be 0 or 1, got {raw!r}")
+                if raw != "0":
+                    import session_menu_state
+                    import takeover_watch
+                    enabled = session_menu_state.auto_takeover_enabled(
+                        config_dir=session_menu_state.config_dir())
+                    notice = takeover_watch.ensure_watcher(enabled)
+                    if notice:
+                        _emit(root, notice)
+            except ValueError as e:
+                # an invalid explicit setting aborts this step loudly, never breaks the hook
+                _log(root, f"budget-wall-capture: ensure_watcher skipped (invalid setting): {e}")
+            except Exception as e:
+                _log(root, f"budget-wall-capture: ensure_watcher failed, SessionStart continues: {e!r}")
         _flush()
         return 0
     try:

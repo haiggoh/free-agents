@@ -52,6 +52,12 @@ EXIT_OK, EXIT_USAGE, EXIT_REFUSED, EXIT_NOT_FOUND, EXIT_NOT_DELIVERED, EXIT_NO_T
 LAUNCH_PROMPT = ("Read {handoff} first and follow it exactly: adopt its standing rules, "
                  "produce the reconciliation, then wait.")
 
+# 0.71.0 Task 3 (M3 F7): the MANUAL launch prompt also leads with project (branch) + title,
+# so acceptance 6's "the launch prompt" holds on both paths.
+MANUAL_LAUNCH_PROMPT = ("Continue {loc} — {topic} — read {handoff} first and follow it "
+                        "exactly: adopt its standing rules, produce the reconciliation, "
+                        "then wait.")
+
 # D3/D6 + 0.71.0 Task 3: the AUTO successor's prompt leads with project (branch) and the
 # source session's title (Claude Code auto-names the successor from its first prompt, so
 # this also gives the session a readable name). The `session <8>` fallback renders
@@ -82,6 +88,10 @@ def _find_transcript(arg: str):
         raise ValueError(f"session id {arg!r} matches multiple transcripts: "
                          + ", ".join(str(m) for m in matches))
     return str(matches[0])
+
+
+def source_sid_of(manifest: dict) -> str:
+    return (manifest.get("source") or {}).get("session_id") or "unknown"
 
 
 def cmd_capture(args) -> int:
@@ -147,8 +157,12 @@ def cmd_launch(args) -> int:
     route = manifest["dest"]["route"]
     effort = args.effort or "max"
     launcher = os.environ.get("FA_TAKEOVER_LAUNCHER") or str(DEFAULT_LAUNCHER)
+    topic, title_source, project, branch = _safe_topic(manifest, source_sid_of(manifest))
+    loc = f"{project} ({branch})" if branch else str(project)
+    prompt = MANUAL_LAUNCH_PROMPT.replace("{loc}", loc).replace("{handoff}", str(handoff))
+    prompt = prompt.replace("{topic}", topic if title_source == "id" else f'"{topic}"')
     cmd = [launcher, route, "--effort", effort,
-           "--prompt", LAUNCH_PROMPT.format(handoff=handoff),
+           "--prompt", prompt,
            "--", "--permission-mode", "plan"]
     if not sys.stdin.isatty():
         print("fa-takeover: launch needs a TTY — run this in Terminal.app, not from an agent:")
@@ -162,14 +176,38 @@ def _menu_config_dir() -> Path:
     return sms.config_dir()
 
 
-def _auto_prompt(topic: str, handoff: Path, project: str = "unknown", branch=None) -> str:
+def _auto_prompt(topic: str, handoff: Path, project: str = "unknown", branch=None,
+                 bare: bool = False) -> str:
     """0.71.0 Task 3: `Continue <project> (<branch>) — <title>`. The `session <8>` fallback
-    renders WITHOUT quotes. (replace, not .format: the title may contain braces.)"""
+    renders WITHOUT quotes — keyed on title_source=="id" when known (M3 F8), with the string
+    prefix as the only signal for re-derived old packages. (replace, not .format: the title
+    may contain braces.)"""
     loc = f"{project} ({branch})" if branch else str(project)
     body = AUTO_LAUNCH_PROMPT.replace("{loc}", loc).replace("{handoff}", str(handoff))
-    if topic.startswith("session "):
+    if bare or topic.startswith("session "):
         return body.replace("{topic}", topic)
     return body.replace("{topic}", f'"{topic}"')
+
+
+def _safe_topic(manifest: dict, source_sid: str):
+    """M3 F1/F2: the launch-time title, whatever its provenance (--no-scan captures, old or
+    foreign packages): derive when missing, SCAN always, and fail CLOSED to `session <id8>`
+    on findings or a scanner error. Returns (topic, title_source, project, branch)."""
+    src = manifest.get("source") or {}
+    topic = src.get("title")
+    title_source = src.get("title_source")
+    if not topic:
+        topic = fa_capture.source_topic(src.get("transcript_path") or "", source_sid)
+        title_source = None
+    scan = fa_capture.external_secret_scanner()
+    if scan is not None:
+        try:
+            findings = scan(topic)
+        except Exception:
+            findings = ["<scanner error>"]  # fail closed
+        if findings:
+            topic, title_source = f"session {str(source_sid)[:8]}", "id"
+    return topic, title_source, src.get("project") or "unknown", src.get("branch")
 
 
 def _open_terminal_window(argv: list, window_title=None) -> None:
@@ -389,25 +427,14 @@ def cmd_auto(args) -> int:
     route = manifest["dest"]["route"]
     effort = args.effort or effort_resolve._last_launch(route) or "max"
     handoff = pkg_dir / "handoff.md"
-    # 0.71.0 Task 3: human-legible takeover — title/project/branch from the manifest; an
-    # OLD package (no title field) is re-derived and re-scanned before it reaches a prompt,
-    # window title or directory-derived name.
-    src = manifest.get("source") or {}
-    topic = src.get("title")
-    if not topic:
-        topic = fa_capture.source_topic(src.get("transcript_path") or "", source_sid)
-        scan = fa_capture.external_secret_scanner()
-        if scan is not None:
-            try:
-                if scan(topic):
-                    topic = f"session {str(source_sid)[:8]}"
-            except Exception:
-                pass
-    project = src.get("project") or "unknown"
-    branch = src.get("branch")
-    window_title = f"{emoji_constants.SESSION_EMOJI_FREE_API_STR} takeover: {project} — {topic}"
+    # 0.71.0 Task 3: human-legible takeover — title/project/branch via _safe_topic (scanned
+    # at launch whatever the provenance); window title carries project (branch) and title.
+    topic, title_source, project, branch = _safe_topic(manifest, source_sid)
+    loc = f"{project} ({branch})" if branch else str(project)
+    window_title = f"{emoji_constants.SESSION_EMOJI_FREE_API_STR} takeover: {loc} — {topic}"
     argv = [os.environ.get("FA_TAKEOVER_LAUNCHER") or str(DEFAULT_LAUNCHER),
-            route, "--effort", effort, "--prompt", _auto_prompt(topic, handoff, project, branch), "--"]
+            route, "--effort", effort,
+            "--prompt", _auto_prompt(topic, handoff, project, branch, bare=(title_source == "id")), "--"]
     try:
         _open_terminal_window(argv, window_title=window_title)  # no --permission-mode plan on the AUTO path (D6)
     except SystemExit:

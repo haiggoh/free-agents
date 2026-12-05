@@ -373,10 +373,11 @@ def build_package(transcript_path: str, *, cwd=None, dest_route: str,
     title, title_source = session_title(records, sid)
     if scanner is not None and title_source != "id":
         try:
-            if scanner(title):  # a scanned title never reaches prompt/window/dir name
-                title, title_source = f"session {sid[:8]}", "id"
+            findings = scanner(title)  # a scanned title never reaches prompt/window/dir name
         except Exception:
-            pass
+            findings = ["<scanner error>"]  # M3 F2: fail CLOSED, never open
+        if findings:
+            title, title_source = f"session {sid[:8]}", "id"
     project, branch, src_cwd = session_project_branch(records, cwd)
 
     # 0.71.0 Task 3: keep the tk-<stamp>-<hex8> prefix (every lookup globs tk-*), append
@@ -406,7 +407,7 @@ def build_package(transcript_path: str, *, cwd=None, dest_route: str,
                  "budget_tokens": budget_tokens},
         "counts": {"instructions": len(instructions), "recent_records": len(included),
                    "pending_tools": len(pending), "files_touched": len(files)},
-        "git": _git_state(cwd),
+        "git": _git_state(src_cwd or cwd),  # M3 F4: same resolved cwd as project/branch
         "completeness": {"instructions_complete": True, "recent_truncated": truncated,
                          "bytes_total": bytes_total, "bytes_included": bytes_included},
         "secret_scan": secret_scan,
@@ -423,9 +424,10 @@ def _render_handoff(takeover_id, nonce, reason, errors, manifest, instructions,
     title = src.get("title") or f"session {str(src.get('session_id'))[:8]}"
     project = src.get("project") or "unknown"
     branch = src.get("branch")
-    loc = f"{project} ({branch})" if branch else str(project)
+    loc = f"{project}, {branch}" if branch else str(project)
     lines = []
-    # 0.71.0 Task 3: the H1 names what is taken over, not a cryptic id
+    # 0.71.0 Task 3: the H1 names what is taken over, not a cryptic id (plan format:
+    # `Takeover of <title> (<project>, <branch>) — from session <id8>`)
     lines.append(f"# Takeover of {title} ({loc}) — from session {str(src.get('session_id'))[:8]}")
     lines.append("")
     lines.append(f"TAKEOVER-NONCE: {nonce}")
@@ -701,6 +703,8 @@ def session_project_branch(records, cwd):
             return r[0], r[1] or branch_hint, use_cwd
     # cwd not a repo (often ~): the repo of the most recent tool-input file_path
     for fp in reversed(fa_transcript.files_touched(records)):
+        if not os.path.isabs(fp):
+            continue  # M3 F5: a relative path would resolve against the invoker's cwd
         r = _repo_of(fp)
         if r:
             return r[0], r[1] or branch_hint, use_cwd

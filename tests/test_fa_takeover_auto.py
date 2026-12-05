@@ -20,6 +20,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "bin"))
 FIX = REPO / "tests" / "fixtures" / "transcripts"
+# M3 F10: git-init in tests must not read user/system git config
+GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
 
 
 def _load(name, path):
@@ -71,6 +73,13 @@ def auto_env(tmp_path, monkeypatch, sink, *, auto: "str | None" = "1", config_di
     stub = tmp_path / "stub-launcher"
     stub.write_text("#!/usr/bin/env bash\nexit 0\n")
     stub.chmod(0o755)
+    # M3 F11: pin the keyswitch consult to a stub (exit 4 = handover -> proceed), so the
+    # hook never depends on whatever joyia-keyswitch is on the real PATH
+    ksdir = tmp_path / "stub-ks"
+    ksdir.mkdir(exist_ok=True)
+    (ksdir / "joyia-keyswitch").write_text("#!/usr/bin/env bash\nexit 4\n")
+    (ksdir / "joyia-keyswitch").chmod(0o755)
+    env["FA_KEYSWITCH_BIN"] = str(ksdir / "joyia-keyswitch")
 
 
 def window_records(sink: Path):
@@ -275,6 +284,10 @@ def test_effort_resolution(tmp_path, monkeypatch):
 # --- the hook notice after an auto launch (D3 end-to-end through the worker) ------
 
 def _hook_env(tmp_path, sink, *, auto="1"):
+    ksdir = tmp_path / "stub-ks"  # M3 F11: pin the keyswitch consult (exit 4 = proceed)
+    ksdir.mkdir(exist_ok=True)
+    (ksdir / "joyia-keyswitch").write_text("#!/usr/bin/env bash\nexit 4\n")
+    (ksdir / "joyia-keyswitch").chmod(0o755)
     return {"HOME": str(tmp_path),
             "FA_TAKEOVER_DIR": str(tmp_path / "takeovers"),
             "ANTHROPIC_BASE_URL": "https://llmgw.example/v1",
@@ -282,7 +295,9 @@ def _hook_env(tmp_path, sink, *, auto="1"):
             "FA_NOTIFY_SINK": str(sink),
             "FA_TAKEOVER_DETACHED_VERIFY": "0",
             "FA_TAKEOVER_LAUNCHER": str(tmp_path / "stub-launcher"),
-            "FA_AUTO_TAKEOVER": auto}
+            "FA_AUTO_TAKEOVER": auto,
+            "FA_KEYSWITCH_BIN": str(ksdir / "joyia-keyswitch"),
+            "FA_ENSURE_WATCHER": "0"}
 
 
 def test_auto_notice_line_through_hook(tmp_path, monkeypatch):
@@ -545,9 +560,10 @@ def _pkg_with_cwd(tmp_path, cwd, transcript=None):
 
 
 def test_prompt_names_project_branch_title(tmp_path, monkeypatch):
+    import emoji_constants as ec
     repo = tmp_path / "proj"
     repo.mkdir()
-    subprocess.run(["git", "init", "-q", "-b", "feat-x"], cwd=repo, check=True)
+    subprocess.run(["git", "init", "-q", "-b", "feat-x"], cwd=repo, check=True, env=GIT_ENV)
     pkg, root = _pkg_with_cwd(tmp_path, repo, FIX / "budget_wall_titled.jsonl")
     sink = tmp_path / "sink.jsonl"
     auto_env(tmp_path, monkeypatch, sink)
@@ -555,6 +571,10 @@ def test_prompt_names_project_branch_title(tmp_path, monkeypatch):
     argv = win_argv(sink)
     prompt = argv[argv.index("--prompt") + 1]
     assert prompt.startswith('Continue proj (feat-x) — "Fix parser timeout" — ')
+    # M3 F3 ruling: the window title carries branch too (acceptance 6)
+    (win,) = [r for r in window_records(sink) if r.get("kind") == "window"]
+    assert win["window_title"] == \
+        f"{ec.SESSION_EMOJI_FREE_API_STR} takeover: proj (feat-x) — Fix parser timeout"
 
 
 def test_window_title_is_recorded_in_sink(tmp_path, monkeypatch):
@@ -576,7 +596,7 @@ def test_handoff_h1_names_title_and_project(tmp_path):
 def test_list_shows_title_project_branch(tmp_path, monkeypatch, capsys):
     repo = tmp_path / "proj"
     repo.mkdir()
-    subprocess.run(["git", "init", "-q", "-b", "feat-x"], cwd=repo, check=True)
+    subprocess.run(["git", "init", "-q", "-b", "feat-x"], cwd=repo, check=True, env=GIT_ENV)
     pkg, root = _pkg_with_cwd(tmp_path, repo, FIX / "budget_wall_titled.jsonl")
     auto_env(tmp_path, monkeypatch, tmp_path / "sink.jsonl")
     assert ft.main(["list"]) == 0

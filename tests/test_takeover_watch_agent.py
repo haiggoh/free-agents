@@ -7,6 +7,7 @@ Run: pytest tests/test_takeover_watch_agent.py -v
 """
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import plistlib
@@ -293,7 +294,10 @@ def test_two_workers_race_one_launch(tmp_path):
                 "FA_AUTO_TAKEOVER": "1",
                 "FA_NOTIFY_SINK": str(tmp_path / "sink.jsonl"),
                 "FA_TAKEOVER_LAUNCHER": str(tmp_path / "stub-launcher"),
-                "ANTHROPIC_BASE_URL": "https://llmgw.example/v1"})
+                "ANTHROPIC_BASE_URL": "https://llmgw.example/v1",
+                # 0.71.0 Task 4 fence: subprocess hook legs with a tmp HOME must not reach
+                # the real launchctl from the SessionStart leg
+                "FA_ENSURE_WATCHER": "0"})
     stub = tmp_path / "stub-launcher"
     stub.write_text("#!/usr/bin/env bash\nexit 0\n")
     stub.chmod(0o755)
@@ -371,4 +375,104 @@ def test_stored_setting_is_load_bearing(tmp_path, monkeypatch):
     assert len(list((tmp_path / "takeovers").glob("tk-*"))) == 2
     wins = [x for x in _sink_records(tmp_path) if x.get("kind") == "window"]
     assert len(wins) == 1, "second run must not open another window"
+
+
+# --- 0.71.0 Task 4: ensure_watcher — the opt-out setting governs the agent at every start
+
+def test_enabled_and_missing_installs_once(tmp_path, monkeypatch):
+    import session_menu_state as sms
+    watcher_env(tmp_path, monkeypatch)
+    n1 = tw.ensure_watcher(True)
+    assert n1 and "installed" in n1
+    assert sms.AUTO_HANDOVER_LABEL in n1 and f"'{sms.AUTO_HANDOVER_KEY}'" in n1
+    assert sum("bootstrap" in c for c in stub_calls(tmp_path)) == 1
+    assert tw.ensure_watcher(True) is None  # second start: silent
+    assert sum("bootstrap" in c for c in stub_calls(tmp_path)) == 1
+
+
+def test_opt_out_uninstalls_agent(tmp_path, monkeypatch):
+    watcher_env(tmp_path, monkeypatch)
+    tw.ensure_watcher(True)
+    n = tw.ensure_watcher(False)
+    assert n and "removed" in n
+    assert any("bootout" in c for c in stub_calls(tmp_path))
+    assert tw.ensure_watcher(False) is None  # already gone: silent
+
+
+def test_watcher_reinstalled_when_plist_points_elsewhere(tmp_path, monkeypatch):
+    watcher_env(tmp_path, monkeypatch)
+    tw.ensure_watcher(True)
+    plist = tmp_path / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+    d = plistlib.loads(plist.read_bytes())
+    d["ProgramArguments"] = ["/bin/bash", "/somewhere/else.sh"]
+    plist.write_bytes(plistlib.dumps(d))
+    n = tw.ensure_watcher(True)
+    assert n and "installed" in n  # reinstalled to the versionless runner
+    d2 = plistlib.loads(plist.read_bytes())
+    assert d2["ProgramArguments"][1].endswith("takeover-watch-runner.sh")
+
+
+def test_ensure_watcher_failure_never_raises(tmp_path, monkeypatch):
+    watcher_env(tmp_path, monkeypatch)
+
+    def boom():
+        raise RuntimeError("launchctl exploded")
+    monkeypatch.setattr(tw, "install", boom)
+    assert tw.ensure_watcher(True) is None  # logged to stderr, not raised
+
+
+def test_fresh_install_default_on_gets_the_watcher(tmp_path, monkeypatch):
+    import session_menu_state as sms
+    watcher_env(tmp_path, monkeypatch)
+    monkeypatch.delenv("FA_AUTO_TAKEOVER", raising=False)
+    cfg = tmp_path / "cfg"  # empty: no stored setting at all
+    monkeypatch.setenv("FREE_AGENTS_CONFIG_DIR", str(cfg))
+    assert sms.auto_takeover_enabled(config_dir=cfg) is True  # default ON reaches new users
+    n = tw.ensure_watcher(True)
+    assert n and "installed" in n
+
+
+def test_hook_pending_installs_watcher_on_fresh_start(tmp_path, monkeypatch):
+    watcher_env(tmp_path, monkeypatch, extra={"ANTHROPIC_BASE_URL": "https://llmgw.example/v1"})
+    monkeypatch.delenv("FA_AUTO_TAKEOVER", raising=False)
+    monkeypatch.setenv("FREE_AGENTS_CONFIG_DIR", str(tmp_path / "cfg"))
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    assert bwc.main(["--pending"]) == 0
+    assert "installed" in out.getvalue() and "Auto-launch a free successor" in out.getvalue()
+    out2 = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out2)
+    assert bwc.main(["--pending"]) == 0
+    assert out2.getvalue() == ""  # second start: silent
+
+
+def test_hook_pending_opt_out_removes_watcher(tmp_path, monkeypatch):
+    watcher_env(tmp_path, monkeypatch, extra={"ANTHROPIC_BASE_URL": "https://llmgw.example/v1",
+                                               "FA_AUTO_TAKEOVER": "0"})
+    monkeypatch.setenv("FREE_AGENTS_CONFIG_DIR", str(tmp_path / "cfg"))
+    tw.ensure_watcher(True)  # agent installed while the setting was ON
+    assert tw.status()["installed"]
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    assert bwc.main(["--pending"]) == 0  # env opt-out wins -> removed + one notice
+    assert "removed" in out.getvalue()
+    assert not tw.status()["installed"]
+
+
+def test_hook_pending_invalid_setting_never_breaks_sessionstart(tmp_path, monkeypatch):
+    watcher_env(tmp_path, monkeypatch, extra={"ANTHROPIC_BASE_URL": "https://llmgw.example/v1",
+                                               "FA_AUTO_TAKEOVER": "yes"})
+    monkeypatch.setenv("FREE_AGENTS_CONFIG_DIR", str(tmp_path / "cfg"))
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    assert bwc.main(["--pending"]) == 0
+    assert "FA_AUTO_TAKEOVER" in (tmp_path / "takeovers" / "hook.log").read_text()
+
+
+def test_menu_row_uses_the_key_constant():
+    import session_menu_state as sms
+    import session_picker_model as spm
+    row = spm._auto_takeover_setting(spm.Settings())
+    assert row.key == sms.AUTO_HANDOVER_KEY == "i"
+    assert sms.AUTO_HANDOVER_LABEL in row.label
 

@@ -13,6 +13,8 @@ import fa_capture
 
 FIX = Path(__file__).parent / "fixtures" / "transcripts"
 NOW = datetime(2026, 11, 19, 4, 0, 0, tzinfo=timezone.utc)
+# M3 F10: git-init in tests must not read user/system git config
+GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
 
 
 def build(tmp_path, fixture="duplicates.jsonl", **kw):
@@ -457,7 +459,7 @@ def test_topic_falls_back_to_first_prompt_then_id(tmp_path):
 def test_project_from_tool_file_path_when_cwd_is_home(tmp_path):
     repo = tmp_path / "proj-repo"
     repo.mkdir()
-    subprocess.run(["git", "init", "-q", "-b", "topic-branch"], cwd=repo, check=True)
+    subprocess.run(["git", "init", "-q", "-b", "topic-branch"], cwd=repo, check=True, env=GIT_ENV)
     f = repo / "src.py"
     f.write_text("x")
     recs = [_user(),
@@ -469,6 +471,9 @@ def test_project_from_tool_file_path_when_cwd_is_home(tmp_path):
     src = pkg.manifest["source"]
     assert src["project"] == "proj-repo"
     assert src["branch"] == "topic-branch"
+    # M3 F6: the with-branch H1 follows the plan's literal format
+    assert pkg.handoff_md.splitlines()[0] == \
+        "# Takeover of keep going (proj-repo, topic-branch) — from session sess-t"
 
 
 def test_package_name_keeps_tk_prefix_and_adds_slug(tmp_path):

@@ -836,6 +836,12 @@ def save_auto_takeover(config_dir: Path | str, value: bool) -> str | None:
     return _update(config_dir, None, mutate_auto_takeover=lambda _cur: value)
 
 
+# 0.71.0 Task 5: ONE label + key for the auto-handover opt-out row — read by csl's settings
+# row, by takeover_watch.ensure_watcher's SessionStart notice, and by the README docs test.
+AUTO_HANDOVER_KEY = "i"
+AUTO_HANDOVER_LABEL = "Auto-launch a free successor after a budget wall"
+
+
 def auto_takeover_enabled(env: "dict | None" = None, config_dir=REPO_CONFIG_DIR) -> bool:
     """FA_AUTO_TAKEOVER ("1"/"0") wins; any other set value raises loudly; else the stored
     value. An EMPTY value is unset (env -i passthrough), like the FA_NOTIFY_SINK rule."""

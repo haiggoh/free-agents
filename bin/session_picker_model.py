@@ -1289,11 +1289,13 @@ def _auto_takeover_setting(s: Settings):
         s.auto_takeover = v
         if s.on_auto_takeover_saved:
             s.on_auto_takeover_saved(v)
-    label = (f"{ec.gap(ec.SESSION_EMOJI_FREE_API_STR)}Auto-launch a free successor after a "
-             f"budget wall: {'ON' if s.auto_takeover else 'OFF'} "
+    label = (f"{ec.gap(ec.SESSION_EMOJI_FREE_API_STR)}{sms.AUTO_HANDOVER_LABEL}: "
+             f"{'ON' if s.auto_takeover else 'OFF'} "
              f"(agent: {_takeover_watch_state_label()})")
-    # key 'i': free on both lane screens and not a filter-submenu key (h/f/u/x are reserved)
-    return setting("i", label, (False, True), lambda: s.auto_takeover, put, labels=("OFF", "ON"))
+    # key from the shared constant: 'i' is free on both lane screens and not a filter-submenu
+    # key (h/f/u/x are reserved) — never name it twice
+    return setting(sms.AUTO_HANDOVER_KEY, label, (False, True), lambda: s.auto_takeover, put,
+                   labels=("OFF", "ON"))
 
 
 def _common_toggles(s: Settings, include_watcher: bool):

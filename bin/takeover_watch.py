@@ -15,14 +15,18 @@ Env: FA_TAKEOVER_DIR (state root; an invalid value aborts loudly), HOME, CLAUDE_
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import emoji_constants
 import fa_capture
 
 LABEL = "com.haiggoh.free-agents.takeover-watch"
@@ -130,6 +134,56 @@ def status() -> dict:
     except Exception:
         loaded = False
     return {"installed": plist.is_file(), "loaded": loaded, "plist": str(plist)}
+
+
+def _plist_runner(plist: Path):
+    """ProgramArguments[1] of an installed plist, or None when unreadable."""
+    try:
+        with open(plist, "rb") as fh:
+            data = plistlib.load(fh)
+        args = data.get("ProgramArguments") or []
+        return args[1] if len(args) > 1 else None
+    except Exception:
+        return None
+
+
+def ensure_watcher(enabled: bool):
+    """0.71.0 Task 4 — SessionStart: the opt-out setting governs the launchd agent on EVERY
+    install. enabled=True and (missing, or the plist points somewhere other than the
+    versionless runner) -> install() + one notice; enabled=False and installed ->
+    uninstall() + one notice; otherwise silent (None). install()/uninstall() stdout is
+    swallowed (the hook's stdout must stay ONE parseable JSON object) and any failure is
+    logged to stderr, never raised — SessionStart must never break (rc 0)."""
+    import session_menu_state as sms
+    mark = emoji_constants.SESSION_EMOJI_FREE_API_STR
+    try:
+        where = f'csl session settings: "{sms.AUTO_HANDOVER_LABEL}" (key \'{sms.AUTO_HANDOVER_KEY}\')'
+    except Exception:
+        where = "csl session settings (the auto-launch row)"
+    root = _root()
+    runner = _runner_path(root)
+    plist = _plist_path(_home())
+    st = status()
+    if enabled:
+        if not st["installed"] or _plist_runner(plist) != str(runner):
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    install()
+                return (f"{mark} free-agents: takeover watcher installed — a free successor now "
+                        f"launches when a session hits a budget wall (turn it off: {where})")
+            except Exception as e:
+                print(f"takeover_watch: ensure_watcher install failed: {e!r}", file=sys.stderr)
+                return None
+        return None
+    if st["installed"]:
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                uninstall()
+            return f"{mark} free-agents: takeover watcher removed (auto-handover is off)"
+        except Exception as e:
+            print(f"takeover_watch: ensure_watcher uninstall failed: {e!r}", file=sys.stderr)
+            return None
+    return None
 
 
 def install(dry_run: bool = False) -> int:
