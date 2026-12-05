@@ -486,7 +486,7 @@ def test_dark_mode_switch_flips_store_and_shell(browser, tmp_path):
         page.goto(f"{srv.url}theme_config")
         page.wait_for_selector('[data-key="dark_mode"]', timeout=15000)
         assert page.locator(".dark-shell").count() == 0
-        page.locator('[data-key="dark_mode"] .q-checkbox').click()
+        page.locator('[data-key="dark_mode"] .switch').click()   # the pill wrapper (label) is the click target
         deadline = time.time() + 10
         while time.time() < deadline and json.loads(ap.read_text())["dark_mode"] is not True:
             time.sleep(0.1)
@@ -1168,7 +1168,7 @@ def test_lowkey_session_name_prompt(browser, tmp_path):
         page = browser.new_page()
         page.goto(f"{srv.url}theme_config")
         page.wait_for_selector('[data-key="follow_system_appearance"]', timeout=15000)
-        page.locator('[data-key="follow_system_appearance"] .q-checkbox').click()
+        page.locator('[data-key="follow_system_appearance"] .switch').click()   # pill wrapper (label)
         deadline = time.time() + 10
         while time.time() < deadline and json.loads(ap.read_text()).get("follow_system_appearance") is not True:
             time.sleep(0.1)
