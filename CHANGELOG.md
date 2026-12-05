@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.70.2] — unreleased
+
+### Fixed
+- **A session resumed after its first takeover never got a second one.** `fa-takeover auto`
+  claimed `.launched/<source-session>` once and forever, so when a session was resumed on cloud
+  and walled again, every later takeover was refused as "already launched" (2026-12-04/05:
+  4cbbcaf1, d9866d2e, 44bba24f, 02983bc5). The claim now covers one budget-wall EPISODE: a
+  new wall gets a successor when the source transcript holds a real model reply after the
+  previous successor's `launched_at`. Retrying into the wall adds only API-error records, so
+  rapid repeat walls still collapse to one successor; an unknown launch time keeps refusing.
+  The old claim is retired by an atomic rename (one racer wins). Mutation-tested: dropping the
+  time check, counting API-error records as replies, or skipping the rename each turns a test red.
+
 ## [0.70.1] — 2026-12-05 — the cooldown failover proof runs in the gate again
 
 ### Fixed
