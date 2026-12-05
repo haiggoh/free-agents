@@ -41,6 +41,14 @@ resume it.
 Sessions started on 0.40.0+ carry their own fallback chain and normally never need this; the
 command rescues pre-0.40.0 sessions and chains that failed entirely.
 
+What counts as stalled (2026-12-05): silence is not a stall — the shared 40 RPM queue plus
+turns up to the stream cutoff (`LA_STREAM_TIMEOUT`, default 1200 s, which excludes queue time)
+are normal, so the watcher recipe below uses `--stall 30` (cutoff + queue margin). Check for a
+pending AskUserQuestion first (idle by design). Swap only on proxy-log evidence: the in-flight
+POST older than the cutoff with no failover, or a run of upstream errors with no successful turn
+after them — and ignore the monitor's own health-check traffic when reading "active N s ago".
+On a STALL verdict, propose the swap to the user; never swap unasked.
+
 ## While a long sub-task runs
 
 Silence from a briefed implementer is normal. Check once (its transcript tail and
@@ -54,7 +62,7 @@ Arm the watcher ONCE with `run_in_background` — never a foreground `sleep`, ne
 loop in the conversation:
 `watch-until --session-progress <session-id> --regex '<handoff path>' --deadline 15m`
 for "started", then
-`watch-until --session-progress <session-id> --stall 20 --proxy-log "$TMPDIR/local-agents-remote/proxy-<port>.log" --deadline 8h`
+`watch-until --session-progress <session-id> --stall 30 --proxy-log "$TMPDIR/local-agents-remote/proxy-<port>.log" --deadline 8h`
 for "still alive" (a STALL verdict names the proxy-log cause, e.g. "NVIDIA 429" — then
 propose `remote-session.sh --swap-model <port> <alias>` to the user; never swap unasked).
 The watcher prints exactly one verdict line on exit (DETECTED / TIMEOUT / STALL /

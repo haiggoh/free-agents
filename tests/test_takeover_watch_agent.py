@@ -439,7 +439,11 @@ def test_hook_pending_installs_watcher_on_fresh_start(tmp_path, monkeypatch):
     out = io.StringIO()
     monkeypatch.setattr("sys.stdout", out)
     assert bwc.main(["--pending"]) == 0
-    assert "installed" in out.getvalue() and "Auto-launch a free successor" in out.getvalue()
+    # M4 F1/F7: the hook's stdout is still exactly ONE parseable JSON object (the
+    # ensure_watcher notice rides inside it; install()/uninstall() stdout is swallowed)
+    msg = json.loads(out.getvalue())
+    assert set(msg.keys()) == {"systemMessage"}
+    assert "installed" in msg["systemMessage"] and "Auto-launch a free successor" in msg["systemMessage"]
     out2 = io.StringIO()
     monkeypatch.setattr("sys.stdout", out2)
     assert bwc.main(["--pending"]) == 0
@@ -466,7 +470,39 @@ def test_hook_pending_invalid_setting_never_breaks_sessionstart(tmp_path, monkey
     out = io.StringIO()
     monkeypatch.setattr("sys.stdout", out)
     assert bwc.main(["--pending"]) == 0
-    assert "FA_AUTO_TAKEOVER" in (tmp_path / "takeovers" / "hook.log").read_text()
+    log = (tmp_path / "takeovers" / "hook.log").read_text()
+    assert "FA_AUTO_TAKEOVER" in log
+    # M4 F13: the fence env itself is validated loudly too, and never breaks the hook
+    monkeypatch.setenv("FA_ENSURE_WATCHER", "yes")
+    out2 = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out2)
+    assert bwc.main(["--pending"]) == 0
+    assert "FA_ENSURE_WATCHER" in (tmp_path / "takeovers" / "hook.log").read_text()
+
+
+def test_hook_pending_stored_opt_out_removes_watcher(tmp_path, monkeypatch):
+    """M4 F12: stored setting OFF (no env var) also removes the agent at SessionStart."""
+    import session_menu_state as sms
+    watcher_env(tmp_path, monkeypatch, extra={"ANTHROPIC_BASE_URL": "https://llmgw.example/v1"})
+    monkeypatch.delenv("FA_AUTO_TAKEOVER", raising=False)
+    cfg = tmp_path / "cfg"
+    monkeypatch.setenv("FREE_AGENTS_CONFIG_DIR", str(cfg))
+    assert sms.save_auto_takeover(cfg, False) is None
+    tw.ensure_watcher(True)  # agent installed while ON
+    assert tw.status()["installed"]
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    assert bwc.main(["--pending"]) == 0
+    assert "removed" in json.loads(out.getvalue())["systemMessage"]
+    assert not tw.status()["installed"]
+
+
+def test_ensure_watcher_respects_the_fence_itself(tmp_path, monkeypatch):
+    """M4 F2: FA_ENSURE_WATCHER=0 fences ensure_watcher even on a direct call."""
+    watcher_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("FA_ENSURE_WATCHER", "0")
+    assert tw.ensure_watcher(True) is None
+    assert not (tmp_path / "Library" / "LaunchAgents").exists()  # nothing installed
 
 
 def test_menu_row_uses_the_key_constant():
@@ -475,4 +511,19 @@ def test_menu_row_uses_the_key_constant():
     row = spm._auto_takeover_setting(spm.Settings())
     assert row.key == sms.AUTO_HANDOVER_KEY == "i"
     assert sms.AUTO_HANDOVER_LABEL in row.label
+
+
+def test_readme_names_the_menu_label_and_key():
+    """0.71.0 Task 5: the README's 'Automatic handover' section opens by saying the feature
+    is ON by default and names the row label and key from the SAME constants csl uses —
+    today it wrongly said key `f`."""
+    import session_menu_state as sms
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    sec = readme.split("## Automatic handover", 1)[1]
+    body = sec.split("\n", 1)[1]  # drop the heading line
+    first_para = " ".join(body.split("\n\n", 1)[0].split())  # wrap-safe: normalize whitespace
+    assert sms.AUTO_HANDOVER_LABEL in first_para
+    assert f"`{sms.AUTO_HANDOVER_KEY}`" in first_para
+    assert "ON by default" in first_para
+    assert "FA_AUTO_TAKEOVER=0" in first_para
 

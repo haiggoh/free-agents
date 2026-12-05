@@ -139,6 +139,14 @@ A running successor can be messaged directly: `ToolSearch select:SendMessage` �
 on another model, same port (refuses a healthy session unless `--force`; press Enter in the idle
 session afterwards to resume). Full procedure: `references/operational-notes.md`.
 
+What counts as stalled (2026-12-05): (1) **silence is not a stall** — the shared 40 RPM queue
+plus turns up to the stream cutoff are normal, so the threshold is **at least 30 minutes**;
+(2) a session waiting on an AskUserQuestion is idle by design — count pending questions first;
+(3) swap only on proxy-log evidence (in-flight POST past the cutoff with no failover, or
+upstream errors with no successful turn after) — ignore the monitor's own health-check traffic;
+(4) on a STALL verdict, PROPOSE the swap to the user, never swap unasked. Details:
+`references/operational-notes.md`.
+
 ## While a long sub-task runs
 
 Check once (transcript tail + `git status --porcelain`), then do interim work on other files —

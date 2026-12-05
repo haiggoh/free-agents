@@ -291,11 +291,8 @@ its context, because the handover skills need a working model on the outgoing si
   (the measured full-session order); `FA_TAKEOVER_ROUTE` / `--route` override it.
 - One notice per wall, marked 📡; repeat walls of one session supersede (newest package wins).
 - Since 0.64.0 a free successor launches **automatically** in its own Terminal window
-  (`fa-takeover auto`), and a launchd agent (`com.haiggoh.free-agents.takeover-watch`,
-  WatchPaths on the takeover `.pending/` dir) reacts to the spool immediately. One successor
-  per source session, ever; plan mode is dropped on the auto path only. Turn it off in csl
-  settings (key `f` on a lane screen: "📡 Auto-launch a free successor after a budget wall")
-  or with `FA_AUTO_TAKEOVER=0`; remove the agent with `python3 bin/takeover_watch.py uninstall`.
+  (`fa-takeover auto`) — see "Automatic handover (📡)" below for the opt-out, the keyswitch
+  interplay, and exactly what gets installed.
 - Manual launch still works: `bin/fa-takeover launch <id>` runs
   `launch-remote-window.sh <route> --effort max --prompt "Read <handoff.md> first …" -- --permission-mode plan`
   in a real Terminal window. `bin/fa-takeover verify <id>` then proves DELIVERED (the successor's
@@ -306,6 +303,31 @@ its context, because the handover skills need a working model on the outgoing si
 - Resuming a free-lane conversation on a paid route (Desktop, or a terminal without the launcher)
   now warns at session start (not again on compaction):
   `⚠️ free-agents: this conversation started on a free lane …`.
+
+## Automatic handover (📡)
+
+The budget-wall takeover above launches a free successor **automatically** — the feature is ON
+by default for every install. Turn it off in csl's session settings (the row "Auto-launch a
+free successor after a budget wall", key `i` on a lane screen) or with `FA_AUTO_TAKEOVER=0`.
+Turning it off removes the launchd agent at the next session start
+(`python3 bin/takeover_watch.py uninstall` removes it at once); with the setting ON the agent
+is (re)installed at the next session start on any machine — one visible notice, then silent.
+
+- Trigger: a budget wall on a non-loopback endpoint spools a payload, and the launchd agent
+  `com.haiggoh.free-agents.takeover-watch`
+  (`~/Library/LaunchAgents/com.haiggoh.free-agents.takeover-watch.plist` + the versionless
+  runner `takeover-watch-runner.sh` under `${XDG_STATE_HOME:-~/.local/state}/free-agents/`)
+  runs the capture immediately instead of at the next SessionStart.
+- keyswitch interplay: before claiming a wall, the capture consults
+  `joyia-keyswitch check --from-payload` with a hard timeout (`FA_KEYSWITCH_TIMEOUT_S`, default
+  3, range [2, 5]; binary override `FA_KEYSWITCH_BIN`). A `swapped` or Team= `stop` verdict
+  means no successor is launched; `handover` (rc 4) or any fail-open case behaves as if
+  keyswitch were absent. `fa-takeover auto` re-reads the verdict right before opening the
+  window, and aborts the launch if a swap/stop landed in between.
+- One successor per source session per budget-wall episode. A source that recovered after its
+  own wall is skipped (its claim released so a later wall can launch); a successor that never
+  started releases the claim (`NOT_STARTED`); a wall naming `Team=` is skipped outright.
+- Manual commands stay available: `fa-takeover capture / launch / verify / list / show`.
 
 ## Recent releases
 

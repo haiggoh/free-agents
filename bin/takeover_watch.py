@@ -155,6 +155,10 @@ def ensure_watcher(enabled: bool):
     swallowed (the hook's stdout must stay ONE parseable JSON object) and any failure is
     logged to stderr, never raised — SessionStart must never break (rc 0)."""
     import session_menu_state as sms
+    # M4 F2: the test fence lives here too — a direct call must never reach the real
+    # launchctl from a test (FA_ENSURE_WATCHER=0, same contract as the hook call site)
+    if os.environ.get("FA_ENSURE_WATCHER") == "0":
+        return None
     mark = emoji_constants.SESSION_EMOJI_FREE_API_STR
     try:
         where = f'csl session settings: "{sms.AUTO_HANDOVER_LABEL}" (key \'{sms.AUTO_HANDOVER_KEY}\')'
