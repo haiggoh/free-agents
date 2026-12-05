@@ -161,6 +161,65 @@ def test_one_successor_per_source_session(tmp_path, monkeypatch):
     assert (root / ".launched" / "sess-bw").exists()
 
 
+def _rewalled_transcript(tmp_path, *, resumed: bool) -> Path:
+    """sess-bw after its first successor launched: either RESUMED (a real model reply, then a
+    new wall) or only RETRIED into the wall (API-error records only)."""
+    from datetime import datetime, timedelta, timezone
+    t = datetime.now(timezone.utc) + timedelta(minutes=1)
+
+    def ts(s):
+        return (t + timedelta(seconds=s)).isoformat().replace("+00:00", "Z")
+    recs = [json.loads(ln) for ln in (FIX / "budget_wall.jsonl").read_text().splitlines() if ln.strip()]
+    user, wall = recs[0], recs[1]
+
+    def reply(uuid, at):
+        return {"type": "assistant", "sessionId": "sess-bw", "uuid": uuid, "timestamp": at,
+                "message": {"role": "assistant", "model": "claude-opus-5-5",
+                            "content": [{"type": "text", "text": "done with step 4"}]}}
+    recs.insert(1, reply("a0", "2026-11-19T02:59:59.000Z"))  # real sessions reply BEFORE the first wall
+    later = [dict(user, timestamp=ts(0), uuid="u2")]
+    if resumed:
+        later.append(reply("a2", ts(1)))
+    later += [dict(user, timestamp=ts(2), uuid="u3"), dict(wall, timestamp=ts(3), uuid="a3")]
+    p = tmp_path / "rewalled.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs + later))
+    return p
+
+
+def test_resumed_session_gets_a_new_successor_on_a_new_wall(tmp_path, monkeypatch):
+    """2026-12-05: 4cbbcaf1/d9866d2e were resumed on cloud after their first takeover, walled
+    again, and the never-expiring claim refused every later takeover."""
+    first, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", first.takeover_id]) == 0
+    second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
+    assert ft.main(["auto", second.takeover_id]) == 0
+    assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 2
+    assert (root / ".launched" / "sess-bw").read_text().strip() == second.takeover_id
+    assert ft.main(["auto", second.takeover_id]) == 3  # the new episode is claimed once
+
+
+def test_retry_into_the_wall_is_not_a_new_episode(tmp_path, monkeypatch):
+    first, _root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", first.takeover_id]) == 0
+    second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=False))
+    assert ft.main(["auto", second.takeover_id]) == 3
+    assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 1
+
+
+def test_claim_without_prior_launch_record_still_refuses(tmp_path, monkeypatch):
+    first, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", first.takeover_id]) == 0
+    (root / first.takeover_id / "launch.json").unlink()  # unknown launch time: stay conservative
+    second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
+    assert ft.main(["auto", second.takeover_id]) == 3
+
+
 def test_auto_refuses_superseded(tmp_path, monkeypatch, capsys):
     pkg, root = make_package(tmp_path)
     fa_capture.mark_superseded(root, pkg.takeover_id, "tk-newer")

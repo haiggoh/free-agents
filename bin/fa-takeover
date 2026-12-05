@@ -185,6 +185,42 @@ def _open_terminal_window(argv: list) -> None:
     subprocess.run(["osascript", "-e", 'tell application "Terminal" to activate'], check=False, env=clean)
 
 
+def _claim_holder(claim: Path):
+    try:
+        return claim.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def _ts(s):
+    try:  # py3.9's fromisoformat has no "Z"
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _resumed_since(prev_pkg: Path, transcript_path) -> bool:
+    """A NEW wall episode = the source session produced a real model reply after the previous
+    successor launched (it was resumed). Retrying into the wall adds only API-error records.
+    Unknown launch time or unreadable transcript -> False (keep refusing)."""
+    try:
+        since = _ts(json.loads((prev_pkg / "launch.json").read_text(encoding="utf-8"))["launched_at"])
+        records, _malformed = fa_transcript.load_records(transcript_path)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if since is None:
+        return False
+    for _ln, rec in records:
+        msg = rec.get("message") or {}
+        if rec.get("type") != "assistant" or rec.get("isApiErrorMessage") or rec.get("apiErrorStatus") \
+                or msg.get("model") == "<synthetic>":
+            continue
+        t = _ts(rec.get("timestamp"))
+        if t is not None and t > since:
+            return True
+    return False
+
+
 def cmd_auto(args) -> int:
     root = _root()
     pkg_dir = root / args.takeover_id
@@ -208,16 +244,27 @@ def cmd_auto(args) -> int:
         return EXIT_REFUSED
     source_sid = (manifest.get("source") or {}).get("session_id") or "unknown"
     launched = root / ".launched"
-    try:
-        launched.mkdir(parents=True, exist_ok=True)
-        os.chmod(launched, 0o700)
-        fd = os.open(str(launched / source_sid), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(args.takeover_id + "\n")
-    except FileExistsError:
-        print(f"fa-takeover: already launched for session {str(source_sid)[:8]} "
-              f"— one successor per source session", file=sys.stderr)
-        return EXIT_REFUSED
+    claim = launched / source_sid
+    launched.mkdir(parents=True, exist_ok=True)
+    os.chmod(launched, 0o700)
+    for attempt in (1, 2):
+        try:
+            fd = os.open(str(claim), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(args.takeover_id + "\n")
+            break
+        except FileExistsError:
+            prev = _claim_holder(claim)
+            if attempt == 1 and prev and prev != args.takeover_id and \
+                    _resumed_since(root / prev, manifest["source"].get("transcript_path")):
+                try:  # retire the old episode's claim; only ONE racer wins the rename
+                    os.rename(claim, launched / f"{source_sid}.{prev}")
+                    continue
+                except OSError:
+                    pass
+            print(f"fa-takeover: already launched for session {str(source_sid)[:8]} "
+                  f"— one successor per budget-wall episode", file=sys.stderr)
+            return EXIT_REFUSED
     route = manifest["dest"]["route"]
     effort = args.effort or effort_resolve._last_launch(route) or "max"
     handoff = pkg_dir / "handoff.md"
