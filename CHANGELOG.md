@@ -12,6 +12,12 @@
   rapid repeat walls still collapse to one successor; an unknown launch time keeps refusing.
   The old claim is retired by an atomic rename (one racer wins). Mutation-tested: dropping the
   time check, counting API-error records as replies, or skipping the rename each turns a test red.
+- **The live-proxy gate failed on a port race (test rig only).** `free_port()` releases its
+  probe socket before the LiteLLM child binds, and on a busy box another process took the
+  number first (`Errno 48` on `0.0.0.0:62097`, which stopped the first 0.70.2 ship). The rig now
+  retries on a fresh port (3 attempts) when the child's log says `address already in use`; any
+  other startup failure still fails at once. Proven with a squatted port; disabling the retry
+  turns the new self-check red.
 
 ## [0.70.1] — 2026-12-05 — the cooldown failover proof runs in the gate again
 
