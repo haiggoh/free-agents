@@ -27,8 +27,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -45,7 +47,9 @@ USAGE = ("budget-wall-capture.py — budget-wall takeover capture (worker; runs 
          "Usage: python3 budget-wall-capture.py [--help] [--pending] [--from-watcher]   "
          "  --from-watcher  with --pending: notices go to fa_notify + hook.log, not a systemMessage "
          "(the launchd WatchPaths agent, takeover_watch.py, runs this)   "
-         "Env: FA_TAKEOVER_DIR, FA_TAKEOVER_ROUTE, FA_TAKEOVER_ALLOW_LOOPBACK, ANTHROPIC_BASE_URL.")
+         "Env: FA_TAKEOVER_DIR, FA_TAKEOVER_ROUTE, FA_TAKEOVER_ALLOW_LOOPBACK, ANTHROPIC_BASE_URL, "
+         "FA_KEYSWITCH_BIN (override joyia-keyswitch; set-but-missing aborts loudly), "
+         "FA_KEYSWITCH_TIMEOUT_S (consult timeout, default 3, must be in [2, 5]).")
 
 _FROM_WATCHER = False  # set by main() when --from-watcher is passed
 
@@ -62,6 +66,70 @@ def _try_parse_spool(f: Path):
 
 def _is_loopback(url: str) -> bool:
     return fa_transcript.is_loopback_url(url)
+
+
+# 0.71.0 Task 1: consult joyia-keyswitch before claiming a wall (never imports its code).
+KEYSWITCH_BIN_ENV = "FA_KEYSWITCH_BIN"
+KEYSWITCH_TIMEOUT_ENV = "FA_KEYSWITCH_TIMEOUT_S"
+DEFAULT_KEYSWITCH_TIMEOUT_S = 3.0
+KEYSWITCH_TIMEOUT_RANGE = (2.0, 5.0)
+
+
+def _keyswitch_timeout_s() -> float:
+    """FA_KEYSWITCH_TIMEOUT_S, default 3 s; set but not a number in [2, 5] aborts loudly."""
+    raw = os.environ.get(KEYSWITCH_TIMEOUT_ENV)
+    if raw is None or raw == "":
+        return DEFAULT_KEYSWITCH_TIMEOUT_S
+    lo, hi = KEYSWITCH_TIMEOUT_RANGE
+    try:
+        v = float(raw)
+    except ValueError:
+        raise ValueError(f"{KEYSWITCH_TIMEOUT_ENV} must be a number in [{lo:g}, {hi:g}], got {raw!r}") from None
+    if not (lo <= v <= hi):
+        raise ValueError(f"{KEYSWITCH_TIMEOUT_ENV}={raw!r} out of range [{lo:g}, {hi:g}]")
+    return v
+
+
+def _resolve_keyswitch_bin():
+    """FA_KEYSWITCH_BIN when set (set-but-missing/non-executable aborts loudly), else PATH."""
+    override = os.environ.get(KEYSWITCH_BIN_ENV)
+    if override:
+        if not (os.path.isfile(override) and os.access(override, os.X_OK)):
+            raise ValueError(f"{KEYSWITCH_BIN_ENV}={override!r} is not an executable file")
+        return override
+    return shutil.which("joyia-keyswitch")
+
+
+def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
+    """Ask joyia-keyswitch `check --from-payload` about this wall.
+
+    Returns ("swapped"|"stop"|"proceed", rc|None). rc 0 -> swapped, rc 3 -> stop (Team=),
+    rc 4 -> proceed (handover); absent binary, timeout, OSError and rc 1/2 -> proceed
+    (fail-open), each with one log line when `log` is given.
+    """
+    def _log(msg):
+        if log is not None:
+            log(msg)
+    bin_path = _resolve_keyswitch_bin()
+    if bin_path is None:
+        _log("keyswitch consult: no joyia-keyswitch on PATH — proceed (fail-open)")
+        return "proceed", None
+    try:
+        r = subprocess.run([bin_path, "check", "--from-payload", str(payload)],
+                           capture_output=True, text=True, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        _log(f"keyswitch consult {Path(payload).name}: timeout after {timeout_s:g}s — proceed (fail-open)")
+        return "proceed", None
+    except OSError as e:
+        _log(f"keyswitch consult {Path(payload).name}: {e!r} — proceed (fail-open)")
+        return "proceed", None
+    rc = r.returncode
+    if rc == 0:
+        return "swapped", rc
+    if rc == 3:
+        return "stop", rc
+    _log(f"keyswitch consult {Path(payload).name}: verdict=proceed rc={rc} (handover or error — fail-open)")
+    return "proceed", rc
 
 
 def _log(root: Path, msg: str) -> None:
@@ -194,7 +262,7 @@ def main(argv=None) -> int:
                                 pass
                         continue
                 endpoint, raw = parsed
-                status = _capture_from(raw, endpoint)
+                status = _capture_from(raw, endpoint, spool_path=f)
                 try:
                     if status == "error":
                         # keep the evidence: an exception must not delete the only record of
@@ -219,7 +287,7 @@ def main(argv=None) -> int:
     return 0
 
 
-def _capture_from(raw: str, endpoint: str) -> str:
+def _capture_from(raw: str, endpoint: str, spool_path=None) -> str:
     """Returns "skip" (not a wall / not applicable), "done" (packaged, refused or already
     claimed) or "error" (an exception: the caller keeps the payload)."""
     try:
@@ -271,6 +339,46 @@ def _capture_from(raw: str, endpoint: str) -> str:
                             "Nothing was launched. See hook.log for why."))
         _log(root, f"budget-wall-capture: payload for session {session_id} has no transcript_path")
         return "done"
+
+    # 0.71.0 Task 1: a Team= pooled wall has no free-key remedy — skip it even when
+    # keyswitch is absent (the wall text names Team=).
+    if "Team=" in text or any("Team=" in e.text for e in walls):
+        _log(root, f"budget-wall-capture: Team= wall for session {session_id} — "
+                   f"skipped (pooled, no free-key remedy)")
+        return "skip"
+
+    # 0.71.0 Task 1: consult joyia-keyswitch BEFORE the O_EXCL claim. swapped/stop -> no
+    # package at all; proceed (or any fail-open) -> today's path unchanged.
+    wall_id = f"{session_id}-{err_line if err_line is not None else 'stop'}"
+    tmp_spool = None
+    spool = Path(spool_path) if spool_path is not None else None
+    if spool is None:  # stdin mode: keyswitch reads a file, so hand it a temp copy
+        fd, tmp_name = tempfile.mkstemp(suffix=".json", prefix=".ks-")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(raw)
+        tmp_spool = Path(tmp_name)
+        spool = tmp_spool
+    try:
+        try:
+            verdict, _rc = consult_keyswitch(spool, _keyswitch_timeout_s(),
+                                            log=lambda m: _log(root, m))
+        except ValueError as e:
+            _log(root, f"budget-wall-capture: keyswitch consult refused: {e}")
+            _emit(root, _notice(session_id, "keyswitch consult refused", "config",
+                                f"Nothing was launched ({e}). See hook.log."))
+            return "error"
+        if verdict in ("swapped", "stop"):
+            _log(root, f"keyswitch verdict {verdict} for wall {wall_id} — no package")
+            _emit(root, _notice(session_id, f"no takeover (keyswitch: {verdict})", wall_id,
+                                "Another key takes over, or the wall is team-pooled. See hook.log."))
+            return "done"
+    finally:
+        if tmp_spool is not None:
+            try:
+                tmp_spool.unlink()
+            except OSError:
+                pass
+
     seen_dir = root / ".seen"
     seen = seen_dir / f"{session_id}-{err_line if err_line is not None else 'stop'}"
     # ATOMIC claim (O_EXCL): two sessions starting at once must not both package one wall

@@ -192,6 +192,42 @@ def _claim_holder(claim: Path):
         return None
 
 
+def _wall_id_for_package(root: Path, pkg_dir: Path, manifest: dict, source_sid: str) -> str:
+    """The keyswitch wall-id for this package: the .seen claim file whose content is the
+    package id, else recomputed from the source transcript (last budget-wall record line,
+    mirrored from fa_transcript like keyswitch does)."""
+    seen_dir = Path(root) / ".seen"
+    if seen_dir.is_dir():
+        for f in seen_dir.glob("*"):
+            try:
+                if f.read_text(encoding="utf-8").strip() == pkg_dir.name:
+                    return f.name
+            except OSError:
+                continue
+    tp = (manifest.get("source") or {}).get("transcript_path")
+    if tp and os.path.isfile(tp):
+        try:
+            records, _m = fa_transcript.load_records(tp)
+            walls = [e for e in fa_transcript.api_errors(records) if e.kind == "budget_wall"]
+            if walls:
+                return f"{source_sid}-{walls[-1].line}"
+        except Exception:
+            pass
+    return f"{source_sid}-stop"
+
+
+def _keyswitch_verdict(wall_id: str):
+    """Read keyswitch's verdict file for this wall (KEYSWITCH_CONFIG_DIR or
+    ~/.config/joyia-keyswitch/verdicts/<wall-id>); None when absent/unreadable (fail-open)."""
+    cfg = os.environ.get("KEYSWITCH_CONFIG_DIR") or str(_home() / ".config" / "joyia-keyswitch")
+    try:
+        data = json.loads((Path(cfg) / "verdicts" / wall_id).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    v = data.get("verdict") if isinstance(data, dict) else None
+    return v if isinstance(v, str) else None
+
+
 def _ts(s):
     try:  # py3.9's fromisoformat has no "Z"
         return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
@@ -265,6 +301,27 @@ def cmd_auto(args) -> int:
             print(f"fa-takeover: already launched for session {str(source_sid)[:8]} "
                   f"— one successor per budget-wall episode", file=sys.stderr)
             return EXIT_REFUSED
+    # 0.71.0 Task 1: re-read keyswitch's verdict for THIS wall immediately before opening
+    # the window — a swap/stop that landed between capture and launch aborts the launch,
+    # releases the claim (a later wall may launch) and records ABORTED_BY_KEYSWITCH.
+    wall_id = _wall_id_for_package(root, pkg_dir, manifest, source_sid)
+    verdict = _keyswitch_verdict(wall_id)
+    if verdict in ("swapped", "stop"):
+        try:
+            (launched / source_sid).unlink()
+        except OSError:
+            pass
+        abort = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                 "route": manifest["dest"]["route"], "requested_route": manifest["dest"]["route"],
+                 "wall_id": wall_id, "outcome": "ABORTED_BY_KEYSWITCH",
+                 "keyswitch_verdict": verdict, "verify": "aborted_by_keyswitch",
+                 "window": "none", "successor_session_id": None, "actual_model": "unverified"}
+        fa_capture._write_file_durable(pkg_dir / "launch.json",
+                                       json.dumps(abort, indent=2, sort_keys=True) + "\n")
+        os.chmod(pkg_dir / "launch.json", 0o600)
+        print(f"fa-takeover: launch aborted — keyswitch verdict {verdict!r} for wall {wall_id}; "
+              f"claim released", file=sys.stderr)
+        return EXIT_REFUSED
     route = manifest["dest"]["route"]
     effort = args.effort or effort_resolve._last_launch(route) or "max"
     handoff = pkg_dir / "handoff.md"

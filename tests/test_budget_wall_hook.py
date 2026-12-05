@@ -279,3 +279,128 @@ def test_claim_in_progress_is_not_doubled(tmp_path, monkeypatch):
     (seen / "sess-bw-2").write_text("")
     rc, out = run_hook(payload(), base_env(tmp_path), monkeypatch)
     assert rc == 0 and out == "" and packages(tmp_path) == []
+
+
+# --- 0.71.0 Task 1: consult joyia-keyswitch BEFORE the .seen claim ----------------
+
+def _stub_keyswitch(tmp_path, monkeypatch, body):
+    """A stub joyia-keyswitch on a tmp PATH (the real one is never on PATH in tests)."""
+    stubdir = tmp_path / "stub-bin"
+    stubdir.mkdir(exist_ok=True)
+    stub = stubdir / "joyia-keyswitch"
+    stub.write_text("#!/usr/bin/env bash\n" + body + "\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stubdir}:/usr/bin:/bin")
+    return stubdir
+
+
+def _ks_env(tmp_path, **extra):
+    env = base_env(tmp_path)
+    env.update(extra)
+    return env
+
+
+def test_consult_swapped_skips_capture(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    out = _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert packages(tmp_path) == []                                        # no package
+    assert not list((tmp_path / "takeovers" / ".pending").glob("*.json"))  # spool consumed
+    assert not list((tmp_path / "takeovers" / ".seen").glob("*"))          # no claim
+    assert "swapped" in json.loads(out)["systemMessage"]
+
+
+def test_consult_stop_skips_capture(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 3")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    out = _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert packages(tmp_path) == []
+    assert not list((tmp_path / "takeovers" / ".seen").glob("*"))
+    assert "stop" in json.loads(out)["systemMessage"]
+
+
+def test_consult_exhausted_proceeds(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 4")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert len(packages(tmp_path)) == 1  # rc 4 = handover: today's path unchanged
+
+
+def test_consult_absent_proceeds(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")  # no keyswitch anywhere
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert len(packages(tmp_path)) == 1
+    assert "keyswitch" in (tmp_path / "takeovers" / "hook.log").read_text()
+
+
+def test_consult_error_proceeds(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 1")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert len(packages(tmp_path)) == 1  # fail-open: only rc 0/3 skip
+
+
+def test_consult_timeout_proceeds(tmp_path, monkeypatch):
+    import time as _time
+    _stub_keyswitch(tmp_path, monkeypatch, "sleep 10\nexit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    t0 = _time.monotonic()
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path, FA_KEYSWITCH_TIMEOUT_S="2"))
+    dt = _time.monotonic() - t0
+    assert len(packages(tmp_path)) == 1
+    assert dt < 4  # hard timeout 2 s, not the stub's 10 s sleep
+    assert "timeout" in (tmp_path / "takeovers" / "hook.log").read_text()
+
+
+def test_keyswitch_bin_override_missing_aborts(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path, FA_KEYSWITCH_BIN=str(tmp_path / "no-such-bin")))
+    assert packages(tmp_path) == []
+    log = (tmp_path / "takeovers" / "hook.log").read_text()
+    assert "FA_KEYSWITCH_BIN" in log  # loud, never falls through to proceed
+
+
+def test_timeout_env_out_of_range_aborts(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 4")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path, FA_KEYSWITCH_TIMEOUT_S="99"))
+    assert packages(tmp_path) == []
+    log = (tmp_path / "takeovers" / "hook.log").read_text()
+    assert "FA_KEYSWITCH_TIMEOUT_S" in log
+
+
+def test_team_wall_skipped_without_keyswitch(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")  # keyswitch absent: fa's own classifier skips
+    pl = payload(text="API Error: 422 Budget has been exceeded! Key=Team=abc "
+                     "Current cost: 40.1, Max budget: 40.0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1", pl)
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert packages(tmp_path) == []
+    assert not list((tmp_path / "takeovers" / ".seen").glob("*"))
+    assert "Team=" in (tmp_path / "takeovers" / "hook.log").read_text()
+
+
+def test_consult_delivery_level_subprocess(tmp_path):
+    """Delivery-shaped: bin/budget-wall-capture.py as a subprocess, stub keyswitch on PATH."""
+    stubdir = tmp_path / "stub-bin"
+    stubdir.mkdir()
+    (stubdir / "joyia-keyswitch").write_text('#!/usr/bin/env bash\nexit "$STUB_RC"\n')
+    (stubdir / "joyia-keyswitch").chmod(0o755)
+    pend = tmp_path / "takeovers" / ".pending"
+    pend.mkdir(parents=True)
+    (pend / "1.json").write_text("#fa-endpoint https://llmgw.example/v1\n" + json.dumps(payload()) + "\n")
+    e = {k: v for k, v in os.environ.items() if not k.startswith(("LA_", "FA_"))}
+    e.update({"HOME": str(tmp_path), "FA_TAKEOVER_DIR": str(tmp_path / "takeovers"),
+              "FA_SECRET_SCANNER": str(REPO / "tests" / "fixtures" / "stub_redact_secret.py"),
+              "FA_AUTO_TAKEOVER": "0", "STUB_RC": "0",
+              "PATH": f"{stubdir}:/usr/bin:/bin:/opt/homebrew/bin"})
+    r = subprocess.run([sys.executable, str(HOOK), "--pending"], capture_output=True, text=True, env=e, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert packages(tmp_path) == []  # rc 0 swapped: no package on disk
+    (pend / "2.json").write_text("#fa-endpoint https://llmgw.example/v1\n" + json.dumps(payload()) + "\n")
+    e["STUB_RC"] = "4"
+    r = subprocess.run([sys.executable, str(HOOK), "--pending"], capture_output=True, text=True, env=e, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert len(packages(tmp_path)) == 1  # rc 4 handover: package on disk

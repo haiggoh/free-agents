@@ -461,3 +461,55 @@ def test_launch_json_unverified_without_marker(tmp_path, monkeypatch):
     assert lj["actual_model"] == "unverified"
     assert lj["verify"] == "DELIVERED+READ"
 
+
+# --- 0.71.0 Task 1: a keyswitch verdict landing between capture and launch aborts --
+
+def _wall_id_for_fixture():
+    """Derive the wall-id the same way the product does: last budget-wall record line."""
+    import fa_transcript
+    records, _m = fa_transcript.load_records(str(FIX / "budget_wall.jsonl"))
+    walls = [e for e in fa_transcript.api_errors(records) if e.kind == "budget_wall"]
+    return f"sess-bw-{walls[-1].line}"
+
+
+def _write_verdict(tmp_path, monkeypatch, wall_id, verdict):
+    kcfg = tmp_path / "kswitch-config"
+    vdir = kcfg / "verdicts"
+    vdir.mkdir(parents=True, exist_ok=True)
+    (vdir / wall_id).write_text(json.dumps({"verdict": verdict, "key": "Joyia-Code9",
+                                             "wall_id": wall_id, "ts": "2026-12-05T00:00:00Z"}))
+    monkeypatch.setenv("KEYSWITCH_CONFIG_DIR", str(kcfg))
+
+
+def test_late_verdict_aborts_launch(tmp_path, monkeypatch, capsys):
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    _write_verdict(tmp_path, monkeypatch, _wall_id_for_fixture(), "swapped")
+    assert ft.main(["auto", pkg.takeover_id]) == 3
+    assert window_records(sink) == []                          # no window opened
+    assert not (root / ".launched" / "sess-bw").exists()       # claim released
+    lj = json.loads((root / pkg.takeover_id / "launch.json").read_text())
+    assert lj.get("outcome") == "ABORTED_BY_KEYSWITCH"
+    assert lj.get("keyswitch_verdict") == "swapped"
+    assert "swapped" in capsys.readouterr().err
+
+
+def test_late_stop_verdict_aborts_launch(tmp_path, monkeypatch):
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    _write_verdict(tmp_path, monkeypatch, _wall_id_for_fixture(), "stop")
+    assert ft.main(["auto", pkg.takeover_id]) == 3
+    assert window_records(sink) == []
+    assert not (root / ".launched" / "sess-bw").exists()
+
+
+def test_handover_verdict_still_launches(tmp_path, monkeypatch):
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    _write_verdict(tmp_path, monkeypatch, _wall_id_for_fixture(), "handover")
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 1
+
