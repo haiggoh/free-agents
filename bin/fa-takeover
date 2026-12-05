@@ -257,6 +257,33 @@ def _resumed_since(prev_pkg: Path, transcript_path) -> bool:
     return False
 
 
+def _source_recovered_after_wall(transcript_path) -> bool:
+    """True when the source produced a real model reply AFTER its last budget-wall record
+    (it was resumed and is working again — a takeover now would be wrong)."""
+    if not transcript_path or not os.path.isfile(transcript_path):
+        return False
+    try:
+        records, _m = fa_transcript.load_records(transcript_path)
+    except Exception:
+        return False
+    wall_ts = None
+    for _ln, rec in records:
+        if rec.get("type") == "assistant" and (rec.get("isApiErrorMessage") or rec.get("apiErrorStatus")):
+            if fa_transcript.classify_api_error(fa_transcript.message_text(rec)) == "budget_wall":
+                wall_ts = _ts(rec.get("timestamp")) or wall_ts
+    if wall_ts is None:
+        return False
+    for _ln, rec in records:
+        msg = rec.get("message") or {}
+        if rec.get("type") != "assistant" or rec.get("isApiErrorMessage") or rec.get("apiErrorStatus") \
+                or msg.get("model") == "<synthetic>":
+            continue
+        t = _ts(rec.get("timestamp"))
+        if t is not None and t > wall_ts:
+            return True
+    return False
+
+
 def cmd_auto(args) -> int:
     root = _root()
     pkg_dir = root / args.takeover_id
@@ -301,6 +328,23 @@ def cmd_auto(args) -> int:
             print(f"fa-takeover: already launched for session {str(source_sid)[:8]} "
                   f"— one successor per budget-wall episode", file=sys.stderr)
             return EXIT_REFUSED
+    # 0.71.0 Task 2: the source replied after its own wall -> it recovered; skip the launch
+    # and release the claim so a LATER wall can launch.
+    if _source_recovered_after_wall(manifest["source"].get("transcript_path")):
+        try:
+            (launched / source_sid).unlink()
+        except OSError:
+            pass
+        outcome = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                   "route": manifest["dest"]["route"], "requested_route": manifest["dest"]["route"],
+                   "outcome": "SOURCE_RECOVERED", "verify": "not_launched",
+                   "window": "none", "successor_session_id": None, "actual_model": "unverified"}
+        fa_capture._write_file_durable(pkg_dir / "launch.json",
+                                       json.dumps(outcome, indent=2, sort_keys=True) + "\n")
+        os.chmod(pkg_dir / "launch.json", 0o600)
+        print(f"fa-takeover: source session {str(source_sid)[:8]} recovered after its wall — "
+              f"no successor launched; claim released", file=sys.stderr)
+        return EXIT_REFUSED
     # 0.71.0 Task 1: re-read keyswitch's verdict for THIS wall immediately before opening
     # the window — a swap/stop that landed between capture and launch aborts the launch,
     # releases the claim (a later wall may launch) and records ABORTED_BY_KEYSWITCH.
@@ -438,6 +482,21 @@ def cmd_verify(args) -> int:
             read_line = ln  # the nonce entered the model's context via a tool_result
     _record_launch(pkg_dir, succ, read_line, records)
     if not succ:
+        # 0.71.0 Task 2: the window opened but no successor session ever started — record
+        # NOT_STARTED and release the claim, but only when it still names THIS package.
+        try:
+            lp = pkg_dir / "launch.json"
+            lj = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else {}
+            lj["outcome"] = "NOT_STARTED"
+            fa_capture._write_file_durable(lp, json.dumps(lj, indent=2, sort_keys=True) + "\n")
+        except Exception:
+            pass
+        claim = root / ".launched" / ((manifest.get("source") or {}).get("session_id") or "unknown")
+        try:
+            if claim.is_file() and claim.read_text(encoding="utf-8").strip() == pkg_dir.name:
+                claim.unlink()
+        except OSError:
+            pass
         print("DELIVERED: no")
         return EXIT_NOT_DELIVERED
     print(f"DELIVERED: yes ({succ})")

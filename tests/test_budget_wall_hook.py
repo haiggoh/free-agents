@@ -360,6 +360,8 @@ def test_keyswitch_bin_override_missing_aborts(tmp_path, monkeypatch):
     assert packages(tmp_path) == []
     log = (tmp_path / "takeovers" / "hook.log").read_text()
     assert "FA_KEYSWITCH_BIN" in log  # loud, never falls through to proceed
+    # the payload is parked as evidence, not silently consumed
+    assert list((tmp_path / "takeovers" / ".failed").glob("1.json"))
 
 
 def test_timeout_env_out_of_range_aborts(tmp_path, monkeypatch):
@@ -369,6 +371,27 @@ def test_timeout_env_out_of_range_aborts(tmp_path, monkeypatch):
     assert packages(tmp_path) == []
     log = (tmp_path / "takeovers" / "hook.log").read_text()
     assert "FA_KEYSWITCH_TIMEOUT_S" in log
+    assert list((tmp_path / "takeovers" / ".failed").glob("1.json"))
+
+
+def test_team_in_earlier_transcript_error_record_skips(tmp_path, monkeypatch):
+    """A Team= record classified other, followed by a clean budget wall: still skipped."""
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    recs = [json.loads(ln) for ln in (FIX / "budget_wall.jsonl").read_text().splitlines() if ln.strip()]
+    team_err = {"type": "assistant", "sessionId": "sess-bw", "uuid": "a0",
+                "timestamp": "2026-11-19T03:00:00.500Z", "isApiErrorMessage": True,
+                "apiErrorStatus": 403,  # classified auth/other, NOT budget_wall -> not in `walls`
+                "message": {"role": "assistant", "model": "claude-opus-5-5",
+                            "content": [{"type": "text",
+                                         "text": "API Error: 403 Forbidden Key=Team=abc (pooled)"}]}}
+    recs.insert(1, team_err)  # earlier Team= error (kind budget_wall here, order matters not)
+    tr = tmp_path / "team_earlier.jsonl"
+    tr.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1", payload(transcript=tr))
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert packages(tmp_path) == []
+    assert not list((tmp_path / "takeovers" / ".seen").glob("*"))
+    assert "Team=" in (tmp_path / "takeovers" / "hook.log").read_text()
 
 
 def test_team_wall_skipped_without_keyswitch(tmp_path, monkeypatch):

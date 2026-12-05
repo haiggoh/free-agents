@@ -48,8 +48,9 @@ USAGE = ("budget-wall-capture.py — budget-wall takeover capture (worker; runs 
          "  --from-watcher  with --pending: notices go to fa_notify + hook.log, not a systemMessage "
          "(the launchd WatchPaths agent, takeover_watch.py, runs this)   "
          "Env: FA_TAKEOVER_DIR, FA_TAKEOVER_ROUTE, FA_TAKEOVER_ALLOW_LOOPBACK, ANTHROPIC_BASE_URL, "
-         "FA_KEYSWITCH_BIN (override joyia-keyswitch; set-but-missing aborts loudly), "
-         "FA_KEYSWITCH_TIMEOUT_S (consult timeout, default 3, must be in [2, 5]).")
+         "FA_KEYSWITCH_BIN (override joyia-keyswitch; set-but-missing aborts loudly: no package), "
+         "FA_KEYSWITCH_TIMEOUT_S (consult timeout, default 3, must be in [2, 5]; invalid aborts "
+         "loudly: no package, payload parked in .failed/).")
 
 _FROM_WATCHER = False  # set by main() when --from-watcher is passed
 
@@ -128,7 +129,10 @@ def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
         return "swapped", rc
     if rc == 3:
         return "stop", rc
-    _log(f"keyswitch consult {Path(payload).name}: verdict=proceed rc={rc} (handover or error — fail-open)")
+    if rc == 4:
+        _log(f"keyswitch consult {Path(payload).name}: verdict=handover rc=4 — proceed")
+    else:
+        _log(f"keyswitch consult {Path(payload).name}: verdict=proceed rc={rc} (error — fail-open)")
     return "proceed", rc
 
 
@@ -341,8 +345,9 @@ def _capture_from(raw: str, endpoint: str, spool_path=None) -> str:
         return "done"
 
     # 0.71.0 Task 1: a Team= pooled wall has no free-key remedy — skip it even when
-    # keyswitch is absent (the wall text names Team=).
-    if "Team=" in text or any("Team=" in e.text for e in walls):
+    # keyswitch is absent. Scan the payload text AND every transcript API error record
+    # (a Team= record may be classified other while the last wall is budget_wall).
+    if "Team=" in text or any("Team=" in e.text for e in errs):
         _log(root, f"budget-wall-capture: Team= wall for session {session_id} — "
                    f"skipped (pooled, no free-key remedy)")
         return "skip"

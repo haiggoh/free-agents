@@ -513,3 +513,83 @@ def test_handover_verdict_still_launches(tmp_path, monkeypatch):
     assert ft.main(["auto", pkg.takeover_id]) == 0
     assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 1
 
+
+def test_late_verdict_abort_frees_the_claim_for_a_later_wall(tmp_path, monkeypatch):
+    """M1 finding 4/13: after an ABORTED_BY_KEYSWITCH launch, a later wall of the same
+    session must be able to launch (the claim was really released)."""
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    _write_verdict(tmp_path, monkeypatch, _wall_id_for_fixture(), "swapped")
+    assert ft.main(["auto", pkg.takeover_id]) == 3
+    assert not (root / ".launched" / "sess-bw").exists()
+    monkeypatch.delenv("KEYSWITCH_CONFIG_DIR", raising=False)  # no verdict for the new wall
+    second, _ = make_package(tmp_path)  # a later, plain wall of the same session
+    assert ft.main(["auto", second.takeover_id]) == 0
+    assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 1
+
+
+# --- 0.71.0 Task 2: recovered source is skipped; a failed start releases the claim --
+
+def _recovered_after_wall_transcript(tmp_path) -> Path:
+    """sess-bw produced a real reply AFTER its wall record: the source recovered alone."""
+    recs = [json.loads(ln) for ln in (FIX / "budget_wall.jsonl").read_text().splitlines() if ln.strip()]
+    recs.append({"type": "assistant", "sessionId": "sess-bw", "uuid": "a9",
+                 "timestamp": "2026-11-19T03:05:00.000Z",  # wall record is at 03:00:01
+                 "message": {"role": "assistant", "model": "claude-opus-5-5",
+                             "content": [{"type": "text", "text": "resumed and answered"}]}})
+    p = tmp_path / "recovered.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    return p
+
+
+def test_recovered_source_is_skipped(tmp_path, monkeypatch, capsys):
+    pkg, root = make_package(tmp_path, transcript=_recovered_after_wall_transcript(tmp_path))
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 3
+    assert window_records(sink) == []
+    assert not (root / ".launched" / "sess-bw").exists()  # claim released
+    assert "recovered" in capsys.readouterr().err
+    lj = json.loads((root / pkg.takeover_id / "launch.json").read_text())
+    assert lj.get("outcome") == "SOURCE_RECOVERED"
+
+
+def test_recovered_source_releases_claim_for_a_later_wall(tmp_path, monkeypatch):
+    first, root = make_package(tmp_path, transcript=_recovered_after_wall_transcript(tmp_path))
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", first.takeover_id]) == 3       # recovered: skipped
+    second, _ = make_package(tmp_path)                       # a later, plain wall launches
+    assert ft.main(["auto", second.takeover_id]) == 0
+    assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 1
+    assert (root / ".launched" / "sess-bw").read_text().strip() == second.takeover_id
+
+
+def test_failed_start_releases_claim(tmp_path, monkeypatch):
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    assert (root / ".launched" / "sess-bw").exists()
+    assert ft.main(["verify", pkg.takeover_id, "--timeout", "2"]) == 5  # no successor appears
+    assert not (root / ".launched" / "sess-bw").exists()  # NOT_STARTED releases the claim
+    lj = json.loads((root / pkg.takeover_id / "launch.json").read_text())
+    assert lj.get("outcome") == "NOT_STARTED"
+
+
+def test_successful_start_keeps_claim(tmp_path, monkeypatch):
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    handoff = root / pkg.takeover_id / "handoff.md"
+    nonce = next(ln.split(": ", 1)[1] for ln in handoff.read_text().splitlines()
+                 if ln.startswith("TAKEOVER-NONCE: "))
+    _write_successor(tmp_path, handoff, nonce)
+    assert ft.main(["verify", pkg.takeover_id, "--timeout", "5"]) == 0
+    assert (root / ".launched" / "sess-bw").exists()       # kept after a real start
+    second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=False))
+    assert ft.main(["auto", second.takeover_id]) == 3      # claim held -> refused
+    assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 1
+
