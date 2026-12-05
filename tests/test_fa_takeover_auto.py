@@ -461,3 +461,71 @@ def test_launch_json_unverified_without_marker(tmp_path, monkeypatch):
     assert lj["actual_model"] == "unverified"
     assert lj["verify"] == "DELIVERED+READ"
 
+
+# --- verify must wait for the READ, not just for the successor transcript ------------
+
+def _write_successor_cold(tmp_path, handoff: Path) -> Path:
+    """Successor transcript exists (launch prompt names the handoff) but the Read has
+    not happened yet — the cold-start state cmd_verify must survive."""
+    succ_dir = tmp_path / ".claude" / "projects" / "x"
+    succ_dir.mkdir(parents=True, exist_ok=True)
+    recs = [{"type": "user", "sessionId": "succ",
+             "message": {"role": "user", "content": f"read {handoff} first and follow it"}}]
+    succ_jsonl = succ_dir / "succ.jsonl"
+    succ_jsonl.write_text("\n".join(json.dumps(r) for r in recs) + "\n")
+    return succ_jsonl
+
+
+def _append_read(succ_jsonl: Path, handoff: Path, nonce: str):
+    recs = [
+        {"type": "assistant", "sessionId": "succ",
+         "message": {"role": "assistant", "content": [
+             {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": str(handoff)}}]}},
+        {"type": "user", "sessionId": "succ",
+         "message": {"role": "user", "content": [
+             {"type": "tool_result", "tool_use_id": "t1", "content": f"TAKEOVER-NONCE: {nonce}"}]}},
+    ]
+    with succ_jsonl.open("a") as f:
+        for r in recs:
+            f.write(json.dumps(r) + "\n")
+
+
+def test_verify_waits_for_the_read_not_just_the_transcript(tmp_path, monkeypatch, capsys):
+    """Cold-start race: the successor transcript exists before the handoff is read.
+    verify must keep polling until the nonce tool_result lands, not fail instantly."""
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    handoff = root / pkg.takeover_id / "handoff.md"
+    nonce = next(ln.split(": ", 1)[1] for ln in handoff.read_text().splitlines()
+                 if ln.startswith("TAKEOVER-NONCE: "))
+    succ_jsonl = _write_successor_cold(tmp_path, handoff)
+
+    def sleep_then_read(_seconds):
+        _append_read(succ_jsonl, handoff, nonce)  # the successor reads the handoff mid-wait
+    monkeypatch.setattr("time.sleep", sleep_then_read)
+
+    assert ft.main(["verify", pkg.takeover_id, "--timeout", "30"]) == 0
+    out = capsys.readouterr().out
+    assert "READ: yes" in out
+    lj = json.loads((root / pkg.takeover_id / "launch.json").read_text())
+    assert lj["verify"] == "DELIVERED+READ"
+
+
+def test_verify_times_out_when_the_handoff_is_never_read(tmp_path, monkeypatch, capsys):
+    """A successor transcript that never reads the handoff must still end READ: no /
+    exit 5 at the deadline — the wait-for-read fix must not hang forever."""
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    handoff = root / pkg.takeover_id / "handoff.md"
+    _write_successor_cold(tmp_path, handoff)
+    rc = ft.main(["verify", pkg.takeover_id, "--timeout", "1"])
+    assert rc == 5
+    out = capsys.readouterr().out
+    assert "READ: no" in out
+    lj = json.loads((root / pkg.takeover_id / "launch.json").read_text())
+    assert lj["verify"] == "timeout"
+
