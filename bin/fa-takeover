@@ -478,8 +478,9 @@ def _record_launch(pkg_dir: Path, succ, read_line, records) -> None:
         lj = json.loads(lp.read_text(encoding="utf-8"))
     except Exception:
         lj = {}
-    # M2 F3: never overwrite a terminal verify value (not_launched / aborted_by_keyswitch)
-    if lj.get("verify") in (None, "pending"):
+    # M2 F3 / M5 F5: terminal values (not_launched / aborted_by_keyswitch) never change;
+    # a "timeout" may still upgrade to DELIVERED+READ when a late successor appears
+    if lj.get("verify") in (None, "pending", "timeout"):
         lj["verify"] = "DELIVERED+READ" if (succ and read_line is not None) else "timeout"
     lj["successor_session_id"] = Path(succ).stem if succ else None
     mk = fa_transcript.identity_marker(records) if succ else None
@@ -546,6 +547,17 @@ def cmd_verify(args) -> int:
         if nonce_line in content:
             read_line = ln  # the nonce entered the model's context via a tool_result
     _record_launch(pkg_dir, succ, read_line, records)
+    if succ and read_line is not None:
+        # M5 F5: a late successor upgrades a previous NOT_STARTED record
+        try:
+            lp = pkg_dir / "launch.json"
+            if lp.exists():
+                lj2 = json.loads(lp.read_text(encoding="utf-8"))
+                if lj2.get("outcome") == "NOT_STARTED":
+                    lj2["outcome"] = "DELIVERED+READ"
+                    fa_capture._write_file_durable(lp, json.dumps(lj2, indent=2, sort_keys=True) + "\n")
+        except Exception:
+            pass
     if not succ:
         # 0.71.0 Task 2: the window opened but no successor session ever started — record
         # NOT_STARTED and release the claim, but only when it still names THIS package.

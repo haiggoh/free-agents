@@ -698,6 +698,26 @@ def test_recovered_check_degrades_to_launch_without_wall_timestamp(tmp_path, mon
     assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 1
 
 
+def test_late_successor_upgrades_not_started_record(tmp_path, monkeypatch):
+    """M5 F5: verify times out (NOT_STARTED), the successor starts later, a second verify
+    upgrades the record to DELIVERED+READ instead of leaving a contradictory NOT_STARTED."""
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    assert ft.main(["verify", pkg.takeover_id, "--timeout", "2"]) == 5
+    lj = json.loads((root / pkg.takeover_id / "launch.json").read_text())
+    assert lj["outcome"] == "NOT_STARTED" and lj["verify"] == "timeout"
+    handoff = root / pkg.takeover_id / "handoff.md"
+    nonce = next(ln.split(": ", 1)[1] for ln in handoff.read_text().splitlines()
+                 if ln.startswith("TAKEOVER-NONCE: "))
+    _write_successor(tmp_path, handoff, nonce)
+    assert ft.main(["verify", pkg.takeover_id, "--timeout", "5"]) == 0
+    lj = json.loads((root / pkg.takeover_id / "launch.json").read_text())
+    assert lj["verify"] == "DELIVERED+READ"
+    assert lj["outcome"] != "NOT_STARTED"
+
+
 def test_successful_start_keeps_claim(tmp_path, monkeypatch):
     pkg, root = make_package(tmp_path)
     sink = tmp_path / "sink.jsonl"

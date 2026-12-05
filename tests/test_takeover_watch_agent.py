@@ -497,6 +497,23 @@ def test_hook_pending_stored_opt_out_removes_watcher(tmp_path, monkeypatch):
     assert not tw.status()["installed"]
 
 
+def test_ensure_watcher_no_false_notice_on_bootstrap_failure(tmp_path, monkeypatch):
+    """M5 F3: launchctl bootstrap failing must NOT produce the 'installed' notice
+    (install() raises; ensure_watcher logs and returns None)."""
+    env, stubdir = watcher_env(tmp_path, monkeypatch)
+    (stubdir / "launchctl").write_text(
+        "#!/usr/bin/env bash\n"
+        'echo "$@" >> "$LAUNCHCTL_STUB_LOG"\n'
+        'case "${1:-}" in\n'
+        "  bootstrap) exit 1 ;;\n"
+        "  list) exit 0 ;;\n"
+        "esac\n"
+        "exit 0\n")
+    n = tw.ensure_watcher(True)
+    assert n is None  # no success notice
+    assert not tw.status()["loaded"]
+
+
 def test_ensure_watcher_respects_the_fence_itself(tmp_path, monkeypatch):
     """M4 F2: FA_ENSURE_WATCHER=0 fences ensure_watcher even on a direct call."""
     watcher_env(tmp_path, monkeypatch)

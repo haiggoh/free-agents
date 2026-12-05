@@ -211,10 +211,10 @@ def install(dry_run: bool = False) -> int:
         r = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist)],
                            capture_output=True, text=True)
         if r.returncode != 0:
-            print(f"takeover_watch: launchctl bootstrap rc={r.returncode}: {r.stderr.strip()}",
-                  file=sys.stderr)
-        else:
-            print(f"bootstrapped {LABEL}")
+            # M5 F3: a failed bootstrap must not read as success — ensure_watcher would
+            # otherwise emit the "installed" notice and then stay silent forever
+            raise RuntimeError(f"launchctl bootstrap rc={r.returncode}: {r.stderr.strip()}")
+        print(f"bootstrapped {LABEL}")
     else:
         print(f"{LABEL} already loaded — no bootstrap")
     return 0
@@ -263,6 +263,9 @@ def main(argv=None) -> int:
         print(json.dumps(status(), indent=2))
         return 0
     except ValueError as e:
+        print(f"takeover_watch: {e}", file=sys.stderr)
+        return 2
+    except RuntimeError as e:  # M5 F3: launchctl failure is loud, exit 2 (not a silent success)
         print(f"takeover_watch: {e}", file=sys.stderr)
         return 2
 

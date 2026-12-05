@@ -379,6 +379,14 @@ def build_package(transcript_path: str, *, cwd=None, dest_route: str,
         if findings:
             title, title_source = f"session {sid[:8]}", "id"
     project, branch, src_cwd = session_project_branch(records, cwd)
+    if scanner is not None and project and project != "unknown":
+        # M5 F6: the project also goes into the package dir name and the window title
+        try:
+            pf = scanner(project)
+        except Exception:
+            pf = ["<scanner error>"]  # fail closed
+        if pf:
+            project = "unknown"
 
     # 0.71.0 Task 3: keep the tk-<stamp>-<hex8> prefix (every lookup globs tk-*), append
     # -<project>-<slug> so the directory says what the takeover is about.

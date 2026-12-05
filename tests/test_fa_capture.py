@@ -499,6 +499,20 @@ def test_new_names_still_found_by_lookup(tmp_path):
     assert fa_capture.latest_package_for_session(root, "sess-bw") == pkg.takeover_id
 
 
+def test_project_name_is_secret_scanned(tmp_path):
+    """M5 F6: the project (git toplevel / cwd basename) goes into the package dir name and
+    the window title — a secret-shaped name is replaced, fail closed."""
+    secret_dir = tmp_path / "sk-ant-secretproject"
+    secret_dir.mkdir()
+
+    def scanner(text):
+        return ["sk-ant-live"] if "sk-ant-" in text else []
+    tr = _tr(tmp_path, [_user(), _wall()])
+    pkg = _build(secret_dir, tr, scanner=scanner)  # cwd = the secret-named dir
+    assert pkg.manifest["source"]["project"] == "unknown"
+    assert "sk-ant-" not in pkg.takeover_id
+
+
 def test_subject_is_secret_scanned(tmp_path):
     """A key-shaped string in the title never reaches the manifest, the dir name or the H1."""
     def scanner(text):

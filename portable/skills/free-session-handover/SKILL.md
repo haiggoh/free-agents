@@ -139,11 +139,12 @@ A running successor can be messaged directly: `ToolSearch select:SendMessage` �
 on another model, same port (refuses a healthy session unless `--force`; press Enter in the idle
 session afterwards to resume). Full procedure: `references/operational-notes.md`.
 
+Stalled (2026-12-05): silence is not a stall — threshold **at least 30 minutes**;
+AskUserQuestion waits are idle by design; swap only on proxy-log evidence; never swap unasked.
+
 ## While a long sub-task runs
 
-Check once (transcript tail + `git status --porcelain`), then do interim work on other files —
-never mutation tests or full suites against the same tree concurrently. Details:
-`references/operational-notes.md`.
+See `references/operational-notes.md`.
 
 ## Branding (📡🦾)
 

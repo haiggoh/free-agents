@@ -247,7 +247,10 @@ def main(argv=None) -> int:
                     # Review Focus 1: WatchPaths fires on CREATE — the spool hook may still be
                     # writing. A FRESH partial is retried briefly, then LEFT in place (never
                     # unlinked); only an ANCIENT (>= 10 min) unparseable file moves to .failed/.
-                    age = time.time() - f.stat().st_mtime
+                    try:
+                        age = time.time() - f.stat().st_mtime
+                    except OSError:
+                        continue  # M5 F2: a concurrent consumer took the spool mid-retry
                     if age < 30:
                         deadline = time.time() + 5
                         while time.time() < deadline:

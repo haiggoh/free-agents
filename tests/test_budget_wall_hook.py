@@ -408,6 +408,48 @@ def test_team_wall_skipped_without_keyswitch(tmp_path, monkeypatch):
     assert "Team=" in (tmp_path / "takeovers" / "hook.log").read_text()
 
 
+def test_consult_stub_parses_the_spool_format(tmp_path, monkeypatch):
+    """M5 F1: a content-asserting stub proves the contract — the file handed to
+    `check --from-payload` parses as (optional '#fa-endpoint ...' header) + payload JSON;
+    a malformed file exits 2 (error -> fail-open), a good wall exits 3 (stop)."""
+    stubdir = tmp_path / "stub-bin"
+    stubdir.mkdir()
+    (stubdir / "joyia-keyswitch").write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "text = open(sys.argv[-1], encoding='utf-8').read()\n"
+        "if text.startswith('#fa-endpoint'):\n"
+        "    text = text.split('\\n', 1)[1]\n"
+        "try:\n"
+        "    payload = json.loads(text)\n"
+        "except Exception:\n"
+        "    sys.exit(2)\n"
+        "sys.exit(3 if payload.get('session_id') == 'sess-bw' else 2)\n")
+    (stubdir / "joyia-keyswitch").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stubdir}:/usr/bin:/bin")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    out = _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert packages(tmp_path) == []
+    assert "stop" in json.loads(out)["systemMessage"]
+
+
+def test_pending_survives_concurrent_consumer_deleting_spool(tmp_path, monkeypatch):
+    """M5 F2: the watcher may consume (unlink) a spool mid-retry — the SessionStart leg
+    must not crash on the vanished file (fail-open, rc 0)."""
+    pend = _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    f = pend / "1.json"
+    f.write_text("{partial json")  # unparseable -> enters the retry window
+    real = bwc._try_parse_spool
+
+    def racing(p):
+        r = real(p)
+        if r is None and p == f and f.exists():
+            f.unlink()  # the concurrent watcher leg took it mid-retry
+        return r
+    monkeypatch.setattr(bwc, "_try_parse_spool", racing)
+    _run_pending(tmp_path, monkeypatch, base_env(tmp_path))  # asserts rc == 0 inside
+
+
 def test_consult_delivery_level_subprocess(tmp_path):
     """Delivery-shaped: bin/budget-wall-capture.py as a subprocess, stub keyswitch on PATH."""
     stubdir = tmp_path / "stub-bin"
