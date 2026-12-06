@@ -1,5 +1,56 @@
 # Changelog
 
+## [0.74.0] — 2026-12-06 — Declared lifetimes (holders) for local model servers
+
+Local model servers no longer outlive the purpose they were started for (the 2026-12-06 incident:
+five orphaned servers held ~137 GB, 84 GB of it in swap). Cleanup is now default behaviour by
+anticipation: whoever starts or reuses a server declares its lifetime as a holder
+(`docs/superpowers/specs/2026-12-06-local-server-holders-design.md`).
+
+### Added
+- **`bin/server_holders.py`** — the holder registry next to hotswap's `server_<port>.meta`:
+  `status|add|release|release-session|stop|reclaim|unkeep|sweep`, atomic one-file-per-holder
+  records, liveness = owner pid + process start time + expiry. A server stops (SIGTERM → bounded
+  wait → SIGKILL) only by its recorded pid, only while that pid is still the listener, only when
+  no live `claude` session is attached — and the LiteLLM proxy band hull (4141-4190) is refused
+  at `_stop_server`, the single choke point every stop path shares.
+- **Dispatches declare their lifetime** (`"server": "once"` default | `"run"` in the task JSON):
+  `once` holders release in a `finally` on every exit path (success, error, timeout,
+  fall-through); `run` holders release via the SessionEnd hook `hooks/release-run-holders.py`.
+  Hotswap reports `SERVER_STARTED=1|0` and registers holders when the caller sets
+  `FA_HOLDER_KIND`/`FA_HOLDER_OWNER_PID`.
+- **Full-session launchers** (`launch-claude-agent.sh`, `launch-local-auto-mode.sh`) register
+  `session` holders and release them in an EXIT/INT/TERM/HUP trap (claude runs as a child there,
+  so the trap fires); a reuse racing a release settles, re-checks, then stops — detached.
+- **`la-evict.sh --keep PORT --reason TEXT --for DUR` / `--unkeep PORT` / `--reap`**, and
+  `--status` now lists each port's holders (kind, owner, age, keep reason + expiry) or `unowned`.
+  `--reap` is the no-launchd fallback: dead-holder reclaim + an idle sweep that applies ONLY to
+  dispatch-only/unowned servers idle ≥ `LA_DISPATCH_IDLE_HOURS` (default 6h) — `session`/`keep`
+  servers are never idle-swept. A new SessionStart hook (`hooks/reap-holders.sh`) runs it
+  detached, bounded (`LA_REAP_TIMEOUT_S`), fail-open.
+- **csl switch `k`** "Stop local servers when their purpose ends" (default ON;
+  `local_registry.server_lifecycle`): OFF records holders but stops nothing.
+- **Other routes**: `lowkey-cli.py` (once/session via hotswap, released at exit),
+  `librarian-dispatch.py` and `git-local-review` (hold `once` WITHOUT `--stop` — they reuse,
+  never start), `tournament-dispatch.py` (holds the scratch port `run`, writes
+  `server_<port>.meta` per launch). `csl` / `local-session.sh` / `new-local-window.sh` inherit
+  the launcher trap.
+- **LiteLLM band**: `remote-session.sh`'s port allocator now reclaims a proxy whose recorded
+  launcher is dead — only when the pid record matches the live listener, no live `claude` points
+  at the port, and there is no `proxy-<port>.keep` marker (written for
+  `LA_REMOTE_KEEP_PROXY=1`). No owner record = unknown = kept.
+
+### Tests
+- `tests/test_server_holders.py` (27), `tests/test_la_evict_holders.sh` (30, incl. the
+  hooks.json-registered SessionStart command), `tests/test_route_holders.py` (5, incl.
+  end-to-end librarian/git-local-review against a stub LLM that observes the holder mid-request),
+  `tests/remote/test_dead_launcher_reclaim.py` (5), plus the R3.3/R3.4 suites
+  (`test_dispatch_holders.py`, `test_hotswap_holders.sh`, `test_launcher_holders.sh`).
+  Every new guard mutation-checked RED (lifecycle switch, session/keep skip, band skip, attached
+  check, keep marker, reclaim branch, release-on-fall-through). Existing `test_la_evict*.sh`
+  (136) and remote suites (78 + 30) stay green. Milestone QC (out-of-family dispatch) M5:
+  see result; findings fixed in this release.
+
 ## [0.73.1] — 2026-12-06 — Dispatch run order follows the preference order
 
 ### Fixed
