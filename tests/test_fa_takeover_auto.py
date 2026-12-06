@@ -170,11 +170,13 @@ def test_one_successor_per_source_session(tmp_path, monkeypatch):
     assert (root / ".launched" / "sess-bw").exists()
 
 
-def _rewalled_transcript(tmp_path, *, resumed: bool) -> Path:
+def _rewalled_transcript(tmp_path, *, resumed: bool, at=None) -> Path:
     """sess-bw after its first successor launched: either RESUMED (a real model reply, then a
-    new wall) or only RETRIED into the wall (API-error records only)."""
+    new wall) or only RETRIED into the wall (API-error records only). `at` anchors the new
+    records; the default (a minute ahead) is after EVERY launch in the test, so a test whose
+    later launch must out-date the reply passes a past `at` and backdates the first launch."""
     from datetime import datetime, timedelta, timezone
-    t = datetime.now(timezone.utc) + timedelta(minutes=1)
+    t = at or datetime.now(timezone.utc) + timedelta(minutes=1)
 
     def ts(s):
         return (t + timedelta(seconds=s)).isoformat().replace("+00:00", "Z")
@@ -891,7 +893,15 @@ def test_distinct_id_racers_launch_once(tmp_path, monkeypatch):
     sink = tmp_path / "sink.jsonl"
     auto_env(tmp_path, monkeypatch, sink)
     assert ft.main(["auto", first.takeover_id]) == 0
-    tr = _rewalled_transcript(tmp_path, resumed=True)
+    # real clock order: first launch < resumed reply < new wall < the racers' launches. A reply
+    # stamped in the future reads as "after" racer A's claim, and B launches on timing alone.
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    lj_path = root / first.takeover_id / "launch.json"
+    lj = json.loads(lj_path.read_text())
+    lj["launched_at"] = (now - timedelta(minutes=2)).isoformat().replace("+00:00", "Z")
+    lj_path.write_text(json.dumps(lj))
+    tr = _rewalled_transcript(tmp_path, resumed=True, at=now - timedelta(minutes=1))
     a, _ = make_package(tmp_path, transcript=tr)
     b, _ = make_package(tmp_path, transcript=tr)
     barrier, rcs = threading.Barrier(2), []
