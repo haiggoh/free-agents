@@ -96,3 +96,13 @@ def test_set_but_unreadable_prefs_override_fails_loudly(fat, monkeypatch, tmp_pa
     with pytest.raises(SystemExit) as exc:
         fat.load_preferences(os.environ)
     assert "FA_DISPATCH_PREFS" in str(exc.value)
+
+
+def test_unreadable_local_overlay_fails_loudly(fat, monkeypatch, tmp_path):
+    bad = tmp_path / "dispatch-preferences.local.json"
+    bad.write_text("[broken", encoding="utf-8")
+    monkeypatch.delenv("FA_DISPATCH_PREFS", raising=False)
+    monkeypatch.setattr(fat, "PREFS_LOCAL", bad)
+    with pytest.raises(SystemExit) as exc:
+        fat.load_preferences(os.environ)
+    assert "local overlay" in str(exc.value)
