@@ -88,9 +88,12 @@ class LoadingTests(Base):
         p.write_text(json.dumps(prefs(R2)))
         self.assertEqual(fat.load_preferences({"FA_DISPATCH_PREFS": str(p)})["order"][0]["id"], "r2")
 
-    def test_unreadable_override_falls_back_to_shipped(self):
-        got = fat.load_preferences({"FA_DISPATCH_PREFS": "/nonexistent/prefs.json"})
-        self.assertEqual(got["order"][0]["id"], "gemini-3.8-flash")
+    def test_missing_override_fails_loudly(self):
+        # 0.74 (2026-12-06): a SET override that does not exist aborts and names itself; the
+        # old silent fall-back to the shipped order dispatched on the wrong list.
+        with self.assertRaises(SystemExit) as ctx:
+            fat.load_preferences({"FA_DISPATCH_PREFS": "/nonexistent/prefs.json"})
+        self.assertIn("FA_DISPATCH_PREFS", str(ctx.exception))
 
 
 class AvailabilityTests(Base):

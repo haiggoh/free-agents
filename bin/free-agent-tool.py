@@ -476,13 +476,17 @@ class DispatchFailed(RuntimeError):
 
 def load_preferences(env) -> dict:
     """The preference order: FA_DISPATCH_PREFS, else the local overlay, else the shipped file.
-    An unreadable override falls back to the shipped order rather than to nothing."""
-    for p in (env.get("FA_DISPATCH_PREFS"), PREFS_LOCAL):
+    A SET override that is missing or unreadable, and an unreadable overlay, abort loudly
+    (2026-12-06): silently dispatching on the shipped order hides the user's own setting."""
+    override = env.get("FA_DISPATCH_PREFS")
+    if override and not Path(override).is_file():
+        raise SystemExit(f"free-agents: FA_DISPATCH_PREFS={override!r} does not exist")
+    for name, p in (("FA_DISPATCH_PREFS", override), ("local overlay", PREFS_LOCAL)):
         if p and Path(p).is_file():
             try:
                 return json.loads(Path(p).read_text())
-            except (OSError, ValueError):
-                break
+            except (OSError, ValueError) as exc:
+                raise SystemExit(f"free-agents: {name} {str(p)!r} is unreadable: {exc}")
     return json.loads(PREFS_SHIPPED.read_text())
 
 
@@ -641,14 +645,26 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
         import provider_limits as _pl
         import rate_limiter as _rl
         _limits = _pl.load()
-        _hrs = [round(_rl.provider_headroom(e.get("provider", "")), 6)
-                for e in order if e.get("kind") == "remote"]
+        slots = [i for i, e in enumerate(order) if e.get("kind") == "remote"]
+        _hrs = [round(_rl.provider_headroom(order[i].get("provider", "")), 6) for i in slots]
         if _hrs and len(set(_hrs)) > 1:
-            order = rank_entries(order, need_context=0, need_output=0, limits=_limits,
-                                 headroom=_rl.provider_headroom, rng=random.Random())
+            # 2026-12-06: permute ONLY the remote entries, among the slots remote entries
+            # already hold — locals (curated or csl fallbacks) never move. Ranking the whole
+            # list let ~25 fallback locals (headroom 1.0 each) open most runs.
+            spread = rank_entries([order[i] for i in slots], need_context=0, need_output=0,
+                                  limits=_limits, headroom=_rl.provider_headroom, rng=_spread_rng())
+            if len(spread) == len(slots):
+                order = list(order)
+                for i, e in zip(slots, spread):
+                    order[i] = e
     except Exception:
         pass                                    # limits stack unavailable: plain order
     return order
+
+
+def _spread_rng():
+    """The capacity spread's random source (a seam: tests seed it)."""
+    return random.Random()
 
 
 def pref_weight(rank: int) -> float:
@@ -1121,12 +1137,24 @@ def run(input_data, env, out_path=None) -> int:
 
 
 def list_order(env) -> int:
+    """The order run() will try, from the SAME candidates() call run() makes (2026-12-06: this
+    used to print the raw preference file, which the run did not follow)."""
     prefs = load_preferences(env)
+    order = candidates(prefs, env, local_fallback=True)
+    curated = {e.get("id") for e in prefs.get("order", [])}
+    shown = [e for e in order if e.get("id") in curated]
+    fallbacks = len(order) - len(shown)
     print("free-agents dispatch order (first available runs; failures fall over to the next):")
-    for n, e in enumerate(prefs.get("order", []), 1):
-        why = availability(e, env)
-        print(f"  {n}. {e.get('display', e['id']):<42} {'✓ available' if not why else '○ ' + why}"
+    for n, e in enumerate(shown, 1):
+        print(f"  {n}. {e.get('display', e['id']):<42} ✓ available"
               f"   [{route_of(e)}; {e.get('family', '?')}; {'/'.join(e.get('roles', [])) or 'all roles'}]")
+    if fallbacks:
+        print(f"  +{fallbacks} csl-registered local fallbacks (tried last)")
+    for e in prefs.get("order", []):
+        why = availability(e, env)
+        if why:
+            print(f"  ○ {e.get('display', e['id']):<42} {why}")
+    print("  (remote entries may swap places by provider headroom; locals never move)")
     return 0
 
 
