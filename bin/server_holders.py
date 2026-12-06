@@ -176,6 +176,27 @@ def _attached(port) -> bool:
     return False
 
 
+def claude_ancestor_pid(pid=None):
+    """The nearest `claude` process above `pid` (default: this process) — the owner of a
+    session-lifetime holder; None when there is none (a dispatch run outside Claude Code)."""
+    pid = os.getpid() if pid is None else int(pid)
+    for _ in range(64):
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True,
+                                 text=True, timeout=10, env={**os.environ, "LC_ALL": "C"}).stdout.split(None, 1)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if len(out) < 2:
+            return None
+        ppid, comm = int(out[0]), os.path.basename(out[1].strip())
+        if comm == "claude" and pid != os.getpid():
+            return pid
+        if ppid <= 1:
+            return None
+        pid = ppid
+    return None
+
+
 def lifecycle_enabled() -> bool:
     """FA_SERVER_LIFECYCLE=0, or the csl switch OFF, records holders but stops nothing."""
     if os.environ.get("FA_SERVER_LIFECYCLE", "").strip() == "0":
@@ -188,9 +209,12 @@ def lifecycle_enabled() -> bool:
         return True
 
 
-def stop_if_unheld(port, *, attached=_attached, listener_pid=_listener_pid, grace_s=10) -> bool:
+def stop_if_unheld(port, *, attached=None, listener_pid=None, grace_s=10) -> bool:
     """Stop the port's server iff it has no live holder, no attached session, and its recorded
-    pid is still the listener. SIGTERM, bounded wait, then SIGKILL. True when it was stopped."""
+    pid is still the listener. SIGTERM, bounded wait, then SIGKILL. True when it was stopped.
+    Probes default to the module's _attached/_listener_pid, resolved at call time (test seam)."""
+    attached = attached or _attached
+    listener_pid = listener_pid or _listener_pid
     if not lifecycle_enabled() or live(port) or attached(port):
         return False
     pid = _meta_pid(port)

@@ -316,9 +316,30 @@ def _hotswap_timeout_message(exc: subprocess.TimeoutExpired, started: float,
     return msg
 
 
-def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: int = 8192) -> str:
-    """Execute a dispatch against a local model via hotswap + curl."""
-    # First hotswap the model to get a port
+SERVER_LIFETIMES = ("once", "run")
+
+
+def _stop_started_since(started: float) -> None:
+    """Stop servers THIS attempt started (meta written since `started`) that nobody holds —
+    a hotswap that failed or timed out mid-load registered no holder (R3, 2026-12-06)."""
+    import server_holders as sh
+    for _pid, port, _path in _orphan_pids(_hotswap_meta_dir(), started):
+        if port.isdigit():
+            sh.stop_if_unheld(int(port))
+
+
+def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: int = 8192,
+                           server: str = "once") -> str:
+    """Execute a dispatch against a local model via hotswap + curl.
+
+    server="once" (default): this dispatch holds the server only for this call — the holder is
+    released on success, failure and timeout alike, and the server stops if nobody else holds it.
+    server="run": the holder lives with the calling Claude session (SessionEnd releases it)."""
+    import server_holders as sh
+    owner = os.getpid() if server == "once" else (sh.claude_ancestor_pid() or os.getppid())
+    henv = {**os.environ, "FA_HOLDER_KIND": server, "FA_HOLDER_OWNER_PID": str(owner)}
+    if server == "run" and os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        henv["FA_HOLDER_SESSION"] = os.environ["CLAUDE_CODE_SESSION_ID"]
     hotswap = _hotswap_script()
     timeout_s = _hotswap_timeout_s()
     started = time.time()
@@ -327,12 +348,17 @@ def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: i
             [str(hotswap), alias],
             capture_output=True,
             text=True,
-            timeout=timeout_s
+            timeout=timeout_s,
+            env=henv,
         )
     except subprocess.TimeoutExpired as exc:
+        if server == "once":
+            _stop_started_since(started)
         raise RuntimeError(_hotswap_timeout_message(exc, started, timeout_s,
                                                     _hotswap_meta_dir())) from exc
     if result.returncode != 0:
+        if server == "once":
+            _stop_started_since(started)
         raise RuntimeError(_hotswap_failure_message(result))
 
     # Extract port from output
@@ -341,6 +367,7 @@ def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: i
     if not port_match:
         raise RuntimeError(f"Could not find port in hotswap output: {result.stdout}")
     port = port_match.group(1)
+    holder = re.search(r'^HOLDER_ID=(\S+)', result.stdout, re.MULTILINE)
 
     # Now dispatch via curl - use first spoof_id if comma-separated
     model_name = (spoof_id.split(",")[0] if spoof_id else alias).strip()
@@ -350,7 +377,30 @@ def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: i
         "max_tokens": max_tokens,
         "temperature": 0.7,
     }
+    try:
+        return _local_chat(port, payload)
+    finally:
+        if server == "once":
+            left = sh.release(port, holder.group(1)) if holder else len(sh.live(port))
+            if not left:
+                sh.stop_if_unheld(int(port))
 
+
+def release_run_server(port: int, session_id) -> int:
+    """`--release PORT`: drop this session's `run` holders on PORT (all `run` holders there when
+    no session id is known), then stop the server if nobody holds it any more."""
+    import server_holders as sh
+    for f, rec in sh._records(port):
+        if rec.get("kind") == "run" and (session_id is None or rec.get("session_id") == session_id):
+            f.unlink(missing_ok=True)
+    stopped = sh.stop_if_unheld(port)
+    print(f"free-agents: released :{port}" + (" — server stopped" if stopped else
+          " — still held or attached, left running"))
+    return 0
+
+
+def _local_chat(port, payload) -> str:
+    """POST one chat completion to the local server on `port`; return the answer text."""
     curl_result = subprocess.run(
         [
             "curl", "-s",
@@ -775,7 +825,8 @@ def dispatch_entry(entry, prompt: str, env, thinking_effort=_UNRESOLVED,
         return text
     _serve, spoof, _subdir, _repo = get_model_endpoint(entry["alias"])
     try:
-        text = execute_local_dispatch(entry["alias"], prompt, spoof, entry.get("max_tokens", 8192))
+        text = execute_local_dispatch(entry["alias"], prompt, spoof, entry.get("max_tokens", 8192),
+                                      server=env.get("FA_DISPATCH_SERVER", "once"))
     except (RuntimeError, subprocess.SubprocessError) as err:
         raise DispatchFailed(str(err)) from err
     if not (text or "").strip():
@@ -1045,6 +1096,12 @@ def run(input_data, env, out_path=None) -> int:
     if not prompt:
         print(json.dumps({"error": "prompt is required"}), file=sys.stderr)
         return 1
+    lifetime = input_data.get("server", "once")
+    if lifetime not in SERVER_LIFETIMES:
+        print(json.dumps({"error": f"server must be one of {', '.join(SERVER_LIFETIMES)} "
+                                   f"(got {lifetime!r})"}), file=sys.stderr)
+        return 1
+    env = {**env, "FA_DISPATCH_SERVER": lifetime}
     description = input_data.get("description", "")
     full_prompt = attach_files(f"{description}\n\n{prompt}" if description else prompt,
                                input_data.get("files"))
@@ -1169,7 +1226,9 @@ def run_by_role(input_data, out_path=None) -> int:
         serve, spoof, subdir, repo = get_model_endpoint(alias)
         print(f"free-agents: offloading to {alias} (role {role}, backend {serve})", file=sys.stderr)
         if serve in ("rapid", "vllm", "mlx_lm", "llama_cpp", "omlx"):
-            result = execute_local_dispatch(alias, full_prompt, spoof)
+            result = execute_local_dispatch(alias, full_prompt, spoof,
+                                            server=input_data.get("server", "once")
+                                            if input_data.get("server") in SERVER_LIFETIMES else "once")
         elif serve == "api":
             result = execute_api_dispatch(alias, full_prompt, subdir, repo)
         elif serve == "litellm":
@@ -1188,7 +1247,7 @@ def run_by_role(input_data, out_path=None) -> int:
 
 USAGE = ("usage: free-agent-tool.py [--out FILE] [--background RUN_DIR | --resume RUN_DIR "
          "[--extend DUR]] < task.json   |   free-agent-tool.py --list   |   "
-         "free-agent-tool.py --help")
+         "free-agent-tool.py --release PORT   |   free-agent-tool.py --help")
 
 
 class ParseResult(tuple):
@@ -1196,11 +1255,13 @@ class ParseResult(tuple):
     against (None, "run", None) etc. — carrying the background/resume extras as attributes."""
     run_dir = None
     extend = None
+    port = None
 
-    def __new__(cls, out_path, mode, err, run_dir=None, extend=None):
+    def __new__(cls, out_path, mode, err, run_dir=None, extend=None, port=None):
         self = super().__new__(cls, (out_path, mode, err))
         self.run_dir = run_dir
         self.extend = extend
+        self.port = port
         return self
 
 
@@ -1216,6 +1277,7 @@ def parse_args(args):
     mode = None
     run_dir = None
     extend = None
+    release_port = None
     i = 0
     while i < len(args):
         a = args[i]
@@ -1244,6 +1306,14 @@ def parse_args(args):
             mode = a[2:]
             run_dir = args[i + 1]
             i += 1
+        elif a == "--release":
+            if mode is not None or out_path is not None:
+                return ParseResult(None, None, f"--release cannot be combined with other arguments\n{USAGE}")
+            if i + 1 >= len(args) or not args[i + 1].isdigit():
+                return ParseResult(None, None, f"--release requires a PORT number\n{USAGE}")
+            mode = "release"
+            release_port = int(args[i + 1])
+            i += 1
         elif a == "--extend":
             if mode != "resume":
                 return ParseResult(None, None, f"--extend only makes sense with --resume\n{USAGE}")
@@ -1254,7 +1324,8 @@ def parse_args(args):
         else:
             return ParseResult(None, None, f"unknown argument {a!r} (see --help)\n{USAGE}")
         i += 1
-    return ParseResult(out_path, (mode or "run"), None, run_dir=run_dir, extend=extend)
+    return ParseResult(out_path, (mode or "run"), None, run_dir=run_dir, extend=extend,
+                       port=release_port)
 
 
 def write_envelope(out_path: str, line: str) -> None:
@@ -1414,6 +1485,8 @@ def main():
         return 0
     if mode == "list":
         return list_order(os.environ)
+    if mode == "release":
+        return release_run_server(res.port, os.environ.get("CLAUDE_CODE_SESSION_ID"))
     if mode == "resume":
         return run_background(None, os.environ, res.run_dir, resume=True, extend=res.extend)
     if out_path is not None:
