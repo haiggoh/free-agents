@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.73.1] — 2026-12-06 — Dispatch run order follows the preference order
+
+### Fixed
+- **Locals no longer jump the dispatch queue** (`bin/free-agent-tool.py` `candidates()`): the
+  0.62.0 capacity spread ran its weighted draw over the WHOLE order, including ~25 csl-registered
+  local fallbacks (headroom 1.0 each), whenever remote headrooms differed — so most runs opened on
+  a local model and started its server ahead of the preferred remote providers (measured: one
+  dispatch started four local servers before Codestral answered). The spread now permutes only
+  remote entries among the slots remote entries already hold; locals never move.
+- **`--list` shows the order a run will use**: it renders the same `candidates()` call `run()`
+  makes (csl fallbacks as one `+N …` line) instead of the raw preference file.
+- Found in passing: a SET but missing/unreadable `FA_DISPATCH_PREFS`, or an unreadable local
+  overlay, silently dispatched on the shipped order — it now aborts naming the file.
+
+### Tests
+- `test_dispatch_order.py` (200 seeded draws with 25 fallback locals; ranking the whole list again
+  → RED; overlay/override aborts mutation-checked). Milestone QC (Codestral) M3: no open finding.
+
 ## [0.73.0] — 2026-12-06 — Neutral provider wording; local-only only by opt-in toggles
 
 A configured provider key is the user's trust decision (user, 2026-12-06): free-agents no longer
