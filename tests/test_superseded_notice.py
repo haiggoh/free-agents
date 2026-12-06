@@ -195,3 +195,23 @@ def test_not_registered_in_portable():
     ph = (REPO / "portable" / "hooks" / "hooks.json").read_text()
     assert (REPO / "portable" / "hooks" / "superseded-notice.py").is_file()
     assert "superseded-notice" not in ph
+
+
+def test_notice_survives_an_ascii_stdout(tmp_path):
+    """QC 0.74.5 F1: a print that fails AFTER the marker is written would burn the once-only
+    notice forever. Output must be ASCII-safe and printed before the marker is written."""
+    root = plant(tmp_path)
+    text = notice(run(tmp_path, payload(), PYTHONIOENCODING="ascii"))
+    assert TK in text
+    assert (root / ".superseded-noticed" / SID).read_text().strip() == TK
+
+
+def test_any_live_session_file_wins(tmp_path):
+    """QC 0.74.5 F4: a RESUMED successor leaves its old pid file behind; one live file for the
+    successor's sessionId means alive, whatever order the directory lists them in."""
+    plant(tmp_path)
+    for dead in range(999990, 1000000):
+        _session_file(tmp_path, dead)
+    _session_file(tmp_path, os.getpid())
+    text = notice(run(tmp_path, payload()))
+    assert f"successor {SUCC[:8]} alive:" in text

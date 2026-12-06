@@ -48,6 +48,7 @@ def _successor_status(succ, sessions_dir: Path) -> str:
         files = list(sessions_dir.glob("*.json"))
     except OSError:
         files = []
+    # a RESUMED successor leaves its old pid file behind: ANY live file for the id means alive
     for f in files:
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
@@ -57,11 +58,11 @@ def _successor_status(succ, sessions_dir: Path) -> str:
             continue
         pid = d.get("pid")
         if not isinstance(pid, int) or pid <= 0:  # kill(0|-n, 0) would probe a process GROUP
-            return f"successor {succ[:8]} ended"
+            continue
         try:
             os.kill(pid, 0)
         except OSError:
-            return f"successor {succ[:8]} ended"
+            continue
         return f"successor {succ[:8]} alive: {d.get('name') or 'unnamed'}"
     return f"successor {succ[:8]} ended"
 
@@ -124,10 +125,13 @@ def main(argv) -> int:
         if hit is None:
             return 0
         text, tk = hit
-        _mark(root, payload["session_id"], tk)  # before printing: a failed mark => no notice
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                                 "additionalContext": text},
-                          "systemMessage": text}, ensure_ascii=False))
+        # ASCII JSON (any stdout encoding), printed BEFORE the marker: a failed print must not
+        # burn the once-per-successor notice; a failed mark only repeats it next prompt
+        sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                                            "additionalContext": text},
+                                     "systemMessage": text}) + "\n")
+        sys.stdout.flush()
+        _mark(root, payload["session_id"], tk)
     except Exception:  # fail-open: a notice is never worth a broken prompt
         return 0
     return 0
