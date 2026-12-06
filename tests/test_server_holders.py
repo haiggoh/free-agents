@@ -279,6 +279,19 @@ def test_sweep_refuses_attached(server, meta, tmp_path):
         o.kill(); o.wait()
 
 
+def test_stop_never_touches_proxy_band(meta):
+    """Choke-point guard: _stop_server refuses band ports even when unheld and unattached,
+    so reclaim/release --stop can never take a LiteLLM proxy down."""
+    p = subprocess.Popen(["sleep", "300"])
+    (meta / f"server_{BAND_PORT}.meta").write_text(f"pid={p.pid}\n", encoding="utf-8")
+    try:
+        assert sh.stop_if_unheld(BAND_PORT, attached=lambda port: False,
+                                 listener_pid=lambda port: p.pid) is False
+        assert p.poll() is None
+    finally:
+        p.kill(); p.wait()
+
+
 def test_sweep_never_touches_proxy_band(meta, tmp_path):
     """A holder record + meta on a band port are left alone; no stop is attempted."""
     p = subprocess.Popen(["sleep", "300"])

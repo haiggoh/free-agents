@@ -240,7 +240,12 @@ def _now() -> float:
 
 def _stop_server(port, *, listener_pid=None, grace_s=10) -> bool:
     """SIGTERM the port's recorded pid (bounded wait, then SIGKILL) iff that pid is still the
-    port's listener. Shared by stop_if_unheld and sweep; the listener probe is injectable."""
+    port's listener. Shared by EVERY stop path (stop_if_unheld, sweep, release --stop), so the
+    LiteLLM proxy band hull is refused here, at the single choke point. The listener probe is
+    injectable for tests."""
+    lo, hi = _proxy_band()
+    if lo <= int(port) <= hi:
+        return False
     pid = _meta_pid(port)
     listener_pid = listener_pid or _listener_pid
     if pid is None or listener_pid(port) != pid or not _alive(pid):

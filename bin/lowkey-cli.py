@@ -87,14 +87,15 @@ SESSION_DIR = os.path.expanduser(
 )
 
 
-def _run_hotswap_visible(cmd) -> subprocess.CompletedProcess:
+def _run_hotswap_visible(cmd, env=None) -> subprocess.CompletedProcess:
     """Run the hotswap script, echoing its output to stderr AS IT ARRIVES while capturing it.
 
     Plain capture_output hid everything until exit — but stdin stays the terminal, so when the
     RAM preflight blocks a load it asks "[p/e/a]" and waits on a read nobody could see: a silent
     stall. Streaming raw chunks (not lines) also shows a prompt that has no trailing newline,
     and the user's answer still reaches the script through the inherited stdin."""
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+    assert proc.stdout is not None          # stdout=PIPE: pyright types it Optional otherwise
     chunks = []
     fd = proc.stdout.fileno()
     while True:
@@ -109,14 +110,42 @@ def _run_hotswap_visible(cmd) -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess(cmd, proc.wait(), stdout=out, stderr="")
 
 
-def hotswap_get_port(model_alias: str) -> tuple[int, str]:
-    """Run local-llm-hotswap.sh to ensure model server is active and get port + dispatch model ID."""
+class PortResult(tuple):
+    """hotswap_get_port result: (port, dispatch_model) with a holder_id attribute — the tuple's
+    arity is unchanged, so existing unpacking (`port, model = ...`) keeps working."""
+    holder_id = None
+
+    def __new__(cls, port, model, holder_id=None):
+        self = super().__new__(cls, (port, model))
+        self.holder_id = holder_id
+        return self
+
+
+def _release_holder(port, holder_id):
+    """Release a hotswap-registered holder at exit. --stop settles and stops the server only
+    if no other live holder remains (server_holders.stop_if_unheld), detached so exit never
+    waits out the settle window."""
+    script = os.path.join(BIN_DIR, "server_holders.py")
+    subprocess.Popen([sys.executable, script, "release", str(int(port)), holder_id, "--stop"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def hotswap_get_port(model_alias: str, holder_kind: str | None = None) -> "PortResult":
+    """Run local-llm-hotswap.sh to ensure model server is active and get port + dispatch model ID.
+
+    holder_kind ("once" one-shot, "session" convo) makes hotswap register a holder before
+    SUCCESS_PORT (R3.2); the returned PortResult carries its HOLDER_ID for later release."""
     script = _hotswap_script()
     if not os.path.isfile(script):
         raise FileNotFoundError(f"Hotswap script not found: {script}")
 
     cmd = [script, model_alias]
-    res = _run_hotswap_visible(cmd)
+    env = None
+    if holder_kind:
+        env = {**os.environ, "FA_HOLDER_KIND": holder_kind,
+               "FA_HOLDER_OWNER_PID": str(os.getpid())}
+    res = _run_hotswap_visible(cmd, env=env)
 
     if res.returncode != 0:
         # Its output (e.g. the RAM preflight's reasons) was already shown live above.
@@ -145,6 +174,8 @@ def hotswap_get_port(model_alias: str) -> tuple[int, str]:
         sys.exit(1)
 
     port = int(port_matches[-1])
+    holder_matches = re.findall(r"HOLDER_ID\s*[=:]?\s*(\S+)", res.stdout)
+    holder_id = holder_matches[-1] if holder_matches else None
 
     # Parse DISPATCH_MODEL from hotswap output (new contract: tells caller which model
     # ID to use for dispatch — alias for vllm-mlx, spoof ID for Rapid, model_dir for mlx_lm)
@@ -152,12 +183,12 @@ def hotswap_get_port(model_alias: str) -> tuple[int, str]:
     if dispatch_matches:
         dispatch_model = dispatch_matches[-1]
         print(f"[i] Hotswap reports dispatch model: {dispatch_model}", file=sys.stderr)
-        return port, dispatch_model
+        return PortResult(port, dispatch_model, holder_id)
 
     # Fallback for older hotswap versions without DISPATCH_MODEL: query /v1/models
     print("[!] Hotswap output lacks DISPATCH_MODEL; querying /v1/models as fallback", file=sys.stderr)
     served_model_id = get_served_model_id(port, model_alias)
-    return port, served_model_id
+    return PortResult(port, served_model_id, holder_id)
 
 
 def get_served_model_id(port: int, model_alias: str) -> str:
@@ -1159,7 +1190,14 @@ def main():
               file=sys.stderr)
     else:
         print(f"[*] Hotswapping local model '{args.model}'...", file=sys.stderr)
-        port, served_model_id = hotswap_get_port(args.model)
+        # R3.6: declare the server's lifetime at obtain time — `session` for a convo window,
+        # `once` for a one-shot — and release it on exit (a SIGKILL leaves a dead holder that
+        # the next reclaim drops and stops).
+        pr = hotswap_get_port(args.model, holder_kind="session" if args.convo else "once")
+        port, served_model_id = pr
+        if pr.holder_id:
+            import atexit
+            atexit.register(_release_holder, port, pr.holder_id)
         print(f"[✓] Local model ready on port {port} (serves: {served_model_id})", file=sys.stderr)
 
     # --- CONVOLUTION MODE ---

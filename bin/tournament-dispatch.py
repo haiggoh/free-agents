@@ -278,6 +278,20 @@ def launch_omlx(m, port):
                              start_new_session=True)
     return p, logf
 
+def _meta_dir():
+    d = os.environ.get("FA_HOTSWAP_META_DIR") or os.path.expanduser(
+        "~/.claude/logs/local-agents-configs")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def write_server_meta(port, pid):
+    """R3.6: record the launched server's pid where server_holders.py reclaim/stop look for
+    it, so a SIGKILLed tournament's server is still reclaimable by recorded pid."""
+    with open(os.path.join(_meta_dir(), f"server_{port}.meta"), "w") as f:
+        f.write(f"backend=tournament\npid={pid}\n")
+
+
 def kill_port(port):
     try:
         out = subprocess.run(["lsof", "-t", f"-i:{port}", "-sTCP:LISTEN"],
@@ -388,6 +402,7 @@ def run_one(m, operator_port, scratch_port):
         else:
             p, logf = launch_vllm(m, scratch_port)
             expect_id = m["alias"]
+        write_server_meta(scratch_port, p.pid)   # R3.6: reclaimable by recorded pid after a crash
         ids = wait_ready(scratch_port, READY_TIMEOUT, logf)
         res["load_time_s"] = round(now() - t0, 1)
         if not ids:
@@ -422,6 +437,16 @@ def main():
     ap.add_argument("--operator-port", type=int, default=8000)
     ap.add_argument("--scratch-port", type=int, default=8001)
     a = ap.parse_args()
+
+    # R3.6: the tournament holds the scratch port for its whole run (`run`); a SIGKILLed
+    # tournament leaves a dead holder that the next reclaim drops, stopping the server via
+    # the meta pid written at each launch. Released at exit without --stop — kill_port in
+    # run_one's finally already stopped the last candidate.
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import atexit as _atexit
+    import server_holders as _sh
+    _hold = _sh.add(a.scratch_port, "run", os.getpid())
+    _atexit.register(_sh.release, a.scratch_port, _hold)
 
     outdir = f"{HOME}/.claude/logs/tournament-{utcstamp()}"
     os.makedirs(outdir, exist_ok=True)
