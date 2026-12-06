@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.74.2] — 2026-12-06 — Fix: release holders registered before a failed hotswap; record the listener pid in server meta
+
+- (release notes go here)
+
 ## [0.74.1] — 2026-12-06 — Fix: release holders registered before a failed hotswap; record the listener pid in server meta
 
 Found by dogfooding the INSTALLED 0.74.0 against the real machine (a once dispatch fell through
