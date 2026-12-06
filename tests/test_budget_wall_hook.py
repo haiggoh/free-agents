@@ -555,7 +555,7 @@ def test_tmpdir_cwd_skips(tmp_path, monkeypatch):
 
 def test_tmpdir_rule_survives_an_unset_tmpdir(tmp_path, monkeypatch):
     """launchd's watcher may run without TMPDIR: tempfile then says /tmp. The per-user temp dir
-    must still be recognised (measured 2026-12-06: env -i python -> /tmp)."""
+    must still be recognised (measured 2026-12-06: python in an empty environment -> /tmp)."""
     if not _shutil.which("getconf"):
         import pytest
         pytest.skip("no getconf (not macOS)")
@@ -605,3 +605,14 @@ def test_probe_skip_happens_before_keyswitch(tmp_path, monkeypatch):
     env2["FA_NO_TAKEOVER"] = "1"
     run_hook(payload(sid="sess-probe"), env2, monkeypatch)
     assert not called.exists(), "a probe consumed a keyswitch consult"
+
+
+def test_tmp_fallback_is_not_the_user_temp_root(tmp_path, monkeypatch):
+    """Without TMPDIR (launchd), tempfile falls back to /tmp — that fallback is NOT the user's
+    temp root, so a real session in /tmp must still get its successor (found by the delivery
+    test test_wall_to_successor_end_to_end, 2026-12-06)."""
+    pl = payload()                      # cwd "/tmp"
+    monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.setattr(_tempfile, "tempdir", None)
+    run_hook(pl, base_env(tmp_path), monkeypatch)
+    assert len(packages(tmp_path)) == 1, _hook_log(tmp_path)

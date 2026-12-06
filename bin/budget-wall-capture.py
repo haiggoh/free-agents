@@ -214,9 +214,13 @@ def _spool_marker(text: str):
 
 
 def _temp_roots() -> list:
-    """Every spelling of this user's temp root. launchd may run the watcher without TMPDIR,
-    where tempfile says /tmp (measured 2026-12-06), so macOS's per-user dir is asked directly."""
-    roots = {os.path.realpath(tempfile.gettempdir())}
+    """This user's temp root: $TMPDIR when set, plus macOS's per-user temp dir asked directly —
+    launchd may run the watcher without TMPDIR. NEVER tempfile.gettempdir(): without TMPDIR it
+    falls back to /tmp (measured 2026-12-06), which is not the user's temp root, and a real
+    session working in /tmp would lose its successor."""
+    roots = set()
+    if os.environ.get("TMPDIR"):
+        roots.add(os.path.realpath(os.environ["TMPDIR"]))
     try:
         out = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True,
                              text=True, timeout=5).stdout.strip()
