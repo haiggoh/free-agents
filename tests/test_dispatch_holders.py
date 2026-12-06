@@ -25,7 +25,8 @@ import server_holders as sh  # noqa: E402
 
 _SPEC = importlib.util.spec_from_file_location("fat_holders", ROOT / "bin" / "free-agent-tool.py")
 assert _SPEC is not None and _SPEC.loader is not None
-PORT = 18406             # scratch port, outside the 8000-8010 model-server band
+PORT = 18406 + (os.getpid() % 1000)   # per-worker: a fixed port collided across -n 12 workers
+                                      # (squatter listener read as "server stopped", gate flake)
 
 STUB = textwrap.dedent(f"""\
     #!/usr/bin/env bash
