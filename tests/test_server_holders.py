@@ -165,3 +165,23 @@ def test_keep_outlives_its_short_lived_creator(meta):
     hid = sh.add(PORT, "keep", o.pid, reason="bench", expires_at=time.time() + 60)
     o.kill(); o.wait()
     assert [h["id"] for h in sh.live(PORT)] == [hid]
+
+
+def test_holder_arriving_during_settle_cancels_the_stop(server):
+    """M4 QC race: a reuse that registers its holder while the release is deciding must win."""
+    o = owner()
+    try:
+        t = threading.Timer(0.3, lambda: sh.add(PORT, "once", o.pid))
+        t.start()
+        assert sh.stop_if_unheld(PORT, settle_s=1.0, **stopper(server)) is False
+        t.join()
+        assert server.poll() is None, "the late holder's server was stopped anyway"
+    finally:
+        o.kill(); o.wait()
+
+
+def test_cli_stop_with_settle(server):
+    p = subprocess.run([sys.executable, str(ROOT / "bin/server_holders.py"), "stop", str(PORT),
+                        "--settle", "0"], capture_output=True, text=True, timeout=60,
+                       env={**os.environ})
+    assert p.returncode == 0, p.stderr

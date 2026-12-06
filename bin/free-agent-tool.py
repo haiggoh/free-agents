@@ -383,7 +383,7 @@ def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: i
         if server == "once":
             left = sh.release(port, holder.group(1)) if holder else len(sh.live(port))
             if not left:
-                sh.stop_if_unheld(int(port))
+                sh.stop_detached(int(port))     # settle-and-stop off the answer path
 
 
 def release_run_server(port: int, session_id) -> int:
