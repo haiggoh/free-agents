@@ -536,16 +536,21 @@ def cmd_verify(args) -> int:
 
     deadline = time.monotonic() + args.timeout
     succ = None
+    read_line = None
+    records = []
     while True:
         succ = _successor_transcript(handoff, source_path)
-        if succ or time.monotonic() >= deadline:
+        if succ:
+            records = fa_transcript.load_records(succ)[0]
+            for ln, _tool_use_id, content in fa_transcript.tool_result_texts(records):
+                if nonce_line in content:
+                    read_line = ln  # the nonce entered the model's context via a tool_result
+                    break
+        # wait for the READ, not just the transcript: on a cold start the successor's
+        # transcript exists (launch prompt names the handoff) before the Read lands
+        if (succ and read_line is not None) or time.monotonic() >= deadline:
             break
         time.sleep(2)
-    records = fa_transcript.load_records(succ)[0] if succ else []
-    read_line = None
-    for ln, _tool_use_id, content in fa_transcript.tool_result_texts(records):
-        if nonce_line in content:
-            read_line = ln  # the nonce entered the model's context via a tool_result
     _record_launch(pkg_dir, succ, read_line, records)
     if succ and read_line is not None:
         # M5 F5: a late successor upgrades a previous NOT_STARTED record
