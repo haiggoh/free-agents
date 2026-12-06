@@ -25,7 +25,8 @@ import server_holders as sh  # noqa: E402
 
 _SPEC = importlib.util.spec_from_file_location("fat_holders", ROOT / "bin" / "free-agent-tool.py")
 assert _SPEC is not None and _SPEC.loader is not None
-PORT = 18406             # scratch port, outside the 8000-8010 model-server band
+PORT = 18406 + (os.getpid() % 1000)   # per-worker: a fixed port collided across -n 12 workers
+                                      # (squatter listener read as "server stopped", gate flake)
 
 STUB = textwrap.dedent(f"""\
     #!/usr/bin/env bash
@@ -45,6 +46,10 @@ STUB = textwrap.dedent(f"""\
         echo "HOLDER_ID=$(python3 "{ROOT}/bin/server_holders.py" add "${{args[@]}}")"
     fi
     echo "SUCCESS_PORT={PORT}"
+    # STUB_FAIL_AFTER_HOLDER=1: emulate hotswap printing HOLDER_ID/SUCCESS_PORT (via _succeed)
+    # and THEN failing (preflight warmup) with exit 1 — the real 0.74.0 dogfood leak.
+    [ -n "${{STUB_FAIL_AFTER_HOLDER:-}}" ] && exit 1
+    exit 0
 """)
 
 
@@ -118,6 +123,18 @@ def test_once_released_on_fallthrough(env, monkeypatch):
     with pytest.raises(fat.DispatchFailed):
         fat.dispatch_entry({"id": "local-x", "kind": "local", "alias": "x"}, "p", dict(os.environ))
     assert gone_within(server_pid(meta))
+
+
+def test_once_released_when_hotswap_fails_after_registering(env, monkeypatch):
+    """Real 0.74.0 dogfood finding: hotswap can print HOLDER_ID and still exit 1 (the preflight
+    warmup fails after _succeed) — the failure path must release that holder and stop the
+    server, not leak both until the next reclaim."""
+    fat, meta = env
+    monkeypatch.setenv("STUB_FAIL_AFTER_HOLDER", "1")
+    with pytest.raises(RuntimeError):
+        fat.execute_local_dispatch("x", "p", "spoof")
+    assert sh.live(PORT) == [], "holder registered before the hotswap failure was not released"
+    assert gone_within(server_pid(meta)), "server left resident after hotswap exit 1"
 
 
 def test_hotswap_timeout_stops_the_server_it_started(env, monkeypatch):
