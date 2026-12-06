@@ -54,7 +54,7 @@
   "files": {
     ".claude-plugin/plugin.json": "f1dabd21ae0a278c2a3f94233b987c6ea5ee0441e241eca760c6dc5a7324f81b",
     "hooks/cloud-agent-intercept.py": "4c48d87089572be2da779f9f36fd2d4ef6265d7403396ff478f7d65470a2b84c",
-    "hooks/guard-own-endpoint.py": "115edffa2d925641fb06c7a80acc8941120d2c193e25e6c9b847b49bbdffee19",
+    "hooks/guard-own-endpoint.py": "16e6f7219b5e0e955185ba1d29ba52885a9ed32424416a6a64f4d83b390dc92c",
     "hooks/guard-tool-owned-state.py": "5f63e99b938b3d3b7c46e0270b0f6d2f3a85f3202350c19754b3e03bd6c489ac",
     "hooks/hooks.json": "2c65a01096a9c5626152a0d3b654c1c409350148358a7343e8fb344b0ac1fd5c",
     "hooks/knowledge-primer.py": "6de30fd4f9f2ec8e62a584ca42916b41059f7cd96586b0fa9996fd72a799c7c1",
@@ -75,7 +75,7 @@
     "skills/verify-delegated-work/SKILL.md": "bca40230e044016a7f50a7656c87b0e3dacd008d67cb8afe8bf84f33800c6474"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "8aab0679bfca2a18023b7b0ea3d299fb11dd6a60",
+  "source_commit": "95a2c246f30f55a860f95d27c41234150cf276ea",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "1"
 }

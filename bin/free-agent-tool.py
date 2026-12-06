@@ -564,24 +564,11 @@ def local_fallback_entries(env, role=None) -> list:
     return out
 
 
-def _local_agents_only(env) -> bool:
-    """The opt-in setting (0.56.14, user): 'no remote API agents in local sessions' —
-    stored as local_registry['agents_local_only'] in the session-menu settings, which live in
-    session_menu_state.config_dir() (NOT CLAUDE_CONFIG_DIR: reading that dir failed open)."""
-    try:
-        import session_menu_state as sms
-        return bool(sms.load(sms.config_dir()).local_registry.get("agents_local_only"))
-    except Exception:
-        return False
-
-
-def _is_local_session(env) -> bool:
-    from urllib.parse import urlparse
-    try:
-        return (urlparse(env.get("ANTHROPIC_BASE_URL", "")).hostname or "") in (
-            "localhost", "127.0.0.1", "::1", "0.0.0.0")
-    except ValueError:
-        return False
+def _dispatch_local_only(env) -> bool:
+    """The csl local-only toggles (l: local sessions, c: cloud sessions; both opt-in, user
+    2026-12-06) — decided in ONE place, bin/local_only_policy.py."""
+    import local_only_policy
+    return local_only_policy.dispatch_local_only(env)
 
 
 def availability(entry, env, local_ok=None) -> str:
@@ -643,9 +630,9 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
             seen.add(e["id"])
             (matching if (not role or not e.get("roles") or role in e["roles"]) else rest).append(e)
     order = matching + rest
-    # 0.56.14 (user, opt-in): in a LOCAL session with 'agents_local_only' set, remote
-    # entries are dropped here — every caller (run, --list, the intercept's dispatch) sees it
-    if _local_agents_only(env) and _is_local_session(env):
+    # csl local-only toggles: remote entries are dropped here, so every caller of
+    # candidates() (run, the intercept's dispatch) sees the same filter
+    if _dispatch_local_only(env):
         order = [e for e in order if e.get("kind") == "local"]
     # 0.62.0 C7 (dispatch): capacity-weighted spread — but ONLY when the headrooms actually
     # differ. With all-equal headroom the spread buys nothing and determinism is worth more
