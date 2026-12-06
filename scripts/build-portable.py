@@ -78,19 +78,23 @@ COPY_FILES = [
     "hooks/session-title-prefix.py",
     "hooks/transcript-identity.py",
     "hooks/midstream-nudge.py",
+    "hooks/superseded-notice.py",
 ]
 HOST_TO_PORTABLE = {}
+
+
+HOST_ONLY_HOOK_MARKERS = ("budget-wall", "superseded-notice")  # the takeover feature
 
 
 def _drop_host_bin_hooks(hooks_doc):
     """Portable guidance package: drop hook entries whose command calls into bin/
     (host machinery: catalog overlay, memguard registry, queue stop) OR that belong to
-    the host-only takeover feature (budget-wall-*: its worker imports bin/fa_capture.py
-    + bin/fa_transcript.py, which are host-only — the portable package has no bin/)."""
+    the host-only takeover feature (HOST_ONLY_HOOK_MARKERS: budget-wall-* and 0.74.5's
+    superseded-notice import bin/fa_capture.py, host-only — the portable package has no bin/)."""
     for _event, block in list(hooks_doc.get("hooks", {}).items()):
         kept = [h for h in block
                 if not any("/bin/" in json.dumps(hh.get("command", ""))
-                           or "budget-wall" in json.dumps(hh.get("command", ""))
+                           or any(m in json.dumps(hh.get("command", "")) for m in HOST_ONLY_HOOK_MARKERS)
                            for hh in h.get("hooks", []))]
         if kept:
             hooks_doc["hooks"][_event] = kept

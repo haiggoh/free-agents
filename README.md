@@ -335,6 +335,12 @@ is (re)installed at the next session start on any machine — one visible notice
   user's temp dir (`$TMPDIR`, where dogfood projects live) is skipped too. Each skip is one
   `skipped: throwaway session (…)` line in `hook.log`, and it happens before the keyswitch
   consult, so a probe never triggers a key swap.
+- A walled session that comes back to life after its successor launched (a background-task
+  notification, a new key) is told so, once per successor (0.74.5). The UserPromptSubmit hook
+  `hooks/superseded-notice.py` prints a notice. It names the takeover, the successor and whether
+  that successor is still alive, and asks the session to check the successor's `handoff.md`
+  and coordinate before acting. It only warns and never stops anything. A launch that never
+  opened a window (`"window": "none"`) does not count.
 - Manual commands stay available: `fa-takeover capture / launch / verify / list / show`.
 
 ## Recent releases
