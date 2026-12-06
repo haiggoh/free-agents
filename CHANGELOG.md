@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.74.4] — 2026-12-06 — Harden throwaway-skip: degenerate temp roots, spool header injection, relative cwd
+
+Fix-forward for the 0.74.3 final review (Step 5 Preview dispatch; the Nemotron QC pass
+reported NO_FINDINGS, the two reviews disagreed, so every finding was verified against
+the shipped code). All guards red-first and mutation-proven (`/private/tmp/fa-mut-check.py`):
+
+### Fixed
+- **`bin/budget-wall-capture.py` `_temp_roots`**: a temp root of `$HOME` or any ancestor of
+  it (e.g. a mis-set `TMPDIR=$HOME`/`/Users`), or `/tmp` (the `tempfile` fallback), is never
+  used. With all projects under `$HOME`, such a root made every real session match
+  "cwd under $TMPDIR" and silently disabled ALL budget-wall takeovers. The home is resolved
+  via `pwd` (not `$HOME`) so hermetic tests are unaffected.
+- **`_split_headers` first occurrence wins + `hooks/budget-wall-spool.sh` squashes newlines
+  in header values**: an injected duplicate `#fa-no-takeover` line (old hook, newline inside
+  the env value) can no longer flip a session's marker, and the JSON payload can no longer be
+  corrupted into `.failed/` by a newline in `TMPDIR`.
+- **`_throwaway_reason` applies the cwd rule to absolute paths only**: a relative cwd would
+  resolve against the consumer's cwd; now it fails toward the successor.
+- `test_tmpdir_cwd_skips` pins `TMPDIR` explicitly (hermetic, not ambient-dependent).
+- README documents the `takeovers/.locks/<sid>.lock` claim-lock files.
+
 ## [0.74.3] — 2026-12-06 — budget-wall takeovers skip throwaway probe sessions; one successor per wall under a claim lock
 
 Follow-up to 0.70.2's per-episode claim: the 2026-12-05 takeover round opened successor windows
