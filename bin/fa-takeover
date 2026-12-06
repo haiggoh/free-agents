@@ -17,6 +17,7 @@ is hardcoded: routes resolve from the roster config/remote-agents.sh at run time
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import shlex
@@ -364,26 +365,45 @@ def cmd_auto(args) -> int:
     claim = launched / source_sid
     launched.mkdir(parents=True, exist_ok=True)
     os.chmod(launched, 0o700)
-    for attempt in (1, 2):
-        try:
-            fd = os.open(str(claim), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(args.takeover_id + "\n")
-            break
-        except FileExistsError:
-            prev = _claim_holder(claim)
-            if attempt == 1 and prev and prev != args.takeover_id and \
-                    _resumed_since(root / prev, manifest["source"].get("transcript_path")):
-                if _claim_holder(claim) != prev:
-                    continue  # M2 F2: the claim changed under us — re-evaluate, never steal it
-                try:  # retire the old episode's claim; only ONE racer wins the rename
-                    os.rename(claim, launched / f"{source_sid}.{prev}")
-                    continue
-                except OSError:
-                    pass
-            print(f"fa-takeover: already launched for session {str(source_sid)[:8]} "
-                  f"— one successor per budget-wall episode", file=sys.stderr)
-            return EXIT_REFUSED
+    # 0.72.1 (waypoint fa-launched-claim-rename): serialise read-holder → retire → create per
+    # source session. Without it, racers that all re-read the OLD holder each renamed the claim
+    # away — the later ones renamed the first winner's FRESH claim — and every racer launched.
+    # The lock lives in its own dir: .launched/ holds claims only (consumers count them).
+    lock_fd = None
+    try:
+        locks = root / ".locks"
+        locks.mkdir(mode=0o700, exist_ok=True)
+        lock_fd = os.open(str(locks / f"{source_sid}.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    except OSError as e:
+        if lock_fd is not None:
+            os.close(lock_fd)
+            lock_fd = None
+        print(f"fa-takeover: claim lock unavailable ({e}) — claiming without it", file=sys.stderr)
+    try:
+        for attempt in (1, 2):
+            try:
+                fd = os.open(str(claim), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(args.takeover_id + "\n")
+                break
+            except FileExistsError:
+                prev = _claim_holder(claim)
+                if attempt == 1 and prev and prev != args.takeover_id and \
+                        _resumed_since(root / prev, manifest["source"].get("transcript_path")):
+                    if _claim_holder(claim) != prev:
+                        continue  # M2 F2: the claim changed under us — re-evaluate, never steal
+                    try:  # retire the old episode's claim (under the lock: no racer in between)
+                        os.rename(claim, launched / f"{source_sid}.{prev}")
+                        continue
+                    except OSError:
+                        pass
+                print(f"fa-takeover: already launched for session {str(source_sid)[:8]} "
+                      f"— one successor per budget-wall episode", file=sys.stderr)
+                return EXIT_REFUSED
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)  # closing the descriptor releases the flock, before any window opens
     # 0.71.0 Task 2: the source replied after its own wall -> it recovered; skip the launch
     # and release the claim so a LATER wall can launch.
     if _source_recovered_after_wall(manifest["source"].get("transcript_path")):

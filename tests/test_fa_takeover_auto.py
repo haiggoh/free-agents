@@ -804,3 +804,62 @@ def test_verify_times_out_when_the_handoff_is_never_read(tmp_path, monkeypatch, 
 
 
 # --- merged from origin/main: verify waits for the READ, not just the transcript ---
+
+
+# --- 0.72.1 Task 2: the .launched claim retire+create is serialised (waypoint fa-launched-claim-rename)
+# The stale-prev steal: racers that all re-read the OLD holder each rename the claim away — the
+# second one renames the FIRST winner's fresh claim — and every one of them opens a window.
+
+def _race_new_episode(tmp_path, monkeypatch, n=4):
+    import itertools
+    import threading
+    import time as _time
+    first, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", first.takeover_id]) == 0          # the old episode holds the claim
+    second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
+    monkeypatch.setattr(ft, "_resumed_since", lambda *_a: True)
+    real_holder = ft._claim_holder
+    local, order = threading.local(), itertools.count()
+
+    def slow_holder(claim):
+        v = real_holder(claim)
+        local.n = getattr(local, "n", 0) + 1
+        if local.n == 2:                                   # the re-check right before the rename
+            _time.sleep(0.05 * next(order))                # staggered: steals happen in turn
+        return v
+    monkeypatch.setattr(ft, "_claim_holder", slow_holder)
+    barrier, rcs = threading.Barrier(n), []
+
+    def worker():
+        barrier.wait()
+        rcs.append(ft.main(["auto", second.takeover_id]))
+    threads = [threading.Thread(target=worker) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    wins = [r for r in window_records(sink) if r.get("kind") == "window"]
+    return rcs, wins, root, second
+
+
+def test_concurrent_new_episode_launches_once(tmp_path, monkeypatch):
+    rcs, wins, root, second = _race_new_episode(tmp_path, monkeypatch)
+    assert len(rcs) == 4, rcs
+    assert len(wins) == 2, wins            # the old episode's window + exactly ONE new one
+    assert sorted(rcs) == [0, 3, 3, 3], rcs
+    assert (root / ".launched" / "sess-bw").read_text().strip() == second.takeover_id
+
+
+def test_lock_open_failure_falls_back(tmp_path, monkeypatch, capsys):
+    import fcntl
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+
+    def broken(*_a, **_k):
+        raise OSError(45, "Operation not supported")
+    monkeypatch.setattr(fcntl, "flock", broken)
+    assert ft.main(["auto", pkg.takeover_id]) == 0     # the claim still works without the lock
+    assert "claim lock unavailable" in capsys.readouterr().err
