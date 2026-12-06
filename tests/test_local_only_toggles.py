@@ -182,5 +182,18 @@ class HandoverGuardTest(ToggleStore):
             self.assertFalse(self.denied(p), cmd + p.stdout + p.stderr)
 
 
+class TakeoverRouteTest(unittest.TestCase):
+    """The out-of-session handover route (budget-wall takeover → takeover_watch) cannot start
+    from a LOCAL session: the capture ignores loopback endpoints. That premise is why the `l`
+    guard lives only at the PreToolUse(Bash) choke point — pin it (M1 QC finding, rebutted)."""
+
+    def test_capture_ignores_local_session_endpoint(self):
+        spec = importlib.util.spec_from_file_location("bwc", ROOT / "bin/budget-wall-capture.py")
+        bwc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bwc)
+        self.assertTrue(bwc._is_loopback(LOCAL))
+        self.assertFalse(bwc._is_loopback(CLOUD))
+
+
 if __name__ == "__main__":
     unittest.main()
