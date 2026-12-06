@@ -331,3 +331,36 @@ def test_cli_help_lists_new_commands():
                        capture_output=True, text=True, timeout=30)
     assert p.returncode == 0
     assert "unkeep" in p.stdout and "sweep" in p.stdout
+
+
+def test_cli_keep_without_for_is_refused(meta):
+    """M5 QC finding 2: a keep without expiry must fail loudly on the CLI too (la-evict.sh
+    already refuses it); a silent no-expiry keep would be dead weight or worse."""
+    env = {**os.environ, "FA_HOTSWAP_META_DIR": str(meta)}
+    bad = subprocess.run([sys.executable, str(ROOT / "bin/server_holders.py"),
+                          "add", str(PORT), "keep", str(os.getpid())],
+                         capture_output=True, text=True, timeout=30, env=env)
+    assert bad.returncode == 2 and "--for" in bad.stderr
+    assert sh.live(PORT) == []
+    good = subprocess.run([sys.executable, str(ROOT / "bin/server_holders.py"),
+                           "add", str(PORT), "keep", str(os.getpid()), "--for", "3600"],
+                          capture_output=True, text=True, timeout=30, env=env)
+    assert good.returncode == 0 and len(sh.live(PORT)) == 1
+
+
+def test_reclaim_drops_dead_holder_but_never_stops_band(meta):
+    """M5 QC coverage: reclaim() on a proxy-band port must drop the dead holder record but
+    never stop anything — the band guard lives in _stop_server, the shared choke point."""
+    p = subprocess.Popen(["sleep", "300"])
+    (meta / f"server_{BAND_PORT}.meta").write_text(f"pid={p.pid}\n", encoding="utf-8")
+    o = owner()
+    sh.add(BAND_PORT, "once", o.pid)
+    o.kill(); o.wait()
+    try:
+        stopped = sh.reclaim(attached=lambda port: False, listener_pid=lambda port: p.pid)
+        assert stopped == []
+        assert p.poll() is None
+        assert sh.live(BAND_PORT) == []          # dead holder record dropped
+        assert not list(sh.holder_dir(BAND_PORT).glob("*.json"))
+    finally:
+        p.kill(); p.wait()

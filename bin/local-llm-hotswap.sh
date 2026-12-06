@@ -225,7 +225,13 @@ _succeed() {  # _succeed PORT STARTED(0|1)
             _hid=$(python3 "$HOTSWAP_DIR/server_holders.py" add "$1" "$FA_HOLDER_KIND" \
                 "${FA_HOLDER_OWNER_PID:-$PPID}") || _hid=""
         fi
-        [ -n "$_hid" ] && echo "HOLDER_ID=$_hid"
+        if [ -n "$_hid" ]; then
+            echo "HOLDER_ID=$_hid"
+        else
+            # M5 QC finding 7: a failed registration must be LOUD, not silently "no holder":
+            # the 6h idle sweep is the fallback, but the caller should see the registry failed.
+            echo "HOLDER_REGISTER_FAILED=1 (holder registry failed; idle sweep is the fallback)" >&2
+        fi
     fi
     echo "SUCCESS_PORT=$1"
 }

@@ -417,6 +417,10 @@ def main(argv=None) -> int:
             if unknown:
                 raise ValueError(f"unknown option(s): {', '.join(sorted(unknown))}")
             dur = opts.get("--for")
+            if kind == "keep" and not dur:
+                # M5 QC finding 2: a keep without expiry must be refused loudly here too —
+                # la-evict.sh --keep already refuses it; the API must not allow a different answer.
+                raise ValueError("a `keep` holder needs --for SECONDS — without an expiry it would never end")
             print(add(port, kind, int(owner), session_id=opts.get("--session"),
                       reason=opts.get("--reason"),
                       expires_at=time.time() + float(dur) if dur else None))

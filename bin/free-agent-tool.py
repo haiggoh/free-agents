@@ -321,11 +321,14 @@ SERVER_LIFETIMES = ("once", "run")
 
 def _stop_started_since(started: float) -> None:
     """Stop servers THIS attempt started (meta written since `started`) that nobody holds —
-    a hotswap that failed or timed out mid-load registered no holder (R3, 2026-12-06)."""
+    a hotswap that failed or timed out mid-load registered no holder (R3, 2026-12-06).
+    Detached settle-and-stop (M5 QC finding 1): a concurrent hotswap registers its holder a
+    moment after we decide, so the stop must wait out the settle window and re-check, off this
+    attempt's failure path."""
     import server_holders as sh
     for _pid, port, _path in _orphan_pids(_hotswap_meta_dir(), started):
         if port.isdigit():
-            sh.stop_if_unheld(int(port))
+            sh.stop_detached(int(port))
 
 
 def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: int = 8192,

@@ -25,5 +25,7 @@ _d="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ "${FA_SERVER_LIFECYCLE:-1}" = "0" ]; then exit 0; fi
 nohup "$_d/bin/la-evict.sh" --reap >/dev/null 2>&1 &
 _p=$!
-( sleep "${LA_REAP_TIMEOUT_S:-60}"; kill "$_p" 2>/dev/null ) >/dev/null 2>&1 &
+# Watchdog: kill the reap AND its children (the python3 server_holders.py grandchildren —
+# a hung lsof/ps per port would otherwise survive the parent and pile up).
+( sleep "${LA_REAP_TIMEOUT_S:-60}"; pkill -TERM -P "$_p" 2>/dev/null; kill "$_p" 2>/dev/null ) >/dev/null 2>&1 &
 exit 0

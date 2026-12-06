@@ -56,6 +56,14 @@ out="$(run_succeed 8008 1)"
 has "SUCCESS_PORT=8008" "$out" "legacy call still succeeds"
 ok "no holder dir for an undeclared caller" [ ! -d "$TMP/meta/holders/8008" ]
 
+echo "== a FAILED holder registration is loud, never silent (M5 QC finding 7) =="
+# set-but-missing FA_HOTSWAP_META_DIR aborts server_holders.py -> _hid empty -> marker on stderr;
+# the launch itself must still succeed (the idle sweep is the fallback)
+out="$(run_succeed 8009 1 FA_HOLDER_KIND=once FA_HOLDER_OWNER_PID=$$ FA_HOTSWAP_META_DIR="$TMP/meta/missing" 2>&1)"
+has "SUCCESS_PORT=8009" "$out" "launch still succeeds when the registry fails"
+has "HOLDER_REGISTER_FAILED=1" "$out" "failed registration prints HOLDER_REGISTER_FAILED=1"
+ok "no holder dir created for the failed registration" [ ! -d "$TMP/meta/holders/8009" ]
+
 echo "== every success exit of the shipped script goes through _succeed =="
 raw=$(grep -c 'echo "SUCCESS_PORT=' "$HS")
 check $(( raw != 1 )) "exactly one raw SUCCESS_PORT echo (inside _succeed) — found $raw"

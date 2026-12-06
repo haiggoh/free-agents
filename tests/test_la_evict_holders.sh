@@ -154,6 +154,8 @@ OUT="$(run_evict --keep 99999 --reason x --for 1h)"; RC=$?; expect_rc 2 "--keep 
 OUT="$(run_evict --keep "$P1_PORT" --reason x --for bogus)"; RC=$?; expect_rc 2 "--for bogus refused (exit 2)"
 OUT="$(run_evict --reap --tier 0)"; RC=$?; expect_rc 2 "--reap + --tier refused (exit 2)"
 OUT="$(run_evict --unkeep "$P1_PORT" --reap)"; RC=$?; expect_rc 2 "two holder modes in one run refused (exit 2)"
+OUT="$(run_evict --dry-run --reap)"; RC=$?; expect_rc 2 "--dry-run --reap refused (holder modes have no dry-run; exit 2)"
+OUT="$(run_evict --status --reap)"; RC=$?; expect_rc 2 "--status --reap refused (exit 2)"
 
 OUT="$(run_evict --status)"
 assert_contains ":$P1_PORT holders:" "$OUT" "--status shows holder column"

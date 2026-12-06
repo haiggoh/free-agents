@@ -48,8 +48,20 @@ anticipation: whoever starts or reuses a server declares its lifetime as a holde
   (`test_dispatch_holders.py`, `test_hotswap_holders.sh`, `test_launcher_holders.sh`).
   Every new guard mutation-checked RED (lifecycle switch, session/keep skip, band skip, attached
   check, keep marker, reclaim branch, release-on-fall-through). Existing `test_la_evict*.sh`
-  (136) and remote suites (78 + 30) stay green. Milestone QC (out-of-family dispatch) M5:
-  see result; findings fixed in this release.
+  (136) and remote suites (78 + 30) stay green. Milestone QC M5 (Step 5 Preview, family stepfun,
+  `avoid_family=mistral`): 8 findings — fixed in this release: (1) the failure/timeout stop path
+  now uses the detached settle-and-stop like the success path (was a settle-less race against a
+  concurrent hotswap registering its holder); (2) `server_holders.py add … keep` without `--for`
+  is refused (exit 2) like `la-evict.sh --keep`; (5) `--dry-run`/`--status` combined with a
+  holder mode are refused instead of silently running live; (6) the reap watchdog now kills the
+  reap's children too; (7) a failed holder registration in hotswap prints
+  `HOLDER_REGISTER_FAILED=1` instead of degrading silently. Rebutted with evidence: (3) a failed
+  `run` dispatch leaves an unowned server that the 6 h idle sweep reaps by design
+  (`test_sweep_reaps_unowned_idle_server`); (4) both launchers already run claude as a child
+  (`launch-claude-agent.sh:1050`), trap covered by `test_launcher_holders.sh`; (8) exit-path,
+  launcher-trap and SessionEnd coverage exists in `test_dispatch_holders.py` (52),
+  `test_hotswap_holders.sh` (16), `test_launcher_holders.sh` (6); added the missing
+  reclaim-on-band-port test. All new guards mutation-checked RED.
 - Found in passing (gate `test_portable.py`): `hooks/release-run-holders.py` (R3.3) was missing
   from `build-portable.py` COPY_FILES, so the portable guidance package shipped without a hook
   file its filtered hooks.json still referenced — added to the pinned list; pin test green.

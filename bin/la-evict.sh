@@ -237,8 +237,10 @@ MODES=0
 [ "$HAS_KEEP" = 1 ] && MODES=$((MODES + 1))
 [ "$HAS_UNKEEP" = 1 ] && MODES=$((MODES + 1))
 [ "$REAP" = 1 ] && MODES=$((MODES + 1))
-if [ "$MODES" -gt 1 ] || { [ "$MODES" = 1 ] && { [ -n "$FORCE_TIER" ] || [ "$KILL_ALL" = 1 ] || [ "$PORT_MODE" = 1 ] || [ "$ORPHANS" = 1 ] || [ "$DO_RESET" = 1 ]; }; }; then
-    printf 'la-evict.sh: --keep/--unkeep/--reap are single-purpose: one per run, and never combined with --tier, --all, --port, --orphans or --reset\n' >&2
+if [ "$MODES" -gt 1 ] || { [ "$MODES" = 1 ] && { [ -n "$FORCE_TIER" ] || [ "$KILL_ALL" = 1 ] || [ "$PORT_MODE" = 1 ] || [ "$ORPHANS" = 1 ] || [ "$DO_RESET" = 1 ] || [ "$DRY_RUN" = 1 ] || [ "$STATUS_ONLY" = 1 ]; }; }; then
+    # M5 QC finding 5: --dry-run/--status must not silently turn into a live --keep/--reap —
+    # the holder modes have no dry-run, so the combination is refused, never guessed at.
+    printf 'la-evict.sh: --keep/--unkeep/--reap are single-purpose: one per run, and never combined with --tier, --all, --port, --orphans, --reset, --dry-run or --status\n' >&2
     usage; exit 2
 fi
 if [ "$HAS_KEEP" = 1 ] && { [ "$HAS_REASON" != 1 ] || [ "$HAS_FOR" != 1 ]; }; then
