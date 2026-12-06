@@ -331,6 +331,16 @@ def _stop_started_since(started: float) -> None:
             sh.stop_detached(int(port))
 
 
+def _release_once_holders(out) -> None:
+    """Release any holders hotswap registered before failing (dogfood 0.74.0: hotswap can print
+    HOLDER_ID and still exit 1 during the preflight warmup — that path leaked the holder until
+    the next reclaim). Each released holder with no live peers gets a detached settle-and-stop."""
+    import re
+    import server_holders as sh
+    for hid in re.findall(r"^HOLDER_ID=(\S+)", out or "", re.MULTILINE):
+        sh.release_id(hid, stop=True)
+
+
 def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: int = 8192,
                            server: str = "once") -> str:
     """Execute a dispatch against a local model via hotswap + curl.
@@ -356,11 +366,14 @@ def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: i
         )
     except subprocess.TimeoutExpired as exc:
         if server == "once":
+            partial = exc.output.decode() if isinstance(exc.output, bytes) else (exc.output or "")
+            _release_once_holders(partial)
             _stop_started_since(started)
         raise RuntimeError(_hotswap_timeout_message(exc, started, timeout_s,
                                                     _hotswap_meta_dir())) from exc
     if result.returncode != 0:
         if server == "once":
+            _release_once_holders(result.stdout)
             _stop_started_since(started)
         raise RuntimeError(_hotswap_failure_message(result))
 

@@ -56,6 +56,19 @@ out="$(run_succeed 8008 1)"
 has "SUCCESS_PORT=8008" "$out" "legacy call still succeeds"
 ok "no holder dir for an undeclared caller" [ ! -d "$TMP/meta/holders/8008" ]
 
+echo "== a fresh start rewrites the meta pid to the real LISTENER (0.74.0 dogfood finding) =="
+LP_PORT=$(python3 -c "
+import socket
+s = socket.socket(); s.bind(('127.0.0.1', 0)); print(s.getsockname()[1]); s.close()
+")
+python3 -m http.server "$LP_PORT" --bind 127.0.0.1 >/dev/null 2>&1 & LP_PID=$!
+sleep 0.5
+printf 'backend=rapid\nalias=x\npid=999999\n' > "$TMP/meta/server_$LP_PORT.meta"
+run_succeed "$LP_PORT" 1 >/dev/null
+meta_pid=$(awk -F= '$1=="pid"{print $2}' "$TMP/meta/server_$LP_PORT.meta")
+check "$([ "$meta_pid" = "$LP_PID" ] && echo 0 || echo 1)" "fresh-start meta pid is the listener pid (want $LP_PID, got $meta_pid)"
+kill "$LP_PID" 2>/dev/null; wait "$LP_PID" 2>/dev/null
+
 echo "== a FAILED holder registration is loud, never silent (M5 QC finding 7) =="
 # set-but-missing FA_HOTSWAP_META_DIR aborts server_holders.py -> _hid empty -> marker on stderr;
 # the launch itself must still succeed (the idle sweep is the fallback)

@@ -19,6 +19,7 @@ Usage:
   server_holders.py status [PORT]
   server_holders.py add PORT KIND OWNER_PID [--session ID] [--reason TEXT] [--for SECONDS]
   server_holders.py release PORT HOLDER_ID [--stop]
+  server_holders.py release-id HOLDER_ID [--stop]   release by ID alone (port found by scan)
   server_holders.py release-session SESSION_ID [--stop]
   server_holders.py stop PORT [--settle SECONDS]   stop the server if nobody holds it
   server_holders.py reclaim            drop dead holders; stop servers left with none
@@ -121,6 +122,25 @@ def release(port, holder_id) -> int:
     except FileNotFoundError:
         pass
     return len(live(port))
+
+
+def release_id(holder_id, *, stop=False):
+    """Release a holder by ID alone (the dispatcher's failure path knows the HOLDER_ID line but
+    maybe not the port): find its port by scanning holder dirs. With stop=True, settle-and-stop
+    the port detached when no live holder remains. Returns the port, or None."""
+    root = meta_dir() / "holders"
+    if not root.is_dir():
+        return None
+    for d in sorted(root.glob("*")):
+        if not d.name.isdigit():
+            continue
+        if (d / f"{holder_id}.json").exists():
+            port = int(d.name)
+            left = release(port, holder_id)
+            if stop and not left:
+                stop_detached(port)
+            return port
+    return None
 
 
 def release_session(session_id) -> list:
@@ -429,6 +449,10 @@ def main(argv=None) -> int:
             left = release(rest[0], rest[1])
             if stop and not left:
                 stop_detached(rest[0])        # settle + re-check off the caller's exit path
+            return 0
+        if cmd == "release-id":
+            port = release_id(rest[0], stop=stop)
+            print(f"released {rest[0]}" + (f" on :{port}" if port is not None else " (not found)"))
             return 0
         if cmd == "release-session":
             for port in release_session(rest[0]):

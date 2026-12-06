@@ -217,6 +217,19 @@ fi
 # bin/server_holders.py BEFORE SUCCESS_PORT, so the server stops when its last holder releases.
 _succeed() {  # _succeed PORT STARTED(0|1)
     echo "SERVER_STARTED=$2"
+    if [ "$2" = 1 ]; then
+        # Fresh start: the pid written at launch (pid=$! of the nohup'd rapid/omlx/moe binary)
+        # is the WRAPPER, not the listener — those backends fork a child that binds the port.
+        # server_holders' stop path refuses unless meta pid == live listener (pid-reuse guard),
+        # so rewrite the meta pid to the real listener now that the server is up. Measured in
+        # the 0.74.0 dogfood: meta pid 96163 vs listener 98879 and the holder stop never fired.
+        _lp="$(lsof -t -i ":$1" -sTCP:LISTEN 2>/dev/null | head -1)"
+        _mdir="${FA_HOTSWAP_META_DIR:-$CONFIG_DIR}"
+        _meta="$_mdir/server_$1.meta"
+        if [ -n "$_lp" ] && [ -f "$_meta" ]; then
+            sed -i '' -e "s/^pid=.*/pid=$_lp/" "$_meta"
+        fi
+    fi
     if [ -n "${FA_HOLDER_KIND:-}" ]; then
         if [ -n "${FA_HOLDER_SESSION:-}" ]; then
             _hid=$(python3 "$HOTSWAP_DIR/server_holders.py" add "$1" "$FA_HOLDER_KIND" \
