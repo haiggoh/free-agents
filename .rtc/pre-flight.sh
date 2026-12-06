@@ -32,6 +32,14 @@ esac
 
 set -uo pipefail
 
+# 0.72.1 backstop: a stale portable/ fails here in seconds with the fix, not ~12 min into the
+# main gate (test_portable). .rtc/post-bump.sh normally rebuilds it during the bump; this catches
+# a bump made with an rtc older than 1.10.0, or a hand edit after the bump.
+if ! python3 scripts/build-portable.py --check >/dev/null 2>&1; then
+  echo '✖ portable/ is stale — run: python3 scripts/build-portable.py (then commit portable/)' >&2
+  exit 1
+fi
+
 LITELLM_PY=${FA_LITELLM_PY:-$HOME/.local/pipx/venvs/litellm/bin/python}
 PICKER_PY=${FA_PICKER_PY:-$HOME/.local/share/free-agents/picker-venv/bin/python}
 
