@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.74.1] — 2026-12-06 — Fix: release holders registered before a failed hotswap; record the listener pid in server meta
+
+Found by dogfooding the INSTALLED 0.74.0 against the real machine (a once dispatch fell through
+several local attempts; hotswap printed `HOLDER_ID`+`SUCCESS_PORT` and then exited 1 during the
+preflight warmup — the failure path leaked the holder and the loading server until the next
+reclaim; three servers sat resident, ~62 GB wired, until `la-evict.sh --port` stopped them).
+
+### Fixed
+- **`bin/free-agent-tool.py`**: both local failure paths (hotswap exit != 0, `TimeoutExpired`)
+  now parse `HOLDER_ID` lines from the hotswap output and release them via the new
+  `server_holders.py release-id HOLDER_ID --stop` (port found by scanning holder dirs), then
+  `_stop_started_since` as before. Regression test with a stub that fails AFTER registering
+  (mutation RED).
+- **`bin/local-llm-hotswap.sh` `_succeed`**: on a fresh start the meta `pid=` is rewritten to the
+  real `lsof` listener pid — the rapid/omlx/moe wrappers fork the actual listener, and
+  `server_holders`' stop path (correctly) refuses unless meta pid == live listener, so
+  holder-based stops never fired for the default backend. Test pins meta pid == listener
+  (mutation RED).
+
+### Tests
+- `test_dispatch_holders.py` (new hotswap-fails-after-register case), `test_hotswap_holders.sh`
+  (17, incl. meta-pid rewrite), `test_server_holders.py` (29) — all green; shellcheck clean.
+
 ## [0.74.0] — 2026-12-06 — Declared lifetimes (holders) for local model servers
 
 Local model servers no longer outlive the purpose they were started for (the 2026-12-06 incident:
