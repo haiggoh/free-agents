@@ -758,8 +758,20 @@ _alloc_lock() { # the lock is a FILE created with noclobber (O_EXCL) — the cre
 }
 _alloc_unlock() { rm -f "$RUNDIR/.port-alloc.lock"; return 0; }
 
+_port_attached() { # _port_attached <port> -> 0 if a LIVE claude process has ANTHROPIC_BASE_URL on it
+    # (ps -Eww exposes a same-user process's environment; only the port is ever matched, never printed)
+    local cpid p="$1" env_lines
+    for cpid in $(pgrep -x claude 2>/dev/null); do
+        env_lines="$(ps -Eww -p "$cpid" 2>/dev/null | tr ' ' '\n')"
+        if grep -qxE "ANTHROPIC_BASE_URL=https?://(localhost|127\.0\.0\.1|\[::1\]):$p(/.*)?" <<<"$env_lines"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 _scan_free_port() { # called UNDER the alloc lock: echo a free port (claimed) or return 1
-    local p
+    local p listener owner pf pid waited
     for ((p=LA_REMOTE_PROXY_PORT_MIN; p<=LA_REMOTE_PROXY_PORT_MAX; p++)); do
         # A port is NOT free while the session that owned it still runs, even if its proxy died:
         # that session's ANTHROPIC_BASE_URL still points here, and a new proxy for another
@@ -770,6 +782,27 @@ _scan_free_port() { # called UNDER the alloc lock: echo a free port (claimed) or
         if ! lsof -ti tcp:"$p" >/dev/null 2>&1; then
             echo "$$ $(_proc_start $$)" > "$RUNDIR/proxy-$p.owner"   # the CLAIM, still inside the lock
             echo "$p"; return 0
+        fi
+        # R3.7 (2026-12-06): a listener on a port whose recorded launcher is DEAD is a crashed
+        # launch's leftover — reclaim it here, at allocation time, but ONLY when it is OUR proxy
+        # (pid record matches the live listener), no live claude session points at the port, and
+        # it is not a deliberate LA_REMOTE_KEEP_PROXY=1 keep. No owner record = unknown = kept.
+        listener="$(lsof -ti tcp:"$p" 2>/dev/null | head -1)"
+        owner="$(head -1 "$RUNDIR/proxy-$p.owner" 2>/dev/null)"
+        if [[ -n "$listener" && -n "$owner" ]] && ! _owner_alive "$owner" \
+           && [[ ! -e "$RUNDIR/proxy-$p.keep" ]] && ! _port_attached "$p"; then
+            pf="$RUNDIR/proxy-$p.pid"
+            pid="$(awk '{print $1}' "$pf" 2>/dev/null)"
+            if [[ -n "$pid" && "$pid" == "$listener" ]] && _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$p"; then
+                kill "$pid" 2>/dev/null
+                waited=0
+                while lsof -ti tcp:"$p" >/dev/null 2>&1 && (( waited < 50 )); do sleep 0.1; waited=$((waited + 1)); done
+                echo "remote-session: reclaimed :$p — dead launcher, no session attached (proxy pid $pid)" >&2
+                rm -f "$pf" "$RUNDIR/proxy-$p.owner"
+                echo "$$ $(_proc_start $$)" > "$RUNDIR/proxy-$p.owner"   # the CLAIM, still inside the lock
+                echo "$p"; return 0
+            fi
+            continue   # pid mismatch/foreign listener on a dead-owner port: never touch it
         fi
     done
     return 1
@@ -992,7 +1025,7 @@ stop_one_proxy() { # stop_one_proxy <port> — the EXIT-trap teardown: only the 
     if _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port"; then
         kill "$pid" 2>/dev/null && echo "   proxy    : stopped (pid $pid, port $port)"
     fi
-    rm -f "$pf" "$RUNDIR/proxy-$port.owner"
+    rm -f "$pf" "$RUNDIR/proxy-$port.owner" "$RUNDIR/proxy-$port.keep"
     return 0
 }
 
@@ -1056,7 +1089,7 @@ stop_proxy() { # stop_proxy [<port>] [--force]
         fi
         kill "$pid" 2>/dev/null && killed=$((killed+1))
         echo "remote-session: stopped proxy pid $pid (port $port)"
-        rm -f "$pf" "$RUNDIR/proxy-$port.owner"
+        rm -f "$pf" "$RUNDIR/proxy-$port.owner" "$RUNDIR/proxy-$port.keep"
     done
     shopt -u nullglob
     [[ $killed -eq 0 && $kept -eq 0 ]] && echo "remote-session: no proxy of ours was running"
@@ -2905,6 +2938,9 @@ _teardown() {
     _port_wait_record_rm      # 0.67.0: a port-wait record must not outlive its launcher
     _alloc_unlock_ours        # ...and neither may a lock dir this process still holds
     if [[ "${LA_REMOTE_KEEP_PROXY:-0}" == "1" ]]; then
+        # R3.7: mark the deliberate keep so the allocator's dead-launcher reclaim never
+        # touches this proxy (proxy-<port>.keep).
+        [[ -n "${PORT:-}" ]] && touch "$RUNDIR/proxy-$PORT.keep" 2>/dev/null
         echo
         echo "   proxy    : left running on port $PORT (LA_REMOTE_KEEP_PROXY=1)"
         echo "              stop it with: $0 --stop"

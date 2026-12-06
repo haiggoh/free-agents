@@ -316,9 +316,33 @@ def _hotswap_timeout_message(exc: subprocess.TimeoutExpired, started: float,
     return msg
 
 
-def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: int = 8192) -> str:
-    """Execute a dispatch against a local model via hotswap + curl."""
-    # First hotswap the model to get a port
+SERVER_LIFETIMES = ("once", "run")
+
+
+def _stop_started_since(started: float) -> None:
+    """Stop servers THIS attempt started (meta written since `started`) that nobody holds —
+    a hotswap that failed or timed out mid-load registered no holder (R3, 2026-12-06).
+    Detached settle-and-stop (M5 QC finding 1): a concurrent hotswap registers its holder a
+    moment after we decide, so the stop must wait out the settle window and re-check, off this
+    attempt's failure path."""
+    import server_holders as sh
+    for _pid, port, _path in _orphan_pids(_hotswap_meta_dir(), started):
+        if port.isdigit():
+            sh.stop_detached(int(port))
+
+
+def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: int = 8192,
+                           server: str = "once") -> str:
+    """Execute a dispatch against a local model via hotswap + curl.
+
+    server="once" (default): this dispatch holds the server only for this call — the holder is
+    released on success, failure and timeout alike, and the server stops if nobody else holds it.
+    server="run": the holder lives with the calling Claude session (SessionEnd releases it)."""
+    import server_holders as sh
+    owner = os.getpid() if server == "once" else (sh.claude_ancestor_pid() or os.getppid())
+    henv = {**os.environ, "FA_HOLDER_KIND": server, "FA_HOLDER_OWNER_PID": str(owner)}
+    if server == "run" and os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        henv["FA_HOLDER_SESSION"] = os.environ["CLAUDE_CODE_SESSION_ID"]
     hotswap = _hotswap_script()
     timeout_s = _hotswap_timeout_s()
     started = time.time()
@@ -327,12 +351,17 @@ def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: i
             [str(hotswap), alias],
             capture_output=True,
             text=True,
-            timeout=timeout_s
+            timeout=timeout_s,
+            env=henv,
         )
     except subprocess.TimeoutExpired as exc:
+        if server == "once":
+            _stop_started_since(started)
         raise RuntimeError(_hotswap_timeout_message(exc, started, timeout_s,
                                                     _hotswap_meta_dir())) from exc
     if result.returncode != 0:
+        if server == "once":
+            _stop_started_since(started)
         raise RuntimeError(_hotswap_failure_message(result))
 
     # Extract port from output
@@ -341,6 +370,7 @@ def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: i
     if not port_match:
         raise RuntimeError(f"Could not find port in hotswap output: {result.stdout}")
     port = port_match.group(1)
+    holder = re.search(r'^HOLDER_ID=(\S+)', result.stdout, re.MULTILINE)
 
     # Now dispatch via curl - use first spoof_id if comma-separated
     model_name = (spoof_id.split(",")[0] if spoof_id else alias).strip()
@@ -350,7 +380,30 @@ def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: i
         "max_tokens": max_tokens,
         "temperature": 0.7,
     }
+    try:
+        return _local_chat(port, payload)
+    finally:
+        if server == "once":
+            left = sh.release(port, holder.group(1)) if holder else len(sh.live(port))
+            if not left:
+                sh.stop_detached(int(port))     # settle-and-stop off the answer path
 
+
+def release_run_server(port: int, session_id) -> int:
+    """`--release PORT`: drop this session's `run` holders on PORT (all `run` holders there when
+    no session id is known), then stop the server if nobody holds it any more."""
+    import server_holders as sh
+    for f, rec in sh._records(port):
+        if rec.get("kind") == "run" and (session_id is None or rec.get("session_id") == session_id):
+            f.unlink(missing_ok=True)
+    stopped = sh.stop_if_unheld(port)
+    print(f"free-agents: released :{port}" + (" — server stopped" if stopped else
+          " — still held or attached, left running"))
+    return 0
+
+
+def _local_chat(port, payload) -> str:
+    """POST one chat completion to the local server on `port`; return the answer text."""
     curl_result = subprocess.run(
         [
             "curl", "-s",
@@ -476,13 +529,17 @@ class DispatchFailed(RuntimeError):
 
 def load_preferences(env) -> dict:
     """The preference order: FA_DISPATCH_PREFS, else the local overlay, else the shipped file.
-    An unreadable override falls back to the shipped order rather than to nothing."""
-    for p in (env.get("FA_DISPATCH_PREFS"), PREFS_LOCAL):
+    A SET override that is missing or unreadable, and an unreadable overlay, abort loudly
+    (2026-12-06): silently dispatching on the shipped order hides the user's own setting."""
+    override = env.get("FA_DISPATCH_PREFS")
+    if override and not Path(override).is_file():
+        raise SystemExit(f"free-agents: FA_DISPATCH_PREFS={override!r} does not exist")
+    for name, p in (("FA_DISPATCH_PREFS", override), ("local overlay", PREFS_LOCAL)):
         if p and Path(p).is_file():
             try:
                 return json.loads(Path(p).read_text())
-            except (OSError, ValueError):
-                break
+            except (OSError, ValueError) as exc:
+                raise SystemExit(f"free-agents: {name} {str(p)!r} is unreadable: {exc}")
     return json.loads(PREFS_SHIPPED.read_text())
 
 
@@ -564,24 +621,11 @@ def local_fallback_entries(env, role=None) -> list:
     return out
 
 
-def _local_agents_only(env) -> bool:
-    """The opt-in setting (0.56.14, user): 'no remote API agents in local sessions' —
-    stored as local_registry['agents_local_only'] in the session-menu settings, which live in
-    session_menu_state.config_dir() (NOT CLAUDE_CONFIG_DIR: reading that dir failed open)."""
-    try:
-        import session_menu_state as sms
-        return bool(sms.load(sms.config_dir()).local_registry.get("agents_local_only"))
-    except Exception:
-        return False
-
-
-def _is_local_session(env) -> bool:
-    from urllib.parse import urlparse
-    try:
-        return (urlparse(env.get("ANTHROPIC_BASE_URL", "")).hostname or "") in (
-            "localhost", "127.0.0.1", "::1", "0.0.0.0")
-    except ValueError:
-        return False
+def _dispatch_local_only(env) -> bool:
+    """The csl local-only toggles (l: local sessions, c: cloud sessions; both opt-in, user
+    2026-12-06) — decided in ONE place, bin/local_only_policy.py."""
+    import local_only_policy
+    return local_only_policy.dispatch_local_only(env)
 
 
 def availability(entry, env, local_ok=None) -> str:
@@ -643,9 +687,9 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
             seen.add(e["id"])
             (matching if (not role or not e.get("roles") or role in e["roles"]) else rest).append(e)
     order = matching + rest
-    # 0.56.14 (user, opt-in): in a LOCAL session with 'agents_local_only' set, remote
-    # entries are dropped here — every caller (run, --list, the intercept's dispatch) sees it
-    if _local_agents_only(env) and _is_local_session(env):
+    # csl local-only toggles: remote entries are dropped here, so every caller of
+    # candidates() (run, the intercept's dispatch) sees the same filter
+    if _dispatch_local_only(env):
         order = [e for e in order if e.get("kind") == "local"]
     # 0.62.0 C7 (dispatch): capacity-weighted spread — but ONLY when the headrooms actually
     # differ. With all-equal headroom the spread buys nothing and determinism is worth more
@@ -654,14 +698,26 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
         import provider_limits as _pl
         import rate_limiter as _rl
         _limits = _pl.load()
-        _hrs = [round(_rl.provider_headroom(e.get("provider", "")), 6)
-                for e in order if e.get("kind") == "remote"]
+        slots = [i for i, e in enumerate(order) if e.get("kind") == "remote"]
+        _hrs = [round(_rl.provider_headroom(order[i].get("provider", "")), 6) for i in slots]
         if _hrs and len(set(_hrs)) > 1:
-            order = rank_entries(order, need_context=0, need_output=0, limits=_limits,
-                                 headroom=_rl.provider_headroom, rng=random.Random())
+            # 2026-12-06: permute ONLY the remote entries, among the slots remote entries
+            # already hold — locals (curated or csl fallbacks) never move. Ranking the whole
+            # list let ~25 fallback locals (headroom 1.0 each) open most runs.
+            spread = rank_entries([order[i] for i in slots], need_context=0, need_output=0,
+                                  limits=_limits, headroom=_rl.provider_headroom, rng=_spread_rng())
+            if len(spread) == len(slots):
+                order = list(order)
+                for i, e in zip(slots, spread):
+                    order[i] = e
     except Exception:
         pass                                    # limits stack unavailable: plain order
     return order
+
+
+def _spread_rng():
+    """The capacity spread's random source (a seam: tests seed it)."""
+    return random.Random()
 
 
 def pref_weight(rank: int) -> float:
@@ -772,7 +828,8 @@ def dispatch_entry(entry, prompt: str, env, thinking_effort=_UNRESOLVED,
         return text
     _serve, spoof, _subdir, _repo = get_model_endpoint(entry["alias"])
     try:
-        text = execute_local_dispatch(entry["alias"], prompt, spoof, entry.get("max_tokens", 8192))
+        text = execute_local_dispatch(entry["alias"], prompt, spoof, entry.get("max_tokens", 8192),
+                                      server=env.get("FA_DISPATCH_SERVER", "once"))
     except (RuntimeError, subprocess.SubprocessError) as err:
         raise DispatchFailed(str(err)) from err
     if not (text or "").strip():
@@ -1042,6 +1099,12 @@ def run(input_data, env, out_path=None) -> int:
     if not prompt:
         print(json.dumps({"error": "prompt is required"}), file=sys.stderr)
         return 1
+    lifetime = input_data.get("server", "once")
+    if lifetime not in SERVER_LIFETIMES:
+        print(json.dumps({"error": f"server must be one of {', '.join(SERVER_LIFETIMES)} "
+                                   f"(got {lifetime!r})"}), file=sys.stderr)
+        return 1
+    env = {**env, "FA_DISPATCH_SERVER": lifetime}
     description = input_data.get("description", "")
     full_prompt = attach_files(f"{description}\n\n{prompt}" if description else prompt,
                                input_data.get("files"))
@@ -1134,12 +1197,24 @@ def run(input_data, env, out_path=None) -> int:
 
 
 def list_order(env) -> int:
+    """The order run() will try, from the SAME candidates() call run() makes (2026-12-06: this
+    used to print the raw preference file, which the run did not follow)."""
     prefs = load_preferences(env)
+    order = candidates(prefs, env, local_fallback=True)
+    curated = {e.get("id") for e in prefs.get("order", [])}
+    shown = [e for e in order if e.get("id") in curated]
+    fallbacks = len(order) - len(shown)
     print("free-agents dispatch order (first available runs; failures fall over to the next):")
-    for n, e in enumerate(prefs.get("order", []), 1):
-        why = availability(e, env)
-        print(f"  {n}. {e.get('display', e['id']):<42} {'✓ available' if not why else '○ ' + why}"
+    for n, e in enumerate(shown, 1):
+        print(f"  {n}. {e.get('display', e['id']):<42} ✓ available"
               f"   [{route_of(e)}; {e.get('family', '?')}; {'/'.join(e.get('roles', [])) or 'all roles'}]")
+    if fallbacks:
+        print(f"  +{fallbacks} csl-registered local fallbacks (tried last)")
+    for e in prefs.get("order", []):
+        why = availability(e, env)
+        if why:
+            print(f"  ○ {e.get('display', e['id']):<42} {why}")
+    print("  (remote entries may swap places by provider headroom; locals never move)")
     return 0
 
 
@@ -1154,7 +1229,9 @@ def run_by_role(input_data, out_path=None) -> int:
         serve, spoof, subdir, repo = get_model_endpoint(alias)
         print(f"free-agents: offloading to {alias} (role {role}, backend {serve})", file=sys.stderr)
         if serve in ("rapid", "vllm", "mlx_lm", "llama_cpp", "omlx"):
-            result = execute_local_dispatch(alias, full_prompt, spoof)
+            result = execute_local_dispatch(alias, full_prompt, spoof,
+                                            server=input_data.get("server", "once")
+                                            if input_data.get("server") in SERVER_LIFETIMES else "once")
         elif serve == "api":
             result = execute_api_dispatch(alias, full_prompt, subdir, repo)
         elif serve == "litellm":
@@ -1173,7 +1250,7 @@ def run_by_role(input_data, out_path=None) -> int:
 
 USAGE = ("usage: free-agent-tool.py [--out FILE] [--background RUN_DIR | --resume RUN_DIR "
          "[--extend DUR]] < task.json   |   free-agent-tool.py --list   |   "
-         "free-agent-tool.py --help")
+         "free-agent-tool.py --release PORT   |   free-agent-tool.py --help")
 
 
 class ParseResult(tuple):
@@ -1181,11 +1258,13 @@ class ParseResult(tuple):
     against (None, "run", None) etc. — carrying the background/resume extras as attributes."""
     run_dir = None
     extend = None
+    port = None
 
-    def __new__(cls, out_path, mode, err, run_dir=None, extend=None):
+    def __new__(cls, out_path, mode, err, run_dir=None, extend=None, port=None):
         self = super().__new__(cls, (out_path, mode, err))
         self.run_dir = run_dir
         self.extend = extend
+        self.port = port
         return self
 
 
@@ -1201,6 +1280,7 @@ def parse_args(args):
     mode = None
     run_dir = None
     extend = None
+    release_port = None
     i = 0
     while i < len(args):
         a = args[i]
@@ -1229,6 +1309,14 @@ def parse_args(args):
             mode = a[2:]
             run_dir = args[i + 1]
             i += 1
+        elif a == "--release":
+            if mode is not None or out_path is not None:
+                return ParseResult(None, None, f"--release cannot be combined with other arguments\n{USAGE}")
+            if i + 1 >= len(args) or not args[i + 1].isdigit():
+                return ParseResult(None, None, f"--release requires a PORT number\n{USAGE}")
+            mode = "release"
+            release_port = int(args[i + 1])
+            i += 1
         elif a == "--extend":
             if mode != "resume":
                 return ParseResult(None, None, f"--extend only makes sense with --resume\n{USAGE}")
@@ -1239,7 +1327,8 @@ def parse_args(args):
         else:
             return ParseResult(None, None, f"unknown argument {a!r} (see --help)\n{USAGE}")
         i += 1
-    return ParseResult(out_path, (mode or "run"), None, run_dir=run_dir, extend=extend)
+    return ParseResult(out_path, (mode or "run"), None, run_dir=run_dir, extend=extend,
+                       port=release_port)
 
 
 def write_envelope(out_path: str, line: str) -> None:
@@ -1399,6 +1488,8 @@ def main():
         return 0
     if mode == "list":
         return list_order(os.environ)
+    if mode == "release":
+        return release_run_server(res.port, os.environ.get("CLAUDE_CODE_SESSION_ID"))
     if mode == "resume":
         return run_background(None, os.environ, res.run_dir, resume=True, extend=res.extend)
     if out_path is not None:

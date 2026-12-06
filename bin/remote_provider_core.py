@@ -7,10 +7,9 @@ quota checks) and `agent-fallback.py` (the router) all import from here so that
 the provider model — its endpoints, its tier, its tiering policy — cannot drift
 between the three tools.
 
-Privacy posture (non-negotiable): the remote lane is DISABLED by default.
-Nothing in this module ever makes a network call on its own. A caller must
-explicitly select a provider and a routing mode that permits it. Local-only is
-the default; remote is an opt-in the user has to ask for.
+Nothing in this module ever makes a network call on its own: a caller selects a
+provider and a routing mode. Which lanes run by default is the router's policy
+(agent-fallback.py), driven by the user's csl local-only toggles.
 
 This module is import-only: running it directly just prints the provider
 definitions (a handy way to inspect them) and exits 0. It has no side effects.

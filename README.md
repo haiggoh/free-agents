@@ -13,7 +13,7 @@ You can also run a **whole Claude Code session** on a free model:
 - **Remote** sessions run on a free provider tier (NVIDIA, Gemini, Groq and a dozen more). They
   need only a provider key, no local models, and for interactive work they are the faster lane.
 - **Local** sessions run on a model served on your machine. Inference stays on the machine and works
-  offline. They are slower per turn, which suits privacy-sensitive work and long unattended runs.
+  offline. They are slower per turn, which suits long unattended runs.
 
 Every provider in the key-setup helper has a free tier; that is why it is on the list. Free tiers
 differ: some are renewable daily allowances, others are trials or conditional credits (see

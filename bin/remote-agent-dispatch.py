@@ -7,23 +7,11 @@ It exists for ONE job: keep work moving when the local model can't serve and
 the cloud budget is spent, by sending a self-contained prompt to a free /
 renewing remote allowance.
 
-Two non-negotiables, in code:
-
-  1. LOUD IDENTITY. Before any payload leaves the machine, it prints exactly what
-     it is about to send, to where, and that the destination is REMOTE — e.g.:
-
-       ⚠ REMOTE  provider=gemini (Gemini API, tier=renewing_free)
-                 model=gemini-2.5-flash  key=AIza…9x (39 chars)
-                 destination=https://generativelanguage.googleapis.com/.../chat/completions
-
-     You must see that your words are going to a third party. There is no silent
-     remote path. --dry-run prints this banner and stops, sending nothing.
-
-  2. EXPLICIT FILE APPROVAL. `--files` is REFUSED by default. Files are content
-     you did not author in the prompt, and sending them to a remote provider is
-     a bigger privacy step than sending the prompt. You must pass
-     `--allow-remote-files` to attach files, and the banner then lists every
-     file path so you see what is leaving. Text-only prompts go out freely.
+Before sending it prints one stderr line naming the lane, e.g.
+`→ remote gemini/gemini-3.8-flash  (2 file(s) attached)`, so a transcript shows which
+provider answered. --dry-run prints the line and stops, sending nothing. `--files` are
+attached like on every other lane; `--allow-remote-files` is still accepted for
+compatibility and has no effect (user, 2026-12-06: a configured key is the trust decision).
 
 Stdlib only (the transport is `remote_http`); no packages. The plan pins the
 Gemini endpoint as the MVP; the other providers are declared in
@@ -32,7 +20,7 @@ lands in a later phase.
 
 Usage:
     remote-agent-dispatch.py --provider gemini --prompt "TEXT" [--model M]
-                             [--max-tokens N] [--files F ... --allow-remote-files]
+                             [--max-tokens N] [--files F ...]
                              [--outdir DIR] [--dry-run] [--json-out PATH]
 
 Exit: 0 success · 2 provider error that is NOT a clean failover (auth/malformed/
@@ -74,7 +62,7 @@ def _read_files(files, max_file_chars):
     return blocks
 
 
-def build_body(prompt, files, model, max_tokens, system, allow_files, max_file_chars):
+def build_body(prompt, files, model, max_tokens, system, max_file_chars):
     """Assemble the chat-completions body. Returns (body, attached_paths)."""
     messages = []
     if system:
@@ -82,12 +70,6 @@ def build_body(prompt, files, model, max_tokens, system, allow_files, max_file_c
     text = prompt
     attached = []
     if files:
-        if not allow_files:
-            raise SystemExit(
-                "✖ refusing to attach %d file(s) to a REMOTE provider without "
-                "--allow-remote-files. Files leave your machine; pass the flag to "
-                "approve, or drop --files to send the prompt only.\n  files:\n    %s"
-                % (len(files), "\n    ".join(files)))
         attached = _read_files(files, max_file_chars)
         if attached:
             text = (text + "\n\n" + "\n\n".join(attached)) if text else "\n\n".join(attached)
@@ -96,22 +78,11 @@ def build_body(prompt, files, model, max_tokens, system, allow_files, max_file_c
     return body, attached
 
 
-def banner(provider, body, attached, dry_run, allow_files):
-    """The loud REMOTE identity line. Printed to stderr BEFORE the network call."""
-    model = body.get("model", "?")
-    marker = " (DRY-RUN — nothing will be sent)" if dry_run else ""
-    print("⚠ REMOTE%s  provider=%s (%s, tier=%s)" % (
-        marker, provider.id, provider.display, provider.tier), file=sys.stderr)
-    print("            model=%s  key=%s" % (
-        model, remote_http._mask(provider.key_env)), file=sys.stderr)
-    print("            destination=%s%s" % (
-        provider.base(), provider.chat_path), file=sys.stderr)
-    total_chars = sum(len(str(m.get("content") or "")) for m in body.get("messages", []))
-    print("            payload≈%d chars, %d message(s)%s" % (
-        total_chars, len(body.get("messages", [])),
-        (", %d attached file(s) APPROVED via --allow-remote-files: %s"
-         % (len(attached), ", ".join(attached)) if attached else "")), file=sys.stderr)
-    print(file=sys.stderr)
+def banner(provider, body, attached, dry_run):
+    """One stderr line naming the lane, printed BEFORE the network call."""
+    files = "  (%d file(s) attached)" % len(attached) if attached else ""
+    tail = " — dry run, nothing sent" if dry_run else ""
+    print("→ remote %s/%s%s%s" % (provider.id, body.get("model", "?"), files, tail), file=sys.stderr)
 
 
 def _record_quota(provider_id, result):
@@ -139,8 +110,7 @@ def main(argv=None):
     _limiter_kind_env()
     ap = argparse.ArgumentParser(
         description="Dispatch a prompt to a remote provider (OpenAI-compatible). "
-                    "Prints a loud REMOTE banner before sending; files need "
-                    "--allow-remote-files.")
+                    "Prints one line naming the lane before sending.")
     ap.add_argument("--provider", required=True,
                     help="provider id: %s" % ", ".join(sorted(PROVIDERS)))
     ap.add_argument("--prompt", help="the prompt text")
@@ -154,7 +124,7 @@ def main(argv=None):
     ap.add_argument("--system", default="", help="optional system message")
     ap.add_argument("--files", nargs="*", default=[], help="files to attach")
     ap.add_argument("--allow-remote-files", action="store_true",
-                    help="approve sending --files to the remote provider")
+                    help="accepted for compatibility; no effect (files always attach)")
     ap.add_argument("--max-file-chars", type=int, default=DEFAULT_MAX_FILE_CHARS)
     ap.add_argument("--outdir", help="output dir (default: a fresh temp dir)")
     ap.add_argument("--timeout", type=float, default=300.0)
@@ -194,14 +164,14 @@ def main(argv=None):
         attached = []
     else:
         body, attached = build_body(a.prompt, a.files, model, a.max_tokens,
-                                    a.system, a.allow_remote_files, a.max_file_chars)
+                                    a.system, a.max_file_chars)
     if a.reasoning_effort:
         body["reasoning_effort"] = a.reasoning_effort
 
     outdir = a.outdir or tempfile.mkdtemp(prefix="remote-agent-")
     os.makedirs(outdir, exist_ok=True)
 
-    banner(provider, body, attached, a.dry_run, a.allow_remote_files)
+    banner(provider, body, attached, a.dry_run)
 
     out_path = os.path.join(outdir, "output.txt")
     # Thinking models (GLM on NVIDIA, Gemini) stream reasoning separately; keep it, so a run

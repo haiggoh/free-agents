@@ -172,15 +172,26 @@ if [ "$STRATEGY" = "a" ]; then
     echo "   (strategy a: restarting main server with --max-num-seqs=2 via force-fresh)"
 fi
 echo "⏳ Warming servers on free ports (strategy $STRATEGY) via hotswap..."
-LAUNCH_OUTPUT=$("$LAUNCH_DIR/local-llm-hotswap.sh" "$MAIN_ALIAS"); echo "$LAUNCH_OUTPUT"
+LAUNCH_OUTPUT=$(FA_HOLDER_KIND=session FA_HOLDER_OWNER_PID=$$ "$LAUNCH_DIR/local-llm-hotswap.sh" "$MAIN_ALIAS"); echo "$LAUNCH_OUTPUT"
 MAIN_PORT=$(echo "$LAUNCH_OUTPUT" | grep -o "SUCCESS_PORT=[0-9]*" | cut -d'=' -f2)
 [ -z "$MAIN_PORT" ] && { echo "❌ could not resolve the main server port."; exit 1; }
+# R3: this session holds its server(s); on exit they are released and stop unless still held.
+MAIN_HOLDER_ID=$(la_holder_id "$LAUNCH_OUTPUT"); CLS_HOLDER_ID=""
+_la_on_exit() {
+    _la_status=$?
+    trap - EXIT INT TERM HUP
+    la_hold_release "$MAIN_PORT" "$MAIN_HOLDER_ID"
+    la_hold_release "${CLS_PORT:-}" "$CLS_HOLDER_ID"
+    exit "$_la_status"
+}
+trap _la_on_exit EXIT INT TERM HUP
 
 if [ "$STRATEGY" = "b" ]; then
     # Warm the separate classifier server on its own free port. Its model may already be running
     # (hotswap reuses), so capture whatever free port it landed on.
-    _cls_out=$("$LAUNCH_DIR/local-llm-hotswap.sh" "$CLS_FOR_SERVER"); echo "$_cls_out"
+    _cls_out=$(FA_HOLDER_KIND=session FA_HOLDER_OWNER_PID=$$ "$LAUNCH_DIR/local-llm-hotswap.sh" "$CLS_FOR_SERVER"); echo "$_cls_out"
     CLS_PORT=$(echo "$_cls_out" | grep -o "SUCCESS_PORT=[0-9]*" | cut -d'=' -f2)
+    CLS_HOLDER_ID=$(la_holder_id "$_cls_out")
     [ -z "$CLS_PORT" ] && CLS_PORT="$MAIN_PORT"   # same server if hotswap reused it (rare for b)
     # Sanity: the two should be different ports. Warn but continue if not.
     [ "$CLS_PORT" = "$MAIN_PORT" ] && echo "⚠️ strategy b requested but both landed on $MAIN_PORT — treating as a (see below)." && STRATEGY="a"

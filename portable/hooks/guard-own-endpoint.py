@@ -107,9 +107,8 @@ REMOTE_STOP_RE = re.compile(r"remote-session(?:\.sh)?\b[^;|&]*--stop", re.IGNORE
 # osascript, open -a Terminal). The user's own picker/shell launches never pass through
 # this hook, so they are unaffected with no env plumbing.
 LAUNCH_RE = re.compile(r"\bremote-session(?:\.sh)?\s+(\S+)", re.IGNORECASE)
-# Subcommands that do NOT start a session: they list, verify, dry-run, or stop.
-LAUNCH_PASS_SUBCOMMANDS = ("--list", "--help", "-h", "--dry-run", "--verify",
-                           "--models", "--inventory", "--stop", "--swap-model")
+#   A flag-first invocation (--list, --help, --dry-run, --verify, --models, --inventory,
+#   --stop, --swap-model, …) never starts a session, so remote_launch() skips it.
 # A word after the script name that is a FILE, not an alias: the script was named as an
 # argument (git show/diff, cat), not run. Aliases have no path separators and no file
 # extension (gemini-3.8-flash has a dot, so the extension list stays explicit).
@@ -228,23 +227,44 @@ def launch_without_prompt(command):
     (direct, wrapped in sudo-in-terminal.sh --command, osascript, open -a Terminal). The
     documented non-launching subcommands pass, as does any --prompt/--prompt-file, and
     a word that is not a roster alias (a file path, prose)."""
+    return remote_launch(command) and not re.search(r"--prompt(?:-file)?\b", command)
+
+
+def remote_launch(command):
+    """True when the command starts a remote session: remote-session.sh with a roster alias
+    in the alias position (direct or wrapped). Pass-through subcommands, a script named as a
+    file, and a word that is not an alias do not count."""
     known = None
     for m in LAUNCH_RE.finditer(command):
         first = m.group(1)
         if first.startswith("-"):
-            for sub in LAUNCH_PASS_SUBCOMMANDS:
-                if first.lower().startswith(sub):
-                    break
-            else:
-                continue  # an unknown flag-first invocation: narrow guard, let it pass
-        elif PATH_ARG_RE.search(first):
+            continue  # flag-first: a listing/verify/stop subcommand or an unknown flag
+        if PATH_ARG_RE.search(first):
             continue  # the script named as a file among other files, not launched
-        elif (known := known or roster_aliases()) is not None and \
-                bare_word(first) not in known:
+        if (known := known or roster_aliases()) is not None and bare_word(first) not in known:
             continue  # not an alias: the launcher would refuse it before starting
-        elif not re.search(r"--prompt(?:-file)?\b", command):
-            return True  # an alias position and no prompt flag anywhere: an idle launch
+        return True
     return False
+
+
+# Launchers that open a NON-local successor window (a cloud or remote Claude session).
+NONLOCAL_WINDOW_RE = re.compile(r"\b(?:launch-claude-session|launch-remote-window\.sh)\b(?!\S*\.(?:py|sh|md)\b)")
+
+
+def nonlocal_handover(command):
+    """A launch of a remote or cloud successor session (what toggle `l` keeps local)."""
+    if NONLOCAL_WINDOW_RE.search(command) and not re.search(r"--help\b|\s-h\b", command):
+        return True
+    return remote_launch(command)
+
+
+LOCAL_ONLY_HANDOVER_MESSAGE = (
+    "BLOCKED: this would hand over to a remote or cloud session, but the csl setting\n"
+    "'Local sessions: ONLY local agents + handovers' is ON for this local session.\n\n"
+    "Instead:\n"
+    "  - hand over to a LOCAL model (csl, launch-claude-agent.sh <alias>), or\n"
+    "  - switch the setting off in csl (Settings → l) if a remote/cloud successor is wanted.\n"
+)
 
 
 LAUNCH_BLOCK_MESSAGE = (
@@ -289,7 +309,21 @@ def decide(payload):
         )
     if launch_without_prompt(command):
         return False, f"{lane_mark()} free-agents: {LAUNCH_BLOCK_MESSAGE}"
+    if nonlocal_handover(command) and _handover_local_only():
+        return False, f"{lane_mark()} free-agents: {LOCAL_ONLY_HANDOVER_MESSAGE}"
     return True, ""
+
+
+def _handover_local_only():
+    """The csl toggle `l` for THIS session (bin/local_only_policy.py); fail-open on error."""
+    try:
+        bin_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin")
+        if bin_dir not in sys.path:
+            sys.path.insert(0, bin_dir)
+        import local_only_policy
+        return local_only_policy.handover_local_only(dict(os.environ))
+    except Exception:
+        return False
 
 
 SELF_TESTS = [

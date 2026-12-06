@@ -2676,11 +2676,24 @@ class CloudConfigScreen(Screen):
                    labels=("auto", "bypassPermissions"), enabled=bypass_reason is None),
             Action("e", "Check whether auto mode's safety checks are free here "
                         "(sends one small request)", self._run_probe),
-            # 0.56.14 (user, opt-in): in LOCAL sessions, Agent/Workflow use only local models.
-            setting("l", f"{ec.SESSION_EMOJI_LOCAL_STR}  Local sessions: ONLY local agents (opt-in): "
+            # csl local-only toggles (user 2026-12-06, both opt-in; policy: bin/local_only_policy.py)
+            setting("l", f"{ec.SESSION_EMOJI_LOCAL_STR}  Local sessions: ONLY local agents + handovers: "
                         f"{'ON' if s.local_registry.get('agents_local_only') else 'OFF'}",
                     (False, True), lambda: bool(s.local_registry.get("agents_local_only")),
-                    self._put_agents_local_only, labels=("OFF", "ON"), section="settings"),
+                    lambda v: self._put_local_registry_flag("agents_local_only", v),
+                    labels=("OFF", "ON"), section="settings"),
+            setting("c", f"{ec.SESSION_EMOJI_CLOUD_STR}  Cloud sessions: ONLY local dispatches: "
+                        f"{'ON' if s.local_registry.get('cloud_dispatch_local_only') else 'OFF'}",
+                    (False, True), lambda: bool(s.local_registry.get("cloud_dispatch_local_only")),
+                    lambda v: self._put_local_registry_flag("cloud_dispatch_local_only", v),
+                    labels=("OFF", "ON"), section="settings"),
+            # server lifecycle switch (R3.5): OFF records holders but stops nothing —
+            # read by bin/server_holders.py lifecycle_enabled(); default ON
+            setting("k", f"{ec.EMOJI_BOLT_STR}  Stop local servers when their purpose ends: "
+                        f"{'ON' if s.local_registry.get('server_lifecycle', True) is not False else 'OFF'}",
+                    (True, False), lambda: s.local_registry.get("server_lifecycle", True) is not False,
+                    lambda v: self._put_local_registry_flag("server_lifecycle", v),
+                    labels=("ON", "OFF"), section="settings"),
         ]
         acts += self.nav_actions()
         check_action_table(acts)
@@ -2696,12 +2709,12 @@ class CloudConfigScreen(Screen):
         if s.on_cloud_saved:
             s.on_cloud_saved({"route": (path, s.routes[path])})
 
-    def _put_agents_local_only(self, v):
-        """0.56.14 (user, opt-in): 'no remote API agents in local sessions' — stored in the
-        local_registry section (free-form dict, no schema bump) via on_local_registry_saved."""
-        self.settings.local_registry["agents_local_only"] = bool(v)
+    def _put_local_registry_flag(self, key: str, v):
+        """A csl local-only toggle — stored in the local_registry section (free-form dict, no
+        schema bump) via on_local_registry_saved."""
+        self.settings.local_registry[key] = bool(v)
         if self.settings.on_local_registry_saved:
-            self.settings.on_local_registry_saved({"agents_local_only": bool(v)})
+            self.settings.on_local_registry_saved({key: bool(v)})
 
     def _cycle_timeout_tier(self, d: int = 1):
         """Cycle the dispatch timeout tier snappy -> balanced -> patient (key t) and persist."""

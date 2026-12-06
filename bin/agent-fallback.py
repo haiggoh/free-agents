@@ -6,14 +6,16 @@ drives them. It is the ONLY thing that knows the routing policy; the local and
 remote dispatchers it composes with are lane-agnostic. It does not reimplement
 either lane — it runs them as subprocesses and reads their structured result.
 
-The five routing modes, from most to least permissive, each pin a privacy + cost
-posture (the plan's constraints, made executable):
+The routing modes, each pinning which lanes and cost tiers it may touch:
 
+  remote-first-free Remote RENEWING_FREE providers first, the local lane last.
+                    The DEFAULT when no csl local-only toggle applies.
   local-only        Local MLX only. NEVER contacts a remote provider. The
-                    privacy default. A local failure here is a hard failure.
+                    default only when the user switched on the csl local-only
+                    toggle for this kind of session. A local failure is final.
   local-first-free  Local first; on a clean failover-class failure, try remote
                     RENEWING_FREE providers only. (Paid/trial/consumer-web are
-                    excluded.)  The normal emergency lane.
+                    excluded.)
   remote-free-only  Skip local; try remote RENEWING_FREE only.
   include-trials    Like local-first-free, but trials are also permitted (never
                     paid, never consumer-web).
@@ -29,16 +31,15 @@ stream (a partial output is preserved, not retried). A hard per-provider attempt
 ceiling (`--max-attempts`, default 2) plus a global attempt budget prevent retry
 storms; Retry-After is honoured when the provider sends one.
 
-Privacy guard, in code: in `local-only` mode the router refuses to build any
-remote dispatch at all, and `remote_http._is_loopback` is asserted so a
-local-mode run can *prove* it made no non-loopback connection (acceptance
-criterion 5). In remote modes the remote banner (printed by
-remote-agent-dispatch.py) is what the user sees before anything leaves the box.
+Local-only guarantee, in code: in `local-only` mode the router builds no remote
+dispatch at all, and `remote_http._is_loopback` is asserted so a local-mode run
+can *prove* it made no non-loopback connection (acceptance criterion 5). In
+remote modes remote-agent-dispatch.py prints one line naming the lane it used.
 
 Usage:
     agent-fallback.py --mode local-first-free --prompt "TEXT"
                       [--local-model ALIAS] [--remote-provider gemini ...]
-                      [--files F ... --allow-remote-files]
+                      [--files F ...]
                       [--max-attempts N] [--dry-run] [--json-out PATH]
 
 Exit: 0 a lane produced output · 2 the first hard, non-retriable failure (or a
@@ -67,6 +68,7 @@ REMOTE_DISPATCH = os.path.join(BIN_DIR, "remote-agent-dispatch.py")
 # trial or a dollar. `unknown` is admitted only in research-emergency, after a
 # per-call check (NVIDIA's free key throttles unpredictably; we try and see).
 MODE_TIERS = {
+    "remote-first-free":  [RENEWING_FREE],          # remote first, local lane last
     "local-only":         [],                       # no remote at all
     "local-first-free":   [RENEWING_FREE],
     "remote-free-only":   [RENEWING_FREE],
@@ -74,6 +76,24 @@ MODE_TIERS = {
     "research-emergency": [RENEWING_FREE, TRIAL, UNKNOWN],
 }
 MODES = sorted(MODE_TIERS)
+
+
+def lane_order(mode):
+    """The lanes a mode walks, in order."""
+    if mode == "local-only":
+        return ["local"]
+    if mode == "remote-free-only":
+        return ["remote"]
+    return ["remote", "local"] if mode == "remote-first-free" else ["local", "remote"]
+
+
+def default_mode(env):
+    """No --mode: local-only only when the user switched on the csl local-only toggle for this
+    kind of session (bin/local_only_policy.py), else remote free providers first (user 2026-12-06:
+    a configured key is the trust decision)."""
+    sys.path.insert(0, BIN_DIR)
+    import local_only_policy
+    return "local-only" if local_only_policy.dispatch_local_only(env) else "remote-first-free"
 
 DEFAULT_LOCAL_MODEL = "qwen-3.6-operator"
 
@@ -165,7 +185,7 @@ def _run_local(prompt, files, model, max_tokens, outdir, dry_run, timeout,
 
 
 def _run_remote(provider_id, prompt, files, model, max_tokens, outdir, dry_run,
-                timeout, allow_files, json_out, attempt=1):
+                timeout, json_out, attempt=1):
     """Drive remote-agent-dispatch.py as a subprocess. Returns (ok, answer_text,
     retriable, reason, error_class). The REMOTE banner is printed by the child, so the
     user sees provider/model/key/destination before anything transmits.
@@ -187,12 +207,10 @@ def _run_remote(provider_id, prompt, files, model, max_tokens, outdir, dry_run,
         cmd += ["--model", model]
     if files:
         cmd += ["--files"] + files
-        if allow_files:
-            cmd += ["--allow-remote-files"]
     if dry_run:
         cmd += ["--dry-run"]
     proc = subprocess.run(cmd, capture_output=True, text=True)
-    # Surface the child's stderr (the REMOTE banner + any failure reason) verbatim.
+    # Surface the child's stderr (the lane line + any failure reason) verbatim.
     if proc.stderr:
         sys.stderr.write(proc.stderr)
     try:
@@ -212,7 +230,7 @@ def _run_remote(provider_id, prompt, files, model, max_tokens, outdir, dry_run,
 
 
 def loopback_probe(mode):
-    """Prove the privacy posture: in local-only mode we must be able to assert no
+    """Prove the local-only guarantee: in local-only mode we must be able to assert no
     non-loopback connection. Return True if the invariant holds (it always does
     for a correctly-built local-only path, but we CHECK rather than assume — the
     guard must not be looser than what it guards).
@@ -222,7 +240,7 @@ def loopback_probe(mode):
     if mode != "local-only":
         return True
     assert remote_http._is_loopback("http://127.0.0.1:8000/v1/chat/completions"), \
-        "loopback probe failed for a loopback URL — privacy guard is broken"
+        "loopback probe failed for a loopback URL — local-only guarantee is broken"
     assert not remote_http._is_loopback(
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"), \
         "loopback probe misclassified a remote URL — remote call could hide in local-only"
@@ -232,9 +250,11 @@ def loopback_probe(mode):
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Route a dispatch through local / remote-fallback lanes per a "
-                    "privacy+cost routing mode. Local-only is the default.")
-    ap.add_argument("--mode", choices=MODES, default="local-only",
-                    help="routing mode (default local-only; remote is an explicit opt-in)")
+                    "cost routing mode. Default: remote-first-free, or local-only when the "
+                    "csl local-only toggle for this kind of session is ON.")
+    ap.add_argument("--mode", choices=MODES, default=None,
+                    help="routing mode (default remote-first-free, or local-only when the csl "
+                         "local-only toggle for this kind of session is ON)")
     ap.add_argument("--prompt", required=True, help="the task prompt")
     ap.add_argument("--local-model", default=DEFAULT_LOCAL_MODEL,
                     help="local MLX model alias (default %(default)s)")
@@ -248,7 +268,7 @@ def main(argv=None):
     ap.add_argument("--max-tokens", type=int, default=2048)
     ap.add_argument("--files", nargs="*", default=[], help="files to attach")
     ap.add_argument("--allow-remote-files", action="store_true",
-                    help="approve sending --files to the remote provider")
+                    help="accepted for compatibility; no effect (files always attach)")
     ap.add_argument("--max-attempts", type=int, default=2,
                     help="hard per-lane attempt ceiling (default 2)")
     ap.add_argument("--timeout", type=float, default=600.0)
@@ -261,11 +281,13 @@ def main(argv=None):
                     help="plan the routing and print what would happen; send nothing")
     ap.add_argument("--json-out", help="also write the structured routing result")
     a = ap.parse_args(argv)
+    if a.mode is None:
+        a.mode = default_mode(dict(os.environ))
 
     outdir = a.outdir or tempfile.mkdtemp(prefix="agent-fallback-")
     os.makedirs(outdir, exist_ok=True)
 
-    # Privacy posture, asserted (not assumed) before anything runs.
+    # Local-only guarantee, asserted (not assumed) before anything runs.
     loopback_probe(a.mode)
 
     tiers = _tiers_allowed(a.mode) or []   # 0.53.0: pyright reportOptionalIterable — a None here must not be iterated
@@ -278,7 +300,7 @@ def main(argv=None):
     if a.dry_run:
         print("DRY-RUN — no lane will be contacted.", file=sys.stderr)
         plan = {"mode": a.mode, "local_model": a.local_model,
-                "local_profile": a.profile,
+                "local_profile": a.profile, "lane_order": lane_order(a.mode),
                 "remote": [p for p, _ in remote_plan],
                 "remote_tiers": tiers, "dry_run": True}
         if a.json_out:
@@ -309,23 +331,33 @@ def main(argv=None):
               "output_chars": 0, "attempts": 0}
     final_answer = ""
 
-    # --- local lane (every mode starts local EXCEPT remote-free-only) ----------
-    try_local = a.mode != "remote-free-only"
-    if try_local:
+    def local_lane():
+        """Run the local lane; return an exit code when the run is decided, else None."""
         ok, answer, partial = _run_local(a.prompt, a.files, a.local_model, a.max_tokens,
                                          outdir, a.dry_run, a.timeout, a.progress, a.profile)
         record["lanes"].append({"lane": "local", "model": a.local_model, "profile": a.profile, "ok": ok,
                                 "partial": partial, "output_chars": len(answer)})
         if ok:
-            final_answer = answer
-            record.update(succeeded=True, output_chars=len(answer),
-                          succeeded_on="local")
-        elif partial:
-            # A partial output is preserved, never re-sent to a remote lane.
+            record.update(succeeded=True, output_chars=len(answer), succeeded_on="local")
+            _report(record, a, answer, outdir, code=0)
+            return 0
+        if partial:
+            # A partial output is preserved, never re-sent to another lane.
             record.update(stopped_on="local", output_chars=len(answer))
             _report(record, a, answer, outdir, code=2)
             return 2
-    if not record.get("succeeded") and not remote_plan:
+        return None
+
+    order = lane_order(a.mode)
+    # --- local lane first (every mode except remote-first-free / remote-free-only) ---
+    if order[0] == "local":
+        code = local_lane()
+        if code is not None:
+            return code
+    if not remote_plan and "local" in order[1:]:
+        code = local_lane()          # remote-first-free with no remote lane configured
+        return 2 if code is None else code
+    if not remote_plan:
         # No remote lane permitted (local-only) or none configured → hard stop.
         _report(record, a, final_answer, outdir, code=2)
         return 2
@@ -338,7 +370,7 @@ def main(argv=None):
             record["attempts"] += 1
             ok, answer, retriable, reason, eclass = _run_remote(
                 pid, a.prompt, a.files, a.model, a.max_tokens, outdir,
-                a.dry_run, a.timeout, a.allow_remote_files, a.json_out, attempt=attempt)
+                a.dry_run, a.timeout, a.json_out, attempt=attempt)
             record["lanes"].append({"lane": "remote", "provider": pid, "tier": tier,
                                     "attempt": attempt, "ok": ok, "retriable": retriable,
                                     "error_class": eclass, "output_chars": len(answer),
@@ -370,6 +402,11 @@ def main(argv=None):
         # A provider that still failed for a retriable reason means "try later";
         # remember it so the final code can signal 3 (retry later) vs 2 (stop).
         any_retriable_left = any_retriable_left or last_retriable
+
+    if order[-1] == "local" and order[0] == "remote":
+        code = local_lane()          # remote-first-free: every remote lane failed cleanly
+        if code is not None:
+            return code
 
     _report(record, a, final_answer, outdir,
             code=3 if any_retriable_left else 2)

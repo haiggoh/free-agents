@@ -117,6 +117,15 @@ def main():
     url, header_args, limiter, cleanup = _route(a)
     if url is None:
         return 2
+    if a.port:
+        # R3.6: this reviewer REUSES an existing server, so it holds the port `once` for the
+        # run and releases at exit WITHOUT --stop — it did not start the server, so an
+        # unowned server is the idle sweep's job, never this route's.
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        import atexit as _atexit
+        import server_holders as _sh
+        _hold = _sh.add(int(a.port), "once", os.getpid())
+        _atexit.register(_sh.release, int(a.port), _hold)
 
     out_path = os.path.join(a.outdir, "output.txt")
     out = open(out_path, "w")

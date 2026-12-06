@@ -1,5 +1,125 @@
 # Changelog
 
+## [0.74.0] — 2026-12-06 — Declared lifetimes (holders) for local model servers
+
+Local model servers no longer outlive the purpose they were started for (the 2026-12-06 incident:
+five orphaned servers held ~137 GB, 84 GB of it in swap). Cleanup is now default behaviour by
+anticipation: whoever starts or reuses a server declares its lifetime as a holder
+(`docs/superpowers/specs/2026-12-06-local-server-holders-design.md`).
+
+### Added
+- **`bin/server_holders.py`** — the holder registry next to hotswap's `server_<port>.meta`:
+  `status|add|release|release-session|stop|reclaim|unkeep|sweep`, atomic one-file-per-holder
+  records, liveness = owner pid + process start time + expiry. A server stops (SIGTERM → bounded
+  wait → SIGKILL) only by its recorded pid, only while that pid is still the listener, only when
+  no live `claude` session is attached — and the LiteLLM proxy band hull (4141-4190) is refused
+  at `_stop_server`, the single choke point every stop path shares.
+- **Dispatches declare their lifetime** (`"server": "once"` default | `"run"` in the task JSON):
+  `once` holders release in a `finally` on every exit path (success, error, timeout,
+  fall-through); `run` holders release via the SessionEnd hook `hooks/release-run-holders.py`.
+  Hotswap reports `SERVER_STARTED=1|0` and registers holders when the caller sets
+  `FA_HOLDER_KIND`/`FA_HOLDER_OWNER_PID`.
+- **Full-session launchers** (`launch-claude-agent.sh`, `launch-local-auto-mode.sh`) register
+  `session` holders and release them in an EXIT/INT/TERM/HUP trap (claude runs as a child there,
+  so the trap fires); a reuse racing a release settles, re-checks, then stops — detached.
+- **`la-evict.sh --keep PORT --reason TEXT --for DUR` / `--unkeep PORT` / `--reap`**, and
+  `--status` now lists each port's holders (kind, owner, age, keep reason + expiry) or `unowned`.
+  `--reap` is the no-launchd fallback: dead-holder reclaim + an idle sweep that applies ONLY to
+  dispatch-only/unowned servers idle ≥ `LA_DISPATCH_IDLE_HOURS` (default 6h) — `session`/`keep`
+  servers are never idle-swept. A new SessionStart hook (`hooks/reap-holders.sh`) runs it
+  detached, bounded (`LA_REAP_TIMEOUT_S`), fail-open.
+- **csl switch `k`** "Stop local servers when their purpose ends" (default ON;
+  `local_registry.server_lifecycle`): OFF records holders but stops nothing.
+- **Other routes**: `lowkey-cli.py` (once/session via hotswap, released at exit),
+  `librarian-dispatch.py` and `git-local-review` (hold `once` WITHOUT `--stop` — they reuse,
+  never start), `tournament-dispatch.py` (holds the scratch port `run`, writes
+  `server_<port>.meta` per launch). `csl` / `local-session.sh` / `new-local-window.sh` inherit
+  the launcher trap.
+- **LiteLLM band**: `remote-session.sh`'s port allocator now reclaims a proxy whose recorded
+  launcher is dead — only when the pid record matches the live listener, no live `claude` points
+  at the port, and there is no `proxy-<port>.keep` marker (written for
+  `LA_REMOTE_KEEP_PROXY=1`). No owner record = unknown = kept.
+
+### Tests
+- `tests/test_server_holders.py` (27), `tests/test_la_evict_holders.sh` (30, incl. the
+  hooks.json-registered SessionStart command), `tests/test_route_holders.py` (5, incl.
+  end-to-end librarian/git-local-review against a stub LLM that observes the holder mid-request),
+  `tests/remote/test_dead_launcher_reclaim.py` (5), plus the R3.3/R3.4 suites
+  (`test_dispatch_holders.py`, `test_hotswap_holders.sh`, `test_launcher_holders.sh`).
+  Every new guard mutation-checked RED (lifecycle switch, session/keep skip, band skip, attached
+  check, keep marker, reclaim branch, release-on-fall-through). Existing `test_la_evict*.sh`
+  (136) and remote suites (78 + 30) stay green. Milestone QC M5 (Step 5 Preview, family stepfun,
+  `avoid_family=mistral`): 8 findings — fixed in this release: (1) the failure/timeout stop path
+  now uses the detached settle-and-stop like the success path (was a settle-less race against a
+  concurrent hotswap registering its holder); (2) `server_holders.py add … keep` without `--for`
+  is refused (exit 2) like `la-evict.sh --keep`; (5) `--dry-run`/`--status` combined with a
+  holder mode are refused instead of silently running live; (6) the reap watchdog now kills the
+  reap's children too; (7) a failed holder registration in hotswap prints
+  `HOLDER_REGISTER_FAILED=1` instead of degrading silently. Rebutted with evidence: (3) a failed
+  `run` dispatch leaves an unowned server that the 6 h idle sweep reaps by design
+  (`test_sweep_reaps_unowned_idle_server`); (4) both launchers already run claude as a child
+  (`launch-claude-agent.sh:1050`), trap covered by `test_launcher_holders.sh`; (8) exit-path,
+  launcher-trap and SessionEnd coverage exists in `test_dispatch_holders.py` (52),
+  `test_hotswap_holders.sh` (16), `test_launcher_holders.sh` (6); added the missing
+  reclaim-on-band-port test. All new guards mutation-checked RED.
+- Found in passing (gate `test_portable.py`): `hooks/release-run-holders.py` (R3.3) was missing
+  from `build-portable.py` COPY_FILES, so the portable guidance package shipped without a hook
+  file its filtered hooks.json still referenced — added to the pinned list; pin test green.
+
+## [0.73.1] — 2026-12-06 — Dispatch run order follows the preference order
+
+### Fixed
+- **Locals no longer jump the dispatch queue** (`bin/free-agent-tool.py` `candidates()`): the
+  0.62.0 capacity spread ran its weighted draw over the WHOLE order, including ~25 csl-registered
+  local fallbacks (headroom 1.0 each), whenever remote headrooms differed — so most runs opened on
+  a local model and started its server ahead of the preferred remote providers (measured: one
+  dispatch started four local servers before Codestral answered). The spread now permutes only
+  remote entries among the slots remote entries already hold; locals never move.
+- **`--list` shows the order a run will use**: it renders the same `candidates()` call `run()`
+  makes (csl fallbacks as one `+N …` line) instead of the raw preference file.
+- Found in passing: a SET but missing/unreadable `FA_DISPATCH_PREFS`, or an unreadable local
+  overlay, silently dispatched on the shipped order — it now aborts naming the file.
+
+### Tests
+- `test_dispatch_order.py` (200 seeded draws with 25 fallback locals; ranking the whole list again
+  → RED; overlay/override aborts mutation-checked). Milestone QC (Codestral) M3: no open finding.
+
+## [0.73.0] — 2026-12-06 — Neutral provider wording; local-only only by opt-in toggles
+
+A configured provider key is the user's trust decision (user, 2026-12-06): free-agents no longer
+frames remote/free-API inference as a privacy or security risk, and stays local-only only where
+the user switches it on.
+
+### Changed
+- **Neutral wording** across the knowledge primer, skills (`continue-on-fallback`, `free-agents`,
+  `offload`), README, the remote-session system prompt and docstrings. The SessionStart primer's
+  Google/NVIDIA "consent check / secret-scan the payload" line is replaced by the trust rule.
+  Local-lane facts and provider-neutral credential hygiene stay (pinned by a test).
+- **`remote-agent-dispatch.py`**: `--files` attach like on every other lane — the
+  `--allow-remote-files` gate is gone (the flag is still accepted, as a no-op). The 4-line
+  `⚠ REMOTE … key=…` banner is now one line, `→ remote <provider>/<model>  (N file(s) attached)`.
+- **`agent-fallback.py`** default mode is `remote-first-free` (new): free remote providers first,
+  the local lane after every remote lane failed cleanly. `local-only` is the default only when the
+  csl toggle for this kind of session is ON. Dry-run plans report `lane_order`.
+
+### Added
+- **Two csl toggles, both OFF by default** (session settings): `l` *Local sessions: ONLY local
+  agents + handovers* (extends the existing setting to handovers) and `c` *Cloud sessions: ONLY
+  local dispatches* (new). One policy module, `bin/local_only_policy.py`, decides both; the
+  handover half of `l` is enforced in the PreToolUse(Bash) guard every handover route passes.
+
+### Fixed (found in passing)
+- A **remote free-API session** (localhost on the proxy band 4141-4190) was treated as a LOCAL
+  session, so the local-only setting also stripped remote dispatch from remote sessions.
+- `agent-fallback.py`: a **local success fell through into the remote loop**, sending the same
+  prompt to remote providers anyway; a remote hard failure then turned the run into exit 2.
+
+### Tests
+- New: `test_neutral_provider_wording.py`, `test_remote_dispatch_files_banner.py`,
+  `test_local_only_toggles.py`, `test_agent_fallback_default.py`; every new check mutation-tested
+  RED. Milestone QC (out-of-family, Codestral) M1 + M2: findings rebutted with evidence, one
+  premise pinned (budget-wall takeovers ignore loopback endpoints).
+
 ## [0.72.0] — 2026-12-06 — Takeover coordination: keyswitch consult, no stale successors, readable handovers
 
 ### Added

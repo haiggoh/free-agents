@@ -50,11 +50,11 @@ class LocalOnlyReadsSessionMenuDir(unittest.TestCase):
                 seen.append(Path(path).resolve())
                 return _State(Path(path).resolve() == Path(menu).resolve())
 
-            env = {"CLAUDE_CONFIG_DIR": claude}
+            env = {"CLAUDE_CONFIG_DIR": claude, "ANTHROPIC_BASE_URL": "http://127.0.0.1:8000"}
             with mock.patch.dict(os.environ, {sms.CONFIG_DIR_ENV: menu}), \
                     mock.patch.object(sms, "load", fake_load):
                 os.environ.pop(sms.CONFIG_DIR_ENV_ALIAS, None)
-                self.assertTrue(fat._local_agents_only(env), f"load() was called with {seen}")
+                self.assertTrue(fat._dispatch_local_only(env), f"load() was called with {seen}")
 
 
 class UnknownRoleRefused(unittest.TestCase):

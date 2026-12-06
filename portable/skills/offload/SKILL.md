@@ -96,6 +96,14 @@ gap, not a model limit: split it into `cloud:spec` (write the design) + `local:`
 produces). `quality-critical` and `not worth offloading` are jointly exhaustive escape hatches —
 watch the distribution, not each step.
 
+## Local server lifetime — decide it when you dispatch
+
+A dispatch that lands on a LOCAL model holds that model's server only as long as it declares:
+`"server": "once"` (the default) stops it right after the reply, on success or failure, unless
+someone else holds it; `"server": "run"` keeps it for the rest of THIS session (released at
+SessionEnd, or early with `free-agent-tool.py --release PORT`). Plan it: pass `"run"` only when
+more dispatches to the same local model follow in this session; a one-off stays `"once"`.
+
 ## Council routing — pick by role, review across families
 
 Dispatches take `"role"` (operator/reasoner/validator/utility) and `"avoid_family"` (a roster

@@ -180,5 +180,5 @@ def test_override_pointing_at_a_file_is_loud(tmp_path, monkeypatch):
 def test_dispatch_banner_writes_nothing_to_stdout(dispatch, capsys):
     prov = dispatch.get("groq")
     dispatch.banner(prov, {"model": "m", "messages": [{"role": "user", "content": "hi"}]}, [],
-                    False, False)
+                    False)
     assert capsys.readouterr().out == ""

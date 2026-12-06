@@ -90,7 +90,7 @@ class FallbackOrderTests(unittest.TestCase):
             env_remote["LA_USER_STATE_DIR"] = str(state)
             with mock.patch.dict(os.environ, {"LA_USER_STATE_DIR": str(state)}), \
                  mock.patch.object(fat, "local_on_disk", lambda a: True), \
-                 mock.patch.object(fat, "_local_agents_only", lambda e: True):
+                 mock.patch.object(fat, "_dispatch_local_only", lambda e: e.get("ANTHROPIC_BASE_URL", "").endswith(":8000")):
                 kinds = [e["kind"] for e in fat.candidates(prefs, env_local, local_fallback=True)]
                 self.assertTrue(kinds and all(k == "local" for k in kinds),
                                 f"local session + opt-in: only local entries, got {kinds}")

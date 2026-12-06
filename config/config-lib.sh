@@ -1315,3 +1315,15 @@ la_configure_auto_mode_env() {
     unset CLAUDE_CODE_AUTO_MODE_SEGMENTED_TRANSCRIPT
   fi
 }
+
+# --- Local-server holders (bin/server_holders.py; R3, 2026-12-06) ---------------------------------
+# A full-session launcher holds its server as kind `session` (hotswap registers it when the caller
+# exports FA_HOLDER_KIND=session FA_HOLDER_OWNER_PID=$$) and releases it on exit; the server then
+# stops (after a short settle, detached) only if nothing else holds it and no session is attached.
+la_holder_id() {  # la_holder_id "$HOTSWAP_OUTPUT" — the HOLDER_ID hotswap printed, or empty
+    printf '%s\n' "$1" | sed -n 's/^HOLDER_ID=//p' | head -1
+}
+la_hold_release() {  # la_hold_release PORT HOLDER_ID — never fails, never blocks the exit
+    [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 0
+    python3 "${LAUNCH_DIR:-$LA_ROOT/bin}/server_holders.py" release "$1" "$2" --stop >/dev/null 2>&1 || true
+}
