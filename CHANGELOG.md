@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.74.1] — 2026-12-06 — budget-wall takeovers skip throwaway probe sessions; one successor per wall under a claim lock
+
+Follow-up to 0.70.2's per-episode claim: the 2026-12-05 takeover round opened successor windows
+for throwaway probe sessions and could open two for the same wall.
+
+### Fixed
+- **Throwaway sessions get no successor.** A budget wall in a session launched with
+  `FA_NO_TAKEOVER=1`, or whose cwd lies under the session's own temp root (`$TMPDIR` /
+  `getconf DARWIN_USER_TEMP_DIR`, never `/` or the `/tmp` fallback), is logged as
+  `skipped: throwaway session (…)` and packaged as nothing. Both facts are stamped by the
+  StopFailure spool hook (`#fa-no-takeover`, `#fa-tmpdir` header lines), because the capture
+  runs later in another process — often the launchd watcher, with no TMPDIR of its own. An
+  invalid `FA_NO_TAKEOVER` value is treated as opt-out and says so; `0`/empty opt back in.
+- **One successor per wall, even under concurrent `fa-takeover auto`.** The claim now runs under
+  a per-session `flock` (`<root>/.locks/<sid>.lock`) with a bounded wait; a second racer refuses
+  with a message instead of launching a duplicate window (reproduced red: 5 windows from 5
+  racers). If the lock itself cannot be opened the claim proceeds without it and says so —
+  failing toward a takeover, never toward a lost one.
+- **A stale `portable/` fails pre-flight in seconds**, not after the full gate:
+  `.rtc/pre-flight.sh` runs `scripts/build-portable.py --check` first. With run-to-completion
+  ≥ 1.10.0 the version bump regenerates `portable/` itself via the new `.rtc/post-bump.sh`
+  (0.70.1, 0.70.2 and 0.72.0 each failed a gate on this).
+
 ## [0.74.0] — 2026-12-06 — Declared lifetimes (holders) for local model servers
 
 Local model servers no longer outlive the purpose they were started for (the 2026-12-06 incident:
