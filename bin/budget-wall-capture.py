@@ -194,6 +194,56 @@ def _flush() -> None:
 
 SPOOL_ENDPOINT = "#fa-endpoint "
 SPOOL_ENDPOINT_UNSET = "#fa-endpoint-unset"
+# 0.72.1: the WALLED session's FA_NO_TAKEOVER, recorded by the spool hook for the same reason as
+# the endpoint — the --pending / watcher legs run in another process without that env.
+SPOOL_NO_TAKEOVER = "#fa-no-takeover "
+
+
+def _split_marker(text: str):
+    """(marker value or None, text without the marker line). The line sits among the leading
+    header lines (the spool hook writes it right after the endpoint line)."""
+    lines = text.split("\n")
+    for i, ln in enumerate(lines[:2]):
+        if ln.startswith(SPOOL_NO_TAKEOVER):
+            return ln[len(SPOOL_NO_TAKEOVER):].strip(), "\n".join(lines[:i] + lines[i + 1:])
+    return None, text
+
+
+def _spool_marker(text: str):
+    return _split_marker(text)[0]
+
+
+def _temp_roots() -> list:
+    """Every spelling of this user's temp root. launchd may run the watcher without TMPDIR,
+    where tempfile says /tmp (measured 2026-12-06), so macOS's per-user dir is asked directly."""
+    roots = {os.path.realpath(tempfile.gettempdir())}
+    try:
+        out = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True,
+                             text=True, timeout=5).stdout.strip()
+        if out:
+            roots.add(os.path.realpath(out))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return sorted(roots)
+
+
+def _throwaway_reason(payload: dict, no_takeover, records: list):
+    """Why this walled session is a throwaway/probe that must get no successor, or None.
+    FA_NO_TAKEOVER=1 is the launcher's explicit opt-out; any value other than 1/0 also opts
+    out, loudly (a typo still signals intent). Otherwise a cwd under the user's temp root
+    (dogfood/probe projects live there) counts. No cwd anywhere -> not throwaway."""
+    if no_takeover is not None and no_takeover != "0":
+        if no_takeover == "1":
+            return "FA_NO_TAKEOVER=1"
+        return f"FA_NO_TAKEOVER={no_takeover!r} invalid (use 1 or 0) — treated as opt-out"
+    cwd = payload.get("cwd") or next((r.get("cwd") for _ln, r in records if r.get("cwd")), None)
+    if not cwd:
+        return None
+    real = os.path.realpath(str(cwd))
+    for root in _temp_roots():
+        if real == root or real.startswith(root.rstrip(os.sep) + os.sep):
+            return f"cwd under $TMPDIR ({cwd})"
+    return None
 
 
 def _parse_spool(text: str):
@@ -202,6 +252,7 @@ def _parse_spool(text: str):
     whose own endpoint says nothing about where the wall happened (PR #7 review: a
     free-lane next session on 127.0.0.1 silently dropped the wall). endpoint is "" when
     unset or not recorded — the wall text itself is only ever produced by a paid gateway."""
+    _marker, text = _split_marker(text)  # the 0.72.1 marker line is read by _spool_marker
     first, _, rest = text.partition("\n")
     if first.startswith(SPOOL_ENDPOINT):
         return first[len(SPOOL_ENDPOINT):].strip(), rest
@@ -271,7 +322,11 @@ def main(argv=None) -> int:
                                 pass
                         continue
                 endpoint, raw = parsed
-                status = _capture_from(raw, endpoint, spool_path=f)
+                try:
+                    marker = _spool_marker(f.read_text(encoding="utf-8"))
+                except OSError:
+                    marker = None  # consumed mid-read: the capture below handles the absence
+                status = _capture_from(raw, endpoint, spool_path=f, no_takeover=marker)
                 try:
                     if status == "error":
                         # keep the evidence: an exception must not delete the only record of
@@ -313,12 +368,13 @@ def main(argv=None) -> int:
         raw = sys.stdin.read()
     except Exception:
         return 0
-    _capture_from(raw, os.environ.get("ANTHROPIC_BASE_URL", ""))  # stdin = same session
+    _capture_from(raw, os.environ.get("ANTHROPIC_BASE_URL", ""),  # stdin = same session
+                  no_takeover=os.environ.get("FA_NO_TAKEOVER"))
     _flush()
     return 0
 
 
-def _capture_from(raw: str, endpoint: str, spool_path=None) -> str:
+def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None) -> str:
     """Returns "skip" (not a wall / not applicable), "done" (packaged, refused or already
     claimed) or "error" (an exception: the caller keeps the payload)."""
     try:
@@ -335,12 +391,13 @@ def _capture_from(raw: str, endpoint: str, spool_path=None) -> str:
     # the fallback (the hook never fired, or the text is only a generic error record).
     # A specific non-budget kind (overloaded, rate_limit) is never relabelled budget_wall.
     errs = []
+    records = []
     if transcript_path:
         try:
             records, _malformed = fa_transcript.load_records(transcript_path)
             errs = fa_transcript.api_errors(records)
         except Exception:
-            errs = []
+            errs, records = [], []
     kind = fa_transcript.classify_api_error(text)
     err_line = None
     if kind == "other" and errs:
@@ -377,6 +434,14 @@ def _capture_from(raw: str, endpoint: str, spool_path=None) -> str:
     if "Team=" in text or any("Team=" in e.text for e in errs):
         _log(root, f"budget-wall-capture: Team= wall for session {session_id} — "
                    f"skipped (pooled, no free-key remedy)")
+        return "skip"
+
+    # 0.72.1: a throwaway/probe session (launcher opt-out, or a $TMPDIR project) gets no
+    # successor — checked BEFORE keyswitch and the claim, so a probe consumes neither.
+    reason = _throwaway_reason(payload, no_takeover, records)
+    if reason:
+        _log(root, f"budget-wall-capture: skipped: throwaway session ({reason}) for session "
+                   f"{session_id} — nothing packaged")
         return "skip"
 
     # 0.71.0 Task 1: consult joyia-keyswitch BEFORE the O_EXCL claim. swapped/stop -> no

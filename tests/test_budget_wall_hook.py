@@ -472,3 +472,136 @@ def test_consult_delivery_level_subprocess(tmp_path):
     r = subprocess.run([sys.executable, str(HOOK), "--pending"], capture_output=True, text=True, env=e, timeout=60)
     assert r.returncode == 0, r.stderr
     assert len(packages(tmp_path)) == 1  # rc 4 handover: package on disk
+
+
+# --- 0.72.1: throwaway/probe sessions never get a successor (plan 2026-12-06, Task 1) ---------
+# 2026-12-05: a motion-pipeline dogfood probe (cwd under $TMPDIR, killed by its own driver) hit
+# its 422 by design and the hook launched a free successor that began driving the probe.
+
+import shutil as _shutil
+import tempfile as _tempfile
+
+
+def _hook_log(tmp_path):
+    p = tmp_path / "takeovers" / "hook.log"
+    return p.read_text() if p.exists() else ""
+
+
+def _keyswitch_stub(tmp_path):
+    """A stub joyia-keyswitch that records each call (a planted positive for 'not consulted')."""
+    stub = tmp_path / "ks-stub"
+    stub.write_text("#!/usr/bin/env bash\necho called >> \"$(dirname \"$0\")/ks-called\"\nexit 0\n")
+    stub.chmod(0o755)
+    return stub, tmp_path / "ks-called"
+
+
+def test_stdin_marker_skips(tmp_path, monkeypatch):
+    env = base_env(tmp_path)
+    env["FA_NO_TAKEOVER"] = "1"
+    rc, _out = run_hook(payload(), env, monkeypatch)
+    assert rc == 0
+    assert packages(tmp_path) == []
+    assert "skipped: throwaway session (FA_NO_TAKEOVER=1)" in _hook_log(tmp_path)
+
+
+def test_marker_zero_does_not_skip(tmp_path, monkeypatch):
+    env = base_env(tmp_path)
+    env["FA_NO_TAKEOVER"] = "0"
+    run_hook(payload(), env, monkeypatch)
+    assert len(packages(tmp_path)) == 1
+
+
+def test_invalid_marker_value_skips_loudly(tmp_path, monkeypatch):
+    env = base_env(tmp_path)
+    env["FA_NO_TAKEOVER"] = "yes"
+    run_hook(payload(), env, monkeypatch)
+    assert packages(tmp_path) == []
+    assert "FA_NO_TAKEOVER='yes' invalid (use 1 or 0)" in _hook_log(tmp_path)
+
+
+def test_spool_marker_reaches_watcher_leg(tmp_path, monkeypatch):
+    """The route test: the marker is set in the WALLED session (spool hook), the consumer runs
+    later in another process without it."""
+    spool = REPO / "hooks" / "budget-wall-spool.sh"
+    e = {"FA_TAKEOVER_DIR": str(tmp_path / "takeovers"), "FA_NO_TAKEOVER": "1",
+         "ANTHROPIC_BASE_URL": "https://llmgw.example/v1", "PATH": os.environ["PATH"]}
+    r = subprocess.run(["bash", str(spool)], input=json.dumps(payload()), capture_output=True,
+                       text=True, env=e)
+    assert r.returncode == 0, r.stderr
+    monkeypatch.delenv("FA_NO_TAKEOVER", raising=False)
+    _run_pending(tmp_path, monkeypatch, base_env(tmp_path))
+    assert packages(tmp_path) == []
+    assert "skipped: throwaway session (FA_NO_TAKEOVER=1)" in _hook_log(tmp_path)
+
+
+def test_marker_header_keeps_parse_spool_contract(tmp_path):
+    text = "#fa-endpoint https://llmgw.example/v1\n#fa-no-takeover 1\n" + json.dumps(payload()) + "\n"
+    endpoint, raw = bwc._parse_spool(text)
+    assert endpoint == "https://llmgw.example/v1"
+    assert json.loads(raw)["session_id"] == "sess-bw"
+    assert bwc._spool_marker(text) == "1"
+    assert bwc._spool_marker("#fa-endpoint x\n{}\n") is None
+
+
+def test_tmpdir_cwd_skips(tmp_path, monkeypatch):
+    proj = tmp_path / "dogfood project"
+    proj.mkdir()
+    pl = payload()
+    pl["cwd"] = str(proj)  # pytest's tmp_path lives under $TMPDIR, like the dogfood probes
+    run_hook(pl, base_env(tmp_path), monkeypatch)
+    assert packages(tmp_path) == []
+    assert "skipped: throwaway session (cwd under $TMPDIR" in _hook_log(tmp_path)
+
+
+def test_tmpdir_rule_survives_an_unset_tmpdir(tmp_path, monkeypatch):
+    """launchd's watcher may run without TMPDIR: tempfile then says /tmp. The per-user temp dir
+    must still be recognised (measured 2026-12-06: env -i python -> /tmp)."""
+    if not _shutil.which("getconf"):
+        import pytest
+        pytest.skip("no getconf (not macOS)")
+    proj = tmp_path / "p"
+    proj.mkdir()
+    pl = payload()
+    pl["cwd"] = str(proj)
+    env = base_env(tmp_path)
+    monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.setattr(_tempfile, "tempdir", None)
+    run_hook(pl, env, monkeypatch)
+    assert packages(tmp_path) == []
+
+
+def test_tmpdir_rule_resolves_var_symlink(tmp_path, monkeypatch):
+    """/var is a symlink to /private/var: a cwd spelled either way must match."""
+    real = os.path.realpath(str(tmp_path))
+    if not real.startswith("/private/var/"):
+        import pytest
+        pytest.skip("tmp_path not under /private/var")
+    proj = Path(real) / "q"
+    proj.mkdir()
+    pl = payload()
+    pl["cwd"] = str(proj)[len("/private"):]  # the /var/... spelling
+    run_hook(pl, base_env(tmp_path), monkeypatch)
+    assert packages(tmp_path) == []
+
+
+def test_no_cwd_anywhere_is_not_throwaway(tmp_path, monkeypatch):
+    pl = payload()
+    pl.pop("cwd")  # the fixture transcript carries no cwd either
+    run_hook(pl, base_env(tmp_path), monkeypatch)
+    assert len(packages(tmp_path)) == 1
+
+
+def test_probe_skip_happens_before_keyswitch(tmp_path, monkeypatch):
+    stub, called = _keyswitch_stub(tmp_path)
+    env = base_env(tmp_path)
+    env["FA_KEYSWITCH_BIN"] = str(stub)
+    run_hook(payload(), env, monkeypatch)          # planted positive: a real session consults it
+    assert called.exists(), "stub keyswitch was never called — the instrument is blind"
+    called.unlink()
+    (tmp_path / "b").mkdir()  # FA_TAKEOVER_DIR's parent must exist, or the capture aborts
+    env2 = base_env(tmp_path / "b")                 # before keyswitch and the test is vacuous
+    assert (tmp_path / "b").is_dir()
+    env2["FA_KEYSWITCH_BIN"] = str(stub)
+    env2["FA_NO_TAKEOVER"] = "1"
+    run_hook(payload(sid="sess-probe"), env2, monkeypatch)
+    assert not called.exists(), "a probe consumed a keyswitch consult"

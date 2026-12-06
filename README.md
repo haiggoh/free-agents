@@ -327,6 +327,12 @@ is (re)installed at the next session start on any machine — one visible notice
 - One successor per source session per budget-wall episode. A source that recovered after its
   own wall is skipped (its claim released so a later wall can launch); a successor that never
   started releases the claim (`NOT_STARTED`); a wall naming `Team=` is skipped outright.
+- Throwaway and probe sessions never get a successor (0.72.1). A launcher that starts a
+  disposable session (a dogfood probe, a smoke test) sets `FA_NO_TAKEOVER=1`. Any value other
+  than `1` or `0` also opts out, with a warning. A session whose working directory is under the
+  user's temp dir (`$TMPDIR`, where dogfood projects live) is skipped too. Each skip is one
+  `skipped: throwaway session (…)` line in `hook.log`, and it happens before the keyswitch
+  consult, so a probe never triggers a key swap.
 - Manual commands stay available: `fa-takeover capture / launch / verify / list / show`.
 
 ## Recent releases

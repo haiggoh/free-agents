@@ -46,6 +46,11 @@ f="$d/$$.json"
     else
         printf '#fa-endpoint-unset\n'
     fi
+    # 0.72.1: a probe launcher's opt-out, recorded HERE because the consumer runs later in
+    # another process that does not have this session's env (budget-wall-capture.py reads it)
+    if [ -n "${FA_NO_TAKEOVER+x}" ]; then
+        printf '#fa-no-takeover %s\n' "$FA_NO_TAKEOVER"
+    fi
     while IFS= read -r line || [ -n "$line" ]; do
         printf '%s\n' "$line"
     done
