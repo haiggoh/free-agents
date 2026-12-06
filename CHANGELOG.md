@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.73.0] — 2026-12-06 — Neutral provider wording; local-only only by opt-in toggles
+
+A configured provider key is the user's trust decision (user, 2026-12-06): free-agents no longer
+frames remote/free-API inference as a privacy or security risk, and stays local-only only where
+the user switches it on.
+
+### Changed
+- **Neutral wording** across the knowledge primer, skills (`continue-on-fallback`, `free-agents`,
+  `offload`), README, the remote-session system prompt and docstrings. The SessionStart primer's
+  Google/NVIDIA "consent check / secret-scan the payload" line is replaced by the trust rule.
+  Local-lane facts and provider-neutral credential hygiene stay (pinned by a test).
+- **`remote-agent-dispatch.py`**: `--files` attach like on every other lane — the
+  `--allow-remote-files` gate is gone (the flag is still accepted, as a no-op). The 4-line
+  `⚠ REMOTE … key=…` banner is now one line, `→ remote <provider>/<model>  (N file(s) attached)`.
+- **`agent-fallback.py`** default mode is `remote-first-free` (new): free remote providers first,
+  the local lane after every remote lane failed cleanly. `local-only` is the default only when the
+  csl toggle for this kind of session is ON. Dry-run plans report `lane_order`.
+
+### Added
+- **Two csl toggles, both OFF by default** (session settings): `l` *Local sessions: ONLY local
+  agents + handovers* (extends the existing setting to handovers) and `c` *Cloud sessions: ONLY
+  local dispatches* (new). One policy module, `bin/local_only_policy.py`, decides both; the
+  handover half of `l` is enforced in the PreToolUse(Bash) guard every handover route passes.
+
+### Fixed (found in passing)
+- A **remote free-API session** (localhost on the proxy band 4141-4190) was treated as a LOCAL
+  session, so the local-only setting also stripped remote dispatch from remote sessions.
+- `agent-fallback.py`: a **local success fell through into the remote loop**, sending the same
+  prompt to remote providers anyway; a remote hard failure then turned the run into exit 2.
+
+### Tests
+- New: `test_neutral_provider_wording.py`, `test_remote_dispatch_files_banner.py`,
+  `test_local_only_toggles.py`, `test_agent_fallback_default.py`; every new check mutation-tested
+  RED. Milestone QC (out-of-family, Codestral) M1 + M2: findings rebutted with evidence, one
+  premise pinned (budget-wall takeovers ignore loopback endpoints).
+
 ## [0.72.0] — 2026-12-06 — Takeover coordination: keyswitch consult, no stale successors, readable handovers
 
 ### Added
