@@ -49,12 +49,14 @@ f="$d/$$.json"
     # 0.72.1: a probe launcher's opt-out, recorded HERE because the consumer runs later in
     # another process that does not have this session's env (budget-wall-capture.py reads it)
     if [ -n "${FA_NO_TAKEOVER+x}" ]; then
-        printf '#fa-no-takeover %s\n' "$FA_NO_TAKEOVER"
+        v=${FA_NO_TAKEOVER//$'\n'/ }  # a raw newline would inject extra spool lines
+        printf '#fa-no-takeover %s\n' "$v"
     fi
     # and its temp root: the watcher's own TMPDIR (often unset under launchd) says nothing about
     # where THIS session's probe projects live
     if [ -n "${TMPDIR:-}" ]; then
-        printf '#fa-tmpdir %s\n' "$TMPDIR"
+        v=${TMPDIR//$'\n'/ }
+        printf '#fa-tmpdir %s\n' "$v"
     fi
     while IFS= read -r line || [ -n "$line" ]; do
         printf '%s\n' "$line"

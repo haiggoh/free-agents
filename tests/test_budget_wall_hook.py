@@ -547,8 +547,10 @@ def test_tmpdir_cwd_skips(tmp_path, monkeypatch):
     proj = tmp_path / "dogfood project"
     proj.mkdir()
     pl = payload()
-    pl["cwd"] = str(proj)  # pytest's tmp_path lives under $TMPDIR, like the dogfood probes
-    run_hook(pl, base_env(tmp_path), monkeypatch)
+    pl["cwd"] = str(proj)
+    env = base_env(tmp_path)
+    env["TMPDIR"] = str(tmp_path)  # hermetic: pin the root, don't rely on the ambient TMPDIR
+    run_hook(pl, env, monkeypatch)
     assert packages(tmp_path) == []
     assert "skipped: throwaway session (cwd under $TMPDIR" in _hook_log(tmp_path)
 
@@ -616,6 +618,77 @@ def test_tmp_fallback_is_not_the_user_temp_root(tmp_path, monkeypatch):
     monkeypatch.setattr(_tempfile, "tempdir", None)
     run_hook(pl, base_env(tmp_path), monkeypatch)
     assert len(packages(tmp_path)) == 1, _hook_log(tmp_path)
+
+
+# --- 0.74.4 review fixes (Step 5 Preview final review 2026-12-06) — red on 0.74.3 code ------
+
+
+def _real_home():
+    try:
+        import pwd
+        return os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+    except Exception:
+        return os.path.realpath(os.path.expanduser("~"))
+
+
+def test_temp_roots_drop_home_ancestors_and_tmp_fallback():
+    """A root of $HOME or above (mis-set TMPDIR) would make every session a probe; /tmp is
+    only the tempfile fallback. Review finding 1."""
+    home = _real_home()
+    assert home not in bwc._temp_roots(walled_tmpdir=home)
+    parent = os.path.dirname(home)
+    assert parent not in bwc._temp_roots(walled_tmpdir=parent)
+    assert "/private/tmp" not in bwc._temp_roots(walled_tmpdir="/tmp")
+    assert os.sep not in bwc._temp_roots(walled_tmpdir="/")
+
+
+def test_tmpdir_at_home_does_not_skip_real_session(tmp_path, monkeypatch):
+    """Delivery level: TMPDIR=$HOME with a cwd under $HOME must still get its successor."""
+    pl = payload(sid="sess-home-tmp")
+    pl["cwd"] = _real_home()
+    env = base_env(tmp_path)
+    env["TMPDIR"] = _real_home()
+    run_hook(pl, env, monkeypatch)
+    assert len(packages(tmp_path)) == 1, _hook_log(tmp_path)
+
+
+def test_relative_cwd_is_not_throwaway(tmp_path, monkeypatch):
+    """A relative cwd resolves against the CONSUMER's cwd — the rule applies to absolute
+    paths only; fail toward the successor. Review finding 3."""
+    pl = payload(sid="sess-rel-cwd")
+    pl["cwd"] = "."
+    env = base_env(tmp_path)
+    env["TMPDIR"] = str(tmp_path)
+    monkeypatch.chdir(tmp_path)  # consumer cwd under the temp root: 0.74.3 skips here
+    run_hook(pl, env, monkeypatch)
+    assert len(packages(tmp_path)) == 1, _hook_log(tmp_path)
+
+
+def test_split_headers_first_occurrence_wins():
+    """An injected duplicate header (old spool hook, newline inside the value) must not
+    flip an earlier marker. Review finding 2."""
+    text = "#fa-no-takeover 0\n#fa-no-takeover 1\n" + json.dumps(payload()) + "\n"
+    assert bwc._spool_marker(text) == "0"
+
+
+def test_spool_hook_squashes_newlines_in_header_values(tmp_path):
+    """The hook must never emit a header value containing a newline — it would inject extra
+    lines into the spool header block / payload. Review finding 2."""
+    spool = REPO / "hooks" / "budget-wall-spool.sh"
+    e = {"FA_TAKEOVER_DIR": str(tmp_path / "takeovers"),
+         "FA_NO_TAKEOVER": "0\n#fa-no-takeover 1",
+         "TMPDIR": "/var/folders/x\n/tmp",
+         "ANTHROPIC_BASE_URL": "https://llmgw.example/v1", "PATH": os.environ["PATH"]}
+    r = subprocess.run(["bash", str(spool)], input=json.dumps(payload()), capture_output=True,
+                       text=True, env=e)
+    assert r.returncode == 0, r.stderr
+    f = sorted((tmp_path / "takeovers" / ".pending").glob("*.json"))[0]
+    text = f.read_text()
+    head = [ln for ln in text.split("\n") if ln.startswith("#fa-")]
+    assert head == ["#fa-endpoint https://llmgw.example/v1",
+                    "#fa-no-takeover 0 #fa-no-takeover 1",
+                    "#fa-tmpdir /var/folders/x /tmp"], head
+    assert json.loads(text.rstrip("\n").split("\n")[-1])["session_id"] == "sess-bw"
 
 
 # --- 0.72.1 QC (Mistral Large 4, 2026-12-06): the walled session's TMPDIR rides the spool; no

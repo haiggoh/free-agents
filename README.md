@@ -286,7 +286,9 @@ its context, because the handover skills need a working model on the outgoing si
   "OUTCOME UNKNOWN", files touched, and a bounded recent exchange. It is idempotent per (session,
   error line). It is **always secret-scanned** (audit-loose-ends `redact-secret.py`, or
   `FA_SECRET_SCANNER`): a finding refuses the package, and no scanner at all refuses it too.
-  A payload whose capture crashed is kept in `takeovers/.failed/`.
+  A payload whose capture crashed is kept in `takeovers/.failed/`. Claim locks live in
+  `takeovers/.locks/<session-id>.lock` — one small file per source session, safe to delete
+  when no takeover is running.
 - The successor route defaults to the first live alias of `config/session-preferences.json`
   (the measured full-session order); `FA_TAKEOVER_ROUTE` / `--route` override it.
 - One notice per wall, marked 📡; repeat walls of one session supersede (newest package wins).

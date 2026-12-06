@@ -213,8 +213,9 @@ def _split_headers(text: str):
         if in_header and ln.startswith("#"):
             for prefix, key in SPOOL_HEADERS.items():
                 if ln.startswith(prefix):
-                    headers[key] = ln[len(prefix):].strip()
-                    break
+                    if key not in headers:
+                        headers[key] = ln[len(prefix):].strip()  # first occurrence wins:
+                    break  # an injected duplicate header must not flip the marker
             else:
                 keep.append(ln)
             continue
@@ -237,8 +238,14 @@ def _temp_roots(walled_tmpdir=None) -> list:
     """The walled session's temp root: its spooled TMPDIR when known, else this process's
     $TMPDIR, plus macOS's per-user temp dir asked directly (launchd may run the watcher without
     TMPDIR). NEVER tempfile.gettempdir(): without TMPDIR it falls back to /tmp (measured
-    2026-12-06), which is not the user's temp root. A root of '' or '/' is never used — it
-    would make every session a probe."""
+    2026-12-06), which is not the user's temp root. A root of '', '/', '/tmp' (the fallback),
+    or $HOME / any ancestor of it is never used — the last would make every session a probe
+    (review 2026-12-06: real projects live under $HOME)."""
+    try:
+        import pwd
+        home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)  # real home, not $HOME
+    except Exception:
+        home = os.path.realpath(os.path.expanduser("~"))
     roots = set()
     t = walled_tmpdir or os.environ.get("TMPDIR")
     if t:
@@ -250,7 +257,18 @@ def _temp_roots(walled_tmpdir=None) -> list:
             roots.add(os.path.realpath(out))
     except (OSError, subprocess.SubprocessError):
         pass
-    return sorted(r for r in roots if r not in ("", os.sep))
+
+    def usable(r):
+        if r in ("", os.sep, "/tmp", "/private/tmp"):
+            return False
+        try:
+            if r == home or os.path.commonpath([r, home]) == r:
+                return False
+        except ValueError:
+            return False
+        return True
+
+    return sorted(r for r in roots if usable(r))
 
 
 def _throwaway_reason(payload: dict, no_takeover, records: list, walled_tmpdir=None):
@@ -264,7 +282,9 @@ def _throwaway_reason(payload: dict, no_takeover, records: list, walled_tmpdir=N
             return "FA_NO_TAKEOVER=1"
         return f"FA_NO_TAKEOVER={no_takeover!r} invalid (use 1 or 0) — treated as opt-out"
     cwd = payload.get("cwd") or next((r.get("cwd") for _ln, r in records if r.get("cwd")), None)
-    if not cwd:
+    if not cwd or not os.path.isabs(str(cwd)):
+        # no cwd anywhere, or a relative one (it would resolve against the CONSUMER's cwd):
+        # fail toward the successor, never toward a lost one (review 2026-12-06)
         return None
     real = os.path.realpath(str(cwd))
     for root in _temp_roots(walled_tmpdir):
