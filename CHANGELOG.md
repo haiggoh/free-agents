@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.74.5] — 2026-12-06 — a revived budget-walled session is told it was superseded
+
+A session that hits a budget wall gets a takeover successor. If the walled session later comes
+back to life, it used to carry on with no idea that a successor existed. That happens through a
+background-task notification, often arriving on a rotated key. On 2026-12-06 a revived source
+and its successor drove the same branch for 47 minutes.
+
+### Added
+- **`hooks/superseded-notice.py`** (UserPromptSubmit, which also fires on notification turns)
+  checks the session's `.launched/<session_id>` claim and that package's `launch.json`. Once per
+  successor, it injects a notice into the session and shows it to the user. The notice names the
+  takeover, the successor's age, and whether the successor is still alive (from
+  `~/.claude/sessions`). It asks the session to read the successor's `handoff.md` and git log and
+  to coordinate before acting.
+  - It only warns and never stops anything (user decision). It fails open: any error prints
+    nothing and exits 0.
+  - A launch that never opened a window (`"window": "none"`) is not a successor.
+  - A new wall episode notices again.
+  - Dedupe lives in `<root>/.superseded-noticed/<sid>` (0600).
+- The hook is **host-only**, like `budget-wall-*`, because it imports `bin/fa_capture.py`.
+  `portable/` carries the file per the pinned `hooks/*.py` set. The new `HOST_ONLY_HOOK_MARKERS`
+  in `scripts/build-portable.py` keeps it out of portable's `hooks.json`.
+- Edge cases covered:
+  - The notice is ASCII JSON, printed before the marker is written, so a failed print cannot
+    burn it.
+  - Any live pid file for the successor counts as alive, because a resumed session leaves its
+    old file behind.
+  - pid 0 and negative pids never probe a process group.
+
 ## [0.74.4] — 2026-12-06 — Harden throwaway-skip: degenerate temp roots, spool header injection, relative cwd
 
 Fix-forward for the 0.74.3 final review (Step 5 Preview dispatch; the Nemotron QC pass
