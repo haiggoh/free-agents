@@ -58,11 +58,15 @@ _FROM_WATCHER = False  # set by main() when --from-watcher is passed
 
 
 def _try_parse_spool(f: Path):
-    """(endpoint, raw) when the spool file parses as JSON, else None (partial write)."""
+    """(endpoint, raw) when the spool file parses as JSON, else None (partial write). The
+    result is a _Spool: the same 2-tuple, with the 0.72.1 headers from the SAME read."""
     try:
-        endpoint, raw = _parse_spool(f.read_text(encoding="utf-8"))
+        text = f.read_text(encoding="utf-8")
+        endpoint, raw = _parse_spool(text)
         json.loads(raw)
-        return endpoint, raw
+        out = _Spool((endpoint, raw))
+        out.headers = _split_headers(text)[0]
+        return out
     except Exception:
         return None
 
@@ -194,33 +198,51 @@ def _flush() -> None:
 
 SPOOL_ENDPOINT = "#fa-endpoint "
 SPOOL_ENDPOINT_UNSET = "#fa-endpoint-unset"
-# 0.72.1: the WALLED session's FA_NO_TAKEOVER, recorded by the spool hook for the same reason as
-# the endpoint — the --pending / watcher legs run in another process without that env.
-SPOOL_NO_TAKEOVER = "#fa-no-takeover "
+# 0.72.1: the WALLED session's FA_NO_TAKEOVER and TMPDIR, recorded by the spool hook for the same
+# reason as the endpoint — the --pending / watcher legs run in another process without that env.
+SPOOL_HEADERS = {"#fa-no-takeover ": "no_takeover", "#fa-tmpdir ": "tmpdir"}
 
 
-def _split_marker(text: str):
-    """(marker value or None, text without the marker line). The line sits among the leading
-    header lines (the spool hook writes it right after the endpoint line)."""
+def _split_headers(text: str):
+    """(headers dict, text without those lines). Scans EVERY leading '#'-line (the header block
+    before the JSON payload), so header order never matters; other '#fa-' lines stay in place."""
     lines = text.split("\n")
-    for i, ln in enumerate(lines[:2]):
-        if ln.startswith(SPOOL_NO_TAKEOVER):
-            return ln[len(SPOOL_NO_TAKEOVER):].strip(), "\n".join(lines[:i] + lines[i + 1:])
-    return None, text
+    headers, keep = {}, []
+    in_header = True
+    for ln in lines:
+        if in_header and ln.startswith("#"):
+            for prefix, key in SPOOL_HEADERS.items():
+                if ln.startswith(prefix):
+                    headers[key] = ln[len(prefix):].strip()
+                    break
+            else:
+                keep.append(ln)
+            continue
+        in_header = False
+        keep.append(ln)
+    return headers, "\n".join(keep)
 
 
 def _spool_marker(text: str):
-    return _split_marker(text)[0]
+    return _split_headers(text)[0].get("no_takeover")
 
 
-def _temp_roots() -> list:
-    """This user's temp root: $TMPDIR when set, plus macOS's per-user temp dir asked directly —
-    launchd may run the watcher without TMPDIR. NEVER tempfile.gettempdir(): without TMPDIR it
-    falls back to /tmp (measured 2026-12-06), which is not the user's temp root, and a real
-    session working in /tmp would lose its successor."""
+class _Spool(tuple):
+    """(endpoint, raw) — the pinned 2-tuple — plus the 0.72.1 headers as an attribute, so the
+    spool file is read ONCE (QC 2026-12-06: a second read could vanish or fail to decode)."""
+    headers: dict = {}
+
+
+def _temp_roots(walled_tmpdir=None) -> list:
+    """The walled session's temp root: its spooled TMPDIR when known, else this process's
+    $TMPDIR, plus macOS's per-user temp dir asked directly (launchd may run the watcher without
+    TMPDIR). NEVER tempfile.gettempdir(): without TMPDIR it falls back to /tmp (measured
+    2026-12-06), which is not the user's temp root. A root of '' or '/' is never used — it
+    would make every session a probe."""
     roots = set()
-    if os.environ.get("TMPDIR"):
-        roots.add(os.path.realpath(os.environ["TMPDIR"]))
+    t = walled_tmpdir or os.environ.get("TMPDIR")
+    if t:
+        roots.add(os.path.realpath(t))
     try:
         out = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True,
                              text=True, timeout=5).stdout.strip()
@@ -228,15 +250,16 @@ def _temp_roots() -> list:
             roots.add(os.path.realpath(out))
     except (OSError, subprocess.SubprocessError):
         pass
-    return sorted(roots)
+    return sorted(r for r in roots if r not in ("", os.sep))
 
 
-def _throwaway_reason(payload: dict, no_takeover, records: list):
+def _throwaway_reason(payload: dict, no_takeover, records: list, walled_tmpdir=None):
     """Why this walled session is a throwaway/probe that must get no successor, or None.
     FA_NO_TAKEOVER=1 is the launcher's explicit opt-out; any value other than 1/0 also opts
     out, loudly (a typo still signals intent). Otherwise a cwd under the user's temp root
-    (dogfood/probe projects live there) counts. No cwd anywhere -> not throwaway."""
-    if no_takeover is not None and no_takeover != "0":
+    (dogfood/probe projects live there) counts. No cwd anywhere -> not throwaway. An EMPTY
+    marker is unset (an exported-but-empty variable must not silently disable takeovers)."""
+    if no_takeover not in (None, "", "0"):
         if no_takeover == "1":
             return "FA_NO_TAKEOVER=1"
         return f"FA_NO_TAKEOVER={no_takeover!r} invalid (use 1 or 0) — treated as opt-out"
@@ -244,7 +267,7 @@ def _throwaway_reason(payload: dict, no_takeover, records: list):
     if not cwd:
         return None
     real = os.path.realpath(str(cwd))
-    for root in _temp_roots():
+    for root in _temp_roots(walled_tmpdir):
         if real == root or real.startswith(root.rstrip(os.sep) + os.sep):
             return f"cwd under $TMPDIR ({cwd})"
     return None
@@ -256,7 +279,7 @@ def _parse_spool(text: str):
     whose own endpoint says nothing about where the wall happened (PR #7 review: a
     free-lane next session on 127.0.0.1 silently dropped the wall). endpoint is "" when
     unset or not recorded — the wall text itself is only ever produced by a paid gateway."""
-    _marker, text = _split_marker(text)  # the 0.72.1 marker line is read by _spool_marker
+    _headers, text = _split_headers(text)  # 0.72.1 header lines: read via _Spool.headers
     first, _, rest = text.partition("\n")
     if first.startswith(SPOOL_ENDPOINT):
         return first[len(SPOOL_ENDPOINT):].strip(), rest
@@ -326,11 +349,10 @@ def main(argv=None) -> int:
                                 pass
                         continue
                 endpoint, raw = parsed
-                try:
-                    marker = _spool_marker(f.read_text(encoding="utf-8"))
-                except OSError:
-                    marker = None  # consumed mid-read: the capture below handles the absence
-                status = _capture_from(raw, endpoint, spool_path=f, no_takeover=marker)
+                hdrs = getattr(parsed, "headers", {})  # from the SAME read as endpoint/raw
+                status = _capture_from(raw, endpoint, spool_path=f,
+                                       no_takeover=hdrs.get("no_takeover"),
+                                       walled_tmpdir=hdrs.get("tmpdir"))
                 try:
                     if status == "error":
                         # keep the evidence: an exception must not delete the only record of
@@ -378,7 +400,8 @@ def main(argv=None) -> int:
     return 0
 
 
-def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None) -> str:
+def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
+                  walled_tmpdir=None) -> str:
     """Returns "skip" (not a wall / not applicable), "done" (packaged, refused or already
     claimed) or "error" (an exception: the caller keeps the payload)."""
     try:
@@ -442,7 +465,7 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None) ->
 
     # 0.72.1: a throwaway/probe session (launcher opt-out, or a $TMPDIR project) gets no
     # successor — checked BEFORE keyswitch and the claim, so a probe consumes neither.
-    reason = _throwaway_reason(payload, no_takeover, records)
+    reason = _throwaway_reason(payload, no_takeover, records, walled_tmpdir=walled_tmpdir)
     if reason:
         _log(root, f"budget-wall-capture: skipped: throwaway session ({reason}) for session "
                    f"{session_id} — nothing packaged")

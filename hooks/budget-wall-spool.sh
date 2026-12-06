@@ -51,6 +51,11 @@ f="$d/$$.json"
     if [ -n "${FA_NO_TAKEOVER+x}" ]; then
         printf '#fa-no-takeover %s\n' "$FA_NO_TAKEOVER"
     fi
+    # and its temp root: the watcher's own TMPDIR (often unset under launchd) says nothing about
+    # where THIS session's probe projects live
+    if [ -n "${TMPDIR:-}" ]; then
+        printf '#fa-tmpdir %s\n' "$TMPDIR"
+    fi
     while IFS= read -r line || [ -n "$line" ]; do
         printf '%s\n' "$line"
     done

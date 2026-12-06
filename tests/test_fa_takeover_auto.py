@@ -863,3 +863,47 @@ def test_lock_open_failure_falls_back(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(fcntl, "flock", broken)
     assert ft.main(["auto", pkg.takeover_id]) == 0     # the claim still works without the lock
     assert "claim lock unavailable" in capsys.readouterr().err
+
+
+def test_busy_lock_refuses_after_a_bounded_wait(tmp_path, monkeypatch, capsys):
+    """QC: a stalled holder must not hang the watcher — wait a bounded time, then refuse."""
+    import fcntl
+    first, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    (root / ".locks").mkdir(parents=True, exist_ok=True)
+    held = os.open(str(root / ".locks" / "sess-bw.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    monkeypatch.setattr(ft, "CLAIM_LOCK_WAIT_S", 0.3)
+    try:
+        assert ft.main(["auto", first.takeover_id]) == 3
+        assert "in progress" in capsys.readouterr().err
+        assert [r for r in window_records(sink) if r.get("kind") == "window"] == []
+    finally:
+        os.close(held)
+
+
+def test_distinct_id_racers_launch_once(tmp_path, monkeypatch):
+    """QC: two DIFFERENT packages for the same new wall, racing, with the REAL _resumed_since —
+    the second must see the first's fresh claim (no reply after its launch) and refuse."""
+    import threading
+    first, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", first.takeover_id]) == 0
+    tr = _rewalled_transcript(tmp_path, resumed=True)
+    a, _ = make_package(tmp_path, transcript=tr)
+    b, _ = make_package(tmp_path, transcript=tr)
+    barrier, rcs = threading.Barrier(2), []
+
+    def worker(tid):
+        barrier.wait()
+        rcs.append(ft.main(["auto", tid]))
+    ts = [threading.Thread(target=worker, args=(p.takeover_id,)) for p in (a, b)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(30)
+    wins = [r for r in window_records(sink) if r.get("kind") == "window"]
+    assert len(wins) == 2, wins            # the old episode's + exactly one new
+    assert sorted(rcs) == [0, 3], rcs

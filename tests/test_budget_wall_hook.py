@@ -616,3 +616,45 @@ def test_tmp_fallback_is_not_the_user_temp_root(tmp_path, monkeypatch):
     monkeypatch.setattr(_tempfile, "tempdir", None)
     run_hook(pl, base_env(tmp_path), monkeypatch)
     assert len(packages(tmp_path)) == 1, _hook_log(tmp_path)
+
+
+# --- 0.72.1 QC (Mistral Large 4, 2026-12-06): the walled session's TMPDIR rides the spool; no
+# degenerate root; every leading header line is scanned; an empty marker is unset; one read.
+
+def test_spool_records_walled_tmpdir(tmp_path):
+    spool = REPO / "hooks" / "budget-wall-spool.sh"
+    e = {"FA_TAKEOVER_DIR": str(tmp_path / "takeovers"), "TMPDIR": "/opt/probe-tmp/",
+         "ANTHROPIC_BASE_URL": "https://llmgw.example/v1", "PATH": os.environ["PATH"]}
+    r = subprocess.run(["bash", str(spool)], input=json.dumps(payload()), capture_output=True,
+                       text=True, env=e)
+    assert r.returncode == 0, r.stderr
+    f = sorted((tmp_path / "takeovers" / ".pending").glob("*.json"))[0]
+    parsed = bwc._try_parse_spool(f)
+    endpoint, raw = parsed                        # the pinned 2-tuple contract still holds
+    assert endpoint == "https://llmgw.example/v1" and json.loads(raw)["session_id"] == "sess-bw"
+    assert parsed.headers.get("tmpdir") == "/opt/probe-tmp/"
+
+
+def test_walled_tmpdir_decides_the_cwd_rule():
+    reason = bwc._throwaway_reason({"cwd": "/opt/probe-tmp/run1"}, None, [], walled_tmpdir="/opt/probe-tmp")
+    assert reason and "cwd under $TMPDIR" in reason
+    assert bwc._throwaway_reason({"cwd": "/opt/real/project"}, None, [], walled_tmpdir="/opt/probe-tmp") is None
+
+
+def test_degenerate_temp_root_never_matches():
+    assert bwc._throwaway_reason({"cwd": "/opt/real/project"}, None, [], walled_tmpdir="/") is None
+
+
+def test_empty_marker_is_unset(tmp_path, monkeypatch):
+    env = base_env(tmp_path)
+    env["FA_NO_TAKEOVER"] = ""
+    run_hook(payload(), env, monkeypatch)
+    assert len(packages(tmp_path)) == 1
+
+
+def test_marker_found_after_other_headers():
+    text = ("#fa-endpoint https://x/v1\n#fa-tmpdir /t\n#fa-no-takeover 1\n"
+            + json.dumps(payload()) + "\n")
+    assert bwc._spool_marker(text) == "1"
+    endpoint, raw = bwc._parse_spool(text)
+    assert endpoint == "https://x/v1" and json.loads(raw)["session_id"] == "sess-bw"
