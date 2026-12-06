@@ -74,6 +74,7 @@ COPY_FILES = [
     "hooks/offload-nudge.py",
     "hooks/plan-route-guard.py",
     "hooks/read-pages-guard.py",
+    "hooks/release-run-holders.py",
     "hooks/session-title-prefix.py",
     "hooks/transcript-identity.py",
     "hooks/midstream-nudge.py",

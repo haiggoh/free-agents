@@ -50,6 +50,9 @@ anticipation: whoever starts or reuses a server declares its lifetime as a holde
   check, keep marker, reclaim branch, release-on-fall-through). Existing `test_la_evict*.sh`
   (136) and remote suites (78 + 30) stay green. Milestone QC (out-of-family dispatch) M5:
   see result; findings fixed in this release.
+- Found in passing (gate `test_portable.py`): `hooks/release-run-holders.py` (R3.3) was missing
+  from `build-portable.py` COPY_FILES, so the portable guidance package shipped without a hook
+  file its filtered hooks.json still referenced — added to the pinned list; pin test green.
 
 ## [0.73.1] — 2026-12-06 — Dispatch run order follows the preference order
 
