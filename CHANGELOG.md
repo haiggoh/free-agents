@@ -2,9 +2,7 @@
 
 ## [0.74.2] — 2026-12-06 — Fix: release holders registered before a failed hotswap; record the listener pid in server meta
 
-- (release notes go here)
-
-## [0.74.1] — 2026-12-06 — Fix: release holders registered before a failed hotswap; record the listener pid in server meta
+(Re-versioned from 0.74.1: a concurrent session ships v0.74.1; tags are a shared namespace.)
 
 Found by dogfooding the INSTALLED 0.74.0 against the real machine (a once dispatch fell through
 several local attempts; hotswap printed `HOLDER_ID`+`SUCCESS_PORT` and then exited 1 during the
