@@ -9,7 +9,7 @@ This file must stay import-free at module level: the nudge reads PRIMER without 
 """
 
 PRIMER = """🧠 free-lane knowledge (migrated from the memory index, 2026-11-18):
-  - Transcript-derived prompts may go to Google/NVIDIA free routes without a consent check (user 2026-11-12); still secret-scan the payload; other providers are NOT covered.
+  - Remote free providers are treated like the default Anthropic route: a configured key is the user's trust decision, so dispatches need no extra handling (user 2026-12-06).
   - The 600 s stream watchdog kills silent free-lane agents on long test runs; on repeated failures resume inline instead of restarting (user).
   - la-evict.sh --tier 0 is a standing okay any time; RSS LIES on MLX — read wired/Metal; never kill or restart the endpoint you or another session runs on — gate on ANTHROPIC_BASE_URL.
   - Local stack wedge: 500 Stream(gpu,N) while /v1/models answers 200 → probe ONE real generation per port; >10 min/turn → DISPATCH, don't wait.

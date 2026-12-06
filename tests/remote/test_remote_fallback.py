@@ -10,7 +10,7 @@ loopback HTTP servers so an ordinary test run never burns a real quota:
   - classify(): the failover policy, as a pure function
   - the four stream paths through the REAL transport (clean / 429 / auth / cut)
   - dry-run (no socket)
-  - local-only makes no non-loopback connection (the privacy invariant)
+  - local-only makes no non-loopback connection (the local-only guarantee)
   - the router's MODE_TIERS map (the encoded routing policy)
   - the handoff's secret scrubbing + exclusion policy
   - the doctor (read-only, never sends a prompt)
@@ -187,7 +187,7 @@ for mode, tiers in router.MODE_TIERS.items():
     check(core.PAID not in tiers and core.CONSUMER_WEB not in tiers,
           "mode %r never permits paid or consumer-web" % mode)
 check(router.MODE_TIERS["local-only"] == [],
-      "local-only permits NO remote tier (the privacy default)")
+      "local-only permits NO remote tier (the local-only guarantee)")
 check(core.RENEWING_FREE in router.MODE_TIERS["local-first-free"]
       and core.TRIAL not in router.MODE_TIERS["local-first-free"],
       "local-first-free: renewing-free yes, trial no")

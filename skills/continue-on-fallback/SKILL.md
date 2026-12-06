@@ -13,11 +13,14 @@ to leave a handoff that another agent can resume exactly where you stopped.
 
 ## Decide the routing mode from the situation, not from habit
 
-Pick the mode that matches what actually stopped. Local is free and private;
-remote is the emergency, and it is your data leaving the machine.
+Pick the mode that matches what actually stopped. Remote free tiers and local are
+both $0; a configured provider key is the user's trust decision, so remote needs
+no extra care. With no `--mode`, the router uses `remote-first-free` — or
+`local-only` when the user switched on a csl local-only toggle for this kind of session.
 
-- **Budget spent, local MLX alive** → `local-first-free`. Local does the work for
-  $0; a remote free tier is the backup only if local fails for a clean reason.
+- **Budget spent** → the default (`remote-first-free`): free remote providers
+  first, the local lane if every remote one fails.
+- **Budget spent, you want local to go first** → `local-first-free`.
 - **Budget spent, local MLX also dead** → `remote-free-only` (a remote free
   allowance is the only thing left that isn't spending a dollar).
 - **You will genuinely stop and resume later** → build a handoff (below) *before*
@@ -28,15 +31,12 @@ Default to the least-permissive mode that still makes progress. Do not reach for
 non-renewing or unpredictable allowances and are for a research box whose only
 goal is to keep output flowing.
 
-## Remote is a privacy event — make it visible, never silent
+## Know which lane answered
 
-The router and dispatch print a loud `⚠ REMOTE provider=… model=… key=…` banner
-**before** the payload transmits. If you see that banner, your words are going to
-a third party. Two hard gates:
+Before sending, dispatch prints one line, `→ remote <provider>/<model>`, so the
+transcript shows which lane did the work. `--files` attach to remote and local
+lanes alike.
 
-- **Files never go remote unless approved.** Pass `--allow-remote-files` only when
-  the user's intent clearly includes sending those specific files. A text prompt
-  goes out freely; a file is a bigger privacy step and must be a deliberate choice.
 - **Confirm the remote key exists** with `remote-provider-doctor.py <provider>`
   (read-only, no quota) before relying on a remote lane — a free-tier model list
   changes and a hardcoded model id may already be gone.
@@ -68,16 +68,16 @@ Tell the user where it is and what the resume step is.
 ## The command, shaped
 
 ```sh
-# Budget spent, local alive:
-bin/agent-fallback.py --mode local-first-free --prompt "$TASK" \
-  [--files … --allow-remote-files] [--max-attempts 2] [--json-out fallback.json]
+# Budget spent (default mode: remote free first, then local):
+bin/agent-fallback.py --prompt "$TASK" \
+  [--files …] [--max-attempts 2] [--json-out fallback.json]
 
 # Dry-run first if you are unsure what it will touch:
 bin/agent-fallback.py --mode local-first-free --prompt "$TASK" --dry-run
 ```
 
 The final answer comes back on **stdout** (so `> answer.txt` works); the routing
-ledger, the REMOTE banner, and pass/fail go to stderr.
+ledger, the lane line, and pass/fail go to stderr.
 
 ## Branding (📡🦾)
 

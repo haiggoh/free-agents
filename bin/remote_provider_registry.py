@@ -12,10 +12,9 @@ import time this module reads config/remote-registry.json, which
 bin/remote-registry-generate.py generates from the YAML, so end users need only the
 standard library (no pyyaml). A drift test keeps the JSON in step with the YAML.
 
-Privacy posture (non-negotiable): the remote lane is DISABLED by default.
-Nothing in this module ever makes a network call on its own. A caller must
-explicitly select a provider and a routing mode that permits it. Local-only is
-the default; remote is an opt-in the user has to ask for.
+Nothing in this module ever makes a network call on its own: a caller selects a
+provider and a routing mode. Which lanes run by default is the router's policy
+(agent-fallback.py), driven by the user's csl local-only toggles.
 
 This module is import-only: running it directly just prints a JSON summary of
 providers and entries and exits 0. It has no side effects.
