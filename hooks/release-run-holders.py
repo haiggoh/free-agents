@@ -30,7 +30,7 @@ def main(argv=None) -> int:
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin"))
         import server_holders as sh
         for port in sh.release_session(sid):
-            sh.stop_if_unheld(port)
+            sh.stop_detached(port)            # never make a session wait out the settle window
     except Exception as exc:                        # fail-open: never block a session's exit
         print(f"release-run-holders.py: {exc}", file=sys.stderr)
     return 0

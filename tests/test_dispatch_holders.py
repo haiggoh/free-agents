@@ -140,6 +140,7 @@ def test_reused_server_held_by_another_is_not_stopped(env, monkeypatch):
         monkeypatch.delenv("FA_HOLDER_OWNER_PID")
         monkeypatch.setenv("STUB_REUSE", "1")
         fat.execute_local_dispatch("x", "p", "spoof")
+        time.sleep(4.5)                     # past the detached stop's settle window
         assert alive(server_pid(meta)), "reuse must never transfer ownership"
         assert [h["kind"] for h in sh.live(PORT)] == ["session"]
     finally:
@@ -151,6 +152,7 @@ def test_run_holder_survives_until_session_end(env, monkeypatch):
     monkeypatch.setattr(fat, "_local_chat", lambda port, payload: "a")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-42")
     fat.execute_local_dispatch("x", "p", "spoof", server="run")
+    time.sleep(4.5)                         # past any detached stop's settle window
     assert alive(server_pid(meta)), "a run-scoped server must stay up for the session"
     hook = subprocess.run([sys.executable, str(ROOT / "hooks/release-run-holders.py")],
                           input=json.dumps({"session_id": "sess-42", "hook_event_name": "SessionEnd"}),

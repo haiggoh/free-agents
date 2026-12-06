@@ -20,6 +20,7 @@ Usage:
   server_holders.py add PORT KIND OWNER_PID [--session ID] [--reason TEXT] [--for SECONDS]
   server_holders.py release PORT HOLDER_ID [--stop]
   server_holders.py release-session SESSION_ID [--stop]
+  server_holders.py stop PORT [--settle SECONDS]   stop the server if nobody holds it
   server_holders.py reclaim            drop dead holders; stop servers left with none
   server_holders.py --help
 Env: FA_HOTSWAP_META_DIR (meta dir; set-but-missing aborts), FA_SERVER_LIFECYCLE=0 (stop nothing).
@@ -209,14 +210,23 @@ def lifecycle_enabled() -> bool:
         return True
 
 
-def stop_if_unheld(port, *, attached=None, listener_pid=None, grace_s=10) -> bool:
+def stop_if_unheld(port, *, attached=None, listener_pid=None, grace_s=10, settle_s=0.0) -> bool:
     """Stop the port's server iff it has no live holder, no attached session, and its recorded
     pid is still the listener. SIGTERM, bounded wait, then SIGKILL. True when it was stopped.
+    settle_s > 0 waits that long and checks again before stopping, so a concurrent dispatch that
+    just chose to REUSE this server (and registers its holder a moment later) wins the race.
     Probes default to the module's _attached/_listener_pid, resolved at call time (test seam)."""
     attached = attached or _attached
     listener_pid = listener_pid or _listener_pid
-    if not lifecycle_enabled() or live(port) or attached(port):
+
+    def unheld():
+        return lifecycle_enabled() and not live(port) and not attached(port)
+    if not unheld():
         return False
+    if settle_s > 0:
+        time.sleep(settle_s)
+        if not unheld():
+            return False
     pid = _meta_pid(port)
     if pid is None or listener_pid(port) != pid or not _alive(pid):
         return False
@@ -240,6 +250,14 @@ def _reaped(pid) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return out.startswith("Z") or out == ""
+
+
+def stop_detached(port, settle_s=3.0) -> None:
+    """Hand the settle-and-stop to a detached child, so the caller (a dispatch returning its
+    answer, a session exiting) never waits out the settle window."""
+    subprocess.Popen([sys.executable, os.path.realpath(__file__), "stop", str(int(port)),
+                      "--settle", str(settle_s)], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def reclaim(**stop_kw) -> list:
@@ -297,6 +315,10 @@ def main(argv=None) -> int:
             for port in release_session(rest[0]):
                 if stop:
                     stop_if_unheld(port)
+            return 0
+        if cmd == "stop":
+            settle = float(rest[rest.index("--settle") + 1]) if "--settle" in rest else 0.0
+            stop_if_unheld(int(rest[0]), settle_s=settle)
             return 0
         if cmd == "reclaim":
             for port in reclaim():
