@@ -211,6 +211,25 @@ if [ -z "$(find -L "$MODEL_DIR" -type f -size +1024k -print -quit 2>/dev/null)" 
     exit 1
 fi
 
+# --- success exit: report started-vs-reused and register the caller as a HOLDER --------------
+# Every SUCCESS exit goes through here (R3, 2026-12-06). A caller that set FA_HOLDER_KIND
+# (session|once|run|keep; FA_HOLDER_OWNER_PID, optional FA_HOLDER_SESSION) is recorded via
+# bin/server_holders.py BEFORE SUCCESS_PORT, so the server stops when its last holder releases.
+_succeed() {  # _succeed PORT STARTED(0|1)
+    echo "SERVER_STARTED=$2"
+    if [ -n "${FA_HOLDER_KIND:-}" ]; then
+        if [ -n "${FA_HOLDER_SESSION:-}" ]; then
+            _hid=$(python3 "$HOTSWAP_DIR/server_holders.py" add "$1" "$FA_HOLDER_KIND" \
+                "${FA_HOLDER_OWNER_PID:-$PPID}" --session "$FA_HOLDER_SESSION") || _hid=""
+        else
+            _hid=$(python3 "$HOTSWAP_DIR/server_holders.py" add "$1" "$FA_HOLDER_KIND" \
+                "${FA_HOLDER_OWNER_PID:-$PPID}") || _hid=""
+        fi
+        [ -n "$_hid" ] && echo "HOLDER_ID=$_hid"
+    fi
+    echo "SUCCESS_PORT=$1"
+}
+
 # --- bounded readiness wait (dumps log tail + PID liveness on timeout; validates identity) ----
 wait_ready() {
     local port="$1" logf="$2" label="${3:-server}" pid="${4:-}" expected_id="${5:-}"
@@ -336,7 +355,7 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
             # (backend + alias + model_dir + a live pid); the id check stays for the others.
             if [ "$SERVE" = "moespresso" ]; then
                 _served_ok=1
-            elif printf '%s\n' "$CURRENT_IDS" | grep -qxF "$SPOOF_PRIMARY"; then
+            elif grep -qxF -- "$SPOOF_PRIMARY" <<<"$CURRENT_IDS"; then
                 _served_ok=1
             else
                 _served_ok=0
@@ -355,7 +374,7 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
                 # The served id is the spoof for both backends; say so, so the launcher's
                 # DISPATCH_MODEL contract holds on reuse exactly as on a fresh launch.
                 echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-                echo "SUCCESS_PORT=$port"; exit 0
+                _succeed "$port" 0; exit 0
             fi
             # Same model on the same backend but a different KV precision: the chain above
             # declined the reuse, so a fresh server will take the new setting. Say WHY — this
@@ -372,7 +391,7 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
         if [ -z "$HEALTH" ]; then
             echo "⚠️ Port $port frozen (zombie). Reclaiming..."; TARGET_PID=$(lsof -t -i :$port -sTCP:LISTEN)
             [ -n "$TARGET_PID" ] && { kill -9 "$TARGET_PID"; sleep 1; }; TARGET_PORT=$port; break
-        elif printf '%s\n' "$CURRENT_IDS" | grep -qxF "$MODEL_NAME" || printf '%s\n' "$CURRENT_IDS" | grep -qxF "$MODEL_DIR"; then
+        elif grep -qxF -- "$MODEL_NAME" <<<"$CURRENT_IDS" || grep -qxF -- "$MODEL_DIR" <<<"$CURRENT_IDS"; then
             echo "✅ $MODEL_NAME already healthy on port $port."
             if [ "${LA_HOTSWAP_FORCE_FRESH:-0}" = "1" ]; then
                 echo "   (LA_HOTSWAP_FORCE_FRESH=1 — restarting to pick up changed config)"
@@ -391,7 +410,7 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
                 echo "    any streaming turn over 5 min is killed server-side, then retried from scratch."
                 echo "    Restart it to pick up ${LA_SERVER_TIMEOUT_S}s:  kill ${_pid:-<pid on port $port>}  (then relaunch)"
             fi
-            echo "SUCCESS_PORT=$port"; exit 0
+            _succeed "$port" 0; exit 0
         fi
         # Name the occupant honestly: the advertised id when there is one, else what the meta
         # file records (MoEspresso advertises no model list, so CURRENT_MODEL is empty there and
@@ -408,6 +427,9 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
 done
 [ -z "$TARGET_PORT" ] && { echo "❌ All ports $LA_PORT_START-$LA_PORT_MAX saturated."; exit 1; }
 LOG_FILE="${LOG_FILE_BASE}_${TARGET_PORT}.log"
+
+# --- reclaim before loading: servers whose every holder is gone stop first (R3, fail-open) ----
+python3 "$HOTSWAP_DIR/server_holders.py" reclaim 2>/dev/null || true
 
 # --- RAM PREFLIGHT: only reached when a NEW server is about to load weights --------------------
 if [ -x "$HOTSWAP_DIR/la-ram-preflight.sh" ]; then
@@ -548,7 +570,7 @@ if [ "$SERVE" = "rapid" ]; then
     tail -n 12 "$LOG_FILE"
     _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0
 fi
@@ -617,7 +639,7 @@ if [ "$SERVE" = "omlx" ]; then
     tail -n 12 "$LOG_FILE"
     _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     exit 0
 fi
 
@@ -681,7 +703,7 @@ if [ "$SERVE" = "moespresso" ]; then
         until resp=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$port/v1/chat/completions" \
                      -H "Content-Type: application/json" \
                      -d '{"model":"__readiness__","messages":[{"role":"user","content":"hi"}],"max_tokens":1}') \
-              && printf '%s' "$resp" | grep -q '"choices"'; do
+              && grep -q '"choices"' <<<"$resp"; do
             if (( SECONDS >= deadline )); then
                 { echo "❌ $label startup FAILED — no completion from port $port after ${timeout}s (log $logf)"
                   if [ -n "$pid" ]; then kill -0 "$pid" 2>/dev/null \
@@ -696,7 +718,7 @@ if [ "$SERVE" = "moespresso" ]; then
     tail -n 12 "$LOG_FILE"
     _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     exit 0
 fi
 
@@ -711,7 +733,7 @@ if [ "$SERVE" = "mlx_lm" ]; then
     echo "ℹ️  $MODEL_NAME model id = $MODEL_DIR  (use as the 'model' field when dispatching)"
     _preflight_warmup "$TARGET_PORT" "$MODEL_DIR"
     echo "DISPATCH_MODEL=$MODEL_DIR"
-    echo "SUCCESS_PORT=$TARGET_PORT"; exit 0
+    _succeed "$TARGET_PORT" 1; exit 0
 fi
 
 # --- llama.cpp / GGUF: recognised vocabulary, deliberately NOT launched from here -------------
@@ -767,7 +789,7 @@ if [ "$CUDA_TIER" = "A" ]; then
     tail -n 8 "$LOG_FILE"
     _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0
 fi
@@ -795,7 +817,7 @@ if [ "$CUDA_TIER" = "B" ]; then
         tail -n 8 "$LOG_FILE"
         _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
         echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-        echo "SUCCESS_PORT=$TARGET_PORT"
+        _succeed "$TARGET_PORT" 1
         [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
         exit 0
     elif [[ "$MODEL_DIR" == *"awq"* ]] || [[ "$MODEL_DIR" == *"AWQ"* ]]; then
@@ -854,7 +876,7 @@ if [ "$CUDA_TIER" = "B" ]; then
         tail -n 8 "$LOG_FILE"
         _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
         echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-        echo "SUCCESS_PORT=$TARGET_PORT"
+        _succeed "$TARGET_PORT" 1
         [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
         exit 0
     else
@@ -925,7 +947,7 @@ if [ "$CUDA_TIER" = "B" ]; then
         tail -n 8 "$LOG_FILE"
         _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
         echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-        echo "SUCCESS_PORT=$TARGET_PORT"
+        _succeed "$TARGET_PORT" 1
         [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
         exit 0
     fi
@@ -964,7 +986,7 @@ if [ "$CUDA_TIER" = "C" ] || [ "$LA_HARDWARE" = "cpu-only" ]; then
     tail -n 8 "$LOG_FILE"
     _preflight_warmup "$TARGET_PORT" "$MODEL_DIR"
     echo "DISPATCH_MODEL=$MODEL_DIR"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0
 fi
@@ -989,7 +1011,7 @@ if [ "$SERVE" = "sglang" ]; then
     tail -n 8 "$LOG_FILE"
     _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0
 fi
@@ -1012,7 +1034,7 @@ if [ "$SERVE" = "exl2" ]; then
     tail -n 8 "$LOG_FILE"
     _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0
 fi
@@ -1044,5 +1066,5 @@ wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$!" "$SPOOF_PRIMARY"
 tail -n 8 "$LOG_FILE"
 _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
 echo "DISPATCH_MODEL=$MODEL_NAME"
-echo "SUCCESS_PORT=$TARGET_PORT"
+_succeed "$TARGET_PORT" 1
 [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
