@@ -33,8 +33,9 @@ STUB = textwrap.dedent(f"""\
     meta="$FA_HOTSWAP_META_DIR/server_{PORT}.meta"
     if [ "${{STUB_REUSE:-0}}" = 1 ] && [ -f "$meta" ]; then started=0; else
         python3 -m http.server {PORT} --bind 127.0.0.1 >/dev/null 2>&1 &
-        echo "backend=stub" > "$meta"; echo "pid=$!" >> "$meta"; started=1
-        for _ in $(seq 50); do lsof -nP -iTCP:{PORT} -sTCP:LISTEN -t >/dev/null 2>&1 && break; sleep 0.1; done
+        lp=""; for _ in $(seq 50); do lp=$(lsof -nP -iTCP:{PORT} -sTCP:LISTEN -t 2>/dev/null | head -1); [ -n "$lp" ] && break; sleep 0.1; done
+        # the LISTENER pid, as real hotswap meta records (framework python3 forks a child)
+        echo "backend=stub" > "$meta"; echo "pid=$lp" >> "$meta"; started=1
         [ -n "${{STUB_HANG:-}}" ] && sleep "$STUB_HANG"
     fi
     echo "SERVER_STARTED=$started"

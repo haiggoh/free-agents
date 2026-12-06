@@ -309,12 +309,12 @@ def main(argv=None) -> int:
         if cmd == "release":
             left = release(rest[0], rest[1])
             if stop and not left:
-                stop_if_unheld(rest[0])
+                stop_detached(rest[0])        # settle + re-check off the caller's exit path
             return 0
         if cmd == "release-session":
             for port in release_session(rest[0]):
                 if stop:
-                    stop_if_unheld(port)
+                    stop_detached(port)
             return 0
         if cmd == "stop":
             settle = float(rest[rest.index("--settle") + 1]) if "--settle" in rest else 0.0

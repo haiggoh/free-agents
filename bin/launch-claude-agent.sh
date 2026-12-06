@@ -555,9 +555,19 @@ if [ "${DRY_RUN:-0}" = "1" ]; then
 fi
 
 echo "⏳ Initializing local engine for $MODEL_ALIAS..."
-LAUNCH_OUTPUT=$("$LAUNCH_DIR/local-llm-hotswap.sh" "$MODEL_ALIAS" ${LA_TEMPERATURE:+--temperature "$LA_TEMPERATURE"}); echo "$LAUNCH_OUTPUT"
+LAUNCH_OUTPUT=$(FA_HOLDER_KIND=session FA_HOLDER_OWNER_PID=$$ "$LAUNCH_DIR/local-llm-hotswap.sh" "$MODEL_ALIAS" ${LA_TEMPERATURE:+--temperature "$LA_TEMPERATURE"}); echo "$LAUNCH_OUTPUT"
 VLLM_PORT=$(echo "$LAUNCH_OUTPUT" | grep -o "SUCCESS_PORT=[0-9]*" | cut -d'=' -f2)
 [ -z "$VLLM_PORT" ] && { echo "❌ Could not determine the server port."; exit 1; }
+# R3: this session holds its server; on exit the holder is released and the server stops unless
+# a dispatch or another session still holds it (claude runs as a CHILD below, so the trap fires).
+LA_HOLDER_ID=$(la_holder_id "$LAUNCH_OUTPUT")
+_la_on_exit() {
+    _la_status=$?
+    trap - EXIT INT TERM HUP
+    la_hold_release "$VLLM_PORT" "$LA_HOLDER_ID"
+    exit "$_la_status"
+}
+trap _la_on_exit EXIT INT TERM HUP
 
 # Parse DISPATCH_MODEL from hotswap output (new contract: tells caller which model ID
 # the server actually serves for dispatch). This is the primary source of truth.
