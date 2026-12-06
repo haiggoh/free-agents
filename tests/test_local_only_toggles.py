@@ -133,6 +133,20 @@ class MenuRowsTest(unittest.TestCase):
         self.assertEqual(saved[-1], {"cloud_dispatch_local_only": True})
         self.assertTrue({a.key: a.label for a in scr.actions()}["c"].endswith("ON"))
 
+    def test_lifecycle_row_default_on_toggles_and_persists(self):
+        """csl switch `k` (local_registry.server_lifecycle): default ON, read by server_holders."""
+        scr, s, saved = self.screen()
+        rows = {a.key: a.label for a in scr.actions()}
+        self.assertIn("Stop local servers when their purpose ends", rows["k"])
+        self.assertTrue(rows["k"].endswith("ON"), rows)          # default ON
+        row = {a.key: a for a in scr.actions()}["k"]
+        row.run()                                                  # ON -> OFF
+        self.assertIs(s.local_registry.get("server_lifecycle"), False)
+        self.assertEqual(saved[-1], {"server_lifecycle": False})
+        self.assertTrue({a.key: a.label for a in scr.actions()}["k"].endswith("OFF"))
+        row.run()                                                  # OFF -> ON
+        self.assertIs(s.local_registry.get("server_lifecycle"), True)
+
 
 class HandoverGuardTest(ToggleStore):
     HOOK = ROOT / "hooks/guard-own-endpoint.py"

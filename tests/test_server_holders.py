@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -43,7 +44,7 @@ def owner():
     return p
 
 
-def stopper(server, attached=False):
+def stopper(server, attached=False) -> dict[str, Any]:
     return dict(attached=lambda port: attached, listener_pid=lambda port: server.pid)
 
 
@@ -136,7 +137,8 @@ def test_stop_refused_when_attached(server):
 
 
 def test_stop_refused_when_listener_changed(server):
-    other = dict(attached=lambda port: False, listener_pid=lambda port: server.pid + 99999)
+    other: dict[str, Any] = dict(attached=lambda port: False,
+                                 listener_pid=lambda port: server.pid + 99999)
     assert sh.stop_if_unheld(PORT, **other) is False
     assert server.poll() is None
 
@@ -185,3 +187,134 @@ def test_cli_stop_with_settle(server):
                         "--settle", "0"], capture_output=True, text=True, timeout=60,
                        env={**os.environ})
     assert p.returncode == 0, p.stderr
+
+
+# --- R3.5: la-evict keep/unkeep + dispatch-only idle sweep --------------------
+
+BAND_PORT = 4150   # inside the shipped LiteLLM proxy band hull 4141-4190
+
+
+def _cfg_dir(monkeypatch, tmp_path):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir(exist_ok=True)
+    monkeypatch.setenv("FREE_AGENTS_CONFIG_DIR", str(cfg))
+    return cfg
+
+
+def test_unkeep_removes_only_keep_holders(meta):
+    o = owner()
+    try:
+        sh.add(PORT, "keep", os.getpid(), reason="a", expires_at=time.time() + 600)
+        sh.add(PORT, "keep", os.getpid(), reason="b", expires_at=time.time() + 600)
+        once_id = sh.add(PORT, "once", o.pid)
+        assert sh.unkeep(PORT) == 2
+        assert [h["id"] for h in sh.live(PORT)] == [once_id]
+        assert sh.unkeep(PORT) == 0
+    finally:
+        o.kill(); o.wait()
+
+
+def _sweep_kw(server, logdir, now, attached=False) -> dict[str, Any]:
+    return dict(now=now, attached=lambda port: attached,
+                listener_pid=lambda port: server.pid, log_dir=str(logdir))
+
+
+def test_sweep_stops_dispatch_only_idle_server(server, meta, tmp_path):
+    o = owner()
+    logdir = tmp_path / "logs"
+    logdir.mkdir()
+    (logdir / f"serve_{PORT}.log").write_text("x", encoding="utf-8")
+    try:
+        sh.add(PORT, "once", o.pid)
+        stopped = sh.sweep(idle_hours=6, **_sweep_kw(server, logdir, now=time.time() + 7 * 3600))
+        assert stopped == [PORT]
+        assert server.wait(timeout=15) is not None
+    finally:
+        o.kill(); o.wait()
+
+
+def test_sweep_keeps_session_holder_even_when_ancient(server, meta, tmp_path):
+    """A full session's server is NEVER idle-swept, even 48h idle (user 2026-12-06)."""
+    sh.add(PORT, "session", os.getpid())
+    stopped = sh.sweep(idle_hours=6, **_sweep_kw(server, tmp_path, now=time.time() + 48 * 3600))
+    assert stopped == []
+    assert server.poll() is None
+
+
+def test_sweep_keeps_keep_holder(server, meta, tmp_path):
+    sh.add(PORT, "keep", os.getpid(), reason="bench", expires_at=time.time() + 24 * 3600)
+    stopped = sh.sweep(idle_hours=6, **_sweep_kw(server, tmp_path, now=time.time() + 48 * 3600))
+    assert stopped == []
+    assert server.poll() is None
+
+
+def test_sweep_keeps_recently_active_dispatch_server(server, meta, tmp_path):
+    """Planted negative: idle below the threshold is not swept."""
+    o = owner()
+    try:
+        sh.add(PORT, "once", o.pid)
+        stopped = sh.sweep(idle_hours=6, **_sweep_kw(server, tmp_path, now=time.time() + 5 * 3600))
+        assert stopped == []
+        assert server.poll() is None
+    finally:
+        o.kill(); o.wait()
+
+
+def test_sweep_reaps_unowned_idle_server(server, meta, tmp_path):
+    """No holder file at all = unowned: idle-swept like a dispatch-only server."""
+    stopped = sh.sweep(idle_hours=6, **_sweep_kw(server, tmp_path, now=time.time() + 7 * 3600))
+    assert stopped == [PORT]
+    assert server.wait(timeout=15) is not None
+
+
+def test_sweep_refuses_attached(server, meta, tmp_path):
+    o = owner()
+    try:
+        sh.add(PORT, "once", o.pid)
+        stopped = sh.sweep(idle_hours=6, **_sweep_kw(server, tmp_path, now=time.time() + 7 * 3600,
+                                                       attached=True))
+        assert stopped == []
+        assert server.poll() is None
+    finally:
+        o.kill(); o.wait()
+
+
+def test_sweep_never_touches_proxy_band(meta, tmp_path):
+    """A holder record + meta on a band port are left alone; no stop is attempted."""
+    p = subprocess.Popen(["sleep", "300"])
+    (meta / f"server_{BAND_PORT}.meta").write_text(f"pid={p.pid}\n", encoding="utf-8")
+    o = owner()
+    try:
+        sh.add(BAND_PORT, "once", o.pid)
+        stopped = sh.sweep(idle_hours=6, now=time.time() + 7 * 3600,
+                           attached=lambda port: False,
+                           listener_pid=lambda port: p.pid, log_dir=str(tmp_path))
+        assert stopped == []
+        assert p.poll() is None
+        assert len(sh.live(BAND_PORT)) == 1   # record untouched
+    finally:
+        o.kill(); o.wait()
+        p.kill(); p.wait()
+
+
+def test_sweep_off_switch_stops_nothing(server, meta, monkeypatch, tmp_path):
+    """csl switch OFF (local_registry.server_lifecycle=false): sweep is inert, holders kept."""
+    import session_menu_state as sms
+    cfg = _cfg_dir(monkeypatch, tmp_path)
+    sms.save_local_registry(cfg, {"server_lifecycle": False})
+    o = owner()
+    try:
+        sh.add(PORT, "once", o.pid)
+        stopped = sh.sweep(idle_hours=6, **_sweep_kw(server, tmp_path, now=time.time() + 7 * 3600))
+        assert stopped == []
+        assert server.poll() is None
+        assert len(sh.live(PORT)) == 1        # holders still recorded
+    finally:
+        o.kill(); o.wait()
+
+
+def test_cli_help_lists_new_commands():
+    p = subprocess.run([sys.executable, str(ROOT / "bin/server_holders.py"), "--help"],
+                       capture_output=True, text=True, timeout=30)
+    assert p.returncode == 0
+    assert "unkeep" in p.stdout and "sweep" in p.stdout

@@ -22,8 +22,13 @@ Usage:
   server_holders.py release-session SESSION_ID [--stop]
   server_holders.py stop PORT [--settle SECONDS]   stop the server if nobody holds it
   server_holders.py reclaim            drop dead holders; stop servers left with none
+  server_holders.py unkeep PORT         remove all `keep` holders of a port (la-evict.sh --unkeep)
+  server_holders.py sweep [--idle-hours H]   dispatch-only idle sweep (default 6h); never touches
+                                        session/keep holders or the LiteLLM proxy band
   server_holders.py --help
-Env: FA_HOTSWAP_META_DIR (meta dir; set-but-missing aborts), FA_SERVER_LIFECYCLE=0 (stop nothing).
+Env: FA_HOTSWAP_META_DIR (meta dir; set-but-missing aborts), FA_SERVER_LIFECYCLE=0 (stop nothing),
+     FA_HOLDERS_NOW (epoch seconds; test clock for sweep), LA_EVICT_LOG_DIR (server logs behind the
+     idle signal), LA_DISPATCH_IDLE_HOURS (la-evict.sh --reap passes this to sweep).
 """
 import json
 import os
@@ -106,7 +111,7 @@ def _is_live(rec) -> bool:
 
 
 def live(port) -> list:
-    return [rec for _f, rec in _records(port) if _is_live(rec)]
+    return [t[1] for t in _records(port) if _is_live(t[1])]
 
 
 def release(port, holder_id) -> int:
@@ -210,24 +215,34 @@ def lifecycle_enabled() -> bool:
         return True
 
 
-def stop_if_unheld(port, *, attached=None, listener_pid=None, grace_s=10, settle_s=0.0) -> bool:
-    """Stop the port's server iff it has no live holder, no attached session, and its recorded
-    pid is still the listener. SIGTERM, bounded wait, then SIGKILL. True when it was stopped.
-    settle_s > 0 waits that long and checks again before stopping, so a concurrent dispatch that
-    just chose to REUSE this server (and registers its holder a moment later) wins the race.
-    Probes default to the module's _attached/_listener_pid, resolved at call time (test seam)."""
-    attached = attached or _attached
-    listener_pid = listener_pid or _listener_pid
+def _proxy_band():
+    """The LiteLLM proxy band hull: the shipped default 4141-4190 widened by the configured band,
+    never narrower. sweep() refuses every port in it (same rule la-evict.sh enforces in shell)."""
+    try:
+        lo = int(os.environ.get("LA_REMOTE_PROXY_PORT_MIN") or 4141)
+    except ValueError:
+        lo = 4141
+    try:
+        hi = int(os.environ.get("LA_REMOTE_PROXY_PORT_MAX") or 4190)
+    except ValueError:
+        hi = 4190
+    return min(lo, 4141), max(hi, 4190)
 
-    def unheld():
-        return lifecycle_enabled() and not live(port) and not attached(port)
-    if not unheld():
-        return False
-    if settle_s > 0:
-        time.sleep(settle_s)
-        if not unheld():
-            return False
+
+def _now() -> float:
+    """Clock seam for tests: FA_HOLDERS_NOW (epoch seconds) overrides time.time() in sweep."""
+    v = os.environ.get("FA_HOLDERS_NOW", "")
+    try:
+        return float(v) if v else time.time()
+    except ValueError:
+        return time.time()
+
+
+def _stop_server(port, *, listener_pid=None, grace_s=10) -> bool:
+    """SIGTERM the port's recorded pid (bounded wait, then SIGKILL) iff that pid is still the
+    port's listener. Shared by stop_if_unheld and sweep; the listener probe is injectable."""
     pid = _meta_pid(port)
+    listener_pid = listener_pid or _listener_pid
     if pid is None or listener_pid(port) != pid or not _alive(pid):
         return False
     try:
@@ -240,6 +255,25 @@ def stop_if_unheld(port, *, attached=None, listener_pid=None, grace_s=10, settle
     except OSError:
         pass
     return True
+
+
+def stop_if_unheld(port, *, attached=None, listener_pid=None, grace_s=10, settle_s=0.0) -> bool:
+    """Stop the port's server iff it has no live holder, no attached session, and its recorded
+    pid is still the listener. SIGTERM, bounded wait, then SIGKILL. True when it was stopped.
+    settle_s > 0 waits that long and checks again before stopping, so a concurrent dispatch that
+    just chose to REUSE this server (and registers its holder a moment later) wins the race.
+    Probes default to the module's _attached/_listener_pid, resolved at call time (test seam)."""
+    attached = attached or _attached
+
+    def unheld():
+        return lifecycle_enabled() and not live(port) and not attached(port)
+    if not unheld():
+        return False
+    if settle_s > 0:
+        time.sleep(settle_s)
+        if not unheld():
+            return False
+    return _stop_server(port, listener_pid=listener_pid, grace_s=grace_s)
 
 
 def _reaped(pid) -> bool:
@@ -272,6 +306,82 @@ def reclaim(**stop_kw) -> list:
                 f.unlink(missing_ok=True)
         if not live(d.name) and stop_if_unheld(d.name, **stop_kw):
             stopped.append(int(d.name))
+    return stopped
+
+
+def unkeep(port) -> int:
+    """Remove every `keep` holder of a port (la-evict.sh --unkeep); return how many went."""
+    n = 0
+    for f, rec in _records(port):
+        if rec.get("kind") == "keep":
+            f.unlink(missing_ok=True)
+            n += 1
+    return n
+
+
+def _log_mtime(log_dir, port) -> float:
+    """Newest mtime among this port's server logs — the best available 'last request' signal
+    (backends log completed requests; the port number must not match inside a longer one)."""
+    d = Path(log_dir)
+    if not d.is_dir():
+        return 0.0
+    pat = re.compile(r"(^|[^0-9])%d([^0-9]|$)" % int(port))
+    best = 0.0
+    for f in d.glob("*.log"):
+        if pat.search(f.name):
+            try:
+                best = max(best, f.stat().st_mtime)
+            except OSError:
+                pass
+    return best
+
+
+def sweep(idle_hours=6.0, *, now=None, attached=None, listener_pid=None, log_dir=None,
+          grace_s=10) -> list:
+    """Dispatch-only idle sweep (design Fallbacks.2): stop a server when every live holder is
+    `once`/`run` — or it has no holder record at all (`unowned`) — AND it has been idle for
+    >= idle_hours. A server with any `session` or `keep` holder is NEVER swept, the LiteLLM
+    proxy band is never touched, and the csl switch OFF (lifecycle_enabled) sweeps nothing.
+    Returns the ports stopped."""
+    if not lifecycle_enabled():
+        return []
+    now = _now() if now is None else float(now)
+    lo, hi = _proxy_band()
+    log_dir = log_dir or os.environ.get("LA_EVICT_LOG_DIR") or str(Path.home() / ".claude" / "logs")
+    root = meta_dir()
+    ports = set()
+    hd = root / "holders"
+    if hd.is_dir():
+        ports.update(int(d.name) for d in hd.glob("*") if d.name.isdigit())
+    for m in root.glob("server_*.meta"):
+        tail = m.stem.split("_", 1)[1]
+        if tail.isdigit():
+            ports.add(int(tail))
+    stopped = []
+    for port in sorted(ports):
+        if lo <= port <= hi:
+            continue
+        live_h = live(port)
+        if any(r.get("kind") in ("session", "keep") for r in live_h):
+            continue
+        last = _log_mtime(log_dir, port)
+        for f in holder_dir(port).glob("*.json"):
+            try:
+                last = max(last, f.stat().st_mtime)
+            except OSError:
+                pass
+        try:
+            last = max(last, (root / f"server_{port}.meta").stat().st_mtime)
+        except OSError:
+            pass
+        for r in live_h:
+            last = max(last, float(r.get("created_at") or 0.0))
+        if now - last < idle_hours * 3600:
+            continue
+        if (attached or _attached)(port):
+            continue
+        if _stop_server(port, listener_pid=listener_pid, grace_s=grace_s):
+            stopped.append(port)
     return stopped
 
 
@@ -323,6 +433,17 @@ def main(argv=None) -> int:
         if cmd == "reclaim":
             for port in reclaim():
                 print(f"stopped :{port} (no live holder)")
+            return 0
+        if cmd == "unkeep":
+            n = unkeep(rest[0])
+            print(f"removed {n} keep holder(s) on :{rest[0]}")
+            return 0
+        if cmd == "sweep":
+            idle = 6.0
+            if "--idle-hours" in rest:
+                idle = float(rest[rest.index("--idle-hours") + 1])
+            for port in sweep(idle_hours=idle):
+                print(f"stopped :{port} (dispatch-only, idle >= {idle:g}h)")
             return 0
     except (IndexError, ValueError, RuntimeError) as exc:
         print(f"server_holders.py: {exc or 'missing argument'} (see --help)", file=sys.stderr)

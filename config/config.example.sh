@@ -50,6 +50,9 @@ LA_RAPID_HYBRID_CACHE_ENTRIES=2        # retained recurrent/sliding-window snaps
 
 LA_PORT_START=8000                     # port scan range for the local server
 LA_PORT_MAX=8010
+LA_DISPATCH_IDLE_HOURS=6               # la-evict.sh --reap idle-sweeps only dispatch-only/unowned
+                                       # servers idle this long; `session`/`keep` servers are NEVER
+                                       # idle-swept, and the proxy band is never touched
 LA_MAX_OUTPUT_TOKENS=8192              # native Claude Code output cap for local turns
 LA_MEMORY_BUDGET_GB=96                 # vllm-mlx per-model memory budget (tune to your RAM)
 LA_ADMISSION="wait"                    # SimpleEngine admission: wait (queue) | fail_fast

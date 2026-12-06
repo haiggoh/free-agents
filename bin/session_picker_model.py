@@ -2687,6 +2687,13 @@ class CloudConfigScreen(Screen):
                     (False, True), lambda: bool(s.local_registry.get("cloud_dispatch_local_only")),
                     lambda v: self._put_local_registry_flag("cloud_dispatch_local_only", v),
                     labels=("OFF", "ON"), section="settings"),
+            # server lifecycle switch (R3.5): OFF records holders but stops nothing —
+            # read by bin/server_holders.py lifecycle_enabled(); default ON
+            setting("k", f"{ec.EMOJI_BOLT_STR}  Stop local servers when their purpose ends: "
+                        f"{'ON' if s.local_registry.get('server_lifecycle', True) is not False else 'OFF'}",
+                    (True, False), lambda: s.local_registry.get("server_lifecycle", True) is not False,
+                    lambda v: self._put_local_registry_flag("server_lifecycle", v),
+                    labels=("ON", "OFF"), section="settings"),
         ]
         acts += self.nav_actions()
         check_action_table(acts)

@@ -33,12 +33,27 @@
 # tier 0 even when the ladder sits higher, and never reads or writes escalation state.
 # Same effect as --tier 0; it cannot be combined with --tier, --all or --port (exit 2).
 #
+# HOLDER MODES (declared server lifetimes, docs/superpowers/specs/2026-12-06-local-server-holders-design.md):
+#   --keep PORT --reason TEXT --for DUR   record a deliberate keep (holder kind `keep`) that
+#                                         expires on its own; DUR is 90 / 90s / 5m / 4h / 1d
+#   --unkeep PORT                         remove all keep holders of PORT
+#   --reap                                the holder fallback, no launchd: dead-holder reclaim
+#                                         plus the dispatch-only idle sweep (idle >=
+#                                         LA_DISPATCH_IDLE_HOURS, default 6h). A server with
+#                                         any `session` or `keep` holder is NEVER idle-swept,
+#                                         and the proxy band is never scanned or stopped.
+#   --status additionally lists each port's holders (kind, owner, age, reason/expiry) or
+#   `unowned` when no holder record exists. The three holder modes cannot be combined with
+#   --tier, --all, --port or --orphans (exit 2), and their PORT is range-checked exactly like
+#   --port: a proxy-band port is always refused.
+#
 # SUPPORTS MACOS (Apple Silicon MLX) AND LINUX/WSL (CUDA)
 # Uses /proc on Linux for reliable process inspection; uses ps on macOS.
 # Supports Rapid-MLX, vllm-mlx, oMLX (serve, omlx.cli, omlx-server), mlx_lm.server,
 # llama.cpp, and CUDA vLLM/llama-server.
 #
 # Usage: la-evict.sh [--status] [--dry-run] [--orphans | --tier N] [--port N]... [--all] [--allow-unknown] [--reset]
+#        [--keep PORT --reason TEXT --for DUR | --unkeep PORT | --reap]
 #        [--help]   (--reset clears the saved escalation state and exits, evicting nothing)
 #
 # Exit: 0 done · 1 internal failure · 2 usage · 3 tier 1 held back an attached server
@@ -99,6 +114,14 @@ BARE_RUN=1; [ $# -gt 0 ] && BARE_RUN=0
 
 DRY_RUN=0; STATUS_ONLY=0; FORCE_TIER=""; KILL_ALL=0; ALLOW_UNKNOWN=0
 PORTS=""; PORT_MODE=0; DO_RESET=0; ORPHANS=0
+KEEP_PORT=""; KEEP_REASON=""; KEEP_FOR=""; UNKEEP_PORT=""; REAP=0
+HAS_KEEP=0; HAS_REASON=0; HAS_FOR=0; HAS_UNKEEP=0
+_num_port() {  # shared validator for --port/--keep/--unkeep values
+    case "$1" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    return 0
+}
 while [ $# -gt 0 ]; do
     case "$1" in
         --status)        STATUS_ONLY=1 ;;
@@ -118,14 +141,40 @@ while [ $# -gt 0 ]; do
         --port)
             shift
             _want="${1:-}"
-            case "$_want" in
-                ''|*[!0-9]*)
-                    printf 'la-evict.sh: --port needs a numeric port, got %s\n' "'${_want}'" >&2
-                    usage; exit 2 ;;
-            esac
+            if ! _num_port "$_want"; then
+                printf 'la-evict.sh: --port needs a numeric port, got %s\n' "'${_want}'" >&2
+                usage; exit 2
+            fi
             PORTS="$PORTS $_want"
             PORT_MODE=1
             ;;
+        --keep)
+            shift
+            _want="${1:-}"
+            if ! _num_port "$_want"; then
+                printf 'la-evict.sh: --keep needs a numeric port, got %s\n' "'${_want}'" >&2
+                usage; exit 2
+            fi
+            KEEP_PORT="$_want"; HAS_KEEP=1
+            ;;
+        --unkeep)
+            shift
+            _want="${1:-}"
+            if ! _num_port "$_want"; then
+                printf 'la-evict.sh: --unkeep needs a numeric port, got %s\n' "'${_want}'" >&2
+                usage; exit 2
+            fi
+            UNKEEP_PORT="$_want"; HAS_UNKEEP=1
+            ;;
+        --reason)
+            shift
+            KEEP_REASON="${1:-}"; HAS_REASON=1
+            ;;
+        --for)
+            shift
+            KEEP_FOR="${1:-}"; HAS_FOR=1
+            ;;
+        --reap)          REAP=1 ;;
         --reset)         DO_RESET=1 ;;
         -h|--help)       awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "$0"; exit 0 ;;
         *)               echo "unknown argument: $1" >&2; usage; exit 2 ;;
@@ -182,11 +231,92 @@ if [ "$PORT_MODE" = 1 ]; then
     done
 fi
 
+# --- holder modes: validation happens BEFORE any state is read or written ----------
+# One holder mode per run; none of them combines with the ladder's selectors or --reset.
+MODES=0
+[ "$HAS_KEEP" = 1 ] && MODES=$((MODES + 1))
+[ "$HAS_UNKEEP" = 1 ] && MODES=$((MODES + 1))
+[ "$REAP" = 1 ] && MODES=$((MODES + 1))
+if [ "$MODES" -gt 1 ] || { [ "$MODES" = 1 ] && { [ -n "$FORCE_TIER" ] || [ "$KILL_ALL" = 1 ] || [ "$PORT_MODE" = 1 ] || [ "$ORPHANS" = 1 ] || [ "$DO_RESET" = 1 ]; }; }; then
+    printf 'la-evict.sh: --keep/--unkeep/--reap are single-purpose: one per run, and never combined with --tier, --all, --port, --orphans or --reset\n' >&2
+    usage; exit 2
+fi
+if [ "$HAS_KEEP" = 1 ] && { [ "$HAS_REASON" != 1 ] || [ "$HAS_FOR" != 1 ]; }; then
+    printf 'la-evict.sh: --keep needs both --reason TEXT and --for DUR (a keep without an expiry would never end)\n' >&2
+    usage; exit 2
+fi
+if { [ "$HAS_REASON" = 1 ] || [ "$HAS_FOR" = 1 ]; } && [ "$HAS_KEEP" != 1 ]; then
+    printf 'la-evict.sh: --reason/--for only make sense together with --keep PORT\n' >&2
+    usage; exit 2
+fi
+# DUR is 90 / 90s / 5m / 4h / 1d; anything else is a usage error, never a silent default.
+parse_dur() {
+    awk -v d="$1" 'BEGIN{
+        if (d !~ /^[0-9]+[smhd]?$/) exit 1
+        n = d + 0; u = substr(d, length(d))
+        if (u == "m") n = (d + 0) * 60
+        else if (u == "h") n = (d + 0) * 3600
+        else if (u == "d") n = (d + 0) * 86400
+        print n + 0
+    }'
+}
+KEEP_SECS=""
+if [ "$HAS_FOR" = 1 ]; then
+    if ! KEEP_SECS="$(parse_dur "$KEEP_FOR")" || [ -z "$KEEP_SECS" ]; then
+        printf 'la-evict.sh: --for needs a duration like 90, 90s, 5m, 4h or 1d, got %s\n' "'${KEEP_FOR}'" >&2
+        usage; exit 2
+    fi
+fi
+# --keep/--unkeep name a port, so they get the SAME range checks as --port: a proxy-band
+# port is always refused, and an out-of-range port is refused too.
+for _want in "$KEEP_PORT" "$UNKEEP_PORT"; do
+    [ -n "$_want" ] || continue
+    if in_proxy_band "$_want"; then
+        printf 'la-evict.sh: refusing holder mode on %s: %s-%s is the LiteLLM proxy band live sessions use\n' \
+            "$_want" "$PROXY_LO" "$PROXY_HI" >&2
+        usage; exit 2
+    fi
+    if ! in_scan_range "$_want"; then
+        printf 'la-evict.sh: holder port %s is outside the local-model port range %s-%s (extra: %s)\n' \
+            "$_want" "$PORT_START" "$PORT_MAX" "${EXTRA_PORTS:+$EXTRA_PORTS}" >&2
+        usage; exit 2
+    fi
+done
+
 # --reset runs AFTER validation, so a bad flag combination cannot clear state as a
 # side effect of a usage error.
 if [ "$DO_RESET" = 1 ]; then
     rm -f "$STATE_FILE"
     echo "escalation state cleared"
+    exit 0
+fi
+
+# --- holder modes: --keep / --unkeep / --reap (validated above) --------------------
+# These delegate to bin/server_holders.py, which owns the holder record format and every
+# stop guard (live holders, attached session, listener pid, csl switch, proxy band).
+if [ "$MODES" = 1 ]; then
+    PY="$(command -v python3 2>/dev/null || true)"
+    HOLDERS="$EVICT_DIR/server_holders.py"
+    if [ -z "$PY" ] || [ ! -f "$HOLDERS" ]; then
+        echo "la-evict.sh: holder modes need python3 and $HOLDERS" >&2
+        exit 1
+    fi
+    if [ "$HAS_KEEP" = 1 ]; then
+        "$PY" "$HOLDERS" add "$KEEP_PORT" keep "$$" --reason "$KEEP_REASON" --for "$KEEP_SECS"
+        echo "RESULT: kept :$KEEP_PORT for ${KEEP_FOR} (reason: $KEEP_REASON); visible in --status, gone at expiry or --unkeep"
+        exit 0
+    fi
+    if [ "$HAS_UNKEEP" = 1 ]; then
+        "$PY" "$HOLDERS" unkeep "$UNKEEP_PORT"
+        echo "RESULT: keep holders removed from :$UNKEEP_PORT"
+        exit 0
+    fi
+    # --reap: the no-launchd fallback, run at moments that already happen (session start,
+    # before hotswap starts a new server). reclaim drops dead holders and stops servers
+    # left with none; sweep stops dispatch-only/unowned servers idle >= the threshold.
+    "$PY" "$HOLDERS" reclaim
+    "$PY" "$HOLDERS" sweep --idle-hours "${LA_DISPATCH_IDLE_HOURS:-6}"
+    echo "RESULT: reap done — dead-holder reclaim + dispatch-only idle sweep (>= ${LA_DISPATCH_IDLE_HOURS:-6}h); session/keep servers and the proxy band untouched"
     exit 0
 fi
 
@@ -359,6 +489,19 @@ free_mb=$(vm_stat 2>/dev/null | awk '/Pages free/{gsub(/\./,"",$3); printf "%d",
 echo "Free RAM now: ${free_mb:-?}MB"
 
 if [ "$STATUS_ONLY" = 1 ]; then
+    # Holder columns (R3.5): live holders per port, or `unowned` when no record exists —
+    # the label the idle sweep acts on. python3 absence degrades to `unowned`, never to a stop.
+    META_H="${FA_HOTSWAP_META_DIR:-$HOME/.claude/logs/local-agents-configs}"
+    PY_H="$(command -v python3 2>/dev/null || true)"
+    printf '%s\n' "$RANKED" | while IFS='|' read -r _ _ _ port _ _ _ _; do
+        _hd="$META_H/holders/$port"
+        if [ -n "$PY_H" ] && [ -d "$_hd" ] && ls "$_hd"/*.json >/dev/null 2>&1; then
+            _live="$("$PY_H" "$EVICT_DIR/server_holders.py" status "$port" 2>/dev/null | tr '\n' ';')"
+            printf '  :%s holders: %s\n' "$port" "${_live:-none live}"
+        else
+            printf '  :%s holders: unowned\n' "$port"
+        fi
+    done
     echo "RESULT: status only — ${COUNT} server(s) up, nothing evicted."
     exit 0
 fi
