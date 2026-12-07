@@ -84,6 +84,15 @@ def driver(events):
     return d
 
 
+def gate(events, walled_sid: str, is_alive):
+    """The launch decision: ("deliver", driver) iff the lineage's driver is a sid other than the
+    walled one AND is alive; else ("launch", None). A closed successor never blocks a launch."""
+    d = driver(events)
+    if d and d != walled_sid and is_alive(d):
+        return "deliver", d
+    return "launch", None
+
+
 def members(events) -> list:
     """Every sid named by wall / launch / recovered, first-seen order."""
     seen = []

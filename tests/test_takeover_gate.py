@@ -1,0 +1,156 @@
+"""Tests for the lineage launch gate in `fa-takeover auto` / `launch` (plan Task 3).
+
+One driver per lineage: no route may launch a successor while the lineage's driver is a live
+successor other than the walled session. Windows go to the FA_NOTIFY_SINK seam; the takeover
+root, HOME and the sessions registry are tmp_path (never the live ones).
+Run: pytest tests/test_takeover_gate.py -q
+"""
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "tests"))
+sys.path.insert(0, str(REPO / "bin"))
+from test_fa_takeover_auto import auto_env, ft, make_package, window_records  # noqa: E402
+import fa_lineage as fl  # noqa: E402
+
+DEAD_PID = 999_999  # far above macOS pid_max (99998): never a live process
+
+
+def _alive_set(*sids):
+    return lambda s: s in sids
+
+
+def _register(home: Path, sid: str, pid: int):
+    d = home / ".claude" / "sessions"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{pid}.json").write_text(json.dumps({"sessionId": sid, "pid": pid, "name": "succ"}))
+
+
+def _src(pkg):
+    return pkg.manifest["source"]["session_id"]
+
+
+def _launches(root, lineage):
+    return [e for e in fl.read(root, lineage) if e.get("kind") == "launch"]
+
+
+def _windows(sink):
+    return [r for r in window_records(sink) if r.get("kind") == "window"]
+
+
+def _old_ts(minutes=30):
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
+
+
+# --- the pure gate -------------------------------------------------------------------
+
+def test_gate_launch_when_no_successor():
+    assert fl.gate([], "A", _alive_set()) == ("launch", None)
+    assert fl.gate([{"kind": "wall", "sid": "A"}], "A", _alive_set("A")) == ("launch", None)
+
+
+def test_gate_deliver_when_driver_successor_alive():
+    evs = [{"kind": "wall", "sid": "A"}, {"kind": "launch", "tk": "tk-1", "successor": "S1"}]
+    assert fl.gate(evs, "A", _alive_set("S1")) == ("deliver", "S1")
+    # the successor walling itself is the driver walling: launch its own successor
+    assert fl.gate(evs, "S1", _alive_set("S1")) == ("launch", None)
+
+
+def test_gate_after_recovery_launches():
+    evs = [{"kind": "wall", "sid": "A"}, {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "recovered", "sid": "A", "why": "new_key"}, {"kind": "wall", "sid": "A"}]
+    assert fl.gate(evs, "A", _alive_set("S1", "A")) == ("launch", None)
+
+
+# --- the gate on the real launch routes ------------------------------------------------
+
+def test_gate_closed_driver_launches(tmp_path, monkeypatch):
+    """A successor whose process is gone (dead pid in the registry) is never 'alive'."""
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    src = _src(pkg)
+    fl.append(root, src, {"kind": "wall", "sid": src, "ts": _old_ts(40)})
+    fl.append(root, src, {"kind": "launch", "tk": "tk-old", "successor": "S1-closed",
+                          "route": "r", "ts": _old_ts(30)})
+    _register(tmp_path, "S1-closed", DEAD_PID)
+    assert fl.live_name("S1-closed", tmp_path / ".claude" / "sessions") is None
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    assert len(_windows(sink)) == 1
+    assert len(_launches(root, src)) == 2
+
+
+def test_fresh_launch_counts_alive_during_startup(tmp_path, monkeypatch):
+    """A successor launched seconds ago has no registry file yet: still the driver."""
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    (root / ".launched" / _src(pkg)).unlink()  # only the gate stands between us and a 2nd launch
+    pkg2, _ = make_package(tmp_path)
+    assert ft.main(["auto", pkg2.takeover_id]) == ft.EXIT_REFUSED
+    assert len(_windows(sink)) == 1
+
+
+def test_launch_passes_session_id_and_journals_it(tmp_path, monkeypatch):
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    argv = _windows(sink)[0]["argv"]
+    succ = argv[argv.index("--session-id") + 1]
+    assert argv.index("--session-id") > argv.index("--")  # forwarded to claude, not the launcher
+    (ev,) = _launches(root, _src(pkg))
+    assert ev["successor"] == succ and ev["tk"] == pkg.takeover_id and ev["route"]
+    assert fl.driver(fl.read(root, _src(pkg))) == succ
+
+
+def test_every_launch_route_appends_launch_event_once(tmp_path, monkeypatch):
+    """auto, manual launch and auto --released: while S1 lives, exactly one launch per lineage."""
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    src = _src(pkg)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    (ev,) = _launches(root, src)
+    _register(tmp_path, ev["successor"], os.getpid())  # S1 is alive
+    for argv in (["auto", "{tk}"], ["launch", "{tk}"], ["auto", "{tk}", "--released"]):
+        claim = root / ".launched" / src
+        if claim.exists():
+            claim.unlink()  # the per-episode claim is not what we test: only the gate remains
+        pkg_n, _ = make_package(tmp_path)
+        rc = ft.main([a.replace("{tk}", pkg_n.takeover_id) for a in argv])
+        assert rc == ft.EXIT_REFUSED, argv
+    assert len(_launches(root, src)) == 1
+    assert len(_windows(sink)) == 1
+
+
+def test_released_still_gated(tmp_path, monkeypatch, capsys):
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    src = _src(pkg)
+    fl.append(root, src, {"kind": "launch", "tk": "tk-0", "successor": "S1", "route": "r"})
+    _register(tmp_path, "S1", os.getpid())
+    assert ft.main(["auto", pkg.takeover_id, "--released"]) == ft.EXIT_REFUSED
+    assert _windows(sink) == []
+    assert "S1" in capsys.readouterr().err
+
+
+def test_handoff_has_lineage_section(tmp_path, monkeypatch):
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    src = _src(pkg)
+    fl.append(root, src, {"kind": "wall", "sid": src})
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    (ev,) = _launches(root, src)
+    h = (root / pkg.takeover_id / "handoff.md").read_text()
+    assert "TAKEOVER-NONCE: " in h  # verify still finds its nonce
+    sec = h.split("\n## Lineage\n", 1)[1]
+    assert ev["successor"][:8] in sec and src[:8] in sec
+    assert "driver" in sec

@@ -203,6 +203,9 @@ def test_resumed_session_gets_a_new_successor_on_a_new_wall(tmp_path, monkeypatc
     first, root = make_package(tmp_path)
     sink = tmp_path / "sink.jsonl"
     auto_env(tmp_path, monkeypatch, sink)
+    # 0.75.0 gate: a new episode launches only once the first successor has ENDED (no registry
+    # entry, no startup grace); a LIVE first successor gets a delta instead (test_takeover_gate.py)
+    monkeypatch.setattr(ft, "STARTUP_GRACE_S", 0)
     assert ft.main(["auto", first.takeover_id]) == 0
     second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
     assert ft.main(["auto", second.takeover_id]) == 0
@@ -661,6 +664,9 @@ def test_not_started_release_keeps_a_newer_claim(tmp_path, monkeypatch):
     first, root = make_package(tmp_path)
     sink = tmp_path / "sink.jsonl"
     auto_env(tmp_path, monkeypatch, sink)
+    # 0.75.0 gate: a new episode launches only once the first successor has ENDED (no registry
+    # entry, no startup grace); a LIVE first successor gets a delta instead (test_takeover_gate.py)
+    monkeypatch.setattr(ft, "STARTUP_GRACE_S", 0)
     assert ft.main(["auto", first.takeover_id]) == 0
     second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
     assert ft.main(["auto", second.takeover_id]) == 0
@@ -819,6 +825,9 @@ def _race_new_episode(tmp_path, monkeypatch, n=4):
     first, root = make_package(tmp_path)
     sink = tmp_path / "sink.jsonl"
     auto_env(tmp_path, monkeypatch, sink)
+    # 0.75.0 gate: a new episode launches only once the first successor has ENDED (no registry
+    # entry, no startup grace); a LIVE first successor gets a delta instead (test_takeover_gate.py)
+    monkeypatch.setattr(ft, "STARTUP_GRACE_S", 0)
     assert ft.main(["auto", first.takeover_id]) == 0          # the old episode holds the claim
     second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
     monkeypatch.setattr(ft, "_resumed_since", lambda *_a: True)
@@ -892,6 +901,9 @@ def test_distinct_id_racers_launch_once(tmp_path, monkeypatch):
     first, root = make_package(tmp_path)
     sink = tmp_path / "sink.jsonl"
     auto_env(tmp_path, monkeypatch, sink)
+    # 0.75.0 gate: a new episode launches only once the first successor has ENDED (no registry
+    # entry, no startup grace); a LIVE first successor gets a delta instead (test_takeover_gate.py)
+    monkeypatch.setattr(ft, "STARTUP_GRACE_S", 0)
     assert ft.main(["auto", first.takeover_id]) == 0
     # real clock order: first launch < resumed reply < new wall < the racers' launches. A reply
     # stamped in the future reads as "after" racer A's claim, and B launches on timing alone.

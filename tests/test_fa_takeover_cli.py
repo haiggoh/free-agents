@@ -144,7 +144,8 @@ def test_launch_passes_plan_mode(tmp_path):
     argv = stub_out.read_text().splitlines()
     assert "--" in argv
     dd = argv.index("--")
-    assert argv[dd + 1:] == ["--permission-mode", "plan"]
+    assert argv[dd + 1:dd + 3] == ["--permission-mode", "plan"]
+    assert argv[dd + 3] == "--session-id" and len(argv[dd + 4]) == 36  # 0.75.0: id fixed at launch
     assert "--effort" in argv and argv[argv.index("--effort") + 1] == "max"
     prompt = argv[argv.index("--prompt") + 1]
     assert str(handoff) in prompt and "follow it exactly" in prompt
