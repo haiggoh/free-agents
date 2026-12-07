@@ -7,7 +7,7 @@ Subcommands: capture SESSION_ID|TRANSCRIPT --route ALIAS [--cwd DIR] [--allow-fi
 [--timeout SECS] · list · show TAKEOVER_ID
 
 Exit codes: 0 ok · 2 usage · 3 refused (CaptureRefused) · 4 not found · 5 not
-delivered/not read · 6 needs a TTY.
+delivered/not read · 6 needs a TTY · 7 takeover held (a premature-wall hold is running).
 
 Environment: FA_TAKEOVER_DIR (takeover state root, override of the XDG default —
 an invalid value aborts loudly), FA_TAKEOVER_LAUNCHER (launch-remote-window.sh override),
@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -54,6 +54,7 @@ SESSION_IDENTITY_VARS = (
     "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_PROJECT_DIR")
 
 EXIT_OK, EXIT_USAGE, EXIT_REFUSED, EXIT_NOT_FOUND, EXIT_NOT_DELIVERED, EXIT_NO_TTY = 0, 2, 3, 4, 5, 6
+EXIT_HELD = fa_lineage.EXIT_HELD  # 0.75.0 Task 5: a premature-wall hold ran — nothing launched
 
 LAUNCH_PROMPT = ("Read {handoff} first and follow it exactly: adopt its standing rules, "
                  "produce the reconciliation, then wait.")
@@ -137,6 +138,47 @@ def _refuse_driver_alive(lineage: str, drv: str) -> int:
     print(f"fa-takeover: lineage {lineage[:8]} is driven by live successor {drv[:8]} — not launching "
           f"a second successor (fa_lineage show {lineage})", file=sys.stderr)
     return EXIT_REFUSED
+
+
+# 0.75.0 Task 5: the premature-wall hold. AFTER the lineage gate (so a held package still
+# refuses a second successor) and BEFORE the claim lock — a claim here would make the later
+# `auto --released` find its own claim and refuse.
+HOLD_NOTICE = ("Takeover held: this looks like an early stop (the same key is still in use "
+               "by another session). It starts by {hhmm} at the latest.")
+
+
+def _hold_check(root: Path, lineage: str, events, source_sid: str, tk: str) -> str:
+    """The hold notice when this wall looks premature, else "" (launch now).
+
+    Evidence: another session is still spending on the SAME key today. No hint (a wall we
+    cannot attribute) or nobody else on the key is no evidence, and no evidence launches.
+    """
+    hint = fa_lineage.wall_hint_for(events, tk)
+    if not hint:
+        return ""
+    ledger = fa_lineage.read_ledger(fa_lineage.ledger_dir(),
+                                    datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    others = fa_lineage.same_key_others(ledger, hint, source_sid)
+    if not others:
+        return ""
+    cap_s = fa_lineage.hold_tunables()["cap"]
+    cap_at = (fa_lineage.first_wall_ts(events, tk) or datetime.now(timezone.utc)) \
+        + timedelta(seconds=cap_s)
+    # ruling 4: the snapshot is the watcher's baseline (capped: a line stays < 4000 bytes)
+    fa_lineage.append(root, lineage, {
+        "kind": "held", "tk": tk, "hint": hint, "sid": source_sid,
+        "cap_at": cap_at.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "snapshot": dict(list(others.items())[:fa_lineage.SNAPSHOT_MAX_SIDS])})
+    if os.environ.get("FA_HOLD_SPAWN") != "0":  # the test seam: record nothing, spawn nothing
+        log = open(root / "hold.log", "a", encoding="utf-8")
+        try:
+            subprocess.Popen([sys.executable,
+                              str(Path(__file__).resolve().parent / "takeover-hold.py"),
+                              "--hold", lineage, tk],
+                             start_new_session=True, stdout=log, stderr=log)
+        finally:
+            log.close()
+    return HOLD_NOTICE.format(hhmm=cap_at.strftime("%H:%M"))
 
 
 def _launch_event(tk: str, succ: str, route: str) -> dict:
@@ -408,6 +450,13 @@ def cmd_auto(args) -> int:
     lineage, events, decision, drv = _gate(root, manifest)
     if decision == "deliver":
         return _refuse_driver_alive(lineage, drv)
+    # Task 5: a wall whose key is still spending elsewhere today looks premature — hold it
+    # (EXIT_HELD 7). --released is the watcher/backstop arriving: it skips ONLY this.
+    if not args.released:
+        notice = _hold_check(root, lineage, events, source_sid_of(manifest), args.takeover_id)
+        if notice:
+            print(f"fa-takeover: {notice}")
+            return EXIT_HELD
     source_sid = (manifest.get("source") or {}).get("session_id") or "unknown"
     launched = root / ".launched"
     claim = launched / source_sid
@@ -739,12 +788,15 @@ def build_parser() -> argparse.ArgumentParser:
         description="Deterministic budget-wall takeover: capture a transcript into a "
                     "package, launch a free successor in a real window, verify delivery "
                     "and reading. Exit codes: 0 ok, 2 usage, 3 refused, 4 not found, "
-                    "5 not delivered/not read, 6 needs a TTY.",
+                    "5 not delivered/not read, 6 needs a TTY, 7 held (premature-wall hold).",
         epilog="Env: FA_TAKEOVER_DIR (state root override; invalid aborts loudly), "
                "FA_TAKEOVER_LAUNCHER, FA_TAKEOVER_ROUTE, XDG_STATE_HOME, "
                "FA_NOTIFY_SINK (record window opens instead of opening one), "
                "FA_TAKEOVER_DETACHED_VERIFY=0 (skip the detached verify spawn), "
-               "LA_SESSION_MENU_CONFIG_DIR, FA_AUTO_TAKEOVER (0/1; anything else aborts loudly).")
+               "LA_SESSION_MENU_CONFIG_DIR, FA_AUTO_TAKEOVER (0/1; anything else aborts loudly), "
+               "FA_HOLD_POLL_S/FA_HOLD_QUIET_S/FA_HOLD_CAP_S (30/300/600; positive integers, "
+               "anything else aborts loudly), FA_COST_LEDGER_DIR (default ~/.claude/cost-ledger), "
+               "FA_HOLD_SPAWN=0 (record no hold watcher — the test seam).")
     sub = p.add_subparsers(dest="command", required=True)
 
     c = sub.add_parser("capture", help="build a takeover package from SESSION_ID or a transcript path")
