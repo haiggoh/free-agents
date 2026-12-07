@@ -275,8 +275,9 @@ Gaps and fixes:
    resumed session. Discriminant: the registry entry's `startedAt` is AFTER the kill timestamp ->
    a resumed process, not a lingering corpse -> not a resume CANDIDATE, but FLAGGED (user,
    2026-12-07): one side-note line after the candidates — "<title> (<sid8>) was resumed at HH:MM
-   but has done nothing since. Check that window." Plain wording only — nothing that reads as
-   permission to ignore it (user, 2026-12-07). A
+   but has done nothing since. You may want to look at it." Plain wording, phrased as a
+   suggestion — never an order, and nothing that reads as permission to ignore it (user,
+   2026-12-07). A
    side note, never a candidate, never a picker row, never outranks the actual suggestion; shown
    until the session produces a reply or its process ends.
 2. **Resumed under a new id** (fork / in-app `/resume` semantics, Phase 0 verifies): the old
