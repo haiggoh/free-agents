@@ -4,6 +4,7 @@ Every test uses a fresh tmp_path as the takeover root (never the live root).
 Run: pytest tests/test_fa_lineage.py -q
 """
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -45,14 +46,60 @@ def test_read_skips_garbage_and_truncated_lines(tmp_path):
     assert [e["kind"] for e in evs] == ["wall", "launch"]
 
 
+def _encoded_len(ev):
+    return len((json.dumps(ev, ensure_ascii=True, sort_keys=True) + "\n").encode("ascii"))
+
+
 def test_append_refuses_oversize(tmp_path):
+    """M1 R1b: the boundary is exact — 4000 bytes accepted, 4001 refused (nothing written)."""
+    base = {"kind": "wall", "line": "", "ts": "2026-12-07T10:00:00Z"}
+    n = 4000 - _encoded_len(base)
+    ok = dict(base, line="x" * n)
+    assert _encoded_len(ok) == 4000
+    fl.append(tmp_path, "A", ok)
     try:
-        fl.append(tmp_path, "A", {"kind": "wall", "line": "x" * 5000})
+        fl.append(tmp_path, "A", dict(base, line="x" * (n + 1)))
     except ValueError:
         pass
     else:
-        raise AssertionError("oversize line must raise ValueError")
-    assert fl.read(tmp_path, "A") == []
+        raise AssertionError("a 4001-byte line must raise ValueError")
+    assert len(fl.read(tmp_path, "A")) == 1
+
+
+def test_append_is_one_write_on_an_o_append_fd(tmp_path, monkeypatch):
+    """M1 R1c: atomicity under concurrent writers = ONE os.write of the whole line on O_APPEND."""
+    opens, writes = [], []
+    real_open, real_write = fl.os.open, fl.os.write
+
+    def rec_open(path, flags, *a):
+        fd = real_open(path, flags, *a)
+        opens.append((fd, flags))
+        return fd
+
+    def rec_write(fd, data):
+        writes.append((fd, bytes(data)))
+        return real_write(fd, data)
+    monkeypatch.setattr(fl.os, "open", rec_open)
+    monkeypatch.setattr(fl.os, "write", rec_write)
+    ev = fl.append(tmp_path, "A", {"kind": "wall", "sid": "A"})
+    (fd, flags), = opens
+    assert flags & os.O_APPEND and flags & os.O_CREAT
+    assert [w for w in writes if w[0] == fd] == [(fd, (json.dumps(ev, ensure_ascii=True, sort_keys=True) + "\n").encode())]
+
+
+def test_live_name_guards(tmp_path):
+    """M1 R5: pid 0 / negative / non-int / corrupt JSON never count; ANY live file for the id does."""
+    d = tmp_path / "sessions"
+    d.mkdir()
+    for i, pid in enumerate((0, -1, "123", None)):
+        (d / f"bad{i}.json").write_text(json.dumps({"sessionId": "S", "pid": pid}))
+    (d / "trunc.json").write_text('{"sessionId": "S", "pid": ')
+    assert fl.live_name("S", d) is None
+    (d / "dead.json").write_text(json.dumps({"sessionId": "S", "pid": 999_999}))
+    assert fl.live_name("S", d) is None
+    (d / "live.json").write_text(json.dumps({"sessionId": "S", "pid": os.getpid(), "name": "n"}))
+    assert fl.live_name("S", d) == "n"
+    assert fl.live_name("", d) is None
 
 
 def test_driver_fold():
