@@ -4,7 +4,8 @@
 Subcommands: capture SESSION_ID|TRANSCRIPT --route ALIAS [--cwd DIR] [--allow-findings]
 [--dry-run] [--json] [--scan] · launch TAKEOVER_ID [--effort LEVEL] · auto TAKEOVER_ID
 [--effort LEVEL] (deterministic auto successor) · verify TAKEOVER_ID
-[--timeout SECS] · list · show TAKEOVER_ID
+[--timeout SECS] · list · show TAKEOVER_ID · takeback SESSION_ID_OR_PREFIX (manual
+take-back: journals recovered(manual), which stands down a live successor)
 
 Exit codes: 0 ok · 2 usage · 3 refused (CaptureRefused) · 4 not found · 5 not
 delivered/not read · 6 needs a TTY.
@@ -733,6 +734,64 @@ def cmd_show(args) -> int:
     return EXIT_OK
 
 
+def _known_sids(root: Path) -> set:
+    """Every session id the lineage journals know: journal roots plus every sid/successor."""
+    sids = set()
+    try:
+        files = sorted((root / "lineage").glob("*.jsonl"))
+    except OSError:
+        files = []
+    for f in files:
+        sids.add(f.stem)
+        for ev in fa_lineage.read(root, f.stem):
+            for k in ("sid", "successor"):
+                v = ev.get(k)
+                if isinstance(v, str) and v:
+                    sids.add(v)
+    return sids
+
+
+def cmd_takeback(args) -> int:
+    """0.75.0 Task 4: manual take-back (§4.1a.3) — journal recovered(manual), which moves the
+    driver; a live successor learns it from the journal on its next turn."""
+    root = _root()
+    want = args.session
+    known = _known_sids(root)
+    if want in known:
+        sid = want
+    else:
+        matches = sorted(s for s in known if s.startswith(want))
+        if not matches:
+            print(f"fa-takeover: no lineage session matching {want!r} under {root}",
+                  file=sys.stderr)
+            return EXIT_NOT_FOUND
+        if len(matches) > 1:
+            print(f"fa-takeover: {want!r} is ambiguous: "
+                  + ", ".join(m[:8] for m in matches), file=sys.stderr)
+            return EXIT_USAGE
+        sid = matches[0]
+    lineage = fa_lineage.lineage_root_for(root, sid)
+    fa_lineage.append(root, lineage, {"kind": "recovered", "sid": sid, "why": "manual"})
+    events = fa_lineage.read(root, lineage)
+    succ = None
+    for e in reversed(events):
+        if e.get("kind") == "launch" and e.get("successor"):
+            succ = e["successor"]
+            break
+    alive = fa_lineage.live_name(succ, _home() / ".claude" / "sessions") if succ else None
+    if succ and alive:
+        # Task 6: deliver(root, lineage, succ, "standdown", "...") here
+        print(f"fa-takeover: takeback recorded — {sid[:8]} is the driver of lineage {lineage[:8]} "
+              f"again (recovered: manual); successor {succ[:8]} was asked to stand down")
+    elif succ:
+        print(f"fa-takeover: takeback recorded — {sid[:8]} is the driver of lineage {lineage[:8]} "
+              f"again (recovered: manual); successor {succ[:8]} is not running")
+    else:
+        print(f"fa-takeover: takeback recorded — {sid[:8]} is the driver of lineage {lineage[:8]} "
+              f"again (recovered: manual); no successor on record")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="fa-takeover",
@@ -790,6 +849,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("show", help="show one package's manifest")
     s.add_argument("takeover_id")
     s.set_defaults(func=cmd_show)
+
+    tb = sub.add_parser("takeback", help="manual take-back (§4.1a.3): journal recovered(manual) "
+                                        "for a session, which stands down a live successor")
+    tb.add_argument("session", help="session id or a unique prefix of one known to the lineage journals")
+    tb.set_defaults(func=cmd_takeback)
     return p
 
 

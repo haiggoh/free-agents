@@ -7,6 +7,7 @@ Run: pytest tests/test_takeover_gate.py -q
 """
 import json
 import os
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -204,3 +205,66 @@ def test_capture_route_is_gated(tmp_path, monkeypatch):
         assert rc == 0
         assert len(_windows(sink)) == (0 if alive else 1), alive
         assert len(_launches(root, "sess-bw")) == (1 if alive else 2), alive
+
+
+# --- 0.75.0 Task 4: `fa-takeover takeback <sid-or-prefix>` ----------------------------------
+
+SN_HOOK = REPO / "hooks" / "superseded-notice.py"
+
+
+def _hook_env(tmp_path, **extra):
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("FA_TAKEOVER_DIR", "XDG_STATE_HOME", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")}
+    env.update(HOME=str(tmp_path), FA_TAKEOVER_DIR=str(tmp_path / "takeovers"))
+    env.update(extra)
+    return env
+
+
+def _run_notice_hook(tmp_path, sid, **extra):
+    r = subprocess.run([sys.executable, str(SN_HOOK)],
+                       input=json.dumps({"session_id": sid, "hook_event_name": "UserPromptSubmit",
+                                         "prompt": "x"}),
+                       capture_output=True, text=True, env=_hook_env(tmp_path, **extra), timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+
+
+def test_takeback_moves_driver_and_stands_down(tmp_path, monkeypatch, capsys):
+    src = "aaaaaaaa-1111-2222-3333-444444444444"
+    s1 = "bbbbbbbb-1111-2222-3333-444444444444"
+    root = tmp_path / "takeovers"
+    fl.append(root, src, {"kind": "wall", "sid": src, "key_hint": "AAAA", "uuid": "w1", "ts": _old_ts(40)})
+    fl.append(root, src, {"kind": "launch", "tk": "tk-1", "successor": s1, "route": "r", "ts": _old_ts(30)})
+    _register(tmp_path, s1, os.getpid())  # the successor is alive
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("FA_TAKEOVER_DIR", str(root))
+    assert ft.main(["takeback", src[:8]]) == 0  # a unique prefix resolves
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1 and src[:8] in out and s1[:8] in out  # exactly one line
+    evs = fl.read(root, src)
+    (rec,) = [e for e in evs if e["kind"] == "recovered"]
+    assert rec["sid"] == src and rec["why"] == "manual"
+    assert fl.driver(evs) == src
+    text = _run_notice_hook(tmp_path, s1)  # the live successor's next turn gets the stand-down
+    assert f"Your source session {src[:8]} is working again (manual)." in text
+    assert "Please stop driving the branch" in text
+
+
+def test_takeback_unknown_and_ambiguous(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "takeovers"
+    s1 = "aaaa1111-0000-0000-0000-000000000000"
+    s2 = "aaaa2222-0000-0000-0000-000000000000"
+    fl.append(root, s1, {"kind": "wall", "sid": s1})
+    fl.append(root, s2, {"kind": "wall", "sid": s2})
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("FA_TAKEOVER_DIR", str(root))
+    assert ft.main(["takeback", "zzzz"]) == ft.EXIT_NOT_FOUND
+    assert "no lineage session" in capsys.readouterr().err
+    assert ft.main(["takeback", "aaaa"]) == ft.EXIT_USAGE  # ambiguous prefix
+    assert "ambiguous" in capsys.readouterr().err
+
+
+def test_takeback_help():
+    r = subprocess.run([sys.executable, str(REPO / "bin" / "fa-takeover"), "takeback", "--help"],
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0 and "takeback" in r.stdout and "session" in r.stdout.lower()
