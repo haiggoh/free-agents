@@ -26,7 +26,9 @@ def _iso(dt):
 
 
 def env_for(tmp_path, **extra):
-    env = {k: v for k, v in os.environ.items() if k not in ("FA_TAKEOVER_DIR", "XDG_STATE_HOME")}
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("FA_TAKEOVER_DIR", "XDG_STATE_HOME",
+                        "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")}  # never leak the real key
     env.update(HOME=str(tmp_path / "home"), FA_TAKEOVER_DIR=str(tmp_path / "takeovers"))
     env.update(extra)
     return env
@@ -34,7 +36,8 @@ def env_for(tmp_path, **extra):
 
 def run(tmp_path, stdin, *args, **env_extra):
     (tmp_path / "home").mkdir(exist_ok=True)
-    return subprocess.run([sys.executable, str(HOOK), *args], input=stdin, capture_output=True,
+    hook = Path(os.environ.get("SN_HOOK") or HOOK)  # SN_HOOK: RED-on-db471d5 receipt seam
+    return subprocess.run([sys.executable, str(hook), *args], input=stdin, capture_output=True,
                           text=True, env=env_for(tmp_path, **env_extra), timeout=30)
 
 
@@ -354,3 +357,182 @@ def test_standdown_ignores_other_sessions_packages(tmp_path):
                     lines=[_wall(T0), _reply(T1)])
     _source_session_file(tmp_path, os.getpid())
     silent(run(tmp_path, payload(sid=SUCC)))
+
+
+# --- 0.75.0 Task 4: revival classification from the lineage journal --------------------
+
+sys.path.insert(0, str(REPO / "bin"))
+import fa_lineage as fl  # noqa: E402
+
+DT0 = datetime(2026, 12, 7, 8, 0, tzinfo=timezone.utc)
+# M2-F2 lesson applied: never date-lock. Short-revival walls are 5 min before REAL now (reset can
+# never have passed); the reset test's wall is 26 h back (reset has always passed by now).
+DT_SHORT = datetime.now(timezone.utc) - timedelta(minutes=5)
+DT_RESET = datetime.now(timezone.utc) - timedelta(hours=26)
+FAKE_TOKEN = "sk-test-xxxxAAAA"          # key hint AAAA
+OTHER_TOKEN = "sk-test-yyyyBBBB"         # key hint BBBB (a NEW key)
+S2 = "6da240e4-47ee-4b65-b3cd-56a8b3f34913"
+
+
+def run_as(tmp_path, sid, token: "str | None" = FAKE_TOKEN, *args):
+    """Run the hook as `sid` with a FAKE key token (hint from its last 4 chars); token=None
+    simulates an unreadable key (apiKeyHelper)."""
+    extra = {"ANTHROPIC_AUTH_TOKEN": token} if token is not None else {}
+    return run(tmp_path, payload(sid=sid), *args, **extra)
+
+
+def jwall(root, lineage, sid, *, hint="AAAA", ts=None, uuid="w-uuid-1", tk="tk-1"):
+    ts = ts or DT_SHORT
+    return fl.append(root, lineage, {"kind": "wall", "sid": sid, "key_hint": hint, "tk": tk,
+                                     "line": 1, "uuid": uuid, "ts": _iso(ts)})
+
+
+def jlaunch(root, lineage, tk, succ):
+    return fl.append(root, lineage, {"kind": "launch", "tk": tk, "successor": succ,
+                                     "route": "r", "ts": _iso(DT0)})
+
+
+def jheld(root, lineage, tk):
+    return fl.append(root, lineage, {"kind": "held", "tk": tk, "hint": "AAAA",
+                                     "cap_at": _iso(DT0 + timedelta(hours=1)),
+                                     "snapshot": {"sess-live": 9.0}, "ts": _iso(DT0)})
+
+
+def test_short_revival_does_not_stand_down_successor(tmp_path):
+    """Same key, no reset since the wall -> short revival: the successor is NOT told to stand
+    down (slice-1's any-revival trigger is gone); the source gets the superseded text plus the
+    takeback command and the nearly-used-up line (a held package has no release yet)."""
+    root = tmp_path / "takeovers"
+    plant_successor(tmp_path, lines=[_wall(T0), _reply(T1)])   # legacy package for SUCC
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    jheld(root, SRC, "tk-1")
+    _source_session_file(tmp_path, os.getpid())
+    _session_file(tmp_path, os.getpid())
+    text = notice(run_as(tmp_path, SRC))                        # same key, pre-reset
+    assert "superseded" in text.lower() and "takeback" in text
+    assert "nearly used up" in text
+    evs = fl.read(root, SRC)
+    assert evs[-1]["kind"] == "revived" and evs[-1]["class"] == "short"
+    assert not any(e["kind"] == "recovered" for e in evs)
+    assert fl.driver(evs) == SUCC                               # driver unchanged
+    silent(run_as(tmp_path, SUCC, token=OTHER_TOKEN))           # NO stand-down on short revival
+
+
+def test_true_recovery_new_key_stands_down_successor(tmp_path):
+    """New key -> true recovery: recovered + cancelled{held}, driver moves back to the source,
+    the source says it is the driver again, and the live successor gets the (request-worded)
+    stand-down text on its next turn."""
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    jheld(root, SRC, "tk-1")
+    _session_file(tmp_path, os.getpid())                        # successor alive
+    text = notice(run_as(tmp_path, SRC, token=OTHER_TOKEN))     # hint BBBB != AAAA
+    assert "working again" in text and "new key" in text and "asked to stand down" in text
+    evs = fl.read(root, SRC)
+    kinds = [e["kind"] for e in evs]
+    assert "revived" not in kinds
+    rec = next(e for e in evs if e["kind"] == "recovered")
+    assert rec["sid"] == SRC and rec["why"] == "new_key"
+    assert any(e["kind"] == "cancelled" and e["tk"] == "tk-1" and e["why"] == "recovered"
+               for e in evs)
+    assert fl.driver(evs) == SRC
+    sd = notice(run_as(tmp_path, SUCC))
+    assert "stop driving the branch" in sd and SRC[:8] in sd
+    assert "STAND DOWN" not in sd
+    marker = (root / ".stand-down-noticed" / SUCC).read_text().strip()
+    assert marker == rec["ts"]
+
+
+def test_reset_passed_same_key_is_true_recovery(tmp_path):
+    """Same key BUT the UTC reset (+10 min propagation) passed since the wall -> true recovery,
+    why="reset". The wall is from the previous UTC day so the real clock satisfies the rule."""
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA", ts=DT_RESET)
+    jlaunch(root, SRC, "tk-1", SUCC)
+    _session_file(tmp_path, os.getpid())
+    text = notice(run_as(tmp_path, SRC))                        # SAME key token
+    assert "working again" in text and "budget reset" in text
+    rec = next(e for e in fl.read(root, SRC) if e["kind"] == "recovered")
+    assert rec["why"] == "reset"
+    assert fl.driver(fl.read(root, SRC)) == SRC
+
+
+def test_unknown_key_is_short_and_says_so(tmp_path):
+    """Env key unreadable (apiKeyHelper) -> conservative short revival, driver unchanged, and
+    the notice says the key could not be read."""
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    _session_file(tmp_path, os.getpid())
+    text = notice(run_as(tmp_path, SRC, token=None))            # no readable key
+    assert "could not be read" in text
+    evs = fl.read(root, SRC)
+    assert evs[-1]["kind"] == "revived" and evs[-1]["class"] == "short"
+    assert fl.driver(evs) == SUCC
+
+
+def test_resumed_successor_after_newer_launch_gets_superseded(tmp_path):
+    """§4.1a.2: a successor the user closed and later resumes, after S2 took over, is told it is
+    superseded — the newer launch moved the driver and is newer than its last notice."""
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    jlaunch(root, SRC, "tk-2", S2)
+    text = notice(run_as(tmp_path, SUCC))
+    assert "superseded" in text.lower() and S2[:8] in text
+    assert fl.driver(fl.read(root, SRC)) == S2
+    silent(run_as(tmp_path, SUCC))                              # once per driver move
+
+
+def test_takeback_moves_driver_and_stands_down(tmp_path):
+    """`fa-takeover takeback <sid8>` — the manual take-back: appends recovered{why:"manual"},
+    moves the driver, prints one line; the live successor's next turn gets the stand-down."""
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    _session_file(tmp_path, os.getpid())
+    exe = [sys.executable, str(REPO / "bin" / "fa-takeover")]
+    r = subprocess.run(exe + ["takeback", SRC[:8]], capture_output=True, text=True,
+                       env=env_for(tmp_path), timeout=30)
+    assert r.returncode == 0, r.stderr
+    lines = [ln for ln in r.stdout.strip().splitlines() if ln.strip()]
+    assert len(lines) == 1, r.stdout
+    evs = fl.read(root, SRC)
+    rec = next(e for e in evs if e["kind"] == "recovered")
+    assert rec["sid"] == SRC and rec["why"] == "manual"
+    assert fl.driver(evs) == SRC
+    sd = notice(run_as(tmp_path, SUCC))
+    assert "stop driving the branch" in sd and SRC[:8] in sd
+
+
+def test_classified_once_per_wall(tmp_path):
+    """The classification marker (.revival-classified/<sid> = wall uuid) makes it once per wall."""
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA", uuid="w-uuid-9")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    _session_file(tmp_path, os.getpid())
+    notice(run_as(tmp_path, SRC, token=OTHER_TOKEN))
+    silent(run_as(tmp_path, SRC, token=OTHER_TOKEN))
+    revs = [e for e in fl.read(root, SRC) if e["kind"] == "revived" or e["kind"] == "recovered"]
+    assert len(revs) == 1, revs
+    marker = (root / ".revival-classified" / SRC).read_text().strip()
+    assert marker == "w-uuid-9"
+
+
+def test_notice_wording_has_no_orders(tmp_path):
+    """Constraint 4: no notice reads as an order or as permission to ignore a session."""
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    jheld(root, SRC, "tk-1")
+    _session_file(tmp_path, os.getpid())
+    _source_session_file(tmp_path, os.getpid())
+    texts = [notice(run_as(tmp_path, SRC))]
+    jwall(root, SRC, SRC, hint="AAAA", uuid="w-uuid-2", tk="tk-2")   # a fresh wall episode
+    texts.append(notice(run_as(tmp_path, SRC, token=OTHER_TOKEN)))
+    texts.append(notice(run_as(tmp_path, SUCC)))
+    for text in texts:
+        for banned in ("STAND DOWN", "must", "Check that window"):
+            assert banned not in text, (banned, text)

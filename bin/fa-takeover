@@ -782,6 +782,48 @@ def cmd_show(args) -> int:
     return EXIT_OK
 
 
+def cmd_takeback(args) -> int:
+    """0.75.0 Task 4: manual take-back — append recovered{why:"manual"} so the driver moves back
+    to this session; a live successor is stood down through the journal on its next hook turn."""
+    root = _root()
+    needle = args.session
+    found = None
+    try:
+        files = sorted((root / "lineage").glob("*.jsonl"))
+    except OSError:
+        files = []
+    for f in files:
+        if f.stem.startswith(needle):
+            found = (f.stem, f.stem)
+            break
+        for ev in fa_lineage.read(root, f.stem):
+            sid = ev.get("sid") or ev.get("successor")
+            if isinstance(sid, str) and sid.startswith(needle):
+                found = (f.stem, sid)
+                break
+        if found:
+            break
+    if found is None:
+        print(f"fa-takeover: no lineage session matches {needle!r}", file=sys.stderr)
+        return EXIT_NOT_FOUND
+    lineage, sid = found
+    events = fa_lineage.read(root, lineage)
+    drv_before = fa_lineage.driver(events)
+    fa_lineage.append(root, lineage, {"kind": "recovered", "sid": sid, "why": "manual"})
+    succ = None
+    if drv_before and drv_before != sid:
+        sessions = Path.home() / ".claude" / "sessions"
+        if fa_lineage.live_name(drv_before, sessions):
+            succ = drv_before
+    if succ:
+        print(f"fa-takeover: {sid[:8]} is the driver again (manual take-back); its successor "
+              f"{succ[:8]} was asked to stand down.")
+    else:
+        print(f"fa-takeover: {sid[:8]} is the driver again (manual take-back); no live successor "
+              f"to stand down.")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="fa-takeover",
@@ -842,6 +884,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("show", help="show one package's manifest")
     s.add_argument("takeover_id")
     s.set_defaults(func=cmd_show)
+
+    tb = sub.add_parser("takeback", help="manual take-back: append recovered{why:manual} and move "
+                                          "the driver back to this session (0.75.0)")
+    tb.add_argument("session", help="session id or a unique prefix of one")
+    tb.set_defaults(func=cmd_takeback)
     return p
 
 
