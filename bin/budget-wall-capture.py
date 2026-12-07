@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
@@ -388,6 +389,8 @@ def main(argv=None) -> int:
                         f.unlink()
                 except Exception:
                     pass
+        # Task 5: release any hold that outlived its cap while no watcher was running.
+        _release_overdue(root)
         if not _FROM_WATCHER:
             # 0.71.0 Task 4: the opt-out setting governs the watcher at EVERY session start
             # (NOT the --from-watcher path — launchd has no session to show a notice).
@@ -434,6 +437,22 @@ def _journal_wall(root, pkg, session_id, err_line, wall_text, records) -> None:
             "tk": pkg.takeover_id})
     except Exception as e:
         _log(root, f"budget-wall-capture: lineage journal append failed: {e!r}")
+
+
+def _release_overdue(root, *, run=None) -> None:
+    """0.75.0 Task 5: the hold's BACKSTOP — release every hold past its cap, exactly as the
+    watcher would (why="backstop"). Called at SessionStart (--pending) and after every
+    capture, so a hold never depends on the detached watcher having survived.
+    Fail-open: a release failure is logged only and never breaks the capture."""
+    try:
+        import takeover_hold
+        for f in sorted((root / "lineage").glob("*.jsonl")):
+            for kind, tk in fa_lineage.overdue(fa_lineage.read(root, f.stem),
+                                               datetime.now(timezone.utc)):
+                if kind == "hold":
+                    takeover_hold.release_hold(root, f.stem, tk, "backstop", run=run)
+    except Exception as e:
+        _log(root, f"budget-wall-capture: overdue hold release failed: {e!r}")
 
 
 def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
@@ -594,6 +613,7 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
         # (fail-open: any error keeps the manual path). `fa-takeover auto` is the single
         # launch decision point (opt-out / claim / superseded all checked there).
         auto_ran = False
+        auto_held = ""
         if auto_enabled:
             try:
                 r = subprocess.run([sys.executable,
@@ -601,13 +621,20 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
                                     "auto", pkg.takeover_id],
                                    capture_output=True, text=True, timeout=60)
                 auto_ran = r.returncode == 0
+                if r.returncode == fa_lineage.EXIT_HELD:
+                    # 0.75.0 Task 5: a premature-wall hold is running unless/until the watcher
+                    # releases it — that IS the outcome, not a failure
+                    out = r.stdout.strip().splitlines()
+                    auto_held = out[-1].removeprefix("fa-takeover: ").strip() if out else ""
                 if not auto_ran and r.stderr.strip():
                     _log(root, "fa-takeover auto: " + r.stderr.strip().splitlines()[-1])
             except Exception as e:
                 _log(root, f"auto path failed open: {e!r}")
         elif auto_err:
             _log(root, f"auto path aborted loudly: {auto_err}")
-        if auto_ran:
+        if auto_held:
+            _emit(root, _notice(session_id, "takeover held", route.alias, auto_held))
+        elif auto_ran:
             _emit(root, _notice(session_id, "successor launched", route.alias,
                                 f"Verify: fa-takeover verify {pkg.takeover_id}"))
         else:
@@ -623,6 +650,9 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
                                 f"Nothing was launched ({extra}). "
                                 f"Run: fa-takeover launch {pkg.takeover_id}"))
         _log(root, f"package: {out}")
+        # Task 5: AFTER this capture's own launch, so the newest package is launched by the
+        # path that reports on it — the backstop only ends a hold that would otherwise linger.
+        _release_overdue(root)
         return "done"
     except fa_capture.CaptureRefused as e:
         _settle(f"refused:{e.code}")

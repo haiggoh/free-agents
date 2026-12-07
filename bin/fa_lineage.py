@@ -9,7 +9,10 @@ line is skipped on read and never blocks a launch.
 
 Usage: fa_lineage.py [--help] | show ROOT_SID   (prints the ## Lineage section, read-only)
 Env:   FA_TAKEOVER_DIR (takeover root override; invalid aborts loudly), XDG_STATE_HOME, HOME
-       (session liveness: $HOME/.claude/sessions/*.json)
+       (session liveness: $HOME/.claude/sessions/*.json),
+       FA_COST_LEDGER_DIR (default ~/.claude/cost-ledger; set-but-relative aborts loudly),
+       FA_HOLD_POLL_S / FA_HOLD_QUIET_S / FA_HOLD_CAP_S (30 / 300 / 600; set-but-invalid aborts
+       loudly — see hold_tunables)
 """
 from __future__ import annotations
 
@@ -166,6 +169,134 @@ def live_name(sid, sessions_dir: Path):
             continue
         return d.get("name") or "unnamed"
     return None
+
+
+def parse_ts(value):
+    """An ISO-8601 ts (journal `ts`/`cap_at`) -> aware datetime, else None (never raises)."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+# ─── 0.75.0 Task 5: the premature-wall hold ───────────────────────────────────
+# A wall whose key is still spending TODAY is probably an early stop, not a budget wall.
+# The evidence is cost-tracker's ledger: FA_COST_LEDGER_DIR/<session_id>, one line per
+# snapshot, "<utc_date> <cum_usd> ... k=<hint>".
+
+LEDGER_DIR_ENV = "FA_COST_LEDGER_DIR"
+EXIT_HELD = 7  # shared with fa-takeover / budget-wall-capture: the hold ran, nothing launched
+HOLD_TUNABLES = (("poll", 30, "FA_HOLD_POLL_S"), ("quiet", 300, "FA_HOLD_QUIET_S"),
+                 ("cap", 600, "FA_HOLD_CAP_S"))
+SNAPSHOT_MAX_SIDS = 20  # a `held` line must stay under MAX_LINE_BYTES
+
+
+def _tunable(name: str, default: int) -> int:
+    """An explicit-but-invalid value aborts LOUDLY naming the variable (never a silent default:
+    a mistuned hold would release the successor too early or hold it forever)."""
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        v = int(raw)
+    except ValueError:
+        v = 0
+    if v <= 0:
+        raise ValueError(f"{name} must be a positive integer, got {raw!r}")
+    return v
+
+
+def hold_tunables() -> dict:
+    return {k: _tunable(env, d) for k, d, env in HOLD_TUNABLES}
+
+
+def ledger_dir() -> Path:
+    """$FA_COST_LEDGER_DIR, else ~/.claude/cost-ledger. Set-but-relative aborts loudly."""
+    raw = os.environ.get(LEDGER_DIR_ENV)
+    if raw:
+        p = Path(raw).expanduser()
+        if not p.is_absolute():
+            raise ValueError(f"{LEDGER_DIR_ENV} must be an absolute path, got {raw!r}")
+        return p
+    return Path(os.environ.get("HOME") or Path.home()) / ".claude" / "cost-ledger"
+
+
+def read_ledger(ledger_dir, today: str) -> dict:
+    """{sid: (cumulative, key_hint)}: each ledger file's LAST line dated `today`.
+
+    Any line that does not start with `today` and a number is skipped (a corrupt line never
+    holds a launch); a missing/unreadable dir is no evidence, not an error.
+    """
+    out = {}
+    try:
+        files = [f for f in sorted(Path(ledger_dir).iterdir()) if f.is_file()]
+    except OSError:
+        return {}
+    for f in files:
+        try:
+            raw = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in raw.splitlines():
+            parts = line.split()
+            if len(parts) < 2 or parts[0] != today:
+                continue
+            try:
+                cum = float(parts[1])
+            except ValueError:
+                continue
+            hint = next((t[2:] for t in parts[2:] if t.startswith("k=")), "")
+            out[f.name] = (cum, hint)
+    return out
+
+
+def same_key_others(ledger, hint, exclude_sid) -> dict:
+    """Every OTHER session still spending on this key today: {sid: cumulative}."""
+    if not hint:
+        return {}  # an unknown hint is no evidence — it never holds a launch
+    return {sid: v[0] for sid, v in ledger.items() if sid != exclude_sid and v[1] == hint}
+
+
+def wall_hint_for(events, tk) -> str:
+    """The key_hint of the `wall` of THIS package (Task 2 writes tk); "" when unknown."""
+    for ev in reversed(events):
+        if ev.get("kind") == "wall" and ev.get("tk") == tk and ev.get("key_hint"):
+            return ev["key_hint"]
+    return ""
+
+
+def first_wall_ts(events, tk):
+    """The FIRST `wall` ts of this package — the hold's cap counts from it."""
+    for ev in events:
+        if ev.get("kind") == "wall" and ev.get("tk") == tk:
+            return parse_ts(ev.get("ts"))
+    return None
+
+
+def newest_tk(events):
+    """The newest package named by a `wall` with a tk — what a release launches."""
+    tk = None
+    for ev in events:
+        if ev.get("kind") == "wall" and isinstance(ev.get("tk"), str) and ev["tk"]:
+            tk = ev["tk"]
+    return tk
+
+
+def overdue(events, now) -> list:
+    """Holds past their cap with no release/cancel: [("hold", tk)] — the SessionStart backstop.
+    (Task 6 adds ("ack", delta_id); nothing else is overdue yet.)"""
+    closed = {e.get("tk") for e in events if e.get("kind") in ("released", "cancelled")}
+    out = []
+    for ev in events:
+        tk = ev.get("tk")
+        if ev.get("kind") != "held" or not tk or tk in closed:
+            continue
+        cap = parse_ts(ev.get("cap_at"))
+        if cap is not None and now >= cap:
+            out.append(("hold", tk))
+    return out
 
 
 def render_lineage_section(events, is_alive) -> str:
