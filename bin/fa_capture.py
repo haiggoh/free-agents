@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fa_lineage
 import fa_transcript
 
 # Receipt 1 Q1 (2026-11-19, fake loopback upstream, --mode ok, engine 2.1.327): the single
@@ -67,6 +68,14 @@ class Package:
 def estimate_tokens(text: str) -> int:
     """Rough char-based estimate, labelled as an estimate in the manifest."""
     return math.ceil(len(text) / 4)
+
+
+def _lineage_root(root, sid: str) -> str:
+    """fa_lineage.lineage_root_for, never raising: an unresolvable root falls back to sid."""
+    try:
+        return fa_lineage.lineage_root_for(root if root is not None else default_root(), sid)
+    except Exception:
+        return sid
 
 
 def default_root() -> Path:
@@ -309,7 +318,7 @@ def _git_state(cwd) -> dict:
 def build_package(transcript_path: str, *, cwd=None, dest_route: str,
                   dest_window_tokens: int, base_overhead_tokens: int, reason: str,
                   scanner=None, allow_findings: bool = False, now=None,
-                  mode: str = "reconcile") -> Package:
+                  mode: str = "reconcile", root=None) -> Package:
     now = now or datetime.now(timezone.utc)
     if mode not in ("reconcile", "continue"):
         raise ValueError(f"unknown handoff mode {mode!r} (expected 'reconcile' or 'continue')")
@@ -399,6 +408,8 @@ def build_package(transcript_path: str, *, cwd=None, dest_route: str,
         "nonce_sha256": hashlib.sha256(nonce.encode()).hexdigest(),
         "created_at": now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         "reason": reason,
+        # 0.75.0: the lineage this package belongs to (a successor inherits its source's root)
+        "lineage_root": _lineage_root(root, sid),
         "source": {
             "session_id": sid,
             # realpath: _successor_transcript compares against globbed realpaths, so a

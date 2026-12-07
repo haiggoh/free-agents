@@ -111,6 +111,48 @@ def test_idempotent_second_fire(tmp_path, monkeypatch):
     assert out2 == ""
 
 
+# --- 0.75.0 Task 2: the capture journals the wall; the manifest names its lineage ---------
+
+def _lineage():
+    sys.path.insert(0, str(REPO / "bin"))
+    import fa_lineage
+    return fa_lineage
+
+
+def test_manifest_has_lineage_root(tmp_path, monkeypatch):
+    fl = _lineage()
+    rc, _ = run_hook(payload(), base_env(tmp_path), monkeypatch)  # source = a root
+    assert rc == 0
+    (pkg,) = packages(tmp_path)
+    assert json.loads((pkg / "manifest.json").read_text())["lineage_root"] == "sess-bw"
+    # source = a successor that A's journal launched: it inherits A's lineage
+    t2 = tmp_path / "t2"
+    t2.mkdir()
+    root = t2 / "takeovers"
+    fl.append(root, "A", {"kind": "launch", "tk": "tk-x", "successor": "sess-bw", "route": "r"})
+    rc, _ = run_hook(payload(), base_env(t2), monkeypatch)
+    assert rc == 0
+    (pkg,) = packages(t2)
+    assert json.loads((pkg / "manifest.json").read_text())["lineage_root"] == "A"
+    assert [e["kind"] for e in fl.read(root, "A")] == ["launch", "wall"]
+    assert fl.read(root, "sess-bw") == []
+
+
+def test_capture_appends_wall_event_once(tmp_path, monkeypatch):
+    fl = _lineage()
+    env = base_env(tmp_path)
+    run_hook(payload(), env, monkeypatch)
+    run_hook(payload(), env, monkeypatch)  # same wall spooled twice: the .seen claim dedupes
+    walls = [e for e in fl.read(tmp_path / "takeovers", "sess-bw") if e["kind"] == "wall"]
+    assert len(walls) == 1
+    (w,) = walls
+    (pkg,) = packages(tmp_path)
+    assert w["sid"] == "sess-bw" and w["line"] == 2 and w["uuid"] == "a1"
+    assert w["tk"] == pkg.name
+    assert w["key_hint"] == "test"  # the fixture wall's (sk-...test); never more than 4 chars
+    assert abs(w["cost"] - 40.0) < 1e-6
+
+
 def test_exception_fails_open(tmp_path, monkeypatch):
     env = base_env(tmp_path)
 

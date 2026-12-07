@@ -26,6 +26,7 @@ Emits one user-visible line as a systemMessage JSON on stdout and always appends
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -37,6 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 import emoji_constants
 import fa_capture
+import fa_lineage
 import fa_transcript
 
 # D2: every notice line carries the free-agents mark (📡), never cost-tracker's 💸.
@@ -420,6 +422,20 @@ def main(argv=None) -> int:
     return 0
 
 
+def _journal_wall(root, pkg, session_id, err_line, wall_text, records) -> None:
+    """0.75.0: one `wall` event per packaged wall (after the .seen claim, so a re-spooled wall
+    appends nothing). Never breaks the capture: a journal failure is logged only."""
+    try:
+        rec = next((r for ln, r in records if ln == err_line), None) or {}
+        m = re.search(r"Current cost:\s*([0-9.]+)", wall_text or "")
+        fa_lineage.append(root, pkg.manifest.get("lineage_root") or session_id, {
+            "kind": "wall", "sid": session_id, "key_hint": fa_lineage.wall_key_hint(wall_text),
+            "line": err_line, "uuid": rec.get("uuid"), "cost": float(m.group(1)) if m else None,
+            "tk": pkg.takeover_id})
+    except Exception as e:
+        _log(root, f"budget-wall-capture: lineage journal append failed: {e!r}")
+
+
 def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
                   walled_tmpdir=None) -> str:
     """Returns "skip" (not a wall / not applicable), "done" (packaged, refused or already
@@ -568,9 +584,10 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
             dest_route=route.alias, dest_window_tokens=route.window_tokens,
             base_overhead_tokens=fa_capture.DEFAULT_BASE_OVERHEAD_TOKENS,
             reason=reason, scanner=fa_capture.require_scanner(), allow_findings=False,
-            mode="continue" if auto_enabled else "reconcile")
+            mode="continue" if auto_enabled else "reconcile", root=root)
         out = fa_capture.write_package(pkg, root)
         _settle(pkg.takeover_id)
+        _journal_wall(root, pkg, session_id, err_line, walls[-1].text if walls else text, records)
         if old and old != pkg.takeover_id:
             fa_capture.mark_superseded(root, old, pkg.takeover_id)
         # D3: when the auto-takeover setting is ON, launch the deterministic successor now
