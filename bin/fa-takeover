@@ -318,28 +318,7 @@ def _resumed_since(prev_pkg: Path, transcript_path) -> bool:
 def _source_recovered_after_wall(transcript_path) -> bool:
     """True when the source produced a real model reply AFTER its last budget-wall record
     (it was resumed and is working again — a takeover now would be wrong)."""
-    if not transcript_path or not os.path.isfile(transcript_path):
-        return False
-    try:
-        records, _m = fa_transcript.load_records(transcript_path)
-    except Exception:
-        return False
-    wall_ts = None
-    for _ln, rec in records:
-        if rec.get("type") == "assistant" and (rec.get("isApiErrorMessage") or rec.get("apiErrorStatus")):
-            if fa_transcript.classify_api_error(fa_transcript.message_text(rec)) == "budget_wall":
-                wall_ts = _ts(rec.get("timestamp")) or wall_ts
-    if wall_ts is None:
-        return False
-    for _ln, rec in records:
-        msg = rec.get("message") or {}
-        if rec.get("type") != "assistant" or rec.get("isApiErrorMessage") or rec.get("apiErrorStatus") \
-                or msg.get("model") == "<synthetic>":
-            continue
-        t = _ts(rec.get("timestamp"))
-        if t is not None and t > wall_ts:
-            return True
-    return False
+    return fa_transcript.recovered_after_wall(transcript_path)[0]
 
 
 def cmd_auto(args) -> int:

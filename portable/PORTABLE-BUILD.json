@@ -64,7 +64,7 @@
     "hooks/read-pages-guard.py": "b83026eba0f623c87ca2cd0ff844f159629f5be4424414c2ce66459861ddd267",
     "hooks/release-run-holders.py": "1c81b639aafc39ce7e2eda3ba84a6efb28792869177da86bf83d2c08e7089813",
     "hooks/session-title-prefix.py": "6cc1c79242391db3e09d8910c6b6461dcdc0973f978a9e306c7a90938a4506f6",
-    "hooks/superseded-notice.py": "45701243472afc9b9b273f2e0518b6789cbf014fdec56228972e4b0a459eec42",
+    "hooks/superseded-notice.py": "8b792cc9bb90f98cdf8598b817ca7da1443c0602a285d5dfca3ae55dae047725",
     "hooks/transcript-identity.py": "2ce181688f6408debb8fd82c5c08eb17d56ea8403b4ebdacb15e38e53dad99f6",
     "skills/brief-the-delegate/SKILL.md": "48191a554e8af3d784b97cccf7a65c5554f5a73c619892c5be805f6542911e3a",
     "skills/compose-the-payload/SKILL.md": "7767fb462df602e709594d79b2c0b9a401cbd659b3e5dd20be810e2006f4ffc0",
@@ -77,7 +77,7 @@
     "skills/verify-delegated-work/SKILL.md": "bca40230e044016a7f50a7656c87b0e3dacd008d67cb8afe8bf84f33800c6474"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "ba80c8511f6583c766837861ef9562da14ff6c1c",
+  "source_commit": "b13504f18e3eaa9d4db9397218daa98f588038f3",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "1"
 }

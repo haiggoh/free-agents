@@ -13,6 +13,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 # Pinned from plan v2 Receipt 0 / Task 0.4: the observed budget wall is an assistant
 # record with isApiErrorMessage + apiErrorStatus 422 whose text reads
@@ -276,6 +277,44 @@ def api_errors(records) -> list:
             text = message_text(rec)
             out.append(ApiError(line=ln, text=text, kind=classify_api_error(text)))
     return out
+
+
+def _parse_ts(s):
+    """ISO-8601 ('Z' allowed) -> aware datetime, else None. py3.9-safe (fromisoformat has no 'Z')."""
+    try:
+        t = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def recovered_after_wall(path: str):
+    """(recovered, wall_line): a real model reply AFTER the last budget-wall API error means the
+    walled session was resumed and is answering again. wall_line is that wall record's 1-based
+    line (stable per wall episode). Never raises: missing/unreadable path -> (False, None)."""
+    try:
+        records, _m = load_records(path)
+    except OSError:
+        return False, None
+    wall_line, wall_ts = None, None
+    for ln, rec in records:
+        if rec.get("type") == "assistant" and (rec.get("isApiErrorMessage") or rec.get("apiErrorStatus")) \
+                and classify_api_error(message_text(rec)) == "budget_wall":
+            wall_line = ln
+            wall_ts = _parse_ts(rec.get("timestamp")) or wall_ts
+    if wall_line is None:
+        return False, None
+    for ln, rec in records:
+        if ln <= wall_line:
+            continue
+        msg = rec.get("message") or {}
+        if rec.get("type") != "assistant" or rec.get("isApiErrorMessage") or rec.get("apiErrorStatus") \
+                or msg.get("model") == "<synthetic>":
+            continue
+        t = _parse_ts(rec.get("timestamp"))
+        if t is not None and wall_ts is not None and t > wall_ts:
+            return True, wall_line
+    return False, wall_line
 
 
 def identity_marker(records):

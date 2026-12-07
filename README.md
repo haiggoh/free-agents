@@ -341,6 +341,11 @@ is (re)installed at the next session start on any machine — one visible notice
   that successor is still alive, and asks the session to check the successor's `handoff.md`
   and coordinate before acting. It only warns and never stops anything. A launch that never
   opened a window (`"window": "none"`) does not count.
+- The mirror direction, once per wall episode (0.74.6): when the running session IS the launched
+  successor and its source has recovered after the wall (a real reply after the last
+  budget-wall record) and is alive now, the same hook tells the successor to stand down —
+  finish only the in-flight step, commit+push, append one stand-down line to the handoff, start
+  nothing new. Warn-only; a source that walled again or ended does not trigger it.
 - Manual commands stay available: `fa-takeover capture / launch / verify / list / show`.
 
 ## Recent releases

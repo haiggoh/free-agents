@@ -215,3 +215,142 @@ def test_any_live_session_file_wins(tmp_path):
     _session_file(tmp_path, os.getpid())
     text = notice(run(tmp_path, payload()))
     assert f"successor {SUCC[:8]} alive:" in text
+
+
+# --- 0.74.6: the mirror direction — tell the SUCCESSOR to stand down when its source revives ---
+
+SRC = "11111111-2222-3333-4444-555555555555"
+WALL_TEXT = "API Error: 422 Budget has been exceeded! Key=Test-Key Current cost: 40.1, Max budget: 40.0"
+T0 = "2026-12-07T08:00:00Z"
+T1 = "2026-12-07T08:15:00Z"
+T2 = "2026-12-07T09:00:00Z"
+T3 = "2026-12-07T09:05:00Z"
+
+
+def _wall(ts):
+    return {"type": "assistant", "sessionId": SRC, "timestamp": ts, "isApiErrorMessage": True,
+            "apiErrorStatus": 422,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": WALL_TEXT}]}}
+
+
+def _reply(ts, model="m-x"):
+    return {"type": "assistant", "sessionId": SRC, "timestamp": ts,
+            "message": {"role": "assistant", "model": model,
+                        "content": [{"type": "text", "text": "ok"}]}}
+
+
+def plant_successor(tmp_path, *, tk=TK, succ=SUCC, window="window", superseded=None, lines=None):
+    """A package whose launch.json names `succ` as the launched successor, with a manifest pointing
+    at a source transcript holding `lines`. Returns (root, transcript_path)."""
+    root = tmp_path / "takeovers"
+    pkg = root / tk
+    pkg.mkdir(parents=True, exist_ok=True)
+    tr = tmp_path / "src.jsonl"
+    tr.write_text("".join(json.dumps(rec) + "\n" for rec in (lines or [])))
+    lj = {"launched_at": _iso(datetime.now(timezone.utc) - timedelta(minutes=7)),
+          "window": window, "successor_session_id": succ}
+    (pkg / "launch.json").write_text(json.dumps(lj))
+    (pkg / "manifest.json").write_text(json.dumps(
+        {"source": {"session_id": SRC, "transcript_path": str(tr)}}))
+    if superseded:
+        (pkg / "SUPERSEDED").write_text(superseded + "\n")
+    return root, tr
+
+
+def _source_session_file(tmp_path, pid, name="bra0002h-3a"):
+    d = tmp_path / "home" / ".claude" / "sessions"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": SRC, "name": name}))
+
+
+def test_standdown_when_source_recovered_and_alive(tmp_path):
+    root, _ = plant_successor(tmp_path, lines=[_wall(T0), _reply(T1)])
+    _source_session_file(tmp_path, os.getpid())
+    text = notice(run(tmp_path, payload(sid=SUCC)))
+    assert TK in text and SRC[:8] in text and "stand down" in text.lower()
+    assert "handoff.md" in text
+    assert (root / ".stand-down-noticed" / SUCC).read_text().strip() == "1"
+
+
+def test_standdown_second_prompt_is_silent(tmp_path):
+    root, _ = plant_successor(tmp_path, lines=[_wall(T0), _reply(T1)])
+    _source_session_file(tmp_path, os.getpid())
+    notice(run(tmp_path, payload(sid=SUCC)))
+    silent(run(tmp_path, payload(sid=SUCC)))
+    assert (root / ".stand-down-noticed" / SUCC).exists()
+
+
+def test_standdown_silent_when_source_still_walled(tmp_path):
+    plant_successor(tmp_path, lines=[_wall(T0)])  # wall, no reply after it
+    _source_session_file(tmp_path, os.getpid())
+    silent(run(tmp_path, payload(sid=SUCC)))
+
+
+def test_standdown_silent_when_source_not_alive(tmp_path):
+    plant_successor(tmp_path, lines=[_wall(T0), _reply(T1)])
+    _source_session_file(tmp_path, 999999)  # dead pid
+    silent(run(tmp_path, payload(sid=SUCC)))
+
+
+def test_standdown_silent_when_not_my_package(tmp_path):
+    plant_successor(tmp_path, succ="99999999-0000-0000-0000-000000000000",
+                    lines=[_wall(T0), _reply(T1)])
+    _source_session_file(tmp_path, os.getpid())
+    silent(run(tmp_path, payload(sid=SUCC)))
+
+
+def test_standdown_silent_when_window_none(tmp_path):
+    plant_successor(tmp_path, window="none", lines=[_wall(T0), _reply(T1)])
+    _source_session_file(tmp_path, os.getpid())
+    silent(run(tmp_path, payload(sid=SUCC)))
+
+
+def test_standdown_silent_when_package_superseded(tmp_path):
+    plant_successor(tmp_path, superseded="tk-newer", lines=[_wall(T0), _reply(T1)])
+    _source_session_file(tmp_path, os.getpid())
+    silent(run(tmp_path, payload(sid=SUCC)))
+
+
+def test_standdown_silent_without_budget_wall(tmp_path):
+    plant_successor(tmp_path, lines=[_reply(T1)])  # a reply but no wall at all
+    _source_session_file(tmp_path, os.getpid())
+    silent(run(tmp_path, payload(sid=SUCC)))
+
+
+def test_standdown_silent_when_reply_only_before_wall(tmp_path):
+    plant_successor(tmp_path, lines=[_reply(T1), _wall(T2)])
+    _source_session_file(tmp_path, os.getpid())
+    silent(run(tmp_path, payload(sid=SUCC)))
+
+
+def test_standdown_synthetic_reply_does_not_count(tmp_path):
+    plant_successor(tmp_path, lines=[_wall(T0), _reply(T1, model="<synthetic>")])
+    _source_session_file(tmp_path, os.getpid())
+    silent(run(tmp_path, payload(sid=SUCC)))
+
+
+def test_standdown_new_wall_episode_notices_again(tmp_path):
+    root, tr = plant_successor(tmp_path, lines=[_wall(T0), _reply(T1)])
+    _source_session_file(tmp_path, os.getpid())
+    notice(run(tmp_path, payload(sid=SUCC)))
+    with open(tr, "a", encoding="utf-8") as fh:  # the source walled AGAIN, then recovered again
+        fh.write(json.dumps(_wall(T2)) + "\n" + json.dumps(_reply(T3)) + "\n")
+    text = notice(run(tmp_path, payload(sid=SUCC)))
+    assert TK in text
+    assert (root / ".stand-down-noticed" / SUCC).read_text().strip() == "3"
+
+
+def test_standdown_survives_an_ascii_stdout(tmp_path):
+    root, _ = plant_successor(tmp_path, lines=[_wall(T0), _reply(T1)])
+    _source_session_file(tmp_path, os.getpid())
+    text = notice(run(tmp_path, payload(sid=SUCC), PYTHONIOENCODING="ascii"))
+    assert TK in text
+    assert (root / ".stand-down-noticed" / SUCC).exists()
+
+
+def test_standdown_ignores_other_sessions_packages(tmp_path):
+    """A package for a DIFFERENT successor must not leak into this session's notice."""
+    plant_successor(tmp_path, succ="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                    lines=[_wall(T0), _reply(T1)])
+    _source_session_file(tmp_path, os.getpid())
+    silent(run(tmp_path, payload(sid=SUCC)))
