@@ -439,16 +439,17 @@ def _journal_wall(root, pkg, session_id, err_line, wall_text, records) -> None:
         _log(root, f"budget-wall-capture: lineage journal append failed: {e!r}")
 
 
-def _release_overdue(root, *, run=None) -> None:
+def _release_overdue(root, *, run=None, now=None) -> None:
     """0.75.0 Task 5: the hold's BACKSTOP — release every hold past its cap, exactly as the
     watcher would (why="backstop"). Called at SessionStart (--pending) and after every
     capture, so a hold never depends on the detached watcher having survived.
+    `now` is the test seam (M2: the backstop must be clock-injectable like the watcher is).
     Fail-open: a release failure is logged only and never breaks the capture."""
     try:
         import takeover_hold
+        at = now or datetime.now(timezone.utc)
         for f in sorted((root / "lineage").glob("*.jsonl")):
-            for kind, tk in fa_lineage.overdue(fa_lineage.read(root, f.stem),
-                                               datetime.now(timezone.utc)):
+            for kind, tk in fa_lineage.overdue(fa_lineage.read(root, f.stem), at):
                 if kind == "hold":
                     takeover_hold.release_hold(root, f.stem, tk, "backstop", run=run)
     except Exception as e:

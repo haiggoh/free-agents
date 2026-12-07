@@ -84,8 +84,11 @@ def auto_env(tmp_path, monkeypatch, sink, *, spawn="0", ledger=None):
     monkeypatch.setenv("FA_KEYSWITCH_BIN", str(ksdir / "joyia-keyswitch"))
 
 
-def ledger_line(sid, cum, hint="YxHg", day="2026-12-07"):
-    return f"{day} {cum} 0 k={hint}\n"
+TODAY = datetime.now(timezone.utc).strftime("%Y-%m-%d")   # M2 F2: fixtures must never date-lock
+
+
+def ledger_line(sid, cum, hint="YxHg", day=None):
+    return f"{day or TODAY} {cum} 0 k={hint}\n"
 
 
 def write_ledger(ledger_dir, entries):
@@ -121,11 +124,24 @@ BUDGET_TEXT = ("API Error: 422 Budget has been exceeded! Key=Test-Key (sk-...tes
 
 
 def base_env_like(tmp_path):
-    """The hook tests' hermetic env (HOME empty, stub scanner, no real launchctl)."""
+    """The hook tests' hermetic env (HOME empty, stub scanner, no real launchctl, and — M2 F1 —
+    the launch leg is fenced too: sink + stub launcher + stub keyswitch, so the capture path can
+    never reach a real osascript/Terminal window or a real joyia-keyswitch from PATH)."""
+    stub = tmp_path / "stub-launcher"
+    stub.write_text("#!/usr/bin/env bash\nexit 0\n")
+    stub.chmod(0o755)
+    ksdir = tmp_path / "stub-ks"
+    ksdir.mkdir(exist_ok=True)
+    (ksdir / "joyia-keyswitch").write_text("#!/usr/bin/env bash\nexit 4\n")
+    (ksdir / "joyia-keyswitch").chmod(0o755)
     return {"HOME": str(tmp_path), "FA_TAKEOVER_DIR": str(tmp_path / "takeovers"),
             "ANTHROPIC_BASE_URL": "https://llmgw.example/v1",
             "FA_SECRET_SCANNER": str(REPO / "tests" / "fixtures" / "stub_redact_secret.py"),
-            "FA_ENSURE_WATCHER": "0"}
+            "FA_ENSURE_WATCHER": "0",
+            "FA_NOTIFY_SINK": str(tmp_path / "sink.jsonl"),
+            "FA_TAKEOVER_LAUNCHER": str(stub),
+            "FA_TAKEOVER_DETACHED_VERIFY": "0",
+            "FA_KEYSWITCH_BIN": str(ksdir / "joyia-keyswitch")}
 
 
 def clock_from(t0=T0):
@@ -160,8 +176,8 @@ def test_only_self_on_key_launches_now(tmp_path, monkeypatch):
                                           "sess-other-key": [ledger_line("sess-other-key", 9.0, hint="AbCd")]})
     sink = tmp_path / "sink.jsonl"
     auto_env(tmp_path, monkeypatch, sink, ledger=led)
-    assert fl.read_ledger(led, "2026-12-07") != {}
-    assert fl.same_key_others(fl.read_ledger(led, "2026-12-07"), "YxHg", sid) == {}
+    assert fl.read_ledger(led, TODAY) != {}
+    assert fl.same_key_others(fl.read_ledger(led, TODAY), "YxHg", sid) == {}
     assert ft.main(["auto", pkg.takeover_id]) == 0
     assert [e["kind"] for e in fl.read(root, lineage)] == ["wall", "launch"]
 
@@ -181,8 +197,12 @@ def test_other_same_key_session_holds(tmp_path, monkeypatch, capsys):
     rc = ft.main(["auto", pkg.takeover_id])
     assert rc == 7, "a held package must return the NEW exit code EXIT_HELD=7"
     out = capsys.readouterr().out
-    assert "Takeover held" in out and "same key is still in use by another session" in out
-    assert f"It starts by {iso(T0 + timedelta(seconds=600))[11:16]} at the latest." in out
+    # M2 row 2b: the notice is pinned as a LITERAL string (every clause) — never against the
+    # module constant, which would move with any rewording (asserting on the fake)
+    hhmm = iso(T0 + timedelta(seconds=600))[11:16]
+    expected = ("fa-takeover: Takeover held: this looks like an early stop (the same key is still "
+                f"in use by another session). It starts by {hhmm} at the latest.\n")
+    assert out == expected, out
     evs = fl.read(root, lineage)
     assert [e["kind"] for e in evs] == ["wall", "held"]      # nothing launched
     h = evs[1]
@@ -201,6 +221,33 @@ def test_hold_aborts_loudly_on_a_bad_ledger_dir(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("FA_COST_LEDGER_DIR", "relative/path")
     assert ft.main(["auto", pkg.takeover_id]) == 2
     assert "FA_COST_LEDGER_DIR" in capsys.readouterr().err
+
+
+def test_hold_spawns_detached_watcher(tmp_path, monkeypatch):
+    """M2 row 2d / Finding 3: the production spawn has coverage — FA_HOLD_SPAWN unset means
+    takeover-hold.py --hold <lineage> <tk> is Popen'd detached with stdio to <root>/hold.log."""
+    pkg, root = make_package(tmp_path)
+    sid = pkg.manifest["source"]["session_id"]
+    lineage = pkg.manifest.get("lineage_root") or sid
+    wall(root, lineage, sid, pkg.takeover_id, hint="YxHg", ts=iso(T0))
+    led = write_ledger(tmp_path / "led", {"sess-live": [ledger_line("sess-live", 9.0)]})
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink, spawn="1", ledger=led)   # seam OFF: really spawn
+    monkeypatch.setenv("FA_HOLD_CAP_S", "600")
+    spawned = []
+
+    class FakePopen:
+        def __init__(self, argv, **kw):
+            spawned.append((argv, kw))
+
+    monkeypatch.setattr(ft.subprocess, "Popen", FakePopen)
+    assert ft.main(["auto", pkg.takeover_id]) == 7
+    assert len(spawned) == 1, spawned
+    argv, kw = spawned[0]
+    assert argv[1].endswith("takeover-hold.py")
+    assert argv[2:] == ["--hold", lineage, pkg.takeover_id]
+    assert kw.get("start_new_session") is True
+    assert kw.get("stdout") is not None and kw["stdout"].name.endswith("hold.log")
 
 
 # --- the watcher's release rules --------------------------------------------
@@ -268,7 +315,7 @@ def test_release_at_cap_from_first_wall(tmp_path, monkeypatch):
 
     def sleep_and_spend(s):  # a snapshot sid's cumulative ROSE -> quiet clock resets
         sleep(s)
-        cum = fl.read_ledger(led, "2026-12-07")["sess-live"][0]
+        cum = fl.read_ledger(led, TODAY)["sess-live"][0]
         write_ledger(led, {"sess-live": [ledger_line("sess-live", cum + 1.0)]})
 
     monkeypatch.setenv("FA_HOLD_QUIET_S", "100000")  # quiet can never fire: the cap decides
@@ -300,6 +347,40 @@ def test_second_wall_during_hold_releases_newest_package(tmp_path, monkeypatch):
     assert seen[0][3] == "quiet" and seen[0][4] == "tk-2", seen   # newest package is the one launched
 
 
+def test_second_hold_keeps_first_cap(tmp_path, monkeypatch):
+    """M2 row 3d / Finding 5: a second wall during the hold appends a SECOND held (double-hold is
+    accepted by design) with its own later cap — but the FIRST watcher still releases at the
+    FIRST cap (T0+600), targeting the newest package. A watcher that re-reads the newest held
+    event's cap_at each poll would release at T0+690 instead and fail here."""
+    root = tmp_path / "takeovers"
+    led = write_ledger(tmp_path / "led", {"sess-live": [ledger_line("sess-live", 9.0)]})
+    wall(root, "L", "sessA", "tk-1", ts=iso(T0))
+    held(root, "L", "tk-1", cap_at=T0 + timedelta(seconds=600), snapshot={"sess-live": 9.0})
+    now, sleep, box = clock_from()
+    seen = []
+    polls = [0]
+
+    def sleep_wall_spend(s):  # ledger keeps rising (quiet can never fire); a 2nd wall at poll 3
+        polls[0] += 1
+        sleep(s)
+        cum = fl.read_ledger(led, TODAY)["sess-live"][0]
+        write_ledger(led, {"sess-live": [ledger_line("sess-live", cum + 1.0)]})
+        if polls[0] == 3:
+            wall(root, "L", "sessA", "tk-2", ts=iso(box[0]))
+            held(root, "L", "tk-2", cap_at=box[0] + timedelta(seconds=600),
+                 snapshot={"sess-live": 9.0})   # as cmd_auto would append it
+
+    monkeypatch.setenv("FA_COST_LEDGER_DIR", str(led))
+    monkeypatch.setenv("FA_HOLD_QUIET_S", "100000")   # quiet can never fire: the cap decides
+    th.run_hold(root, "L", "tk-1", now=now, sleep=sleep_wall_spend,
+                release=lambda *a, **k: seen.append(a))
+    assert [a[3] for a in seen] == ["cap"], seen
+    assert seen[0][4] == "tk-2", seen                 # newest package is the one launched
+    assert box[0] == T0 + timedelta(seconds=600)      # the FIRST cap, not the second hold's
+    kinds = [e["kind"] for e in fl.read(root, "L")]
+    assert kinds == ["wall", "held", "wall", "held"], kinds   # double-hold is the pinned design
+
+
 def test_recovery_cancels_hold(tmp_path, monkeypatch):
     """Task 4's cancelled{tk} is only READ here: the watcher exits, never releases."""
     root = tmp_path / "takeovers"
@@ -329,12 +410,16 @@ def test_overdue_hold_released_by_backstop(tmp_path, monkeypatch):
     assert fl.overdue(fl.read(root, "M"), now) == []
     assert fl.overdue(fl.read(root, "L"), T0) == []
     ran = []
-    bwc._release_overdue(root, run=lambda argv, **k: ran.append(argv))
+    bwc._release_overdue(root, run=lambda argv, **k: ran.append(argv), now=now)
     assert [e["kind"] for e in fl.read(root, "L")] == ["wall", "held", "released"]
     rel = fl.read(root, "L")[2]
     assert rel["why"] == "backstop" and rel["tk"] == "tk-1"
-    assert fl.read(root, "M")[1]["kind"] == "held"          # the other lineage untouched
+    assert [e["kind"] for e in fl.read(root, "M")] == ["wall", "held"]   # other lineage untouched
     assert ran and ran[0][-2:] == ["tk-1", "--released"], ran
+    # M2 row 4b: exactly once — a second backstop pass over a closed hold releases nothing more
+    bwc._release_overdue(root, run=lambda argv, **k: ran.append(argv), now=now)
+    assert [e["kind"] for e in fl.read(root, "L")] == ["wall", "held", "released"]
+    assert len(ran) == 1, ran
 
 
 # --- the pinned formats ------------------------------------------------------
@@ -361,17 +446,25 @@ def test_ledger_line_format_pinned(tmp_path):
 # --- the CLI contract --------------------------------------------------------
 
 
-def test_invalid_tunable_aborts_loudly(tmp_path, monkeypatch):
-    monkeypatch.setenv("FA_HOLD_POLL_S", "0")
-    with pytest.raises(ValueError, match="FA_HOLD_POLL_S"):
+@pytest.mark.parametrize("var", ["FA_HOLD_POLL_S", "FA_HOLD_QUIET_S", "FA_HOLD_CAP_S"])
+def test_invalid_tunable_aborts_loudly(tmp_path, monkeypatch, var):
+    """M2 row 6: EVERY tunable aborts loudly naming itself, in-process and in the subprocess."""
+    monkeypatch.setenv(var, "0")
+    with pytest.raises(ValueError, match=var):
         th.tunables()
     exe = [sys.executable, str(REPO / "bin" / "takeover-hold.py")]
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path),
-           "FA_TAKEOVER_DIR": str(tmp_path / "takeovers"), "FA_HOLD_POLL_S": "abc"}
+           "FA_TAKEOVER_DIR": str(tmp_path / "takeovers"), var: "abc"}
     r = subprocess.run(exe + ["--hold", "L", "tk-1"], capture_output=True, text=True, env=env)
     assert r.returncode == 2
-    assert "FA_HOLD_POLL_S" in r.stderr and "usage" in r.stderr.lower()
+    assert var in r.stderr and "usage" in r.stderr.lower()
     assert not (tmp_path / "takeovers" / "lineage").exists()   # nothing written before the abort
+
+
+def test_help_and_unknown_flag(tmp_path):
+    exe = [sys.executable, str(REPO / "bin" / "takeover-hold.py")]
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path),
+           "FA_TAKEOVER_DIR": str(tmp_path / "takeovers")}
     r = subprocess.run(exe + ["--help"], capture_output=True, text=True, env=env)
     assert r.returncode == 0 and "--hold" in r.stdout
     r = subprocess.run(exe + ["--bogus"], capture_output=True, text=True, env=env)
