@@ -314,3 +314,36 @@ true recovery = new key OR reset; hold a premature-looking wall; prefer delta to
   revival then real wall → one successor; new-key recovery → stand-down; post-reset take-back;
   watcher killed → backstop release; ledger absent → launch-now; delta too big → S2; no ack → S2).
 - Release sequencing across the two repos (cost-tracker Part F is independent).
+
+## 8. Builder-check resolutions (2026-12-07)
+
+Builder check: free dispatch, answered by Nemotron 3 Ultra 550B (Mistral Large 4 refused 402,
+prompt over the provider's free token limit). Seven questions; none needed the user. Each is
+marked **answered** (the code or conversation already says it) or **designer's call**.
+
+1. **Lineage root id** — designer's call. A package's root = the root recorded for its source if
+   the source is itself a successor in a lineage (it appears as `successor_session_id` in some
+   `launch.json`, or matches a journal `launch` event), else the source's own session id. Stored
+   in the manifest (`lineage_root`) at capture, so no later step re-derives it. Wall-record uuid
+   (§4.1a) is the fallback lookup when ids changed.
+2. **Hold watcher implementation** — designer's call. One small Python program
+   (`bin/takeover-hold.py`) started as a detached process (`start_new_session=True`, stdio to the
+   takeover root's log), deadline-bounded, writing only under the takeover root. Not launchd, not
+   `at`: nothing installed. It is NOT the WatchPaths agent (`takeover_watch.py`), whose lifecycle
+   stays unchanged. Backstop per §4.4 step 5.
+3. **Package records its transcript position** — answered: the manifest already holds
+   `source.line_count` (`bin/fa_capture.py:402-408`). Delta = source transcript records after it.
+4. **Key hint and reset rule** — designer's call. Hint = last 4 characters of the token string,
+   identical to cost-tracker's `hint_of` and to the gateway's `sk-...xxxx` refusal format; free-agents
+   keeps its own few-line copy (no cross-plugin import) with a test pinning it against a real
+   refusal line. Reset passed = now >= the first 00:00 UTC after the wall + 10 min propagation —
+   the same default as resume-interrupted (`RESUME_INTERRUPTED_RESET_PROPAGATION_MIN`), so the two
+   plugins agree on one boundary.
+5. **Stand-down delivery** — answered, made explicit: a stand-down is delivered exactly like a
+   delta — inbox file + the busy (PostToolUse context) / idle (successor's armed inbox watcher)
+   routes of §4.5, plus the successor's UserPromptSubmit hook as before. Same ack and fallback.
+6. **Ack watcher** — designer's call. The same `takeover-hold.py` in a second mode (`--await-ack
+   <delta-id>`), one program for both waits; the backstop treats an overdue `delta` without `ack`
+   like an overdue `held`. Multiple concurrent deltas: one watcher per delta id.
+7. **Tunable names** — designer's call: `FA_HOLD_POLL_S` (30), `FA_HOLD_QUIET_S` (120),
+   `FA_HOLD_CAP_S` (600), `FA_DELTA_ACK_S` (300). Invalid value -> abort loudly naming the variable.
