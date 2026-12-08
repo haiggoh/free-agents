@@ -39,9 +39,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 try:
     import fa_capture  # the ONE takeover-root resolver
     import fa_transcript
+    import fa_lineage
 except Exception:
     fa_capture = None
     fa_transcript = None
+    fa_lineage = None
 
 
 def _bin_mods():
@@ -68,31 +70,11 @@ def _age(launched, now):
 
 
 def _live_name(sid, sessions_dir: Path):
-    """Name of a live session with this id, else None. A RESUMED session leaves its old pid file
-    behind: ANY live file for the id means alive. pid <= 0 never counts (kill(0, 0) probes the
-    caller's whole process GROUP and succeeds)."""
-    if not sid:
+    """0.75.0 Task 4 ruling 2: the ONE liveness rule lives in fa_lineage — this stays as a thin
+    alias so the 0.74.5 call sites and tests keep working."""
+    if fa_lineage is None:
         return None
-    try:
-        files = list(sessions_dir.glob("*.json"))
-    except OSError:
-        files = []
-    for f in files:
-        try:
-            d = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(d, dict) or d.get("sessionId") != sid:
-            continue
-        pid = d.get("pid")
-        if not isinstance(pid, int) or pid <= 0:
-            continue
-        try:
-            os.kill(pid, 0)
-        except OSError:
-            continue
-        return d.get("name") or "unnamed"
-    return None
+    return fa_lineage.live_name(sid, sessions_dir)
 
 
 def _successor_status(succ, sessions_dir: Path) -> str:
@@ -197,6 +179,140 @@ def standdown_for(payload, root: Path, sessions_dir: Path):
     return text, tk, str(wall_line)
 
 
+# --- 0.75.0 Task 4: revival classification from the lineage journal -------------------
+
+STANDDOWN_TEXT = ("Your source session {src8} is working again ({why}). Please stop driving the "
+                  "branch: keep your work committed, then wait for instructions.")
+NEARLY_USED_UP = ("Your budget key is nearly used up (an early stop happened). Committing your "
+                  "work now would be a good idea.")
+KEY_UNREADABLE = "(The key this session uses could not be read.)"
+
+
+def _sid_of(payload):
+    sid = payload.get("session_id") if isinstance(payload, dict) else None
+    if not isinstance(sid, str) or not sid or "/" in sid or sid.startswith("."):
+        return None
+    return sid
+
+
+def _journal_state(root: Path, sid: str):
+    """(lineage, events, my_wall) — the journal path. my_wall = newest wall whose sid == sid."""
+    if fa_lineage is None:
+        return sid, [], None
+    lineage = fa_lineage.lineage_root_for(root, sid)
+    events = fa_lineage.read(root, lineage)
+    walls = [e for e in events if e.get("kind") == "wall" and e.get("sid") == sid]
+    return lineage, events, (walls[-1] if walls else None)
+
+
+def _is_member(root: Path, sid: str) -> bool:
+    if fa_lineage is None:
+        return False
+    _lin, events, _w = _journal_state(root, sid)
+    return bool(events) and sid in fa_lineage.members(events)
+
+
+def _wall_key(wall: dict) -> str:
+    return wall.get("uuid") or f'{wall.get("line")}:{wall.get("ts")}'
+
+
+def _open_holds(events) -> list:
+    closed = {e.get("tk") for e in events if e.get("kind") in ("released", "cancelled")}
+    return [e["tk"] for e in events
+            if e.get("kind") == "held" and e.get("tk") and e["tk"] not in closed]
+
+
+def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime):
+    """0.75.0 Task 4 source side: classify THIS session's revival once per wall; return the
+    notice text or None. Appends revived/recovered/cancelled to the journal, writes the
+    .revival-classified marker."""
+    if fa_lineage is None:
+        return None
+    lineage, events, wall = _journal_state(root, sid)
+    if wall is None:
+        return None                      # no journal wall: the legacy .launched path handles it
+    key = _wall_key(wall)
+    try:
+        if (root / ".revival-classified" / sid).read_text(encoding="utf-8").strip() == key:
+            return None                  # once per wall
+    except OSError:
+        pass
+    own = fa_lineage.key_hint(os.environ.get("ANTHROPIC_AUTH_TOKEN")
+                              or os.environ.get("ANTHROPIC_API_KEY") or "")
+    wall_ts = fa_lineage.parse_ts(wall.get("ts")) or now
+    cls = fa_lineage.classify_revival(own, wall.get("key_hint") or "", wall_ts, now)
+    if cls == "short_revival":
+        fa_lineage.append(root, lineage, {"kind": "revived", "sid": sid, "class": "short"})
+        parts = []
+        drv = fa_lineage.driver(events)
+        if drv and drv != sid and fa_lineage.live_name(drv, sessions_dir):
+            parts.append(f"⚠️ free-agents: this session ({sid[:8]}) hit a budget wall and was "
+                         f"SUPERSEDED — its successor {drv[:8]} is alive and driving. Before "
+                         f"acting, check what the successor already did and coordinate with it. "
+                         f"If you deliberately resumed here, take the work back with: "
+                         f"fa-takeover takeback {sid[:8]}")
+        if _open_holds(events):
+            parts.append(NEARLY_USED_UP)
+        if not own:
+            parts.append(KEY_UNREADABLE)
+        text = " ".join(parts) or None
+    else:
+        why = "new_key" if (own and wall.get("key_hint") and own != wall["key_hint"]) else "reset"
+        drv_before = fa_lineage.driver(events)
+        succ = drv_before if (drv_before and drv_before != sid
+                              and fa_lineage.live_name(drv_before, sessions_dir)) else None
+        fa_lineage.append(root, lineage, {"kind": "recovered", "sid": sid, "why": why})
+        for tk in _open_holds(events):
+            fa_lineage.append(root, lineage, {"kind": "cancelled", "tk": tk, "why": "recovered"})
+        # Task 6: deliver(root, lineage, succ, "standdown", body) here — the stand-down reaches
+        # the successor through the JOURNAL (recovered moved the driver); its next
+        # UserPromptSubmit prints the stand-down text (journal_standdown below).
+        label = "new key" if why == "new_key" else "budget reset"
+        text = (f"⚠️ free-agents: this session ({sid[:8]}) is working again ({label}) and is the "
+                f"driver again.")
+        if succ:
+            text += f" Its successor {succ[:8]} was asked to stand down."
+    _mark(root, ".revival-classified", sid, key)
+    return text
+
+
+def journal_standdown(root: Path, sid: str, now: datetime):
+    """0.75.0 Task 4 successor side (replaces slice-1's any-revival trigger): when THIS session is
+    a lineage member and the driver moved away from it (a newer recovered/launch), return the
+    stand-down (recovered) or superseded (newer launch) text once per driver move."""
+    if fa_lineage is None:
+        return None
+    lineage, events, _w = _journal_state(root, sid)
+    if not events or sid not in fa_lineage.members(events):
+        return None
+    if fa_lineage.driver(events) == sid:
+        return None
+    mover = None
+    for e in events:
+        if e.get("kind") == "launch" and e.get("successor"):
+            mover = ("launch", e)
+        elif e.get("kind") == "recovered" and e.get("sid"):
+            mover = ("recovered", e)
+    if mover is None:
+        return None
+    kind, ev = mover
+    ts = ev.get("ts") or ""
+    try:
+        if (root / ".stand-down-noticed" / sid).read_text(encoding="utf-8").strip() == ts:
+            return None
+    except OSError:
+        pass
+    if kind == "recovered":
+        text = "⚠️ free-agents: " + STANDDOWN_TEXT.format(
+            src8=str(ev.get("sid") or "")[:8], why=ev.get("why") or "recovered")
+    else:
+        text = (f"⚠️ free-agents: this session ({sid[:8]}) is SUPERSEDED — a newer successor "
+                f"{str(ev.get('successor') or '')[:8]} is driving now. Before acting, check "
+                f"what it already did and coordinate with it.")
+    _mark(root, ".stand-down-noticed", sid, ts)
+    return text
+
+
 def _mark(root: Path, subdir: str, name: str, content: str) -> None:
     d = root / subdir
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -205,6 +321,15 @@ def _mark(root: Path, subdir: str, name: str, content: str) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(content + "\n")
     os.replace(tmp, d / name)
+
+
+def _emit(text: str) -> None:
+    # ASCII JSON (any stdout encoding), printed BEFORE any marker: a failed print must not
+    # burn the once-only notice; a failed mark only repeats it next prompt
+    sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                                        "additionalContext": text},
+                                 "systemMessage": text}) + "\n")
+    sys.stdout.flush()
 
 
 def main(argv) -> int:
@@ -219,7 +344,19 @@ def main(argv) -> int:
         root = fc.default_root()
         payload = json.loads(sys.stdin.read() or "null")
         sessions = Path.home() / ".claude" / "sessions"
-        hit = notice_for(payload, root, sessions, datetime.now(timezone.utc))
+        now = datetime.now(timezone.utc)
+        sid = _sid_of(payload)
+        if fa_lineage is not None and sid:
+            # 0.75.0 Task 4: the journal path wins for lineage members
+            text = classify_turn(root, sid, sessions, now)
+            if text is None:
+                text = journal_standdown(root, sid, now)
+            if text is not None:
+                _emit(text)
+                return 0
+            if _is_member(root, sid):
+                return 0          # the journal decided; the legacy paths stay out
+        hit = notice_for(payload, root, sessions, now)
         if hit is not None:
             text, tk = hit
             subdir, name, content = ".superseded-noticed", payload["session_id"], tk
@@ -229,12 +366,7 @@ def main(argv) -> int:
                 return 0
             text, tk, wall = sd
             subdir, name, content = ".stand-down-noticed", payload["session_id"], wall
-        # ASCII JSON (any stdout encoding), printed BEFORE the marker: a failed print must not
-        # burn the once-only notice; a failed mark only repeats it next prompt
-        sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                                            "additionalContext": text},
-                                     "systemMessage": text}) + "\n")
-        sys.stdout.flush()
+        _emit(text)
         _mark(root, subdir, name, content)
     except Exception:  # fail-open: a notice is never worth a broken prompt
         return 0
