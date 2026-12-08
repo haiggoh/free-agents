@@ -92,8 +92,12 @@ def test_fresh_launch_counts_alive_during_startup(tmp_path, monkeypatch):
     assert ft.main(["auto", pkg.takeover_id]) == 0
     (root / ".launched" / _src(pkg)).unlink()  # only the gate stands between us and a 2nd launch
     pkg2, _ = make_package(tmp_path)
-    assert ft.main(["auto", pkg2.takeover_id]) == ft.EXIT_REFUSED
+    # Task 6: a plain auto DELIVERS a delta to the live driver instead of refusing — still no
+    # second launch
+    assert ft.main(["auto", pkg2.takeover_id]) == 0
     assert len(_windows(sink)) == 1
+    kinds = [e["kind"] for e in fl.read(root, _src(pkg))]
+    assert "delta" in kinds and len(_launches(root, _src(pkg))) == 1, kinds
 
 
 def test_launch_passes_session_id_and_journals_it(tmp_path, monkeypatch):
@@ -118,17 +122,22 @@ def test_every_launch_route_appends_launch_event_once(tmp_path, monkeypatch, cap
     assert ft.main(["auto", pkg.takeover_id]) == 0
     (ev,) = _launches(root, src)
     _register(tmp_path, ev["successor"], os.getpid())  # S1 is alive
-    for argv in (["auto", "{tk}"], ["launch", "{tk}"], ["auto", "{tk}", "--released"]):
+    # Task 6 contract: a plain auto DELIVERS a delta (rc 0, no launch); the manual launch and
+    # auto --released routes are still REFUSED by the gate while S1 lives
+    for argv, want in ((["auto", "{tk}"], 0), (["launch", "{tk}"], ft.EXIT_REFUSED),
+                       (["auto", "{tk}", "--released"], ft.EXIT_REFUSED)):
         claim = root / ".launched" / src
         if claim.exists():
             claim.unlink()  # the per-episode claim is not what we test: only the gate remains
         pkg_n, _ = make_package(tmp_path)
         capsys.readouterr()
         rc = ft.main([a.replace("{tk}", pkg_n.takeover_id) for a in argv])
-        assert rc == ft.EXIT_REFUSED, argv
-        assert "driven by live successor" in capsys.readouterr().err, argv  # the GATE refused
+        assert rc == want, (argv, rc)
+        if want == ft.EXIT_REFUSED:
+            assert "driven by live successor" in capsys.readouterr().err, argv  # the GATE refused
     assert len(_launches(root, src)) == 1
     assert len(_windows(sink)) == 1
+    assert any(e["kind"] == "delta" for e in fl.read(root, src))
 
 
 def test_released_still_gated(tmp_path, monkeypatch, capsys):

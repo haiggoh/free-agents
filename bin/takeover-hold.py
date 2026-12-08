@@ -13,6 +13,8 @@ the source truly recovered) ends the hold with no release.
 never open a window. `release_hold` is shared with budget-wall-capture's backstop.
 
 Usage: takeover-hold.py --hold LINEAGE_ROOT TAKEOVER_ID   (stdio -> <root>/hold.log)
+       takeover-hold.py --await-ack LINEAGE_ROOT DELTA_ID  (0.75.0 Task 6: wait FA_DELTA_ACK_S
+       for ack{delta_id}; none -> superseded{by:"pending"} + force-launch of the newest package)
 Env:   FA_TAKEOVER_DIR (takeover root; invalid aborts loudly),
        FA_COST_LEDGER_DIR (default ~/.claude/cost-ledger; set-but-relative aborts loudly),
        FA_HOLD_POLL_S (default 30), FA_HOLD_QUIET_S (300), FA_HOLD_CAP_S (600) — positive
@@ -23,7 +25,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -31,9 +33,12 @@ import fa_capture
 import fa_lineage as fl
 
 USAGE = ("usage: takeover-hold.py --hold LINEAGE_ROOT TAKEOVER_ID\n"
-         "  Polls the cost ledger and releases the hold when the other sessions go quiet\n"
+         "       takeover-hold.py --await-ack LINEAGE_ROOT DELTA_ID\n"
+         "  --hold: polls the cost ledger and releases the hold when the other sessions go quiet\n"
          "(FA_HOLD_QUIET_S) or the cap elapses from the first wall (FA_HOLD_CAP_S).\n"
-         "Env: FA_TAKEOVER_DIR, FA_COST_LEDGER_DIR, FA_HOLD_POLL_S, FA_HOLD_QUIET_S, FA_HOLD_CAP_S")
+         "  --await-ack: waits FA_DELTA_ACK_S for ack{delta_id}; none -> superseded + force-launch.\n"
+         "Env: FA_TAKEOVER_DIR, FA_COST_LEDGER_DIR, FA_HOLD_POLL_S, FA_HOLD_QUIET_S, FA_HOLD_CAP_S,\n"
+         "     FA_DELTA_ACK_S")
 
 
 def utcnow() -> datetime:
@@ -124,13 +129,42 @@ def run_hold(root, lineage, tk, *, now=None, sleep=None, release=None):
             return "quiet"
 
 
+def run_await_ack(root, lineage, delta_id, *, now=None, sleep=None, run=None):
+    """0.75.0 Task 6: wait FA_DELTA_ACK_S for ack{delta_id}. None -> append
+    superseded{to, by:"pending"} and run `fa-takeover auto <newest tk> --released
+    --force-launch` (S2). Returns "acked" | "timeout"."""
+    now = now or utcnow
+    sleep = sleep or time.sleep
+    t = tunables()
+    deadline = now() + timedelta(seconds=t["ack"])
+    while now() < deadline:
+        sleep(t["poll"])
+        if any(e.get("kind") == "ack" and e.get("delta_id") == delta_id
+               for e in fl.read(root, lineage)):
+            return "acked"
+    events = fl.read(root, lineage)
+    to = next((e.get("to") for e in reversed(events)
+               if e.get("kind") == "delta" and e.get("delta_id") == delta_id), None)
+    if to:
+        fl.append(root, lineage, {"kind": "superseded", "sid": to, "by": "pending"})
+    tk = fl.newest_tk(events) or ""
+    (run or subprocess.run)([sys.executable, str(Path(__file__).resolve().parent / "fa-takeover"),
+                             "auto", tk, "--released", "--force-launch"],
+                            capture_output=True, text=True, timeout=60)
+    return "timeout"
+
+
 def main(argv) -> int:
     argv = list(argv)
     if argv and argv[0] in ("-h", "--help"):
         print((__doc__ or USAGE).strip())
         return 0
     # Arguments BEFORE any side effect: probing this tool must not claim a hold or spawn.
-    if len(argv) != 3 or argv[0] != "--hold":
+    if len(argv) == 3 and argv[0] == "--hold":
+        mode, a, b = "hold", argv[1], argv[2]
+    elif len(argv) == 4 and argv[0] == "--await-ack":
+        mode, a, b = "await-ack", argv[1], argv[2]
+    else:
         print(f"takeover-hold.py: unknown arguments: {' '.join(argv)}\n{USAGE}", file=sys.stderr)
         return 2
     try:
@@ -139,7 +173,6 @@ def main(argv) -> int:
     except ValueError as e:
         print(f"takeover-hold.py: {e}\n{USAGE}", file=sys.stderr)
         return 2
-    _, lineage, tk = argv
     try:
         root = fa_capture.default_root()
     except ValueError as e:
@@ -148,7 +181,10 @@ def main(argv) -> int:
     root.mkdir(parents=True, exist_ok=True)  # a detached watcher must not die on a missing dir
     log = open(root / "hold.log", "a", encoding="utf-8")
     try:
-        run_hold(root, lineage, tk)  # the outcome is journalled; the exit code carries nothing
+        if mode == "hold":
+            run_hold(root, a, b)       # the outcome is journalled; the exit code carries nothing
+        else:
+            run_await_ack(root, a, b)
     finally:
         log.close()
     return 0

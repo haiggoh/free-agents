@@ -449,7 +449,26 @@ def cmd_auto(args) -> int:
     # session drives (--released skips ONLY the hold, never this gate)
     lineage, events, decision, drv = _gate(root, manifest)
     if decision == "deliver":
-        return _refuse_driver_alive(lineage, drv)
+        # 0.75.0 Task 6: a live driver gets the source's DELTA on a plain auto (never a second
+        # launch). --released skips ONLY the hold, NEVER this gate; --force-launch overrides.
+        if args.released and not args.force_launch:
+            return _refuse_driver_alive(lineage, drv)
+        if not args.force_launch:
+            delta_md, delta_tokens = fa_lineage.build_delta(manifest)
+            window = int((manifest.get("dest") or {}).get("window_tokens") or 0)
+            ctx = fa_lineage.successor_ctx_tokens(drv)
+            if window and fa_lineage.fits(delta_tokens, window, ctx):
+                delta_id = fa_lineage.deliver(root, lineage, drv, "delta", delta_md)
+                print(f"fa-takeover: delta {delta_id[:8]} ({delta_tokens} tok) delivered to live "
+                      f"driver {drv[:8]} — no launch")
+                return EXIT_OK
+            fa_lineage.append(root, lineage, {"kind": "superseded", "sid": drv, "by": "pending"})
+            print(f"fa-takeover: live driver {drv[:8]}; delta {delta_tokens} tok does not fit "
+                  f"(window {window} - ctx {ctx}) — superseded, launching a fresh successor")
+            # fall through: the launch event below moves the driver
+        else:
+            print(f"fa-takeover: --force-launch: launching anyway; the journal's launch event "
+                  f"moves the driver off {drv[:8]}", file=sys.stderr)
     # Task 5: a wall whose key is still spending elsewhere today looks premature — hold it
     # (EXIT_HELD 7). --released is the watcher/backstop arriving: it skips ONLY this.
     if not args.released:
@@ -871,6 +890,9 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--released", action="store_true",
                    help="a premature-wall hold released this package: skip ONLY the hold (the "
                         "one-driver-per-lineage gate still applies)")
+    a.add_argument("--force-launch", action="store_true",
+                   help="launch even though a live driver exists (Task 6 fallback: the journal's "
+                        "launch event moves the driver)")
     a.set_defaults(func=cmd_auto)
 
     v = sub.add_parser("verify", help="prove DELIVERED / READ / RECONCILED for a package")

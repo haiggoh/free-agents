@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -189,7 +190,7 @@ def parse_ts(value):
 LEDGER_DIR_ENV = "FA_COST_LEDGER_DIR"
 EXIT_HELD = 7  # shared with fa-takeover / budget-wall-capture: the hold ran, nothing launched
 HOLD_TUNABLES = (("poll", 30, "FA_HOLD_POLL_S"), ("quiet", 300, "FA_HOLD_QUIET_S"),
-                 ("cap", 600, "FA_HOLD_CAP_S"))
+                 ("cap", 600, "FA_HOLD_CAP_S"), ("ack", 300, "FA_DELTA_ACK_S"))
 SNAPSHOT_MAX_SIDS = 20  # a `held` line must stay under MAX_LINE_BYTES
 
 
@@ -296,6 +297,106 @@ def overdue(events, now) -> list:
         cap = parse_ts(ev.get("cap_at"))
         if cap is not None and now >= cap:
             out.append(("hold", tk))
+    return out
+
+
+# ─── 0.75.0 Task 6: delta delivery to a live successor ───────────────────────
+
+def build_delta(manifest) -> tuple:
+    """(markdown, token_estimate) of the source transcript's records AFTER
+    manifest["source"]["line_count"], rendered like fa_capture's entries. Never raises:
+    a delta failure must not block the gate (the caller then force-launches)."""
+    try:
+        import fa_capture
+        import fa_transcript
+        src = manifest.get("source") if isinstance(manifest, dict) else None
+        src = src if isinstance(src, dict) else {}
+        tp, lc = src.get("transcript_path"), src.get("line_count") or 0
+        if not tp or not os.path.isfile(str(tp)):
+            return "", 0
+        records, _malformed = fa_transcript.load_records(str(tp))
+        tail = [r for r in records if isinstance(r[0], int) and r[0] > lc]
+        entries = fa_capture._recent_entries(tail)
+        body = "\n\n".join(f"({role}, line {ln})\n{t}" for ln, role, t in entries)
+        md = (f"## Delta from source {str(src.get('session_id') or '')[:8]} "
+              f"(records after line {lc})\n\n{body}\n")
+        return md, fa_capture.estimate_tokens(md)
+    except Exception:
+        return "", 0
+
+
+def fits(delta_tokens: int, window_tokens: int, successor_ctx_tokens: int,
+         margin: float = 0.15) -> bool:
+    """The fit test: the delta must fit the successor's window minus its current context,
+    with a safety margin."""
+    return delta_tokens <= (window_tokens - successor_ctx_tokens) * (1 - margin)
+
+
+def successor_ctx_tokens(sid: str) -> int:
+    """estimate_tokens of the successor's own transcript text (0 when not found)."""
+    try:
+        import fa_capture
+        home = Path(os.environ.get("HOME") or Path.home())
+        matches = sorted(home.glob(f".claude/projects/*/{sid}.jsonl"))
+        if not matches:
+            return 0
+        return fa_capture.estimate_tokens(matches[-1].read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return 0
+
+
+def deliver(root, lineage_root: str, to_sid: str, kind: str, body: str) -> str:
+    """Write <root>/inbox/<to_sid>/<delta_id>.md (0600), append delta{to,delta_id,path,tokens},
+    spawn takeover-hold.py --await-ack detached. Returns delta_id (time-ns hex)."""
+    delta_id = format(time.time_ns(), "x")
+    d = Path(root) / "inbox" / to_sid
+    d.mkdir(mode=0o700, parents=True)
+    p = d / f"{delta_id}.md"
+    fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(body)
+    import fa_capture
+    tokens = fa_capture.estimate_tokens(body)
+    append(root, lineage_root, {"kind": "delta", "to": to_sid, "delta_id": delta_id,
+                                "path": str(p), "tokens": tokens, "what": kind})
+    if os.environ.get("FA_HOLD_SPAWN") != "0":   # the test seam, same as the hold spawn
+        import subprocess
+        log = open(Path(root) / "hold.log", "a", encoding="utf-8")
+        try:
+            subprocess.Popen([sys.executable,
+                              str(Path(__file__).resolve().parent / "takeover-hold.py"),
+                              "--await-ack", lineage_root, delta_id],
+                             start_new_session=True, stdout=log, stderr=log)
+        finally:
+            log.close()
+    return delta_id
+
+
+def drain_inbox(root, sid: str) -> list:
+    """[(delta_id, text)] for every <root>/inbox/<sid>/*.md — then append ack{sid,delta_id} and
+    move the file to inbox/<sid>/done/. Shared by the PostToolUse hook (busy turn) and the
+    UserPromptSubmit drain (idle wake turn)."""
+    out = []
+    d = Path(root) / "inbox" / sid
+    try:
+        files = sorted(d.glob("*.md"))
+    except OSError:
+        return out
+    lineage = lineage_root_for(root, sid)
+    done = d / "done"
+    for p in files:
+        try:
+            text = p.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        delta_id = p.stem
+        append(root, lineage, {"kind": "ack", "sid": sid, "delta_id": delta_id})
+        try:
+            done.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.replace(p, done / p.name)
+        except OSError:
+            pass
+        out.append((delta_id, text))
     return out
 
 

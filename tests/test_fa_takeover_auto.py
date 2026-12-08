@@ -165,7 +165,11 @@ def test_one_successor_per_source_session(tmp_path, monkeypatch):
     sink = tmp_path / "sink.jsonl"
     auto_env(tmp_path, monkeypatch, sink)
     assert ft.main(["auto", pkg.takeover_id]) == 0
-    assert ft.main(["auto", pkg.takeover_id]) == 3  # .launched claim already held
+    # 0.75.0 Task 6: a second auto delivers a DELTA to the live driver — still one successor
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    j = root / "lineage" / f'{pkg.manifest["source"]["session_id"]}.jsonl'
+    kinds = [json.loads(ln)["kind"] for ln in j.read_text().splitlines() if ln.strip()]
+    assert "delta" in kinds and kinds.count("launch") == 1, kinds
     assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 1
     assert (root / ".launched" / "sess-bw").exists()
 
@@ -220,7 +224,7 @@ def test_retry_into_the_wall_is_not_a_new_episode(tmp_path, monkeypatch):
     auto_env(tmp_path, monkeypatch, sink)
     assert ft.main(["auto", first.takeover_id]) == 0
     second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=False))
-    assert ft.main(["auto", second.takeover_id]) == 3
+    assert ft.main(["auto", second.takeover_id]) == 0   # Task 6: delta, not a new episode/launch
     assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 1
 
 
@@ -230,8 +234,10 @@ def test_claim_without_prior_launch_record_still_refuses(tmp_path, monkeypatch):
     auto_env(tmp_path, monkeypatch, sink)
     assert ft.main(["auto", first.takeover_id]) == 0
     (root / first.takeover_id / "launch.json").unlink()  # unknown launch time: stay conservative
+    for f in (root / "lineage").glob("*.jsonl"):
+        f.unlink()          # and NO launch record in the journal: only the claim stands
     second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
-    assert ft.main(["auto", second.takeover_id]) == 3
+    assert ft.main(["auto", second.takeover_id]) == 3      # claim held -> refused
 
 
 def test_auto_refuses_superseded(tmp_path, monkeypatch, capsys):
@@ -738,7 +744,8 @@ def test_successful_start_keeps_claim(tmp_path, monkeypatch):
     assert ft.main(["verify", pkg.takeover_id, "--timeout", "5"]) == 0
     assert (root / ".launched" / "sess-bw").exists()       # kept after a real start
     second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=False))
-    assert ft.main(["auto", second.takeover_id]) == 3      # claim held -> refused
+    assert ft.main(["auto", second.takeover_id]) == 0      # Task 6: delta to the live driver
+    assert (root / ".launched" / "sess-bw").exists()       # claim still kept
     assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 1
 
 

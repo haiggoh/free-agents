@@ -230,7 +230,7 @@ def test_hold_spawns_detached_watcher(tmp_path, monkeypatch):
     sid = pkg.manifest["source"]["session_id"]
     lineage = pkg.manifest.get("lineage_root") or sid
     wall(root, lineage, sid, pkg.takeover_id, hint="YxHg", ts=iso(T0))
-    led = write_ledger(tmp_path / "led", {"sess-live": [ledger_line("sess-live", 9.0)]})
+    led = write_ledger(tmp_path / "led", {"sess-live": [ledger_line("sess-live", 9.0)]})  # real clock: TODAY
     sink = tmp_path / "sink.jsonl"
     auto_env(tmp_path, monkeypatch, sink, spawn="1", ledger=led)   # seam OFF: really spawn
     monkeypatch.setenv("FA_HOLD_CAP_S", "600")
@@ -259,7 +259,8 @@ def test_release_when_quiet(tmp_path, monkeypatch):
     held(root, "L", "tk-1", cap_at=T0 + timedelta(seconds=600), snapshot={"sess-live": 9.0})
     # the ledger is PRESENT and FLAT (the snapshot sid still holds exactly 9.0): the quiet
     # clock must elapse anyway — an unchanged cumulative is not activity
-    led = write_ledger(tmp_path / "led", {"sess-live": [ledger_line("sess-live", 9.0)]})
+    led = write_ledger(tmp_path / "led",
+                   {"sess-live": [ledger_line("sess-live", 9.0, day="2026-12-07")]})  # injected clock's day
     monkeypatch.setenv("FA_COST_LEDGER_DIR", str(led))
     now, sleep, box = clock_from()
     seen = []
@@ -283,7 +284,8 @@ def test_release_when_quiet(tmp_path, monkeypatch):
 def test_rise_resets_the_quiet_clock(tmp_path, monkeypatch):
     """Still spending resets the clock: quiet is 300 s from the LAST rise, not the hold start."""
     root = tmp_path / "takeovers"
-    led = write_ledger(tmp_path / "led", {"sess-live": [ledger_line("sess-live", 9.0)]})
+    led = write_ledger(tmp_path / "led",
+                   {"sess-live": [ledger_line("sess-live", 9.0, day="2026-12-07")]})  # injected clock's day
     wall(root, "L", "sessA", "tk-1", ts=iso(T0))
     held(root, "L", "tk-1", cap_at=T0 + timedelta(seconds=600), snapshot={"sess-live": 9.0})
     monkeypatch.setenv("FA_COST_LEDGER_DIR", str(led))
@@ -295,7 +297,8 @@ def test_rise_resets_the_quiet_clock(tmp_path, monkeypatch):
         assert polls[0] <= 40, "never released: the quiet clock never elapsed"
         sleep(s)
         if polls[0] <= 5:
-            write_ledger(led, {"sess-live": [ledger_line("sess-live", 9.0 + polls[0])]})
+            write_ledger(led, {"sess-live": [ledger_line("sess-live", 9.0 + polls[0],
+                                                        day="2026-12-07")]})
 
     th.run_hold(root, "L", "tk-1", now=now, sleep=sleep_then_spend,
                 release=lambda *a, **k: seen.append(a))
@@ -306,7 +309,8 @@ def test_rise_resets_the_quiet_clock(tmp_path, monkeypatch):
 def test_release_at_cap_from_first_wall(tmp_path, monkeypatch):
     """Still in use (the ledger keeps rising) — the cap from the FIRST wall still releases."""
     root = tmp_path / "takeovers"
-    led = write_ledger(tmp_path / "led", {"sess-live": [ledger_line("sess-live", 9.0)]})
+    led = write_ledger(tmp_path / "led",
+                   {"sess-live": [ledger_line("sess-live", 9.0, day="2026-12-07")]})  # injected clock's day
     wall(root, "L", "sessA", "tk-1", ts=iso(T0))
     held(root, "L", "tk-1", cap_at=T0 + timedelta(seconds=600), snapshot={"sess-live": 9.0})
     now, sleep, box = clock_from()
@@ -315,8 +319,8 @@ def test_release_at_cap_from_first_wall(tmp_path, monkeypatch):
 
     def sleep_and_spend(s):  # a snapshot sid's cumulative ROSE -> quiet clock resets
         sleep(s)
-        cum = fl.read_ledger(led, TODAY)["sess-live"][0]
-        write_ledger(led, {"sess-live": [ledger_line("sess-live", cum + 1.0)]})
+        cum = fl.read_ledger(led, "2026-12-07")["sess-live"][0]
+        write_ledger(led, {"sess-live": [ledger_line("sess-live", cum + 1.0, day="2026-12-07")]})
 
     monkeypatch.setenv("FA_HOLD_QUIET_S", "100000")  # quiet can never fire: the cap decides
     th.run_hold(root, "L", "tk-1", now=now, sleep=sleep_and_spend,
@@ -353,7 +357,8 @@ def test_second_hold_keeps_first_cap(tmp_path, monkeypatch):
     FIRST cap (T0+600), targeting the newest package. A watcher that re-reads the newest held
     event's cap_at each poll would release at T0+690 instead and fail here."""
     root = tmp_path / "takeovers"
-    led = write_ledger(tmp_path / "led", {"sess-live": [ledger_line("sess-live", 9.0)]})
+    led = write_ledger(tmp_path / "led",
+                   {"sess-live": [ledger_line("sess-live", 9.0, day="2026-12-07")]})  # injected clock's day
     wall(root, "L", "sessA", "tk-1", ts=iso(T0))
     held(root, "L", "tk-1", cap_at=T0 + timedelta(seconds=600), snapshot={"sess-live": 9.0})
     now, sleep, box = clock_from()
@@ -363,8 +368,8 @@ def test_second_hold_keeps_first_cap(tmp_path, monkeypatch):
     def sleep_wall_spend(s):  # ledger keeps rising (quiet can never fire); a 2nd wall at poll 3
         polls[0] += 1
         sleep(s)
-        cum = fl.read_ledger(led, TODAY)["sess-live"][0]
-        write_ledger(led, {"sess-live": [ledger_line("sess-live", cum + 1.0)]})
+        cum = fl.read_ledger(led, "2026-12-07")["sess-live"][0]
+        write_ledger(led, {"sess-live": [ledger_line("sess-live", cum + 1.0, day="2026-12-07")]})
         if polls[0] == 3:
             wall(root, "L", "sessA", "tk-2", ts=iso(box[0]))
             held(root, "L", "tk-2", cap_at=box[0] + timedelta(seconds=600),
