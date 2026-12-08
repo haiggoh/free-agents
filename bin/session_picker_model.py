@@ -861,7 +861,7 @@ class Settings:
     enable_mcp: bool = True   # default ON (user 2026-10-15): new users missing MCPs they never disabled is worse than the reverse
     include_trials: bool = True      # interactive visibility only; direct CLI keeps its guard
     remote_filters: dict = None      # 0.62.0 C9: set from sms.State (defaults ON) at load
-    local_capable_shown: bool = False
+    local_capable_shown: bool = True   # default SHOWN since 0.75.1; CSL_LOCAL_CAPABLE=0 hides
     show_broken: bool = False        # unworking models; in-memory, like the CLI flag
     show_old: bool = False           # models over the age cutoff; in-memory, like the CLI flag
                                      # (--show-old seeds it; the picker filter toggle re-reveals)

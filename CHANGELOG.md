@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.75.1] — unreleased — local-capable models SHOWN by default in the remote picker
+
+The remote picker hides "locally-runnable" models behind a filter that defaulted to HIDDEN. Those
+models are legitimate remote entries (they have a local MLX artifact and are chosen by users who
+want them), so the filter's default is now OFF — they appear unless the user asks them gone.
+
+- `bin/csl`, `bin/remote-session.sh`, `bin/session_picker.py`, `bin/session_picker_model.py`:
+  the default flips to SHOWN. A user who set `CSL_LOCAL_CAPABLE=0` explicitly keeps it hidden —
+  the variable is only ever read, never written by this project's code, so a manual value always
+  survives a default change across updates. `--local-capable-shown` still forces shown.
+- Tests pin all three outcomes (default shown, explicit `0` hidden under bash 5 and /bin/bash 3.2).
+
 ## [0.74.5] — 2026-12-06 — a revived budget-walled session is told it was superseded
 
 A session that hits a budget wall gets a takeover successor. If the walled session later comes
