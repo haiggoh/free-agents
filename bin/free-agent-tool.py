@@ -76,6 +76,10 @@ Environment:
                                (nvidia) auto-gets the patient timeout while LA_NVIDIA_THROTTLE_STATE
                                shows an active 429 cooldown; other providers keep the tier's values
   FA_DISPATCH_ROUTING=role     legacy: pick by role through council-router.sh instead
+  A cap set below the active tier is ALLOWED but flagged: one stderr line per cap at start, the
+  envelope gains "cap_note", and every timeout verdict names the cap
+  ("cut at caller cap Ns; tier T allows Ms") — a timeout then reads as the cap cutting it, not
+  the lane failing.
   LA_API_KEYS_DIR              credential directory (default ~/.api_keys)
 """
 
@@ -974,6 +978,16 @@ def resolve_policy(env, prefs):
         v = _env_seconds(env, name)
         if v is not None:
             policy[key] = v
+    cap_flags = []
+    for name, key in (("FA_DISPATCH_WALL_S", "wall_clock_cap_s"),
+                      ("FA_DISPATCH_ATTEMPT_TIMEOUT_S", "attempt_max_s"),
+                      ("FA_DISPATCH_STALL_S", "attempt_stall_s")):
+        v = _env_seconds(env, name)
+        if v is not None:
+            tier_v = tiers[tier].get(key) or DEFAULT_PAID_FALLBACK.get(key)
+            if tier_v is not None and v < tier_v:
+                cap_flags.append({"name": name, "caller": v, "tier": tier, "tier_v": tier_v})
+    policy["_cap_flags"] = cap_flags
     policy["_tier"] = tier
     policy["_tiers"] = tiers
     # 2026-11-18 (QC review): persist override provenance so a --resume in a fresh shell (env var
@@ -1114,6 +1128,11 @@ def execute_plan(plan, full_prompt, env, policy, *, role=None, start_index=0,
             attempts.append({k: rec[k] for k in ("id", "provider", "model", "ok", "error")})
             note(f"free-agents: {entry['id']} failed ({err}) — trying the next preference")
             note(f"FA_STATUS: LANE_FAILED {entry['id']} {_error_class(str(err))}")
+            if _error_class(str(err)) == "timeout":
+                for f in policy.get("_cap_flags") or []:
+                    if f["name"] == "FA_DISPATCH_ATTEMPT_TIMEOUT_S":
+                        note(f"free-agents: cut at caller cap {f['caller']:g}s; "
+                             f"tier {f['tier']} allows {f['tier_v']:g}s")
             if on_event:
                 on_event(rec)
             i += 1
@@ -1195,12 +1214,22 @@ def run(input_data, env, out_path=None) -> int:
         print(f"free-agents: {msg}", file=sys.stderr)
         print(json.dumps({"error": msg}), file=sys.stderr)
         return 2
+    cap_flags = policy.get("_cap_flags") or []
+    cap_note = None
+    if cap_flags:
+        cap_note = "; ".join(f"{f['name']}={f['caller']:g}s < tier {f['tier']} {f['tier_v']:g}s"
+                             for f in cap_flags)
+        for f in cap_flags:
+            print(f"free-agents: caller cap {f['name']}={f['caller']:g}s is tighter than tier "
+                  f"{f['tier']} ({f['tier_v']:g}s) — a timeout here means the cap cut it, not the lane",
+                  file=sys.stderr)
     plan = build_plan(order, env)
     status, result, attempts, _remaining = execute_plan(
         plan, full_prompt, env, policy, role=role,
         result_extra={"role": role,
                       "role_matched": role_matched if role else None,
-                      "family_avoided": family_avoided if avoid else None},
+                      "family_avoided": family_avoided if avoid else None,
+                      "cap_note": cap_note},
         shown_role=shown_role, shown_avoid=shown_avoid,
         note=lambda msg: print(msg, file=sys.stderr))
     if status == "ok" and result is not None:
@@ -1215,6 +1244,8 @@ def run(input_data, env, out_path=None) -> int:
     allowed = exhausted(attempts, plan, policy)
     err_obj = {"error": "every dispatch preference failed", "attempts": attempts,
                "paid_fallback_allowed": allowed}
+    if cap_note:
+        err_obj["cap_note"] = cap_note
     if allowed:
         err_obj["paid_fallback_note"] = ("allowed only when the task's OWN free route is exhausted "
                                          "AND the agent states a reason — exhaustion alone never "
