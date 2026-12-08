@@ -56,7 +56,7 @@ names FILE on stderr. --out cannot be combined with --list/--help, and a FILE va
 starts with "-" is refused (exit 2) rather than taken as a flag.
 
 Status lines (stderr; stdout stays envelope-only):
-  FA_STATUS: LANE_FAILED <id> <error-class>   per failed attempt (class: http-429 | timeout | conn | error)
+  FA_STATUS: LANE_FAILED <id> <error-class>   per failed attempt (class: http-429 | timeout | conn | stall | error)
   FA_STATUS: DONE <served-id> <pool>          exactly once when a lane answered
   FA_STATUS: FAILED <reason>                  final when no lane answered (all-lanes-failed | wall-clock-cap)
   Watch them with: watch-until --file-regex LOG 'FA_STATUS: (FAILED|LANE_FAILED|DONE)' — when the matched
@@ -984,7 +984,9 @@ def resolve_policy(env, prefs):
                       ("FA_DISPATCH_STALL_S", "attempt_stall_s")):
         v = _env_seconds(env, name)
         if v is not None:
-            tier_v = tiers[tier].get(key) or DEFAULT_PAID_FALLBACK.get(key)
+            tier_v = tiers[tier].get(key)
+            if tier_v is None:
+                tier_v = DEFAULT_PAID_FALLBACK.get(key)
             if tier_v is not None and v < tier_v:
                 cap_flags.append({"name": name, "caller": v, "tier": tier, "tier_v": tier_v})
     policy["_cap_flags"] = cap_flags
@@ -1006,6 +1008,8 @@ def _error_class(msg) -> str:
         return "timeout"
     if "refused" in m or "connection" in m:
         return "conn"
+    if "stall" in m:
+        return "stall"
     return "error"
 
 
@@ -1128,9 +1132,11 @@ def execute_plan(plan, full_prompt, env, policy, *, role=None, start_index=0,
             attempts.append({k: rec[k] for k in ("id", "provider", "model", "ok", "error")})
             note(f"free-agents: {entry['id']} failed ({err}) — trying the next preference")
             note(f"FA_STATUS: LANE_FAILED {entry['id']} {_error_class(str(err))}")
-            if _error_class(str(err)) == "timeout":
+            flag_for = {"timeout": "FA_DISPATCH_ATTEMPT_TIMEOUT_S",
+                        "stall": "FA_DISPATCH_STALL_S"}.get(_error_class(str(err)))
+            if flag_for:
                 for f in policy.get("_cap_flags") or []:
-                    if f["name"] == "FA_DISPATCH_ATTEMPT_TIMEOUT_S":
+                    if f["name"] == flag_for:
                         note(f"free-agents: cut at caller cap {f['caller']:g}s; "
                              f"tier {f['tier']} allows {f['tier_v']:g}s")
             if on_event:
@@ -1228,14 +1234,15 @@ def run(input_data, env, out_path=None) -> int:
         plan, full_prompt, env, policy, role=role,
         result_extra={"role": role,
                       "role_matched": role_matched if role else None,
-                      "family_avoided": family_avoided if avoid else None,
-                      "cap_note": cap_note},
+                      "family_avoided": family_avoided if avoid else None},
         shown_role=shown_role, shown_avoid=shown_avoid,
         note=lambda msg: print(msg, file=sys.stderr))
     if status == "ok" and result is not None:
         # execute_plan returns result=None only on non-ok statuses, so this guard is
         # behavior-identical — it narrows the tuple type for Pyright
         # (reportOptionalMemberAccess on result.get(...), waypoint free-agents-hygiene-pre)
+        if cap_note:
+            result["cap_note"] = cap_note
         line = json.dumps(result)
         print(line)
         print(f"free-agents: ANSWERED BY {result.get('display') or result.get('model_used') or '?'}"
@@ -1259,6 +1266,11 @@ def run(input_data, env, out_path=None) -> int:
     line = json.dumps(err_obj)
     print(line, file=sys.stderr)
     print(f"FA_STATUS: FAILED {_failed_reason(status)}", file=sys.stderr)
+    if status == "decision_needed":
+        for f in cap_flags:
+            if f["name"] == "FA_DISPATCH_WALL_S":
+                print(f"free-agents: cut at caller cap {f['caller']:g}s; tier "
+                      f"{f['tier']} allows {f['tier_v']:g}s", file=sys.stderr)
     reasons = "; ".join(f"{a.get('provider', '?')}/{a.get('id') or a.get('model', '?')}: "
                         f"{str(a.get('error', 'failed'))[:100]}"
                         for a in attempts if not a.get("ok")) or "no attempts recorded"

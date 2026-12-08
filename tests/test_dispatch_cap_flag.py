@@ -128,3 +128,59 @@ def test_no_flag_when_override_not_tighter(monkeypatch, tmp_path):
     assert "caller cap" not in err, err
     assert "cap_note" not in err_envelope(err)
     assert out.strip() == ""
+
+
+def test_wall_cap_flagged(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs(), FA_DISPATCH_TIMEOUT_TIER="patient",
+                   FA_DISPATCH_WALL_S="100")
+    Stub(monkeypatch, {("p1", "m1"): [("fail", "boom")], ("p4", "m4"): [("fail", "boom")]})
+    rc, out, err = run_capture({"prompt": "x"}, env)
+    assert rc == 1
+    assert "caller cap FA_DISPATCH_WALL_S=100s is tighter than tier patient (7200s)" in err, err
+    assert "cap_note" in err_envelope(err)
+    assert out.strip() == ""
+
+
+def test_equal_to_tier_is_not_flagged(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs(), FA_DISPATCH_TIMEOUT_TIER="patient",
+                   FA_DISPATCH_ATTEMPT_TIMEOUT_S="1800")   # == patient attempt_max_s
+    Stub(monkeypatch, {("p1", "m1"): [("fail", "boom")], ("p4", "m4"): [("fail", "boom")]})
+    rc, out, err = run_capture({"prompt": "x"}, env)
+    assert rc == 1
+    assert "caller cap" not in err, err
+    assert out.strip() == ""
+
+
+def test_stall_cap_named_in_verdict(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs(), FA_DISPATCH_TIMEOUT_TIER="patient",
+                   FA_DISPATCH_STALL_S="50")
+    Stub(monkeypatch, {("p1", "m1"): [("fail", "no data for 50s (stall)")],
+                       ("p4", "m4"): [("fail", "no data for 50s (stall)")]})
+    rc, out, err = run_capture({"prompt": "x"}, env)
+    assert rc == 1
+    assert "FA_STATUS: LANE_FAILED A stall" in err, err
+    assert "cut at caller cap 50s; tier patient allows 600s" in err, err
+    assert out.strip() == ""
+
+
+def test_ok_envelope_without_override_has_no_cap_note(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs())
+    Stub(monkeypatch, {("p1", "m1"): [("ok", "answer")], ("p4", "m4"): [("ok", "x")]})
+    rc, out, err = run_capture({"prompt": "x"}, env)
+    assert rc == 0, out
+    assert "cap_note" not in json.loads(out), out
+    _ = err
+
+
+def test_wall_cap_named_when_wall_cap_ends_run(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs(), FA_DISPATCH_TIMEOUT_TIER="patient",
+                   FA_DISPATCH_WALL_S="100")
+    def _fake_plan(*a, **k):
+        _ = (a, k)
+        return ("decision_needed", None, [], 1)
+    monkeypatch.setattr(fat, "execute_plan", _fake_plan)
+    rc, out, err = run_capture({"prompt": "x"}, env)
+    assert rc == 1
+    assert "FA_STATUS: FAILED wall-clock-cap" in err, err
+    assert "cut at caller cap 100s; tier patient allows 7200s" in err, err
+    assert out.strip() == ""
