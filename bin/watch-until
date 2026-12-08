@@ -168,9 +168,14 @@ def make_file_regex_probe(path, pattern):
         except OSError:
             return ProbeResult(False, False, None, f"{path} not readable yet", False)
         m = rx.search(text)
-        return ProbeResult(bool(m), False, (st.st_size, st.st_mtime),
-                           f"{path} matches {pattern!r} — matched line: {m.group(0)!r}" if m
-                           else f"{path} present, {pattern!r} not yet matched", False)
+        if m:
+            ls = text.rfind("\n", 0, m.start()) + 1
+            le = text.find("\n", m.start())
+            matched = text[ls:] if le == -1 else text[ls:le]
+            ev = f"{path} matches {pattern!r} — matched line: {matched!r}"
+        else:
+            ev = f"{path} present, {pattern!r} not yet matched"
+        return ProbeResult(bool(m), False, (st.st_size, st.st_mtime), ev, False)
     return probe
 
 

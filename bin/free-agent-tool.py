@@ -995,6 +995,11 @@ def _error_class(msg) -> str:
     return "error"
 
 
+def _failed_reason(status: str) -> str:
+    """FA_STATUS: FAILED reason — only the documented values (see --help)."""
+    return {"failed": "all-lanes-failed", "decision_needed": "wall-clock-cap"}.get(status, status)
+
+
 def build_plan(order, env):
     """Flatten entries + usable alternates into the deterministic attempt plan: each entry,
     then its smoke-tested alternates (same model on another KEYED provider — tried before the
@@ -1222,8 +1227,7 @@ def run(input_data, env, out_path=None) -> int:
                 print(f"free-agents: could not write the paid-fallback mark ({err})", file=sys.stderr)
     line = json.dumps(err_obj)
     print(line, file=sys.stderr)
-    reason = "all-lanes-failed" if status == "failed" else status
-    print(f"FA_STATUS: FAILED {reason}", file=sys.stderr)
+    print(f"FA_STATUS: FAILED {_failed_reason(status)}", file=sys.stderr)
     reasons = "; ".join(f"{a.get('provider', '?')}/{a.get('id') or a.get('model', '?')}: "
                         f"{str(a.get('error', 'failed'))[:100]}"
                         for a in attempts if not a.get("ok")) or "no attempts recorded"

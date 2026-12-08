@@ -91,8 +91,15 @@ def test_lane_failed_then_done(monkeypatch, tmp_path):
     lines = status_lines(err)
     assert lines[0].startswith("FA_STATUS: LANE_FAILED A http-429"), lines
     assert lines[-1] == "FA_STATUS: DONE B curated", lines
+    assert sum(ln.startswith("FA_STATUS: DONE") for ln in lines) == 1, "DONE exactly once"
     envelope = json.loads(out)          # stdout stays envelope-only
     assert envelope["model_used"] == "B"
+
+
+def test_failed_reason_mapping():
+    assert fat._failed_reason("failed") == "all-lanes-failed"
+    assert fat._failed_reason("decision_needed") == "wall-clock-cap"
+    assert fat._failed_reason("other") == "other"
 
 
 def test_all_fail_emits_final_failed(monkeypatch, tmp_path):
@@ -131,6 +138,8 @@ def test_file_regex_verdict_names_matched_line(tmp_path):
     r = probe(0)
     assert r.detected
     assert watch._verdict(r).startswith("DETECTED-FAILED"), watch._verdict(r)
+    assert "FA_STATUS: LANE_FAILED A http-429" in r.evidence, r.evidence
     log.write_text("FA_STATUS: DONE B curated\n")
     r = probe(0)
     assert watch._verdict(r).startswith("DETECTED-DONE"), watch._verdict(r)
+    assert "FA_STATUS: DONE B curated" in r.evidence, r.evidence
