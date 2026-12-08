@@ -306,6 +306,32 @@ its context, because the handover skills need a working model on the outgoing si
   now warns at session start (not again on compaction):
   `⚠️ free-agents: this conversation started on a free lane …`.
 
+### Takeover lineage (0.75.0)
+
+When several sessions share one gateway key, the gateway can kill ONE of them early (a
+"premature" wall whose quoted `Current cost` overstates real spend). 0.75.0 makes the whole
+lineage — source plus every successor — explicit and keeps exactly ONE driver:
+
+- Every capture appends a `wall` event to the lineage journal
+  (`<root>/lineage/<root-sid>.jsonl`, append-only, 0600); every launch appends `launch`. Every
+  handoff gets a rendered `## Lineage` section (members, parents, alive/ended, ← driver).
+- `fa-takeover auto` / `launch` pass one gate: no second successor while a live driver exists
+  (`--released` skips only the hold, never the gate).
+- A wall whose key still spends elsewhere **today** (cost-ledger evidence) is **held**, not
+  launched: `bin/takeover-hold.py --hold` releases on quiet (`FA_HOLD_QUIET_S`), at the cap
+  (`FA_HOLD_CAP_S` from the first wall), or on cancellation; the newest package is launched.
+  SessionStart and every capture run the backstop, so a dead watcher never strands a hold.
+  Tunables abort loudly when set but invalid.
+- A revived session is classified once per wall (`hooks/superseded-notice.py`): same key and no
+  reset → short revival (driver unchanged, the notice names `fa-takeover takeback <sid>`); new key
+  or UTC reset → true recovery (driver moves back, held packages cancelled, a live successor is
+  asked — as a request — to stand down). `fa-takeover takeback <sid>` is the manual take-back.
+- With a live driver, a plain `auto` delivers the source's post-wall records as a delta
+  (`<root>/inbox/<sid>/<delta_id>.md`) when it fits the driver's window; otherwise it supersedes
+  and force-launches S2. Delivery is proven by the successor's own `ack`, delivered to a busy
+  successor by `hooks/inbox-notice.py` (PostToolUse) and to an idle one by the watcher its Stop
+  hook arms (`hooks/lineage-stop.py`).
+
 ## Automatic handover (📡)
 
 The budget-wall takeover above launches a free successor **automatically** — the feature is ON

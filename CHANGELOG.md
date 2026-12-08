@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.75.0] — 2026-12-08 — takeover lineage: one driver per lineage, premature-wall hold, delta delivery
+
+Several sessions can share one gateway key, and the gateway then kills ONE of them early — a
+premature wall whose quoted `Current cost` overstates the real spend. The killed session's
+successor drove while the source revived and kept working (measured 2026-12-06: two drivers on
+one branch for 47 minutes). 0.75.0 makes the lineage explicit: every session in it knows the
+others, exactly one drives at a time, and a premature-looking wall launches nothing that a
+recovery would supersede minutes later.
+
+### Added
+- **`bin/fa_lineage.py`** — the lineage journal (`<root>/lineage/<root-sid>.jsonl`, append-only,
+  one `O_APPEND` write per event, 0600), the driver fold, `gate()` (one driver per lineage),
+  `lineage_root_for`, `live_name` (the ONE liveness rule: any live pid file for the id),
+  `key_hint`/`wall_key_hint` (last 4 chars only, never more), `reset_passed`/`classify_revival`
+  (true recovery = new key OR the first 00:00 UTC after the wall + 10 min propagation), plus
+  Task 6's `build_delta`/`fits`/`deliver`/`drain_inbox`.
+- **Launch gate** — `fa-takeover auto` and `launch` refuse a second successor while a live driver
+  exists; `--released` skips ONLY the hold, never the gate. Every wall appends to the journal;
+  every launched handoff renders a `## Lineage` section.
+- **Revival classification** (`hooks/superseded-notice.py`, extended) — once per wall (marker
+  `<root>/.revival-classified/<sid>` = wall uuid): `short_revival` keeps the driver and adds the
+  take-back command to the superseded notice (plus a "nearly used up" line when a hold is open);
+  `true_recovery` appends `recovered`, cancels held packages, and the live successor is asked —
+  in request wording, never an order — to stand down on its next turn. A wall is also found via
+  the transcript's uuid when a resume changed the session id. `fa-takeover takeback <sid>` is the
+  manual take-back (`recovered{why:"manual"}`).
+- **Premature-wall hold** — `bin/takeover-hold.py` (`--hold R TK`, `--await-ack R DELTA_ID`):
+  a wall whose key still spends elsewhere today holds the launch (notice: "It starts by HH:MM at
+  the latest."; exit code 7). Release on quiet (`FA_HOLD_QUIET_S`), at the cap (`FA_HOLD_CAP_S`
+  from the FIRST wall — a newer wall releases its own package, cap unchanged), or cancellation.
+  Set-but-invalid tunables (`FA_HOLD_POLL_S`/`QUIET_S`/`CAP_S`, `FA_DELTA_ACK_S`,
+  `FA_COST_LEDGER_DIR`) abort loudly naming the variable.
+- **Backstop** — SessionStart (`--pending`) and every capture release overdue holds
+  (`why="backstop"`), so a hold never depends on the detached watcher having survived.
+- **Delta delivery** — a plain `auto` with a live driver delivers the source's post-wall
+  transcript records as `<root>/inbox/<sid>/<delta_id>.md` + a `delta` event when the delta fits
+  the driver's window minus its context (15 % margin); too big, or no `ack` within
+  `FA_DELTA_ACK_S`, supersedes the driver and force-launches S2.
+- **Two new hooks** (host-only; shipped in `portable/` unregistered via
+  `HOST_ONLY_HOOK_MARKERS`): `hooks/inbox-notice.py` (PostToolUse, matcher `""`) delivers inbox
+  files to a busy successor as `additionalContext` and acks them; `hooks/lineage-stop.py` (Stop)
+  asks an idle successor — at most once per 10 min per sid — to arm its inbox watcher (the exact
+  `run_in_background` command is in the block reason). The UserPromptSubmit turn also drains the
+  inbox.
+- Legacy `.launched`-based notices keep working for packages without journal events; the journal
+  path wins when both exist.
+
 ## [0.74.5] — 2026-12-06 — a revived budget-walled session is told it was superseded
 
 A session that hits a budget wall gets a takeover successor. If the walled session later comes
