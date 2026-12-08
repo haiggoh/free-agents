@@ -86,6 +86,11 @@ Environment:
   FA_DISPATCH_ALLOW_UNVETTED=1   with "lanes": allow the unvetted local pool as fallback
                                  (default off for pinned dispatches). The envelope always records
                                  requested / served_by / pool / substituted.
+
+  --list also shows each entry's last VERIFIED real dispatch: "verified <date> ≤ <KB>" /
+  "unverified since <date>" (> 7 days stale) / "failed since <date>". Records live in
+  $LA_USER_STATE_DIR/dispatch-verification.json — machine-local, never in the repo — and are
+  written on every real attempt, success or failure.
   LA_API_KEYS_DIR              credential directory (default ~/.api_keys)
 """
 
@@ -1153,6 +1158,8 @@ def execute_plan(plan, full_prompt, env, policy, *, role=None, start_index=0,
                     if f["name"] == flag_for:
                         note(f"free-agents: cut at caller cap {f['caller']:g}s; "
                              f"tier {f['tier']} allows {f['tier_v']:g}s")
+            record_verification(env, entry["id"], ok=False,
+                                payload_bytes=len(full_prompt.encode("utf-8", "replace")))
             if on_event:
                 on_event(rec)
             i += 1
@@ -1160,6 +1167,8 @@ def execute_plan(plan, full_prompt, env, policy, *, role=None, start_index=0,
         rec.update(ok=True)
         attempts.append({k: rec[k] for k in ("id", "provider", "model", "ok")})
         note(f"FA_STATUS: DONE {entry['id']} {entry.get('pool', 'curated')}")
+        record_verification(env, entry["id"], ok=True,
+                            payload_bytes=len(full_prompt.encode("utf-8", "replace")))
         if on_event:
             on_event(rec)
         result = {"content": text, "model_used": entry["id"],
@@ -1316,6 +1325,67 @@ def run(input_data, env, out_path=None) -> int:
     return 1
 
 
+VERIFICATION_STALE_DAYS = 7
+
+
+def _verification_state_path(env) -> Path:
+    base = env.get("LA_USER_STATE_DIR") or os.environ.get("LA_USER_STATE_DIR")
+    base = Path(base) if base else Path.home() / ".local" / "state" / "free-agents"
+    return base / "dispatch-verification.json"
+
+
+def load_verification(env) -> dict:
+    try:
+        return json.loads(_verification_state_path(env).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def record_verification(env, entry_id, *, ok, payload_bytes):
+    """Best-effort machine-local record of a REAL attempt — never in the repo, never fails a
+    dispatch. last_payload_bytes is a MAX: a lane counts as verified only up to the largest
+    payload it has actually succeeded on."""
+    path = _verification_state_path(env)
+    data = load_verification(env)
+    rec = dict(data.get(entry_id) or {})
+    now = time.time()
+    import datetime as _dt
+    # datetime, not time.strftime: some tests fake fat.time wholesale (FakeTime has no strftime)
+    day = _dt.date.fromtimestamp(now).isoformat()
+    if ok:
+        rec["last_ok"] = day
+        rec["last_ok_ts"] = now
+        rec["last_payload_bytes"] = max(int(rec.get("last_payload_bytes") or 0), payload_bytes)
+    else:
+        rec["last_fail"] = day
+        rec["last_fail_ts"] = now
+    data[entry_id] = rec
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def verification_text(env, entry_id) -> str:
+    rec = load_verification(env).get(entry_id)
+    if not rec:
+        return "unverified (no real dispatch recorded)"
+    last_fail = rec.get("last_fail_ts") or 0
+    last_ok = rec.get("last_ok_ts") or 0
+    if last_fail and last_fail > last_ok:
+        return f"failed since {rec.get('last_fail')} (last ok {rec.get('last_ok')})"
+    if not last_ok:
+        return "unverified (no successful dispatch recorded)"
+    age_days = (time.time() - last_ok) / 86400
+    kb = (rec.get("last_payload_bytes") or 0) / 1024
+    if age_days > VERIFICATION_STALE_DAYS:
+        return f"unverified since {rec.get('last_ok')} (> {VERIFICATION_STALE_DAYS}d)"
+    return f"verified {rec.get('last_ok')} ≤ {kb:.1f}KB"
+
+
 def list_order(env) -> int:
     """The order run() will try, from the SAME candidates() call run() makes (2026-12-06: this
     used to print the raw preference file, which the run did not follow)."""
@@ -1327,7 +1397,8 @@ def list_order(env) -> int:
     print("free-agents dispatch order (first available runs; failures fall over to the next):")
     for n, e in enumerate(shown, 1):
         print(f"  {n}. {e.get('display', e['id']):<42} ✓ available"
-              f"   [{route_of(e)}; {e.get('family', '?')}; {'/'.join(e.get('roles', [])) or 'all roles'}]")
+              f"   [{route_of(e)}; {e.get('family', '?')}; {'/'.join(e.get('roles', [])) or 'all roles'}]"
+              f" · {verification_text(env, e.get('id'))}")
     if fallbacks:
         print(f"  +{fallbacks} csl-registered local fallbacks (tried last)")
     for e in prefs.get("order", []):

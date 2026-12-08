@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Task 4 (shape B): liveness is not capability — every ladder entry carries a machine-local
+"last verified real dispatch" record; --list renders verified / unverified-since / failed-since.
+
+Records live in $LA_USER_STATE_DIR/dispatch-verification.json — NEVER in the repo (pinned).
+Staleness: verified counts only up to VERIFICATION_STALE_DAYS (7) days and up to the largest
+payload that actually succeeded (last_payload_bytes is a max, not the last). Same stub pattern
+as test_dispatch_fallback.py.
+"""
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BIN = ROOT / "bin" / "free-agent-tool.py"
+
+
+def _load(path, name):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+fat = _load(BIN, "free_agent_tool_task4")
+
+
+def base_prefs():
+    return {"order": [
+        {"id": "A", "kind": "remote", "provider": "p1", "model": "m1", "display": "A",
+         "smoke_tested": True, "family": "fa", "roles": ["operator"]},
+    ], "paid_fallback": {"wall_clock_cap_s": 3600, "attempt_max_s": 900,
+                         "attempt_stall_s": 300, "min_attempt_s": 10,
+                         "min_real_attempts": 3, "min_providers": 2}}
+
+
+def make_env(tmp, prefs_obj, **extra):
+    keys = Path(tmp) / "keys"
+    keys.mkdir(exist_ok=True)
+    (keys / "p1").write_text("k")
+    prefs = Path(tmp) / "prefs.json"
+    prefs.write_text(json.dumps(prefs_obj))
+    env = {"FA_DISPATCH_PREFS": str(prefs), "LA_API_KEYS_DIR": str(keys),
+           "LA_USER_STATE_DIR": str(Path(tmp) / "state"),
+           "PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}
+    env.update(extra)
+    return env
+
+
+class Stub:
+    def __init__(self, monkeypatch, script):
+        self.script = {k: list(v) for k, v in script.items()}
+        monkeypatch.setattr(fat, "dispatch_entry", self)
+
+    def __call__(self, entry, _prompt, _env, thinking_effort=None, timeout_s=None,
+                 stall_s=None, effort=None):
+        _ = (_prompt, _env, thinking_effort, timeout_s, stall_s, effort)
+        out = self.script[(entry.get("provider"), entry.get("model"))].pop(0)
+        if out[0] == "ok":
+            return out[1]
+        raise fat.DispatchFailed(out[1])
+
+
+def run_capture(input_data, env):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = fat.run(input_data, env)
+    return rc, out.getvalue(), err.getvalue()
+
+
+def list_capture(env):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = fat.list_order(env)
+    return rc, out.getvalue()
+
+
+def plant_record(env, entry_id, rec):
+    p = Path(env["LA_USER_STATE_DIR"]) / "dispatch-verification.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({entry_id: rec}))
+
+
+def test_success_writes_record_under_state_dir_not_repo(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs())
+    Stub(monkeypatch, {("p1", "m1"): [("ok", "answer")]})
+    rc, out, err = run_capture({"prompt": "x"}, env)
+    assert rc == 0, out
+    p = Path(env["LA_USER_STATE_DIR"]) / "dispatch-verification.json"
+    assert p.exists(), "record written under LA_USER_STATE_DIR"
+    rec = json.loads(p.read_text())["A"]
+    assert rec["last_ok"] == time.strftime("%Y-%m-%d")
+    assert rec["last_payload_bytes"] >= 1
+    assert not (ROOT / "dispatch-verification.json").exists(), "records never land in the repo"
+
+
+def test_state_path_is_machine_local_never_repo(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs())
+    _ = monkeypatch
+    path = fat._verification_state_path(env)
+    assert not str(path).startswith(str(ROOT)), path
+    assert env["LA_USER_STATE_DIR"] in str(path)
+
+
+def test_list_shows_unverified_without_record(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs())
+    _ = monkeypatch
+    rc, out = list_capture(env)
+    assert rc == 0
+    assert "unverified" in out, out
+
+
+def test_list_verified_then_stale_beyond_7_days(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs())
+    now = time.time()
+    plant_record(env, "A", {"last_ok": time.strftime("%Y-%m-%d"), "last_ok_ts": now,
+                            "last_payload_bytes": 2048})
+    rc, out = list_capture(env)
+    assert "verified" in out and "2.0KB" in out, out
+    plant_record(env, "A", {"last_ok": time.strftime("%Y-%m-%d", time.localtime(now - 6 * 86400)),
+                            "last_ok_ts": now - 6 * 86400, "last_payload_bytes": 2048})
+    rc, out = list_capture(env)
+    assert "verified" in out and "unverified" not in out, out   # 6d < 7d still verified
+    plant_record(env, "A", {"last_ok": time.strftime("%Y-%m-%d", time.localtime(now - 8 * 86400)),
+                            "last_ok_ts": now - 8 * 86400, "last_payload_bytes": 2048})
+    rc, out = list_capture(env)
+    assert "unverified since" in out, out                        # 8d > 7d goes stale
+
+
+def test_failure_recorded_and_shown(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs())
+    Stub(monkeypatch, {("p1", "m1"): [("fail", "boom")]})
+    rc, out, err = run_capture({"prompt": "x"}, env)
+    assert rc == 1
+    rc, out = list_capture(env)
+    assert "failed since" in out, out
