@@ -2,13 +2,15 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: use superpowers:executing-plans (native execution, standing user decision 2026-11-05 — never subagent-driven) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax.
 
-**Status:** draft
+**Status:** in-progress
+
+> Adopted and self-reviewed by driver session 378bd315 (re-appointed by the user 2026-12-08 17:37 CET) against the spec and the live worktree: every referenced file verified present; line refs spot-checked (`candidates()` :675, `run()` :1110 with call sites :1149/:1216/:1439, `_local_chat` :418, tier resolution :952-958); the ship command corrected from `bin/rtc-ship.sh` to the `rtc-ship.sh` CLI on PATH (run-to-completion plugin). The original draft by session a6881f20 is backed up outside the repo before this edit.
 
 > **Lasting Plans:** when every task below is done, set the Status line to `completed` by running `lasting-plans complete "docs/superpowers/plans/2026-12-08-dispatch-guards.md"` as the closing step.
 
 **Goal:** ship the six approved dispatch guards (fail-fast status lines, loud caps, liveness-is-not-capability records, no silent substitution, locals load before judged, ladder hygiene) inside free-agents itself, as one minor release shipped from a worktree onto `main`.
 
-**Architecture:** runtime guards live in `bin/free-agent-tool.py` + `config/dispatch-preferences.json` + `bin/local-llm-hotswap.sh`; verification records live in machine-local state under `$LA_USER_STATE_DIR`, never in the repo; skills and the SessionStart primer carry the copy-pastable recipes; the ship loop is the repo's own `bin/rtc-ship.sh` driven from this worktree.
+**Architecture:** runtime guards live in `bin/free-agent-tool.py` + `config/dispatch-preferences.json` + `bin/local-llm-hotswap.sh`; verification records live in machine-local state under `$LA_USER_STATE_DIR`, never in the repo; skills and the SessionStart primer carry the copy-pastable recipes; the ship loop is the `rtc-ship.sh` CLI on PATH (run-to-completion plugin) driven from this worktree.
 
 **Tech Stack:** Python 3 (`bin/free-agent-tool.py`, 1529 lines), bash (`bin/local-llm-hotswap.sh`, `bin/watch-until`), pytest suite in `tests/` (parallel per rtc-ship.json test_cmd), JSON config.
 
@@ -18,11 +20,11 @@
 
 | Operation | Verdict |
 |---|---|
-| Edit + commit in worktree `~/ClaudeWorkspace/.wt/fa-dispatch-guards` (branch `design/dispatch-guards`) | allowed now |
+| Edit + commit in this worktree (`.wt/fa-dispatch-guards`, branch `design/dispatch-guards`) | allowed now |
 | Push `design/dispatch-guards` to origin | allowed (user okayed 2026-12-08) |
 | Merge to `main`, tag `v*`, GitHub release, `claude plugin update` refresh | NEEDS separate user permission — gate at Task 8. Ask ONCE per standing rule 3(c): plain text + push notification + 5-min `run_in_background` timer; no answer when it fires → full loop (merge, tag, release). `LA_GH_RELEASE_DENIED=0` and the takeover handoff states no depth, so nothing is pre-decided |
 | Kill/restart anything on ports 4141–4190 or 8000–8010 (incl. this session's own proxy) | PROHIBITED |
-| Switch the canonical checkout's branch (`~/ClaudeWorkspace/free-agents` stays on `main`) | PROHIBITED — worktree only |
+| Switch the canonical checkout's branch (it stays on `main`; resolve it via `bin/free-agents-resolve.sh`) | PROHIBITED — worktree only |
 | Hand-edit the installed plugin cache or `installed_plugins.json` | PROHIBITED — source repo + version bump + `claude plugin update` |
 
 Task-8 gate question, verbatim: "Ship free-agents <version> dispatch guards? Options: full loop (merge + tag + release + refresh + dogfood) / branch backup only / hold."
@@ -31,8 +33,8 @@ Task-8 gate question, verbatim: "Ship free-agents <version> dispatch guards? Opt
 
 The executor first writes exactly three sentences connecting this phase to the final outcome, then runs read-only discovery:
 
-1. `git -C ~/ClaudeWorkspace/.wt/fa-dispatch-guards status --porcelain --branch` → clean, on `design/dispatch-guards`; `git ls-remote origin design/dispatch-guards` → matches HEAD.
-2. Canonical checkout untouched: `git -C ~/ClaudeWorkspace/free-agents branch --show-current` → `main`; `git -C ~/ClaudeWorkspace/free-agents status --porcelain` → empty.
+1. From the worktree: `git status --porcelain --branch` → clean, on `design/dispatch-guards`; `git ls-remote origin design/dispatch-guards` → matches HEAD.
+2. Canonical checkout untouched: resolve it with `bin/free-agents-resolve.sh`, then `git -C <canonical> branch --show-current` → `main` and `git -C <canonical> status --porcelain` → empty.
 3. Baseline suite (serial, once): `pytest tests/test_dispatch_order.py tests/test_dispatch_fallback.py tests/test_local_dispatch_fallback.py tests/test_free_agent_tool_preferences.py tests/test_watch_until.py tests/test_hotswap_wait_ready.sh -q` — record the pass count as the baseline.
 4. Caller grep (builder-check answer 5): every caller of `bin/free-agent-tool.py` outside tests — record who relies on silent local fallback; default is hard cutover with `FA_DISPATCH_ALLOW_UNVETTED=1` opt-in, CHANGELOG migration note in Task 8.
 5. Hotswap repro (builder-check answer 8): reproduce exit-1-after-`SUCCESS_PORT` on demand, 3 tries, fixture model dir in a temp dir. If it does not reproduce, that fix splits into its own release.
@@ -49,7 +51,7 @@ An unverifiable prerequisite pauses the dependent task; say which.
 - Envelope backward compat: ADD fields only; never rename/remove `content`, `model_used`, `route`, `attempts`, `display`, `family`, `role` (bin/free-agent-tool.py:13-20, 51-52).
 - No machine-specific paths in shipped code/config (Playbook-portable-repos); per-machine entries stay in `config.local.sh`/overlays. New state goes under `$LA_USER_STATE_DIR`, never into the repo.
 - Status lines go to stderr; stdout stays envelope-only (builder-check answer 6).
-- Full-suite runs parallel via rtc-ship.json test_cmd (`pytest -q tests -n 12 -m 'not load_sensitive' --timeout=900`); targeted reruns serial.
+- Full-suite runs parallel via the `test_cmd` in `rtc-ship.json` (authoritative — currently `pytest -q tests -p no:cacheprovider -n 12 -m 'not load_sensitive' --timeout=900 --timeout-method=thread`); targeted reruns serial.
 - Every script keeps `--help` as a first-argument exit-0 behavior.
 - Ports 4141–4190 and 8000–8010 are never touched; local verification generations use one-shot holders and `bin/la-evict.sh --tier 0` afterwards.
 - The 2026-11-18 "caller override is authoritative" decision is revised, not deleted: overrides stay honoured, but are announced and named in the verdict.
@@ -157,11 +159,11 @@ An unverifiable prerequisite pauses the dependent task; say which.
 
 ### Task 8: CHANGELOG, version bump, ship (GATED)
 
-**Files:** `CHANGELOG.md` (migration note: silent local fallback removed for lane-pinned dispatches — opt in with `FA_DISPATCH_ALLOW_UNVETTED=1`; role tags no longer reorder; new envelope fields `requested`/`served_by`/`pool`/`substituted`/`cap_note`; `FA_STATUS:` stderr grammar; verification column in `--list`), `VERSION` + `.claude-plugin/plugin.json` via `bin/rtc-ship.sh --bump-versions` (never sed).
+**Files:** `CHANGELOG.md` (migration note: silent local fallback removed for lane-pinned dispatches — opt in with `FA_DISPATCH_ALLOW_UNVETTED=1`; role tags no longer reorder; new envelope fields `requested`/`served_by`/`pool`/`substituted`/`cap_note`; `FA_STATUS:` stderr grammar; verification column in `--list`), `VERSION` + `.claude-plugin/plugin.json` via `rtc-ship.sh --bump-versions` (never sed).
 
-- [ ] Step 1: full suite green via rtc-ship.json test_cmd (`-n 12 -m 'not load_sensitive'`).
+- [ ] Step 1: full suite green via the `test_cmd` in `rtc-ship.json` (redirect output to a file and read `EXIT:$?`, never pipe to tail).
 - [ ] Step 2: bump versions, commit by path.
-- [ ] Step 3: run `bin/rtc-ship.sh` from the worktree; at the release boundary ask the Task-8 gate question ONCE (authority matrix) and ship per the answer.
+- [ ] Step 3: run `rtc-ship.sh <worktree> <version> "<title>"`; at the release boundary ask the Task-8 gate question ONCE (authority matrix) and ship per the answer.
 - [ ] Step 4: after tag — verify visibility (`get-haiggoh plan` or `hooks/check-tag-visibility.py`), refresh installed plugin, dogfood the INSTALLED copy (`--list` column, exclusions, FA_STATUS on a real dispatch).
 - [ ] Step 5: commit receipts.
 
@@ -191,12 +193,12 @@ Each task's commit message names the test file, the RED run, the GREEN run, and 
 
 ## Playbooks applied
 
-- `~/.claude/plans/_PLAYBOOKS/Playbook-milestone-qc-offload-test-proof.md` (mandatory): at each task boundary run an out-of-family dispatch (`bin/free-agent-tool.py`, `avoid_family` set, role `validator`, GLM 5.3 Flash via the Task-3 task exception for tool-using QC) whose only question is "does this test prove the requirement?"; every proposed mutation shown RED; receipts delivery-shaped.
-- `~/.claude/plans/_PLAYBOOKS/Playbook-portable-repos.md`: no machine-specific paths in shipped code; guard test against owner-specific strings; use the existing self-discovery helper pattern (`bin/free-agents-resolve.sh`).
+- `_PLAYBOOKS/Playbook-milestone-qc-offload-test-proof.md` in the plans directory (mandatory): at each task boundary run an out-of-family dispatch (`bin/free-agent-tool.py`, `avoid_family` set, role `validator`, GLM 5.3 Flash via the Task-3 task exception for tool-using QC) whose only question is "does this test prove the requirement?"; every proposed mutation shown RED; receipts delivery-shaped.
+- `_PLAYBOOKS/Playbook-portable-repos.md` in the plans directory: no machine-specific paths in shipped code; guard test against owner-specific strings; use the existing self-discovery helper pattern (`bin/free-agents-resolve.sh`).
 
 ## 🚫 Do-not list
 
-- DON'T edit the installed plugin cache or registries → INSTEAD edit this worktree, bump via rtc-ship, `claude plugin update` → DETECT: `git -C ~/ClaudeWorkspace/free-agents status --porcelain` clean, `get-haiggoh plan` shows the new version → AT Task 8.
+- DON'T edit the installed plugin cache or registries → INSTEAD edit this worktree, bump via `rtc-ship.sh --bump-versions`, `claude plugin update` → DETECT: canonical-checkout status clean (via `bin/free-agents-resolve.sh`), `get-haiggoh plan` shows the new version → AT Task 8.
 - DON'T switch the canonical checkout's branch → INSTEAD work in `.wt/fa-dispatch-guards` → DETECT: Phase-0 step 2 prints `main` → AT Phase 0 + Task 8.
 - DON'T kill/restart anything on ports 4141–4190 or 8000–8010 → INSTEAD one-shot holders + `la-evict.sh --tier 0` → DETECT: `hooks/guard-own-endpoint.py` + Phase-0 port check → AT Tasks 5–6.
 - DON'T rename/remove envelope fields → INSTEAD add `requested`/`served_by`/`pool`/`substituted`/`cap_note` only → DETECT: Task-3 test pins old field names → AT Task 3.
