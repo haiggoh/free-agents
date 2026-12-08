@@ -171,11 +171,12 @@ class CatalogAccordionTests(unittest.TestCase):
         lane.catalog_kind_needed()
         lane.set_catalog("mistral", cat("devstral-small", "mistral-medium"), None)
         ids = self.ids(lane, "mistral")
-        self.assertNotIn("cat:mistral:devstral-small", ids)
+        # 0.75.1: local-capable models are SHOWN by default
+        self.assertIn("cat:mistral:devstral-small", ids)
         self.assertIn("cat:mistral:mistral-medium", ids)
-        lane.settings.local_capable_shown = True
+        lane.settings.local_capable_shown = False   # explicit hide still works
         lane._regroup()
-        self.assertIn("cat:mistral:devstral-small", self.ids(lane, "mistral"))
+        self.assertNotIn("cat:mistral:devstral-small", self.ids(lane, "mistral"))
 
     def test_trial_catalog_rows_follow_the_trial_filter(self):
         lane = self.screen()

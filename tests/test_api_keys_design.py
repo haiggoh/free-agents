@@ -234,9 +234,10 @@ class FilterSubmenuTests(unittest.TestCase):
         next(a for a in self.filters.actions() if a.key == "h").step(+1)   # 0.55.6 row step flips
         self.assertFalse(self.settings.include_trials)
 
-        # Toggle local_capable_shown
+        # Toggle local_capable_shown (default SHOWN since 0.75.1 — the step must CHANGE it)
+        before = self.settings.local_capable_shown
         next(a for a in self.filters.actions() if a.key == "f").step(+1)   # 0.55.6 row step flips
-        self.assertTrue(self.settings.local_capable_shown)
+        self.assertNotEqual(self.settings.local_capable_shown, before)
 
         # Toggle show_broken
         next(a for a in self.filters.actions() if a.key == "u").step(+1)   # 0.55.6 row step flips

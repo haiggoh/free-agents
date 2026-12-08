@@ -451,8 +451,8 @@ class GroupingTests(unittest.TestCase):
         s = m.Settings()
         lane = m.RemoteScreen(s, remote_agents(), owner=m.DIRECT_ROOT)
         groups = {g.id: len(g.items) for g in lane.groups()}
-        # trials VISIBLE by default, local-capable hidden by default
-        self.assertEqual(groups, {"nvidia": 2, "gemini": 1, "cerebras": 1})
+        # trials VISIBLE by default; local-capable SHOWN by default since 0.75.1
+        self.assertEqual(groups, {"nvidia": 2, "gemini": 1, "cerebras": 1, "groq": 1})
         # Navigate to filter submenu
         filter_screen = lane.handle_key("y")
         self.assertIsInstance(filter_screen, m.Nav)
@@ -461,9 +461,9 @@ class GroupingTests(unittest.TestCase):
         next(a for a in filter_obj.actions() if a.key == "h").step(+1)   # 0.55.6 row step flips      # hide trials
         lane._regroup()
         self.assertNotIn("cerebras", {g.id for g in lane.groups()})
-        next(a for a in filter_obj.actions() if a.key == "f").step(+1)   # 0.55.6 row step flips # show local-capable
+        next(a for a in filter_obj.actions() if a.key == "f").step(+1)   # 0.55.6 row step flips # hide local-capable (default is SHOWN)
         lane._regroup()
-        self.assertIn("groq", {g.id for g in lane.groups()})
+        self.assertNotIn("groq", {g.id for g in lane.groups()})
 
     def test_unworking_models_hidden_by_default_and_u_reveals(self):
         # main 0.21.9-0.21.10: rows marked broken in the inventory are hidden until `u`.
