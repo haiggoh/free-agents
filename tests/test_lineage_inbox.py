@@ -237,3 +237,121 @@ def test_await_ack_mode_help_and_exit(tmp_path):
     assert r.returncode == 2 and "usage" in r.stderr.lower()
     r = subprocess.run(exe + ["--bogus"], capture_output=True, text=True, env=env)
     assert r.returncode == 2
+
+
+# --- Task 7: the inbox hooks -----------------------------------------------------------
+
+INBOX_HOOK = REPO / "hooks" / "inbox-notice.py"
+STOP_HOOK = REPO / "hooks" / "lineage-stop.py"
+SN_HOOK = REPO / "hooks" / "superseded-notice.py"
+
+
+def hook_env(tmp_path, **extra):
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("FA_TAKEOVER_DIR", "XDG_STATE_HOME",
+                        "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")}
+    env.update(HOME=str(tmp_path), FA_TAKEOVER_DIR=str(tmp_path / "takeovers"))
+    env.update(extra)
+    return env
+
+
+def run_hook(hook, tmp_path, payload, *args, **env_extra):
+    return subprocess.run([sys.executable, str(hook), *args], input=json.dumps(payload),
+                          capture_output=True, text=True, env=hook_env(tmp_path, **env_extra),
+                          timeout=30)
+
+
+def plant_inbox(root, lineage, sid=SUCC, delta_id="d1", body="## Delta from source aaaaaaaa\n\nhello"):
+    d = root / "inbox" / sid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{delta_id}.md").write_text(body)
+    fl.append(root, lineage, {"kind": "delta", "to": sid, "delta_id": delta_id,
+                              "path": str(d / f"{delta_id}.md"), "tokens": 5, "ts": iso(T0)})
+    return root
+
+
+def test_inbox_hook_silent_without_mail(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, "L", "sessA")
+    r = run_hook(INBOX_HOOK, tmp_path, {"session_id": SUCC, "hook_event_name": "PostToolUse"})
+    assert r.returncode == 0 and r.stdout.strip() == "", (r.returncode, r.stdout)
+
+
+def test_inbox_hook_emits_additional_context_json_and_acks(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, "L", "sessA")
+    jlaunch(root, "L", "tk-1", SUCC)
+    plant_inbox(root, "L")
+    r = run_hook(INBOX_HOOK, tmp_path, {"session_id": SUCC, "hook_event_name": "PostToolUse"})
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["hookSpecificOutput"]["hookEventName"] == "PostToolUse"
+    assert "hello" in out["hookSpecificOutput"]["additionalContext"]
+    evs = fl.read(root, "L")
+    assert any(e["kind"] == "ack" and e["delta_id"] == "d1" and e["sid"] == SUCC for e in evs)
+    assert not list((root / "inbox" / SUCC).glob("*.md"))          # moved to done/
+    assert (root / "inbox" / SUCC / "done" / "d1.md").is_file()
+
+
+def test_inbox_hook_help_and_bad_flag(tmp_path):
+    r = run_hook(INBOX_HOOK, tmp_path, {"session_id": SUCC}, "--help")
+    assert r.returncode == 0 and "inbox-notice" in r.stdout
+    r = run_hook(INBOX_HOOK, tmp_path, {"session_id": SUCC}, "--bogus")
+    assert r.returncode == 2 and "usage" in r.stderr.lower()
+
+
+def test_stop_hook_blocks_once_then_caps(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, "L", "sessA")
+    jlaunch(root, "L", "tk-1", SUCC)          # SUCC is a lineage successor
+    r = run_hook(STOP_HOOK, tmp_path, {"session_id": SUCC, "hook_event_name": "Stop"})
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["decision"] == "block"
+    assert "run_in_background" in out["reason"] and "inbox" in out["reason"]
+    assert (root / ".stop-nudged" / SUCC).is_file()
+    r2 = run_hook(STOP_HOOK, tmp_path, {"session_id": SUCC, "hook_event_name": "Stop"})
+    assert r2.returncode == 0 and r2.stdout.strip() == "", r2.stdout   # capped: once per 10 min
+
+
+def test_stop_hook_silent_for_non_member(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, "L", "sessA")
+    r = run_hook(STOP_HOOK, tmp_path, {"session_id": "cccccccc-0000-0000-0000-000000000000",
+                                       "hook_event_name": "Stop"})
+    assert r.returncode == 0 and r.stdout.strip() == ""
+
+
+def test_stop_hook_silent_when_armed_pid_alive(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, "L", "sessA")
+    jlaunch(root, "L", "tk-1", SUCC)
+    armed = root / "inbox" / SUCC
+    armed.mkdir(parents=True, exist_ok=True)
+    (armed / ".armed").write_text(f"{os.getpid()}\n")
+    r = run_hook(STOP_HOOK, tmp_path, {"session_id": SUCC, "hook_event_name": "Stop"})
+    assert r.returncode == 0 and r.stdout.strip() == ""
+
+
+def test_userpromptsubmit_drains_inbox(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, "L", "sessA")
+    jlaunch(root, "L", "tk-1", SUCC)
+    plant_inbox(root, "L")
+    r = run_hook(SN_HOOK, tmp_path, {"session_id": SUCC, "hook_event_name": "UserPromptSubmit",
+                                     "prompt": "x"})
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert "hello" in out["hookSpecificOutput"]["additionalContext"]
+    assert any(e["kind"] == "ack" and e["delta_id"] == "d1" for e in fl.read(root, "L"))
+    assert not list((root / "inbox" / SUCC).glob("*.md"))
+
+
+def test_hooks_json_registers_both():
+    doc = json.loads((REPO / "hooks" / "hooks.json").read_text())
+    pt = [h for m in doc["hooks"]["PostToolUse"] if m.get("matcher") == ""
+          for h in m["hooks"]]
+    assert any("inbox-notice.py" in h["command"] for h in pt), pt
+    st = [h for m in doc["hooks"]["Stop"] for h in m["hooks"]]
+    assert any("lineage-stop.py" in h["command"] for h in st), st
+    assert INBOX_HOOK.is_file() and STOP_HOOK.is_file()

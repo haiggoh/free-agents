@@ -347,6 +347,11 @@ def main(argv) -> int:
         now = datetime.now(timezone.utc)
         sid = _sid_of(payload)
         if fa_lineage is not None and sid:
+            # 0.75.0 Task 7: the UserPromptSubmit (idle wake) turn drains the inbox first
+            drained = fa_lineage.drain_inbox(root, sid)
+            if drained:
+                _emit("\n\n---\n\n".join(t for _d, t in drained))
+                return 0
             # 0.75.0 Task 4: the journal path wins for lineage members
             text = classify_turn(root, sid, sessions, now)
             if text is None:

@@ -79,11 +79,13 @@ COPY_FILES = [
     "hooks/transcript-identity.py",
     "hooks/midstream-nudge.py",
     "hooks/superseded-notice.py",
+    "hooks/inbox-notice.py",
+    "hooks/lineage-stop.py",
 ]
 HOST_TO_PORTABLE = {}
 
 
-HOST_ONLY_HOOK_MARKERS = ("budget-wall", "superseded-notice")  # the takeover feature
+HOST_ONLY_HOOK_MARKERS = ("budget-wall", "superseded-notice", "inbox-notice", "lineage-stop")  # takeover feature
 
 
 def _drop_host_bin_hooks(hooks_doc):
