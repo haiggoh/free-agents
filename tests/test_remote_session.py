@@ -1647,8 +1647,17 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
 
         default = self.run_cli('--list')
         self.assertIn('visibleone', default.stdout)
-        self.assertNotIn('hiddenone', default.stdout,
-                         'a model classified local-capable must be absent from --list by default')
+        self.assertIn('hiddenone', default.stdout,
+                      '0.75.1: local-capable models are SHOWN by default (filter off)')
+
+        hidden = subprocess.run(
+            ['bash', str(self.root / 'bin/remote-session.sh'), '--list'],
+            env={**self.env, 'CSL_LOCAL_CAPABLE': '0'},   # the user set it manually: it stays
+            text=True, capture_output=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(hidden.returncode, 0, hidden.stdout + hidden.stderr)
+        self.assertIn('visibleone', hidden.stdout)
+        self.assertNotIn('hiddenone', hidden.stdout,
+                         'an explicit CSL_LOCAL_CAPABLE=0 must survive the default change')
 
         shown = self.run_cli('--local-capable-shown', '--list')
         self.assertEqual(shown.returncode, 0, shown.stdout + shown.stderr)
@@ -1682,10 +1691,15 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertNotIn('invalid option', r.stderr)
             self.assertIn('visibleone', r.stdout)
-            if args == ('--list',):
-                self.assertNotIn('hiddenone', r.stdout, 'hidden by default under /bin/bash too')
-            else:
-                self.assertIn('hiddenone', r.stdout, '--local-capable-shown reveals it under /bin/bash')
+            self.assertIn('hiddenone', r.stdout,
+                          '0.75.1: local-capable models shown by default under /bin/bash too')
+        h = subprocess.run(['/bin/bash', str(self.root / 'bin/remote-session.sh'), '--list'],
+                           env={**self.env, 'CSL_LOCAL_CAPABLE': '0'}, text=True,
+                           capture_output=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(h.returncode, 0, h.stdout + h.stderr)
+        self.assertNotIn('invalid option', h.stderr)
+        self.assertNotIn('hiddenone', h.stdout,
+                         'explicit CSL_LOCAL_CAPABLE=0 hides under /bin/bash too')
 
     def test_broken_models_json_hides_by_default_and_show_broken_reveals(self):
         """Aliases in config/broken-nvidia-models.json are absent from --list unless --show-broken.

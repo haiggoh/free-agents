@@ -626,16 +626,19 @@ def test_wall_fallback_via_transcript_uuid(tmp_path):
 def test_true_recovery_delivers_standdown_to_the_inbox(tmp_path):
     """M3 F5 / premortem 1: a parked successor that never prompts must still learn of the
     stand-down — the inbox file exists (what="standdown"), and the PostToolUse hook drains it
-    with an ack."""
+    with an ack. 0.75.1 regression: the inbox dir ALREADY exists (a delta was delivered first)
+    — deliver() must not FileExistsError."""
     root = tmp_path / "takeovers"
     jwall(root, SRC, SRC, hint="AAAA")
     jlaunch(root, SRC, "tk-1", SUCC)
     _session_file(tmp_path, os.getpid())                      # successor alive
+    fl.deliver(root, SRC, SUCC, "delta", "an earlier delta")  # inbox dir now exists
     notice(run_as(tmp_path, SRC, token=OTHER_TOKEN))          # true recovery
     inbox = root / "inbox" / SUCC
     files = list(inbox.glob("*.md"))
-    assert len(files) == 1, files
-    assert "stop driving the branch" in files[0].read_text()
+    assert len(files) == 2, files          # the earlier delta + the stand-down (0.75.1 regression)
+    sd = [p for p in files if "stop driving the branch" in p.read_text()]
+    assert len(sd) == 1, files
     evs = fl.read(root, SRC)
     delta = next(e for e in evs if e["kind"] == "delta")
     assert delta["to"] == SUCC and delta["what"] == "standdown"

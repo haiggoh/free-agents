@@ -360,7 +360,7 @@ def deliver(root, lineage_root: str, to_sid: str, kind: str, body: str) -> str:
     to_sid = _safe_sid(to_sid)
     delta_id = format(time.time_ns(), "x")
     d = Path(root) / "inbox" / to_sid
-    d.mkdir(mode=0o700, parents=True)
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)  # 0.75.1: the dir exists after any delta
     p = d / f"{delta_id}.md"
     fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:

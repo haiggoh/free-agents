@@ -193,8 +193,10 @@ INCLUDE_TRIALS=0
 MODE="launch"
 ALIAS=""
 REMOTE_MODEL=""
-# Local-capable filter: 0=hidden (default), 1=shown.
-LOCAL_CAPABLE_SHOWN=0
+# Local-capable filter: 1=shown (default since 0.75.1), 0=hidden. Per-launch state, synced from
+# csl's LOCAL_CAPABLE; an explicit CSL_LOCAL_CAPABLE in the env wins directly too (a manually
+# changed value is kept across updates when the default changes — user 2026-12-08).
+LOCAL_CAPABLE_SHOWN="${CSL_LOCAL_CAPABLE:-1}"
 # Show broken models: 0=hidden (default), 1=shown.
 SHOW_BROKEN_MODELS=0
 # Show models over the age cutoff (LA_REMOTE_MAX_MODEL_AGE_MONTHS, default 18): 0=hidden (default).

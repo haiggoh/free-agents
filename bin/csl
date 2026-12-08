@@ -118,7 +118,8 @@ Environment:
   CSL_AUTO_MODE_STATE=0|1|2  Initial auto-mode: 0=blind-trust, 1=classifier, 2=off
   CSL_TELEMETRY=1        Default telemetry ON (default OFF)
   CSL_STOP_HOOK=1        Default stop hook ON (default OFF since 0.22.3)
-  CSL_LOCAL_CAPABLE=1    Show local-capable models in remote picker (default hidden)
+  CSL_LOCAL_CAPABLE=0    Hide local-capable models in remote picker (default SHOWN since 0.75.1;
+                         an explicit value is kept when the default changes)
 
 Examples:
   csl                                    # Interactive picker
@@ -465,13 +466,16 @@ TELEMETRY="${CSL_TELEMETRY:-0}"
 STOP_HOOK="${LA_QUEUE_STOP_HOOK:-${CSL_STOP_HOOK:-0}}"
 
 # Local-capable filter state for the remote roster.
-# 0 = HIDDEN (default): local-capable models are hidden in the remote picker.
-# 1 = SHOWN: local-capable models are visible and selectable.
+# 1 = SHOWN (default since 0.75.1): local-capable models are visible and selectable.
+# 0 = HIDDEN: local-capable models are hidden in the remote picker.
+# An EXPLICIT CSL_LOCAL_CAPABLE in the user's env/config always wins — a manually changed value is
+# never overridden when the default changes in an update (user 2026-12-08). This shell never
+# writes the variable, so "set" always means "the user set it".
 # Deliberately NOT shown on the home screen (removed 0.15.1): the filter only ever affects the
 # REMOTE roster, so it is remote-lane state, and an abbreviated "Local-cap" sat confusingly next
 # to the Local LANE on the same menu. The variable still lives here because it is owned by this
 # shell and synced both ways with remote-session.sh -- it is state, not a home-screen control.
-LOCAL_CAPABLE="${CSL_LOCAL_CAPABLE:-0}"
+LOCAL_CAPABLE="${CSL_LOCAL_CAPABLE:-1}"
 
 # Subagents (0.27.0): free sessions keep the native Agent and Workflow tools; their subagents run on
 # the session's own free endpoint (LA_SUBAGENT_ROUTING, see launch-claude-agent.sh). Replacing paid

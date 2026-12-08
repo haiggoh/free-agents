@@ -1210,7 +1210,10 @@ class Picker(PointerShapeMixin, App):
             watcher=os.environ.get("CSL_WATCH", "0") == "1",
             enable_mcp=os.environ.get("LA_ENABLE_MCP", "1") == "1",   # default ON (user 2026-10-15); explicit env wins
             include_trials=not flags.exclude_trials,
-            local_capable_shown=flags.local_capable_shown or os.environ.get("CSL_LOCAL_CAPABLE") == "1",
+            # 0.75.1: default SHOWN; an explicit CSL_LOCAL_CAPABLE=0 hides (manual value kept
+            # when the default changes); --local-capable-shown forces shown
+            local_capable_shown=flags.local_capable_shown
+                                or os.environ.get("CSL_LOCAL_CAPABLE", "1") != "0",
             show_old=getattr(flags, "show_old", False),
             on_effort_saved=self._save_effort,
             on_temperature_saved=self._save_temperature,

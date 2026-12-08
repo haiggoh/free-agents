@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.75.1] — unreleased — local-capable models SHOWN by default; stand-down inbox fix
+
+The remote picker hides "locally-runnable" models behind a filter that defaulted to HIDDEN. Those
+models are legitimate remote entries (they have a local MLX artifact and are chosen by users who
+want them), so the filter's default is now OFF — they appear unless the user asks them gone.
+
+- `bin/csl`, `bin/remote-session.sh`, `bin/session_picker.py`, `bin/session_picker_model.py`:
+  the default flips to SHOWN. A user who set `CSL_LOCAL_CAPABLE=0` explicitly keeps it hidden —
+  the variable is only ever read, never written by this project's code, so a manual value always
+  survives a default change across updates. `--local-capable-shown` still forces shown.
+- Tests pin all three outcomes (default shown, explicit `0` hidden under bash 5 and /bin/bash 3.2).
+
+### Fixed
+- **`fa_lineage.deliver`** crashed with `FileExistsError` when the successor's inbox directory
+  already existed — i.e. whenever a delta had already been delivered to it — so a true
+  recovery's stand-down silently never arrived (found by the 0.75.0 installed-copy dogfood:
+  the hook fails open, so the notice claimed "asked to stand down" with no inbox file).
+  `mkdir(..., exist_ok=True)`; regression test pins stand-down delivery after a delta.
+
 ## [0.75.0] — 2026-12-08 — takeover lineage: one driver per lineage, premature-wall hold, delta delivery
 
 Several sessions can share one gateway key, and the gateway then kills ONE of them early — a
