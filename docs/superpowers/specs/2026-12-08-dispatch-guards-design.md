@@ -111,6 +111,37 @@ distinct verdicts); skills `offload`, `verify-delegated-work`, `brief-the-delega
 served-by/pool; never pick by ping; never tighten caps for durable work); the SessionStart primer
 (one terse line per shape); tests per shape; CHANGELOG.
 
+## Builder-check answers (2026-12-08, GLM 5.3 Flash review; designer's calls marked)
+
+1. **Role tags (designer's call).** Two meanings are split. The REQUEST role (the task kind a caller
+   asks for; callers already send e.g. `validator` for QC) stays an input and keys the curated QC
+   exception. The MODEL role tags stop influencing order. "Can run a full tool session" becomes a new
+   curated capability field on the entry, not derived from tags.
+2. **Phase 0 failures (designer's call).** Never auto-remove a lane: a failed real generation marks
+   the entry "failed since <date>" and is reported to the user. Removal/exclusion is the user's
+   curated decision (consistent with the "no re-ranking" non-goal).
+3. **"Last verified" write policy (designer's call).** Every successful real dispatch updates the
+   record (machine-local state, outside the repo). A lane counts as verified only up to the LARGEST
+   payload it has succeeded on; it shows "unverified since <date>" after N days without a success
+   (N left to the builder, documented and test-pinned).
+4. **Watcher semantics (designer's call).** Notify-only — it never kills the dispatch. A lane failure
+   is an EVENT; the final verdict is FAILED only when no lane answered (or a pinned dispatch reached
+   the pool boundary). Fail-fast for pinned dispatches comes from the pool boundary itself: the
+   dispatch ends instead of crossing into the unvetted locals.
+5. **Callers relying on silent fallback (designer's call).** Plan Phase 0 greps every caller of
+   `free-agent-tool.py`. Default: hard cutover with a CHANGELOG migration note + an explicit opt-in
+   flag — a caller depending on silent substitution is the defect being fixed.
+6. **Status-line stream (answered by the project).** stderr: the tool's `free-agents: …` progress
+   lines already go there; stdout stays the envelope only.
+7. **Gemini quota (answered by the project).** Runtime headroom ordering already exists ("remote
+   entries may swap places by provider headroom", `--list`); no new feature.
+8. **Hotswap exit-1-after-success (designer's call).** The plan's task starts with a reproduction
+   step; if it does not reproduce on demand it is split from the readiness work into its own release.
+
+Evidence from the check itself: the ladder walk behaved as designed (Gemini 503 → Mistral Large 4 timed
+out at the full 1800 s patient cap → OpenRouter 402 → GLM answered) — some lane limits are real, not
+only cap artifacts.
+
 ## Left to the builder
 
 - Exact status-line grammar and envelope field names (must be documented and test-pinned).
