@@ -55,6 +55,13 @@ a FILE in a missing directory exits 2 BEFORE anything is dispatched; a failed wr
 names FILE on stderr. --out cannot be combined with --list/--help, and a FILE value that
 starts with "-" is refused (exit 2) rather than taken as a flag.
 
+Status lines (stderr; stdout stays envelope-only):
+  FA_STATUS: LANE_FAILED <id> <error-class>   per failed attempt (class: http-429 | timeout | conn | error)
+  FA_STATUS: DONE <served-id> <pool>          exactly once when a lane answered
+  FA_STATUS: FAILED <reason>                  final when no lane answered (all-lanes-failed | wall-clock-cap)
+  Watch them with: watch-until --file-regex LOG 'FA_STATUS: (FAILED|LANE_FAILED|DONE)' — when the matched
+  line is an FA_STATUS line the verdict is DETECTED-FAILED / DETECTED-DONE, otherwise plain DETECTED.
+
 Environment:
   FA_DISPATCH_PREFS            preference file (default config/dispatch-preferences.local.json if
                                present, else config/dispatch-preferences.json)
@@ -976,6 +983,18 @@ def resolve_policy(env, prefs):
     return policy
 
 
+def _error_class(msg) -> str:
+    """FA_STATUS error class from a failure message: http-429 | timeout | conn | error."""
+    m = str(msg).lower()
+    if "429" in m:
+        return "http-429"
+    if "timed out" in m or "timeout" in m:
+        return "timeout"
+    if "refused" in m or "connection" in m:
+        return "conn"
+    return "error"
+
+
 def build_plan(order, env):
     """Flatten entries + usable alternates into the deterministic attempt plan: each entry,
     then its smoke-tested alternates (same model on another KEYED provider — tried before the
@@ -1089,12 +1108,14 @@ def execute_plan(plan, full_prompt, env, policy, *, role=None, start_index=0,
             rec.update(ok=False, error=str(err))
             attempts.append({k: rec[k] for k in ("id", "provider", "model", "ok", "error")})
             note(f"free-agents: {entry['id']} failed ({err}) — trying the next preference")
+            note(f"FA_STATUS: LANE_FAILED {entry['id']} {_error_class(str(err))}")
             if on_event:
                 on_event(rec)
             i += 1
             continue
         rec.update(ok=True)
         attempts.append({k: rec[k] for k in ("id", "provider", "model", "ok")})
+        note(f"FA_STATUS: DONE {entry['id']} {entry.get('pool', 'curated')}")
         if on_event:
             on_event(rec)
         result = {"content": text, "model_used": entry["id"],
@@ -1201,6 +1222,8 @@ def run(input_data, env, out_path=None) -> int:
                 print(f"free-agents: could not write the paid-fallback mark ({err})", file=sys.stderr)
     line = json.dumps(err_obj)
     print(line, file=sys.stderr)
+    reason = "all-lanes-failed" if status == "failed" else status
+    print(f"FA_STATUS: FAILED {reason}", file=sys.stderr)
     reasons = "; ".join(f"{a.get('provider', '?')}/{a.get('id') or a.get('model', '?')}: "
                         f"{str(a.get('error', 'failed'))[:100]}"
                         for a in attempts if not a.get("ok")) or "no attempts recorded"
