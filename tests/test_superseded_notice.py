@@ -640,8 +640,8 @@ def test_true_recovery_delivers_standdown_to_the_inbox(tmp_path):
     sd = [p for p in files if "stop driving the branch" in p.read_text()]
     assert len(sd) == 1, files
     evs = fl.read(root, SRC)
-    delta = next(e for e in evs if e["kind"] == "delta")
-    assert delta["to"] == SUCC and delta["what"] == "standdown"
+    delta = next(e for e in evs if e["kind"] == "delta" and e.get("what") == "standdown")
+    assert delta["to"] == SUCC
     # the busy/idle route drains it: PostToolUse hook as the successor -> ack, inbox empty
     r = run(tmp_path, json.dumps({"session_id": SUCC, "hook_event_name": "PostToolUse"}))
     assert r.returncode == 0 and "stop driving the branch" in r.stdout

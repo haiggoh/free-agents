@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.75.1] — unreleased — local-capable models SHOWN by default; stand-down inbox fix
+## [0.75.1] — 2026-12-08 — local-capable models SHOWN by default; stand-down inbox fix
 
 The remote picker hides "locally-runnable" models behind a filter that defaulted to HIDDEN. Those
 models are legitimate remote entries (they have a local MLX artifact and are chosen by users who
