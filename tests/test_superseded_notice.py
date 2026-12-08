@@ -374,10 +374,12 @@ OTHER_TOKEN = "sk-test-yyyyBBBB"         # key hint BBBB (a NEW key)
 S2 = "6da240e4-47ee-4b65-b3cd-56a8b3f34913"
 
 
-def run_as(tmp_path, sid, token: "str | None" = FAKE_TOKEN, *args):
+def run_as(tmp_path, sid, token: "str | None" = FAKE_TOKEN, *args, **env_extra):
     """Run the hook as `sid` with a FAKE key token (hint from its last 4 chars); token=None
     simulates an unreadable key (apiKeyHelper)."""
-    extra = {"ANTHROPIC_AUTH_TOKEN": token} if token is not None else {}
+    extra = dict(env_extra)
+    if token is not None:
+        extra["ANTHROPIC_AUTH_TOKEN"] = token
     return run(tmp_path, payload(sid=sid), *args, **extra)
 
 
@@ -387,9 +389,9 @@ def jwall(root, lineage, sid, *, hint="AAAA", ts=None, uuid="w-uuid-1", tk="tk-1
                                      "line": 1, "uuid": uuid, "ts": _iso(ts)})
 
 
-def jlaunch(root, lineage, tk, succ):
+def jlaunch(root, lineage, tk, succ, ts=None):
     return fl.append(root, lineage, {"kind": "launch", "tk": tk, "successor": succ,
-                                     "route": "r", "ts": _iso(DT0)})
+                                     "route": "r", "ts": ts or _iso(DT0)})
 
 
 def jheld(root, lineage, tk):
@@ -536,3 +538,75 @@ def test_notice_wording_has_no_orders(tmp_path):
     for text in texts:
         for banned in ("STAND DOWN", "must", "Check that window"):
             assert banned not in text, (banned, text)
+
+
+# --- ported from the delegate's f7823927 (its extra Task 4 tests) -----------------------
+
+
+def test_true_recovery_cancels_open_hold(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    jheld(root, SRC, "tk-1")
+    _session_file(tmp_path, os.getpid())
+    notice(run_as(tmp_path, SRC, token=OTHER_TOKEN))
+    cans = [e for e in fl.read(root, SRC) if e["kind"] == "cancelled"]
+    assert len(cans) == 1 and cans[0]["tk"] == "tk-1" and cans[0]["why"] == "recovered", cans
+
+
+def test_standdown_silent_when_driver_is_me(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC)
+    jlaunch(root, SRC, "tk-1", SUCC)
+    silent(run_as(tmp_path, SUCC))            # SUCC still drives: nothing to say
+
+
+def test_standdown_silent_when_not_a_lineage_member(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC)
+    jlaunch(root, SRC, "tk-9", S2)
+    silent(run_as(tmp_path, SUCC))            # SUCC appears in no journal
+
+
+def test_standdown_new_driver_event_notices_again(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, uuid="w-src")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    t_rec = _iso(datetime.now(timezone.utc) - timedelta(minutes=10))
+    fl.append(root, SRC, {"kind": "recovered", "sid": SRC, "why": "new_key", "ts": t_rec})
+    text = notice(run_as(tmp_path, SUCC))
+    assert f"Your source session {SRC[:8]} is working again (new key)." in text
+    t_l2 = _iso(datetime.now(timezone.utc) - timedelta(minutes=5))
+    jlaunch(root, SRC, "tk-2", S2, ts=t_l2)
+    text2 = notice(run_as(tmp_path, SUCC))
+    assert "superseded" in text2.lower() and S2[:8] in text2
+    assert (root / ".stand-down-noticed" / SUCC).read_text().strip() == t_l2
+
+
+def test_journal_notice_survives_an_ascii_stdout(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    _session_file(tmp_path, os.getpid())
+    text = notice(run_as(tmp_path, SRC, token=OTHER_TOKEN, PYTHONIOENCODING="ascii"))
+    assert "working again" in text
+    assert (root / ".revival-classified" / SRC).is_file()
+
+
+def test_wall_fallback_via_transcript_uuid(tmp_path):
+    """§4.1a.1: a resumed/forked transcript carries the wall record's uuid verbatim, so the wall
+    classifies even when the session id changed."""
+    root = tmp_path / "takeovers"
+    tr = tmp_path / "resumed.jsonl"
+    tr.write_text(json.dumps({"type": "assistant", "sessionId": "other", "uuid": "wall-uuid-9",
+                              "timestamp": _iso(DT_SHORT),
+                              "message": {"role": "assistant", "content": []}}) + "\n")
+    jwall(root, SID, "old-sid", hint="AAAA", uuid="wall-uuid-9")   # wall under the OLD id
+    jlaunch(root, SID, "tk-1", SUCC)
+    _session_file(tmp_path, os.getpid())
+    stdin = json.dumps({"session_id": "new-sid", "hook_event_name": "UserPromptSubmit",
+                        "prompt": "x", "transcript_path": str(tr)})
+    text = notice(run(tmp_path, stdin, ANTHROPIC_AUTH_TOKEN=OTHER_TOKEN))
+    assert "working again" in text
+    assert any(e["kind"] == "recovered" and e["sid"] == "new-sid"
+               for e in fl.read(root, SID))

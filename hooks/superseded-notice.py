@@ -195,20 +195,34 @@ def _sid_of(payload):
     return sid
 
 
-def _journal_state(root: Path, sid: str):
-    """(lineage, events, my_wall) — the journal path. my_wall = newest wall whose sid == sid."""
+def _journal_state(root: Path, sid: str, transcript_path=None):
+    """(lineage, events, my_wall) — the journal path. my_wall = newest wall whose sid == sid;
+    §4.1a.1 fallback: a wall whose uuid appears in THIS transcript (a resumed/forked transcript
+    carries the wall record's uuid verbatim, so the id may have changed)."""
     if fa_lineage is None:
         return sid, [], None
     lineage = fa_lineage.lineage_root_for(root, sid)
     events = fa_lineage.read(root, lineage)
     walls = [e for e in events if e.get("kind") == "wall" and e.get("sid") == sid]
-    return lineage, events, (walls[-1] if walls else None)
+    if walls:
+        return lineage, events, walls[-1]
+    if transcript_path and fa_transcript is not None:
+        try:
+            records, _malformed = fa_transcript.load_records(str(transcript_path))
+            uuids = {rec.get("uuid") for _ln, rec in records if rec.get("uuid")}
+            for f in sorted((root / "lineage").glob("*.jsonl")):
+                for e in fa_lineage.read(root, f.stem):
+                    if e.get("kind") == "wall" and e.get("uuid") in uuids:
+                        return f.stem, fa_lineage.read(root, f.stem), e
+        except Exception:
+            pass
+    return lineage, events, None
 
 
-def _is_member(root: Path, sid: str) -> bool:
+def _is_member(root: Path, sid: str, transcript_path=None) -> bool:
     if fa_lineage is None:
         return False
-    _lin, events, _w = _journal_state(root, sid)
+    _lin, events, _w = _journal_state(root, sid, transcript_path)
     return bool(events) and sid in fa_lineage.members(events)
 
 
@@ -222,13 +236,14 @@ def _open_holds(events) -> list:
             if e.get("kind") == "held" and e.get("tk") and e["tk"] not in closed]
 
 
-def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime):
+def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime,
+                  transcript_path=None):
     """0.75.0 Task 4 source side: classify THIS session's revival once per wall; return the
     notice text or None. Appends revived/recovered/cancelled to the journal, writes the
     .revival-classified marker."""
     if fa_lineage is None:
         return None
-    lineage, events, wall = _journal_state(root, sid)
+    lineage, events, wall = _journal_state(root, sid, transcript_path)
     if wall is None:
         return None                      # no journal wall: the legacy .launched path handles it
     key = _wall_key(wall)
@@ -276,13 +291,13 @@ def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime):
     return text
 
 
-def journal_standdown(root: Path, sid: str, now: datetime):
+def journal_standdown(root: Path, sid: str, now: datetime, transcript_path=None):
     """0.75.0 Task 4 successor side (replaces slice-1's any-revival trigger): when THIS session is
     a lineage member and the driver moved away from it (a newer recovered/launch), return the
     stand-down (recovered) or superseded (newer launch) text once per driver move."""
     if fa_lineage is None:
         return None
-    lineage, events, _w = _journal_state(root, sid)
+    lineage, events, _w = _journal_state(root, sid, transcript_path)
     if not events or sid not in fa_lineage.members(events):
         return None
     if fa_lineage.driver(events) == sid:
@@ -303,8 +318,10 @@ def journal_standdown(root: Path, sid: str, now: datetime):
     except OSError:
         pass
     if kind == "recovered":
+        why = {"new_key": "new key", "reset": "budget reset",
+               "manual": "manual take-back"}.get(ev.get("why") or "", ev.get("why") or "recovered")
         text = "⚠️ free-agents: " + STANDDOWN_TEXT.format(
-            src8=str(ev.get("sid") or "")[:8], why=ev.get("why") or "recovered")
+            src8=str(ev.get("sid") or "")[:8], why=why)
     else:
         text = (f"⚠️ free-agents: this session ({sid[:8]}) is SUPERSEDED — a newer successor "
                 f"{str(ev.get('successor') or '')[:8]} is driving now. Before acting, check "
@@ -346,6 +363,8 @@ def main(argv) -> int:
         sessions = Path.home() / ".claude" / "sessions"
         now = datetime.now(timezone.utc)
         sid = _sid_of(payload)
+        tp = payload.get("transcript_path") if isinstance(payload, dict) else None
+        tp = tp if isinstance(tp, str) and tp else None
         if fa_lineage is not None and sid:
             # 0.75.0 Task 7: the UserPromptSubmit (idle wake) turn drains the inbox first
             drained = fa_lineage.drain_inbox(root, sid)
@@ -353,13 +372,13 @@ def main(argv) -> int:
                 _emit("\n\n---\n\n".join(t for _d, t in drained))
                 return 0
             # 0.75.0 Task 4: the journal path wins for lineage members
-            text = classify_turn(root, sid, sessions, now)
+            text = classify_turn(root, sid, sessions, now, tp)
             if text is None:
-                text = journal_standdown(root, sid, now)
+                text = journal_standdown(root, sid, now, tp)
             if text is not None:
                 _emit(text)
                 return 0
-            if _is_member(root, sid):
+            if _is_member(root, sid, tp):
                 return 0          # the journal decided; the legacy paths stay out
         hit = notice_for(payload, root, sessions, now)
         if hit is not None:
