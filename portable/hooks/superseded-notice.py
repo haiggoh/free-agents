@@ -279,13 +279,18 @@ def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime,
         fa_lineage.append(root, lineage, {"kind": "recovered", "sid": sid, "why": why})
         for tk in _open_holds(events):
             fa_lineage.append(root, lineage, {"kind": "cancelled", "tk": tk, "why": "recovered"})
-        # Task 6: deliver(root, lineage, succ, "standdown", body) here — the stand-down reaches
-        # the successor through the JOURNAL (recovered moved the driver); its next
-        # UserPromptSubmit prints the stand-down text (journal_standdown below).
         label = "new key" if why == "new_key" else "budget reset"
         text = (f"⚠️ free-agents: this session ({sid[:8]}) is working again ({label}) and is the "
                 f"driver again.")
         if succ:
+            # 0.75.0 (M3 F5): the stand-down reaches a live successor EXACTLY like a delta —
+            # an inbox file the parked successor's armed watcher / PostToolUse hook drains and
+            # acks — AND through the journal (its next UserPromptSubmit prints the text).
+            body = STANDDOWN_TEXT.format(src8=sid[:8], why=label)
+            try:
+                fa_lineage.deliver(root, lineage, succ, "standdown", body)
+            except Exception:
+                pass  # fail-open: the journal already moved the driver; the hook text still fires
             text += f" Its successor {succ[:8]} was asked to stand down."
     _mark(root, ".revival-classified", sid, key)
     return text

@@ -34,6 +34,7 @@ def _now_z() -> str:
 
 
 def journal_path(root, lineage_root: str) -> Path:
+    _safe_sid(lineage_root)   # review-focus item 6: no traversal through a per-session path
     return Path(root) / "lineage" / f"{lineage_root}.jsonl"
 
 
@@ -345,9 +346,18 @@ def successor_ctx_tokens(sid: str) -> int:
         return 0
 
 
+def _safe_sid(sid: str) -> str:
+    """Every NEW per-session-id path (review-focus item 6): a sid containing "/" or starting
+    with "." can escape <root>/inbox/<sid>/ or the marker dirs — reject loudly."""
+    if not isinstance(sid, str) or not sid or "/" in sid or sid.startswith("."):
+        raise ValueError(f"unsafe session id for a per-session path: {sid!r}")
+    return sid
+
+
 def deliver(root, lineage_root: str, to_sid: str, kind: str, body: str) -> str:
     """Write <root>/inbox/<to_sid>/<delta_id>.md (0600), append delta{to,delta_id,path,tokens},
     spawn takeover-hold.py --await-ack detached. Returns delta_id (time-ns hex)."""
+    to_sid = _safe_sid(to_sid)
     delta_id = format(time.time_ns(), "x")
     d = Path(root) / "inbox" / to_sid
     d.mkdir(mode=0o700, parents=True)
@@ -377,6 +387,7 @@ def drain_inbox(root, sid: str) -> list:
     move the file to inbox/<sid>/done/. Shared by the PostToolUse hook (busy turn) and the
     UserPromptSubmit drain (idle wake turn)."""
     out = []
+    _safe_sid(sid)
     d = Path(root) / "inbox" / sid
     try:
         files = sorted(d.glob("*.md"))

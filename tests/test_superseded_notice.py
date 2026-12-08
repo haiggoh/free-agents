@@ -11,6 +11,8 @@ import os
 import stat
 import subprocess
 import sys
+
+import pytest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -29,7 +31,8 @@ def env_for(tmp_path, **extra):
     env = {k: v for k, v in os.environ.items()
            if k not in ("FA_TAKEOVER_DIR", "XDG_STATE_HOME",
                         "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")}  # never leak the real key
-    env.update(HOME=str(tmp_path / "home"), FA_TAKEOVER_DIR=str(tmp_path / "takeovers"))
+    env.update(HOME=str(tmp_path / "home"), FA_TAKEOVER_DIR=str(tmp_path / "takeovers"),
+               FA_HOLD_SPAWN="0")  # M3 F5: the hook may deliver() — never spawn a real watcher
     env.update(extra)
     return env
 
@@ -440,11 +443,16 @@ def test_true_recovery_new_key_stands_down_successor(tmp_path):
     assert any(e["kind"] == "cancelled" and e["tk"] == "tk-1" and e["why"] == "recovered"
                for e in evs)
     assert fl.driver(evs) == SRC
+    # the successor's first turn DRAINS the stand-down inbox file (Task 7), then the journal
+    # text fires once per driver move on a later turn
     sd = notice(run_as(tmp_path, SUCC))
     assert "stop driving the branch" in sd and SRC[:8] in sd
     assert "STAND DOWN" not in sd
+    sd2 = notice(run_as(tmp_path, SUCC))
+    assert "stop driving the branch" in sd2
     marker = (root / ".stand-down-noticed" / SUCC).read_text().strip()
     assert marker == rec["ts"]
+    silent(run_as(tmp_path, SUCC))
 
 
 def test_reset_passed_same_key_is_true_recovery(tmp_path):
@@ -610,3 +618,85 @@ def test_wall_fallback_via_transcript_uuid(tmp_path):
     assert "working again" in text
     assert any(e["kind"] == "recovered" and e["sid"] == "new-sid"
                for e in fl.read(root, SID))
+
+
+# --- M3 fixes (Step 5 Preview QC review, 2026-12-08) ------------------------------------
+
+
+def test_true_recovery_delivers_standdown_to_the_inbox(tmp_path):
+    """M3 F5 / premortem 1: a parked successor that never prompts must still learn of the
+    stand-down — the inbox file exists (what="standdown"), and the PostToolUse hook drains it
+    with an ack."""
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    _session_file(tmp_path, os.getpid())                      # successor alive
+    notice(run_as(tmp_path, SRC, token=OTHER_TOKEN))          # true recovery
+    inbox = root / "inbox" / SUCC
+    files = list(inbox.glob("*.md"))
+    assert len(files) == 1, files
+    assert "stop driving the branch" in files[0].read_text()
+    evs = fl.read(root, SRC)
+    delta = next(e for e in evs if e["kind"] == "delta")
+    assert delta["to"] == SUCC and delta["what"] == "standdown"
+    # the busy/idle route drains it: PostToolUse hook as the successor -> ack, inbox empty
+    r = run(tmp_path, json.dumps({"session_id": SUCC, "hook_event_name": "PostToolUse"}))
+    assert r.returncode == 0 and "stop driving the branch" in r.stdout
+    assert any(e["kind"] == "ack" and e["delta_id"] == delta["delta_id"] for e in fl.read(root, SRC))
+    assert not list(inbox.glob("*.md"))
+
+
+def test_deliver_spawns_await_ack_watcher(tmp_path, monkeypatch):
+    """M3 row 4 / premortem 2: deliver() spawns takeover-hold.py --await-ack detached to
+    hold.log (the no-ack -> force-launch fallback lives or dies with this Popen)."""
+    root = tmp_path / "takeovers"
+    spawned = []
+
+    class FakePopen:
+        def __init__(self, argv, **kw):
+            spawned.append((argv, kw))
+
+    monkeypatch.setattr("subprocess.Popen", FakePopen)
+    fl.deliver(root, "L", SUCC, "delta", "body")
+    assert len(spawned) == 1, spawned
+    argv, kw = spawned[0]
+    assert argv[1].endswith("takeover-hold.py")
+    assert argv[2] == "--await-ack" and argv[3] == "L" and argv[4]
+    assert kw.get("start_new_session") is True
+    assert kw.get("stdout") is not None and kw["stdout"].name.endswith("hold.log")
+
+
+def test_unsafe_sid_paths_are_rejected(tmp_path):
+    """Review-focus item 6: every NEW per-session-id path rejects "/" and leading "."."""
+    root = tmp_path / "takeovers"
+    with pytest.raises(ValueError):
+        fl.deliver(root, "L", "../etc", "delta", "body")
+    assert not (root / "inbox").exists()          # nothing written
+    with pytest.raises(ValueError):
+        fl.drain_inbox(root, "a/b")
+    with pytest.raises(ValueError):
+        fl.journal_path(root, "../evil")
+    # the hooks stay silent and write nothing for a traversal sid (compare the takeover root
+    # only — the run() helper creates tmp_path/home itself)
+    jwall(root, SRC, SRC)
+    before = sorted(p.relative_to(root) for p in root.rglob("*"))
+    silent(run(tmp_path, payload(sid="../etc")))
+    silent(run_hook_here(tmp_path, payload(sid="a/b")))
+    assert sorted(p.relative_to(root) for p in root.rglob("*")) == before
+
+
+def run_hook_here(tmp_path, stdin):
+    """The PostToolUse inbox hook, run as a subprocess with the standard hermetic env."""
+    import subprocess
+    return subprocess.run([sys.executable, str(REPO / "hooks" / "inbox-notice.py")],
+                          input=stdin, capture_output=True, text=True,
+                          env=env_for(tmp_path), timeout=30)
+
+
+def test_portable_excludes_new_takeover_hooks():
+    """M3 row 7: inbox-notice/lineage-stop ship in portable/ (pinned set) but are NOT
+    registered in portable's hooks.json (host-only, like superseded-notice)."""
+    ph = (REPO / "portable" / "hooks" / "hooks.json").read_text()
+    assert "inbox-notice" not in ph and "lineage-stop" not in ph
+    assert (REPO / "portable" / "hooks" / "inbox-notice.py").is_file()
+    assert (REPO / "portable" / "hooks" / "lineage-stop.py").is_file()
