@@ -5,7 +5,10 @@ free-agent-tool.py — run a subagent task on a FREE model instead of a paid Son
 Usage:
   free-agent-tool.py < task.json     # {"prompt", "description"?, "files"?: [paths],
                                      #  "role"?: operator|reasoner|validator|utility,
-                                     #  "avoid_family"?: e.g. "google" for a cross-family review}
+                                     #  "avoid_family"?: e.g. "google" for a cross-family review
+                                     #  "lanes"?: ["entry-id", ...]  pin the curated entries: the
+                                     #      unvetted local pool is excluded unless
+                                     #      FA_DISPATCH_ALLOW_UNVETTED=1 (else FAILED pool-boundary)
   free-agent-tool.py --list          # show the dispatch order and what is available now; sends nothing
   free-agent-tool.py --help
   free-agent-tool.py --out FILE < task.json
@@ -58,7 +61,7 @@ starts with "-" is refused (exit 2) rather than taken as a flag.
 Status lines (stderr; stdout stays envelope-only):
   FA_STATUS: LANE_FAILED <id> <error-class>   per failed attempt (class: http-429 | timeout | conn | stall | error)
   FA_STATUS: DONE <served-id> <pool>          exactly once when a lane answered
-  FA_STATUS: FAILED <reason>                  final when no lane answered (all-lanes-failed | wall-clock-cap)
+  FA_STATUS: FAILED <reason>                  final when no lane answered (all-lanes-failed | wall-clock-cap | pool-boundary)
   Watch them with: watch-until --file-regex LOG 'FA_STATUS: (FAILED|LANE_FAILED|DONE)' — when the matched
   line is an FA_STATUS line the verdict is DETECTED-FAILED / DETECTED-DONE, otherwise plain DETECTED.
 
@@ -80,6 +83,9 @@ Environment:
   envelope gains "cap_note", and every timeout verdict names the cap
   ("cut at caller cap Ns; tier T allows Ms") — a timeout then reads as the cap cutting it, not
   the lane failing.
+  FA_DISPATCH_ALLOW_UNVETTED=1   with "lanes": allow the unvetted local pool as fallback
+                                 (default off for pinned dispatches). The envelope always records
+                                 requested / served_by / pool / substituted.
   LA_API_KEYS_DIR              credential directory (default ~/.api_keys)
 """
 
@@ -683,38 +689,46 @@ def request_role(input_data):
     return None if st == "general-purpose" else ROLE_MAP.get(st)
 
 
-def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fallback=False) -> list:
-    """Available entries in preference order. A role is a SUGGESTION, not a hard requirement
-    (user 2026-11-09: the lines are blurred — any model can fill another role when it needs
-    to): entries listing the role come first, every other available entry follows as fallback.
-    An entry with no roles serves every role. avoid_family skips one model family, so a review
-    comes from a different family than the work it checks."""
-    matching, rest = [], []
+def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fallback=False,
+               lanes=None) -> list:
+    """Available entries in preference order — the curated order is the authority
+    (2026-12-08 dispatch guards): role tags no longer reorder it; a requested role only keys
+    the curated task_exceptions below (and thinking defaults). avoid_family skips one model
+    family. lanes (a pinned caller's entry ids) restrict the curated pool. Every returned
+    entry is tagged pool=curated|unvetted; unvetted locals are appended only when
+    local_fallback is true (a pinned caller passes it only with FA_DISPATCH_ALLOW_UNVETTED=1)."""
+    order = []
     for e in prefs.get("order", []):
         if avoid_family and e.get("family") == avoid_family:
             continue
         if availability(e, env, local_ok):      # non-empty reason = not available now
             continue
-        if not role or not e.get("roles") or role in e["roles"]:
-            matching.append(e)
-        else:
-            rest.append(e)
+        if lanes and e.get("id") not in lanes:
+            continue
+        order.append({**e, "pool": "curated"})
     # 0.56.14 (user): the auto-generated LOCAL list rides at the END of the order — a
     # fallback for after the curated dispatch preferences are exhausted (remote sessions too).
-    # run() always passes local_fallback=True; unit tests calling candidates() without it
-    # see only the curated order, so real machine aliases never leak into them.
+    # Unit tests calling candidates() without local_fallback see only the curated order, so
+    # real machine aliases never leak into them.
     if local_fallback:
-        seen = {e.get("id") for e in matching + rest}
+        seen = {e.get("id") for e in order}
         for e in local_fallback_entries(env, role):
             if e["id"] in seen:
                 continue
             seen.add(e["id"])
-            (matching if (not role or not e.get("roles") or role in e["roles"]) else rest).append(e)
-    order = matching + rest
+            order.append({**e, "pool": "unvetted"})
     # csl local-only toggles: remote entries are dropped here, so every caller of
     # candidates() (run, the intercept's dispatch) sees the same filter
     if _dispatch_local_only(env):
         order = [e for e in order if e.get("kind") == "local"]
+    # curated task exception: a request role may reorder ONLY the ids the maintainer listed in
+    # prefs.task_exceptions[role].order (each entry carries its evidence) — never role tags
+    exc = (prefs.get("task_exceptions") or {}).get(role or "") or {}
+    want = exc.get("order") or []
+    if want:
+        head = sorted((e for e in order if e.get("id") in want),
+                      key=lambda e: want.index(e["id"]))
+        order = head + [e for e in order if e.get("id") not in want]
     # 0.62.0 C7 (dispatch): capacity-weighted spread — but ONLY when the headrooms actually
     # differ. With all-equal headroom the spread buys nothing and determinism is worth more
     # (the alternates-adjacent-to-primary invariant of build_plan, reproducible attempts).
@@ -781,14 +795,14 @@ def rank_entries(entries, *, need_context, need_output, limits, headroom, rng):
     return out
 
 
-def degraded_candidates(prefs, env, role=None, avoid_family=None, local_ok=None, local_fallback=False):
+def degraded_candidates(prefs, env, role=None, avoid_family=None, local_ok=None,
+                        local_fallback=False, lanes=None):
     """candidates() with avoid_family relaxed when it would leave nothing (user 2026-10-23).
-    Role is already soft inside candidates() (matching entries first, the rest after), so it
-    never has to give way. Returns (order, role_honoured, family_avoided); an empty order means
-    nothing is set up. role_honoured = some available entry actually lists the role."""
+    Returns (order, role_honoured, family_avoided); an empty order means nothing is set up.
+    role_honoured = some available entry actually lists the role."""
     for a in (avoid_family, None):
         order = candidates(prefs, env, local_ok=local_ok, role=role, avoid_family=a,
-                           local_fallback=local_fallback)
+                           local_fallback=local_fallback, lanes=lanes)
         if order:
             honoured = bool(role) and any((not e.get("roles")) or role in e["roles"]
                                           for e in order)
@@ -1150,6 +1164,7 @@ def execute_plan(plan, full_prompt, env, policy, *, role=None, start_index=0,
             on_event(rec)
         result = {"content": text, "model_used": entry["id"],
                   "display": entry.get("display", entry["id"]), "route": route_of(entry),
+                  "pool": entry.get("pool", "curated"),
                   "family": entry.get("family"), "alternate_of": entry.get("alternate_of"),
                   "thinking": resolved_thinking, "thinking_overridden": think_overridden,
                   "thinking_note": think_note, "attempts": attempts}
@@ -1191,13 +1206,26 @@ def run(input_data, env, out_path=None) -> int:
                                    "nothing, so the family you meant to avoid is what runs"}),
               file=sys.stderr)
         return 1
+    lanes = input_data.get("lanes")
+    if lanes:
+        known = {e.get("id") for e in prefs.get("order", [])}
+        unknown = [lane for lane in lanes if lane not in known]
+        if unknown:
+            # a lane name that matches nothing would silently dispatch unpinned (the same
+            # trap as avoid_family, 2026-10-29): refuse and name the known ids
+            print(json.dumps({"error": f"lanes {unknown} match no curated dispatch entry "
+                                       f"(known: {', '.join(sorted(known)) or 'none'}) — run "
+                                       "free-agent-tool.py --list"}), file=sys.stderr)
+            return 1
+    pinned = bool(lanes)
+    allow_unvetted = env.get("FA_DISPATCH_ALLOW_UNVETTED") == "1"
     order, role_matched, family_avoided = degraded_candidates(
         prefs, env, role=role, avoid_family=avoid,
         # 0.56.14: the auto-generated local fallback list rides after the curated order on
-        # EVERY dispatch; the registry comes from the config la_load_config resolves, which
-        # conftest fences to an empty sandbox for the suite (LA_USER_STATE_DIR), so tests
-        # never see this machine's registered aliases
-        local_fallback=True)
+        # every UNPINNED dispatch; a pinned caller (lanes) reaches the unvetted pool only with
+        # FA_DISPATCH_ALLOW_UNVETTED=1 — otherwise it ends at the pool boundary instead of
+        # being silently served by a local (2026-12-08 dispatch guards, shape C)
+        local_fallback=(allow_unvetted or not pinned), lanes=lanes)
     # (the 0.56.14 opt-in 'agents_local_only' filter lives in candidates(), so every caller gets it)
     if not order:
         print(json.dumps({"error": "no dispatch model is available (no keys, no local weights) — "
@@ -1243,6 +1271,11 @@ def run(input_data, env, out_path=None) -> int:
         # (reportOptionalMemberAccess on result.get(...), waypoint free-agents-hygiene-pre)
         if cap_note:
             result["cap_note"] = cap_note
+        result["requested"] = lanes
+        result["served_by"] = result.get("model_used")
+        result["pool"] = result.get("pool", "curated")
+        result["substituted"] = (result["pool"] == "unvetted"
+                                 or bool(pinned and lanes and result.get("model_used") not in lanes))
         line = json.dumps(result)
         print(line)
         print(f"free-agents: ANSWERED BY {result.get('display') or result.get('model_used') or '?'}"
@@ -1253,6 +1286,7 @@ def run(input_data, env, out_path=None) -> int:
                "paid_fallback_allowed": allowed}
     if cap_note:
         err_obj["cap_note"] = cap_note
+    err_obj["requested"] = lanes
     if allowed:
         err_obj["paid_fallback_note"] = ("allowed only when the task's OWN free route is exhausted "
                                          "AND the agent states a reason — exhaustion alone never "
@@ -1265,7 +1299,10 @@ def run(input_data, env, out_path=None) -> int:
                 print(f"free-agents: could not write the paid-fallback mark ({err})", file=sys.stderr)
     line = json.dumps(err_obj)
     print(line, file=sys.stderr)
-    print(f"FA_STATUS: FAILED {_failed_reason(status)}", file=sys.stderr)
+    reason = _failed_reason(status)
+    if pinned and not allow_unvetted and status == "failed":
+        reason = "pool-boundary"    # a pinned dispatch ends here instead of crossing pools
+    print(f"FA_STATUS: FAILED {reason}", file=sys.stderr)
     if status == "decision_needed":
         for f in cap_flags:
             if f["name"] == "FA_DISPATCH_WALL_S":

@@ -127,11 +127,12 @@ class CouncilTests(Base):
         return [e["id"] for e in fat.candidates(prefs(self.A, self.B, self.C), self.env,
                                                 local_ok=lambda a: True, **req)]
 
-    def test_role_is_a_soft_preference_matching_entries_first(self):
-        # 2026-11-09: roles are a suggestion, not a hard requirement — entries listing the role
-        # run first, every other available entry follows as fallback (blurred lines)
+    def test_role_no_longer_reorders_the_curated_ladder(self):
+        # 2026-12-08 dispatch guards (approved): role tags stopped reordering — an uncurated
+        # tag once skipped a proven model. The curated preference order is the authority;
+        # a role only keys curated task_exceptions (pinned in test_dispatch_pools.py).
         self.assertEqual(self.ids(role="validator"), ["r1", "r2", "l1"])
-        self.assertEqual(self.ids(role="operator"), ["r1", "l1", "r2"])
+        self.assertEqual(self.ids(role="operator"), ["r1", "r2", "l1"])
 
     def test_avoid_family_skips_that_family(self):
         self.assertEqual(self.ids(role="validator", avoid_family="google"), ["r2", "l1"])
