@@ -40,6 +40,26 @@ wall nobody captured, nobody drove at all.
   300 s would have force-launched a NEW successor beside the recovered source (two drivers). The
   journal already moved the driver, so a stand-down has no fallback; deltas and resumes keep theirs.
 
+## [0.75.2] — 2026-12-09 — the plan-route guard also sees plans written through Bash
+
+The plan-route guard checked plan files only on Write/Edit/MultiEdit, so a plan written with
+`cat > ~/.claude/plans/p.md <<'EOF'`, `tee` or `sed -i` was never checked for untagged tasks.
+
+- `hooks/plan-route-guard.py --post-bash` (new PostToolUse `Bash` entry in `hooks/hooks.json`):
+  after a Bash command, every plan file directly under the plans dir that the command names, or
+  that changed in the last 120 s, goes through the SAME untagged-task check as the Write/Edit
+  route, with the same message. `_ARCHIVED/` and `_PLAYBOOKS/` are skipped. PostToolUse cannot
+  block, so this route is advisory after the fact; the Write/Edit route is unchanged.
+- The plans dir override for tests, when SET to a missing directory, exits 2 naming the variable.
+- Implemented by a free Mistral Large 4 session; RED verified by the coordinator against the
+  0.75.1 hook (6 new tests fail there, pass here).
+- Final review (free Gemini 3.8 Flash dispatch): a plan with a FUTURE mtime (clock skew,
+  `touch -t`) no longer counts as "recent" forever; with the plan check off (or on a free
+  session) the Bash route returns before scanning the plans dir at all. A third finding (move
+  `additionalContext` to the top level) was dismissed: `hookSpecificOutput.additionalContext`
+  with `hookEventName: "PostToolUse"` is the documented shape, already used by this repo's
+  `cloud-agent-intercept.py` and `inbox-notice.py`.
+
 ## [0.75.1] — 2026-12-08 — local-capable models SHOWN by default; stand-down inbox fix
 
 The remote picker hides "locally-runnable" models behind a filter that defaulted to HIDDEN. Those
