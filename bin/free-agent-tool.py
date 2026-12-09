@@ -452,8 +452,20 @@ def _local_chat(port, payload) -> str:
     A server still LOADING the model answers {"detail": "model loading"} — wait bounded
     (FA_LOCAL_LOADING_WAIT_S, default 600 s; poll FA_LOCAL_LOADING_POLL_S, default 5 s)
     instead of failing the attempt (2026-12-08 dispatch guards, shape D)."""
-    wait_s = float(os.environ.get("FA_LOCAL_LOADING_WAIT_S", "600"))
-    poll_s = float(os.environ.get("FA_LOCAL_LOADING_POLL_S", "5"))
+    def _env_float(name, default):
+        raw = os.environ.get(name)
+        if raw is None or raw == "":
+            return default
+        try:
+            v = float(raw)
+        except ValueError:
+            raise ValueError(f"{name}={raw!r} is not a number of seconds") from None
+        if not v > 0:
+            raise ValueError(f"{name}={raw!r} must be a positive number of seconds")
+        return v
+
+    wait_s = _env_float("FA_LOCAL_LOADING_WAIT_S", 600.0)
+    poll_s = _env_float("FA_LOCAL_LOADING_POLL_S", 5.0)
     deadline = time.monotonic() + wait_s
     while True:
         curl_result = subprocess.run(

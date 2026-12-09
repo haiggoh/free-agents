@@ -46,11 +46,11 @@ check $(( rc == 0 )) "wait_ready fails at the deadline for a live-but-silent ser
 check $(( elapsed < 4 )) "it waited the full deadline (${elapsed}s >= 4)"
 has "ALIVE" "$out" "the deadline message says the pid is ALIVE (loading/wedged)"
 
-echo "== wait_loaded waits out model loading, then accepts a real generation =="
-sed -n '/^wait_loaded() {/,/^}/p' "$REPO/bin/local-llm-hotswap.sh" > "$TMP/wait_loaded.sh"
-[ -s "$TMP/wait_loaded.sh" ] || { echo "FATAL: wait_loaded() not found in hotswap" >&2; exit 1; }
+echo "== _preflight_warmup accepts a slow first generation (> old 5s cap, < deadline) =="
+sed -n '/^_preflight_warmup() {/,/^}/p' "$REPO/bin/local-llm-hotswap.sh" > "$TMP/warmup.sh"
+[ -s "$TMP/warmup.sh" ] || { echo "FATAL: _preflight_warmup() not found in hotswap" >&2; exit 1; }
 cat > "$TMP/fake_srv.py" <<'PY'
-import json, sys
+import json, sys, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 port, mode = int(sys.argv[1]), sys.argv[2]
 state = {"n": 0}
@@ -58,8 +58,12 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
         state["n"] += 1
-        body = ({"detail": "model loading"} if mode == "loading" or state["n"] < 3
-                else {"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]})
+        if mode == "loading":
+            body = {"detail": "model loading"}
+        else:
+            if mode == "slow" and state["n"] == 1:
+                time.sleep(6)          # first generation slower than the old 5 s cap
+            body = {"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]}
         data = json.dumps(body).encode()
         self.send_response(200); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data))); self.end_headers()
@@ -67,15 +71,15 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 HTTPServer(("127.0.0.1", port), H).serve_forever()
 PY
-python3 "$TMP/fake_srv.py" 18193 mixed & SRV=$!
-out="$( HOTSWAP_LOADED_TIMEOUT=30 bash -c ". '$TMP/wait_loaded.sh'; wait_loaded 18193 fake-model" 2>&1 )"; rc=$?
+python3 "$TMP/fake_srv.py" 18193 slow & SRV=$!
+out="$( HOTSWAP_LOADED_TIMEOUT=30 bash -c ". '$TMP/warmup.sh'; _preflight_warmup 18193 fake-model" 2>&1 )"; rc=$?
 kill "$SRV" 2>/dev/null
-check "$rc" "wait_loaded accepts once a real generation answers (rc=$rc)"
+check "$rc" "a first generation slower than 5s but inside the deadline passes readiness (rc=$rc)"
 has "ready" "$out" "the success line says ready"
 python3 "$TMP/fake_srv.py" 18194 loading & SRV=$!
-out="$( HOTSWAP_LOADED_TIMEOUT=3 bash -c ". '$TMP/wait_loaded.sh'; wait_loaded 18194 fake-model" 2>&1 )"; rc=$?
+out="$( HOTSWAP_LOADED_TIMEOUT=3 bash -c ". '$TMP/warmup.sh'; _preflight_warmup 18194 fake-model" 2>&1 )"; rc=$?
 kill "$SRV" 2>/dev/null
-check $(( rc == 0 )) "wait_loaded fails at the deadline when only loading replies come (rc=$rc)"
+check $(( rc == 0 )) "only-loading replies fail readiness at the deadline (rc=$rc)"
 has "not ready" "$out" "the deadline message says not ready"
 
 echo

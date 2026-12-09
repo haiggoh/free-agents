@@ -76,6 +76,16 @@ def test_loading_bound_then_clear_failure(monkeypatch):
     assert len(calls) > 1, "it waited (multiple polls) before giving up"
 
 
+def test_invalid_loading_env_aborts_naming_the_variable(monkeypatch):
+    # T5-3: a set-but-invalid override must fail loudly and name the variable
+    monkeypatch.setenv("FA_LOCAL_LOADING_WAIT_S", "abc")
+    try:
+        fat._local_chat(18999, {"model": "m"})
+        raise AssertionError("must abort on the invalid value")
+    except ValueError as err:
+        assert "FA_LOCAL_LOADING_WAIT_S" in str(err), err
+
+
 def test_success_port_beats_exit_1(monkeypatch):
     fake_sh = types.ModuleType("server_holders")
     fake_sh.release = lambda *a, **k: None
