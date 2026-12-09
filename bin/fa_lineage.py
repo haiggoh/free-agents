@@ -488,6 +488,59 @@ def watch(root, sid: str, *, deadline_s: int = WATCH_DEADLINE_S, poll_s: int = W
         polls += 1
 
 
+def transcript_for(sid: str):
+    """Newest $HOME/.claude/projects/*/<sid>.jsonl, else None."""
+    home = Path(os.environ.get("HOME") or Path.home())
+    matches = sorted(home.glob(f".claude/projects/*/{_safe_sid(sid)}.jsonl"),
+                     key=lambda p: p.stat().st_mtime)
+    return str(matches[-1]) if matches else None
+
+
+def stall_grace_s() -> int:
+    """The dead-man grace: AFTER the hold cap, so a captured wall is always resumed (part B)
+    before the stood-down successor resumes itself (part C)."""
+    return hold_tunables()["cap"] + 120
+
+
+def driver_stalled(root, sid: str, now: datetime, grace_s: int, transcript_for=transcript_for):
+    """0.76.0 part C — the dead-man check of a STOOD-DOWN successor `sid`. Returns the resume
+    text (after journalling launch{route:"resume-self"}) iff: the lineage driver d is not sid;
+    sid is exactly the successor d stood down (resumable); d's transcript ends on a budget wall
+    (no real reply after it) at least grace_s old; and no launch/recovered is newer than that
+    wall. A driver that ended NORMALLY (no wall last) never triggers it. Never raises."""
+    try:
+        import fa_transcript
+        lineage = lineage_root_for(root, sid)
+        events = read(root, lineage)
+        d = driver(events)
+        if not d or d == sid or resumable(events, d, lambda s: s == sid) != sid:
+            return None
+        tp = transcript_for(d)
+        if not tp:
+            return None
+        recovered, wall_line = fa_transcript.recovered_after_wall(tp)
+        if recovered or wall_line is None:
+            return None
+        records, _m = fa_transcript.load_records(tp)
+        wall_ts = next((parse_ts(r.get("timestamp")) for ln, r in records if ln == wall_line), None)
+        if wall_ts is None or (now - wall_ts).total_seconds() < grace_s:
+            return None
+        if any(e.get("kind") in ("launch", "recovered") and (parse_ts(e.get("ts")) or wall_ts) > wall_ts
+               for e in events):
+            return None
+        newer = [e for e in events if e.get("kind") == "wall" and e.get("sid") == d and e.get("tk")
+                 and (parse_ts(e.get("ts")) or now) >= wall_ts - timedelta(minutes=1)]
+        handoff = Path(root) / newer[-1]["tk"] / "handoff.md" if newer else None
+        read_this = str(handoff) if handoff is not None and handoff.is_file() else tp
+        append(root, lineage, {"kind": "launch", "tk": newest_tk(events) or "", "successor": sid,
+                               "route": "resume-self"})
+        return (f"DRIVER-STALLED: {d[:8]} hit its budget wall at {wall_ts.isoformat()} and nothing "
+                f"took over in {grace_s} s — YOU are the driver again. Read {read_this}, reconcile "
+                f"with the branch's git log, then continue autonomously. Re-arm: {arm_command(sid)}")
+    except Exception:
+        return None
+
+
 def render_lineage_section(events, is_alive) -> str:
     """Markdown `## Lineage`: one row per member, then one line per event."""
     drv = driver(events)
@@ -539,7 +592,13 @@ def main(argv) -> int:
         print(f"fa_lineage.py: {e}", file=sys.stderr)
         return 2
     if argv[0] == "watch":
-        return watch(root, argv[1])
+        try:
+            grace = stall_grace_s()
+        except ValueError as e:
+            print(f"fa_lineage.py: {e}", file=sys.stderr)
+            return 2
+        return watch(root, argv[1], stall_check=lambda: driver_stalled(
+            root, argv[1], datetime.now(timezone.utc), grace))
     sessions = Path(os.environ.get("HOME") or Path.home()) / ".claude" / "sessions"
     print(render_lineage_section(read(root, argv[1]), lambda s: live_name(s, sessions) is not None), end="")
     return 0
