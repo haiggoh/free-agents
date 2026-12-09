@@ -73,6 +73,11 @@ AUTO_LAUNCH_PROMPT = ('Continue {loc} — {topic} — read {handoff} first and f
                       'adopt its standing rules for the whole session, write the reconciliation, '
                       'then continue autonomously from its Next action.')
 
+# 0.76.0: the successor arms its inbox watcher ONCE at launch (replaces the lineage Stop hook)
+ARM_SENTENCE = (" Before anything else, start your lineage inbox watcher with run_in_background "
+                "(it wakes you if the source session sends you a delta, a stand-down or a "
+                "resume): {arm}")
+
 
 def _root() -> Path:
     return fa_capture.default_root()  # raises ValueError naming FA_TAKEOVER_DIR when invalid
@@ -265,6 +270,7 @@ def cmd_launch(args) -> int:
     prompt = MANUAL_LAUNCH_PROMPT.replace("{loc}", loc).replace("{handoff}", str(handoff))
     prompt = prompt.replace("{topic}", topic if title_source == "id" else f'"{topic}"')
     succ = str(uuid.uuid4())
+    prompt += ARM_SENTENCE.replace("{arm}", fa_lineage.arm_command(succ))
     cmd = [launcher, route, "--effort", effort,
            "--prompt", prompt,
            "--", "--permission-mode", "plan", "--session-id", succ]
@@ -284,13 +290,15 @@ def _menu_config_dir() -> Path:
 
 
 def _auto_prompt(topic: str, handoff: Path, project: str = "unknown", branch=None,
-                 bare: bool = False) -> str:
+                 bare: bool = False, arm: str = "") -> str:
     """0.71.0 Task 3: `Continue <project> (<branch>) — <title>`. The `session <8>` fallback
     renders WITHOUT quotes — keyed on title_source=="id" when known (M3 F8), with the string
     prefix as the only signal for re-derived old packages. (replace, not .format: the title
     may contain braces.)"""
     loc = f"{project} ({branch})" if branch else str(project)
     body = AUTO_LAUNCH_PROMPT.replace("{loc}", loc).replace("{handoff}", str(handoff))
+    if arm:
+        body += ARM_SENTENCE.replace("{arm}", arm)
     if bare or topic.startswith("session "):
         return body.replace("{topic}", topic)
     return body.replace("{topic}", f'"{topic}"')
@@ -582,7 +590,8 @@ def cmd_auto(args) -> int:
     succ = str(uuid.uuid4())  # 0.75.0: the successor's id is fixed at launch, so the journal names it
     argv = [os.environ.get("FA_TAKEOVER_LAUNCHER") or str(DEFAULT_LAUNCHER),
             route, "--effort", effort,
-            "--prompt", _auto_prompt(topic, handoff, project, branch, bare=(title_source == "id")),
+            "--prompt", _auto_prompt(topic, handoff, project, branch, bare=(title_source == "id"),
+                                     arm=fa_lineage.arm_command(succ)),
             "--", "--session-id", succ]
     ev = _launch_event(args.takeover_id, succ, route)
     _write_lineage_section(pkg_dir, events + [ev], _alive_fn(events + [ev]))  # before it can be read
