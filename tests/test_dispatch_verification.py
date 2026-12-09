@@ -155,3 +155,34 @@ def test_fail_after_ok_shows_failed_since(monkeypatch, tmp_path):
     assert "failed since" in out, out
     _ = monkeypatch
 
+
+def test_transient_429_after_ok_still_verified(monkeypatch, tmp_path):
+    # R4 from the independent review: a transient 429 must NOT write the lane off in --list
+    # (that recreates shapes A/B). Only lane-caused failures may set last_fail.
+    env = make_env(tmp_path, base_prefs())
+    now = time.time()
+    plant_record(env, "A", {"last_ok": time.strftime("%Y-%m-%d"), "last_ok_ts": now,
+                            "last_payload_bytes": 100})
+    Stub(monkeypatch, {("p1", "m1"): [("fail", "✖ REMOTE p1 failed: [429] Too Many Requests")]})
+    rc, out, err = run_capture({"prompt": "x"}, env)
+    assert rc == 1
+    rec = json.loads((Path(env["LA_USER_STATE_DIR"]) / "dispatch-verification.json").read_text())["A"]
+    assert "last_fail" not in rec, rec
+    rc, out = list_capture(env)
+    assert "verified" in out and "failed" not in out, out
+
+
+def test_cap_cut_timeout_not_recorded_as_failure(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs(), FA_DISPATCH_TIMEOUT_TIER="patient",
+                   FA_DISPATCH_ATTEMPT_TIMEOUT_S="420")
+    now = time.time()
+    plant_record(env, "A", {"last_ok": time.strftime("%Y-%m-%d"), "last_ok_ts": now,
+                            "last_payload_bytes": 100})
+    Stub(monkeypatch, {("p1", "m1"): [("fail", "timed out after 420s (this attempt's budget)")]})
+    rc, out, err = run_capture({"prompt": "x"}, env)
+    assert rc == 1
+    rec = json.loads((Path(env["LA_USER_STATE_DIR"]) / "dispatch-verification.json").read_text())["A"]
+    assert "last_fail" not in rec, rec   # the cap cut it, not the lane
+    rc, out = list_capture(env)
+    assert "verified" in out and "failed" not in out, out
+

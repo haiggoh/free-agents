@@ -62,8 +62,9 @@ Status lines (stderr; stdout stays envelope-only):
   FA_STATUS: LANE_FAILED <id> <error-class>   per failed attempt (class: http-429 | timeout | conn | stall | error)
   FA_STATUS: DONE <served-id> <pool>          exactly once when a lane answered
   FA_STATUS: FAILED <reason>                  final when no lane answered (all-lanes-failed | wall-clock-cap | pool-boundary)
-  Watch them with: watch-until --file-regex LOG 'FA_STATUS: (FAILED|LANE_FAILED|DONE)' — when the matched
-  line is an FA_STATUS line the verdict is DETECTED-FAILED / DETECTED-DONE, otherwise plain DETECTED.
+  Watch the TERMINAL states with: watch-until --file-regex LOG 'FA_STATUS: (FAILED|DONE)' — the verdict
+  is DETECTED-FAILED / DETECTED-DONE. Add LANE_FAILED to the pattern for per-lane events
+  (DETECTED-LANE_FAILED); a lane failure is a normal ladder step, not the final verdict.
 
 Environment:
   FA_DISPATCH_PREFS            preference file (default config/dispatch-preferences.local.json if
@@ -476,9 +477,12 @@ def _local_chat(port, payload) -> str:
                 detail = str(json.loads(curl_result.stdout).get("detail", ""))
             except (json.JSONDecodeError, AttributeError):
                 pass
-            if "loading" in detail.lower() and time.monotonic() < deadline:
-                time.sleep(poll_s)
-                continue
+            if "loading" in detail.lower():
+                if time.monotonic() < deadline:
+                    time.sleep(poll_s)
+                    continue
+                raise RuntimeError(f"model still loading on port {port} after {wait_s:g}s "
+                                   f"(FA_LOCAL_LOADING_WAIT_S): {curl_result.stdout[:200]}") from err
             raise RuntimeError(f"Failed to parse response: {curl_result.stdout[:500]}") from err
 
 
@@ -723,8 +727,11 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
     family. lanes (a pinned caller's entry ids) restrict the curated pool. Every returned
     entry is tagged pool=curated|unvetted; unvetted locals are appended only when
     local_fallback is true (a pinned caller passes it only with FA_DISPATCH_ALLOW_UNVETTED=1)."""
+    excluded = {x.get("id") for x in prefs.get("exclusions") or []}
     order = []
     for e in prefs.get("order", []):
+        if e.get("id") in excluded:
+            continue                      # curated exclusion (prefs.exclusions, carries reason)
         if avoid_family and e.get("family") == avoid_family:
             continue
         if availability(e, env, local_ok):      # non-empty reason = not available now
@@ -752,9 +759,13 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
     exc = (prefs.get("task_exceptions") or {}).get(role or "") or {}
     want = exc.get("order") or []
     if want:
-        head = sorted((e for e in order if e.get("id") in want),
-                      key=lambda e: want.index(e["id"]))
-        order = head + [e for e in order if e.get("id") not in want]
+        # refill IN PLACE: the listed ids swap within the slots they already occupy, so a
+        # curated exception never hoists a lane ahead of a higher-ranked one (Gemini stays
+        # first for stateless dispatches; QC only swaps GLM above Mistral)
+        slots = [i for i, e in enumerate(order) if e.get("id") in want]
+        refill = sorted((order[i] for i in slots), key=lambda e: want.index(e["id"]))
+        for i, e in zip(slots, refill):
+            order[i] = e
     # 0.62.0 C7 (dispatch): capacity-weighted spread — but ONLY when the headrooms actually
     # differ. With all-equal headroom the spread buys nothing and determinism is worth more
     # (the alternates-adjacent-to-primary invariant of build_plan, reproducible attempts).
@@ -1042,7 +1053,7 @@ def resolve_policy(env, prefs):
 def _error_class(msg) -> str:
     """FA_STATUS error class from a failure message: http-429 | timeout | conn | error."""
     m = str(msg).lower()
-    if "429" in m:
+    if "[429]" in m or re.search(r"\b429\b", m):
         return "http-429"
     if "timed out" in m or "timeout" in m:
         return "timeout"
@@ -1168,19 +1179,25 @@ def execute_plan(plan, full_prompt, env, policy, *, role=None, start_index=0,
             text = dispatch_entry(entry, full_prompt, env, thinking_effort=think_effort,
                                   timeout_s=budget, stall_s=attempt_stall, effort=effort_arg)
         except DispatchFailed as err:
+            cls = _error_class(str(err))
             rec.update(ok=False, error=str(err))
             attempts.append({k: rec[k] for k in ("id", "provider", "model", "ok", "error")})
             note(f"free-agents: {entry['id']} failed ({err}) — trying the next preference")
-            note(f"FA_STATUS: LANE_FAILED {entry['id']} {_error_class(str(err))}")
+            note(f"FA_STATUS: LANE_FAILED {entry['id']} {cls}")
             flag_for = {"timeout": "FA_DISPATCH_ATTEMPT_TIMEOUT_S",
-                        "stall": "FA_DISPATCH_STALL_S"}.get(_error_class(str(err)))
+                        "stall": "FA_DISPATCH_STALL_S"}.get(cls)
             if flag_for:
                 for f in policy.get("_cap_flags") or []:
                     if f["name"] == flag_for:
                         note(f"free-agents: cut at caller cap {f['caller']:g}s; "
                              f"tier {f['tier']} allows {f['tier_v']:g}s")
-            record_verification(env, entry["id"], ok=False,
-                                payload_bytes=len(full_prompt.encode("utf-8", "replace")))
+            # only lane-caused failures write last_fail — a transient 429/conn or a timeout
+            # cut by a caller cap must NOT write the lane off in --list (recreates shapes A/B)
+            cap_cut = bool(flag_for) and any(f["name"] == flag_for
+                                             for f in policy.get("_cap_flags") or [])
+            if cls not in ("http-429", "conn") and not cap_cut:
+                record_verification(env, entry["id"], ok=False,
+                                    payload_bytes=len(full_prompt.encode("utf-8", "replace")))
             if on_event:
                 on_event(rec)
             i += 1
@@ -1239,6 +1256,12 @@ def run(input_data, env, out_path=None) -> int:
     lanes = input_data.get("lanes")
     if lanes:
         known = {e.get("id") for e in prefs.get("order", [])}
+        excluded = {x.get("id") for x in prefs.get("exclusions") or []}
+        bad_excluded = [lane for lane in lanes if lane in excluded]
+        if bad_excluded:
+            print(json.dumps({"error": f"lanes {bad_excluded} are excluded from the dispatch "
+                                       "ladder (prefs.exclusions) — not pinnable"}), file=sys.stderr)
+            return 1
         unknown = [lane for lane in lanes if lane not in known]
         if unknown:
             # a lane name that matches nothing would silently dispatch unpinned (the same
@@ -1422,7 +1445,11 @@ def list_order(env) -> int:
               f" · {verification_text(env, e.get('id'))}")
     if fallbacks:
         print(f"  +{fallbacks} csl-registered local fallbacks (tried last)")
+    excluded = {x.get("id"): x.get("reason", "") for x in prefs.get("exclusions") or []}
     for e in prefs.get("order", []):
+        if e.get("id") in excluded:
+            print(f"  ✖ {e.get('display', e['id']):<42} excluded: {excluded[e['id']]}")
+            continue
         why = availability(e, env)
         if why:
             print(f"  ○ {e.get('display', e['id']):<42} {why}")

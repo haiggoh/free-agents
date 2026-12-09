@@ -125,7 +125,7 @@ def test_verdict_splits_failed_done_plain():
     assert watch._verdict(_pr("FA_STATUS: FAILED all-lanes-failed in log")) == \
         "DETECTED-FAILED FA_STATUS: FAILED all-lanes-failed in log"
     assert watch._verdict(_pr("FA_STATUS: LANE_FAILED A http-429 in log")) == \
-        "DETECTED-FAILED FA_STATUS: LANE_FAILED A http-429 in log"
+        "DETECTED-LANE_FAILED FA_STATUS: LANE_FAILED A http-429 in log"
     assert watch._verdict(_pr("FA_STATUS: DONE B curated in log")) == \
         "DETECTED-DONE FA_STATUS: DONE B curated in log"
     assert watch._verdict(_pr("tag 'v1' present on origin: abc")).startswith("DETECTED ")
@@ -137,9 +137,26 @@ def test_file_regex_verdict_names_matched_line(tmp_path):
     probe = watch.make_file_regex_probe(str(log), r"FA_STATUS: (FAILED|LANE_FAILED|DONE)")
     r = probe(0)
     assert r.detected
-    assert watch._verdict(r).startswith("DETECTED-FAILED"), watch._verdict(r)
+    assert watch._verdict(r).startswith("DETECTED-LANE_FAILED"), watch._verdict(r)
     assert "FA_STATUS: LANE_FAILED A http-429" in r.evidence, r.evidence
     log.write_text("FA_STATUS: DONE B curated\n")
     r = probe(0)
     assert watch._verdict(r).startswith("DETECTED-DONE"), watch._verdict(r)
     assert "FA_STATUS: DONE B curated" in r.evidence, r.evidence
+
+
+def test_verdict_uses_matched_line_not_pattern_text(tmp_path):
+    # R3 from the independent review: an unparenthesized alternation puts BOTH literals in the
+    # pattern text inside the evidence — the verdict must classify on the MATCHED LINE only
+    log = tmp_path / "run.log"
+    log.write_text("FA_STATUS: DONE B curated\n")
+    probe = watch.make_file_regex_probe(str(log), r"FA_STATUS: DONE|FA_STATUS: FAILED")
+    r = probe(0)
+    assert r.detected
+    assert watch._verdict(r).startswith("DETECTED-DONE"), watch._verdict(r)
+
+
+def test_lane_failed_gets_its_own_verdict():
+    # a lane failure is a normal ladder event, not the final verdict (design builder answer 4)
+    ev = "log matches 'x' — matched line: 'FA_STATUS: LANE_FAILED A http-429'"
+    assert watch._verdict(_pr(ev)).startswith("DETECTED-LANE_FAILED")

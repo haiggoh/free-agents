@@ -115,6 +115,27 @@ def test_task_exception_reorders_only_listed_ids(monkeypatch, tmp_path):
     assert ids == ["B", "A", "C"], ids   # curated exception; C (no roles) stays put
 
 
+def test_task_exception_refills_in_place_never_hoists(monkeypatch, tmp_path):
+    # R2 from the independent review: Gemini stays FIRST for stateless dispatches while its
+    # quota lasts; the QC exception (GLM above Mistral) must refill the slots those ids already
+    # occupy, not hoist them ahead of everything else
+    prefs = base_prefs()
+    prefs["order"] = [
+        {"id": "G", "kind": "remote", "provider": "p1", "model": "m1", "smoke_tested": True,
+         "family": "google", "roles": ["validator"]},
+        {"id": "M", "kind": "remote", "provider": "p2", "model": "m2", "smoke_tested": True,
+         "family": "mistral", "roles": ["validator"]},
+        {"id": "B", "kind": "remote", "provider": "p3", "model": "m3", "smoke_tested": True,
+         "family": "zhipu", "roles": ["validator"]},
+        {"id": "S", "kind": "remote", "provider": "p4", "model": "m4", "smoke_tested": True,
+         "family": "stepfun", "roles": ["validator"]},
+    ]
+    prefs["task_exceptions"] = {"validator": {"order": ["B", "M"], "evidence": "fixture"}}
+    env = make_env(tmp_path, prefs, providers=("p1", "p2", "p3", "p4"))
+    ids = [e["id"] for e in fat.candidates(prefs, env, local_ok=lambda a: True, role="validator")]
+    assert ids == ["G", "B", "M", "S"], ids   # G keeps slot 0; B and M swap within their slots
+
+
 def test_entries_tagged_with_pool(monkeypatch, tmp_path):
     env = make_env(tmp_path, base_prefs())
     with_local(monkeypatch)
