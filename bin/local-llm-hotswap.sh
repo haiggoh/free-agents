@@ -726,11 +726,13 @@ if [ "$SERVE" = "moespresso" ]; then
     _wait_ready_generate() {
         local port="$1" logf="$2" label="${3:-server}" pid="${4:-}"
         local timeout="${HOTSWAP_READY_TIMEOUT:-480}"
-        local deadline=$(( SECONDS + timeout )) resp
-        until resp=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$port/v1/chat/completions" \
+        local deadline=$(( SECONDS + timeout )) resp remaining=$timeout
+        until resp=$(curl -s --max-time "$remaining" -X POST "http://127.0.0.1:$port/v1/chat/completions" \
                      -H "Content-Type: application/json" \
                      -d '{"model":"__readiness__","messages":[{"role":"user","content":"hi"}],"max_tokens":1}') \
               && grep -q '"choices"' <<<"$resp"; do
+            remaining=$(( deadline - SECONDS ))
+            [ "$remaining" -lt 5 ] && remaining=5   # T5-4: never a fixed 5 s cap on a slow first generation
             if (( SECONDS >= deadline )); then
                 { echo "❌ $label startup FAILED — no completion from port $port after ${timeout}s (log $logf)"
                   if [ -n "$pid" ]; then kill -0 "$pid" 2>/dev/null \

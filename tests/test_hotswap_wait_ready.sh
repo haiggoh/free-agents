@@ -82,6 +82,15 @@ kill "$SRV" 2>/dev/null
 check $(( rc == 0 )) "only-loading replies fail readiness at the deadline (rc=$rc)"
 has "not ready" "$out" "the deadline message says not ready"
 
+echo "== T5-4: _wait_ready_generate gives a slow first generation the remaining window =="
+sed -n '/^    _wait_ready_generate() {/,/^    }/p' "$REPO/bin/local-llm-hotswap.sh" > "$TMP/wrg.sh"
+[ -s "$TMP/wrg.sh" ] || { echo "FATAL: _wait_ready_generate() not found" >&2; exit 1; }
+sed -i '' 's/^        //' "$TMP/wrg.sh"   # de-indent the extracted body for sourcing
+python3 "$TMP/fake_srv.py" 18195 slow & SRV=$!
+out="$( HOTSWAP_READY_TIMEOUT=30 bash -c ". '$TMP/wrg.sh'; _wait_ready_generate 18195 srv.log fake-model" 2>&1 )"; rc=$?
+kill "$SRV" 2>/dev/null
+check "$rc" "a first completion slower than the old 5s cap passes (rc=$rc)"
+
 echo
 echo "test_hotswap_wait_ready: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
