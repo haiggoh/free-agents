@@ -8,6 +8,8 @@ O_APPEND fd (< PIPE_BUF), so concurrent writers never interleave; a truncated or
 line is skipped on read and never blocks a launch.
 
 Usage: fa_lineage.py [--help] | show ROOT_SID   (prints the ## Lineage section, read-only)
+       fa_lineage.py watch SID   (inbox watcher a successor runs with run_in_background: exits 0
+                                  on mail in <root>/inbox/SID/, 1 after 12 h)
 Env:   FA_TAKEOVER_DIR (takeover root override; invalid aborts loudly), XDG_STATE_HOME, HOME
        (session liveness: $HOME/.claude/sessions/*.json),
        FA_COST_LEDGER_DIR (default ~/.claude/cost-ledger; set-but-relative aborts loudly),
@@ -24,7 +26,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-USAGE = "usage: fa_lineage.py [--help] | show ROOT_SID"
+USAGE = "usage: fa_lineage.py [--help] | show ROOT_SID | watch SID"
 MAX_LINE_BYTES = 4000  # < PIPE_BUF (4096 on macOS): one write stays atomic under O_APPEND
 _WALL_HINT = re.compile(r"\(sk-\.\.\.([A-Za-z0-9]{4})\)")
 
@@ -411,6 +413,46 @@ def drain_inbox(root, sid: str) -> list:
     return out
 
 
+# ─── 0.76.0: the inbox watcher a successor arms at launch (replaces the Stop hook) ─────
+
+WATCH_DEADLINE_S = 43200   # 12 h: a background task the session started; its exit wakes the session
+WATCH_POLL_S = 20
+WATCH_STALL_EVERY = 3      # the stall check (dead-man, Task 6) runs every 3rd poll
+
+
+def arm_command(sid: str) -> str:
+    """The exact command a successor runs with run_in_background to arm its inbox watcher."""
+    return f'python3 "{Path(__file__).resolve()}" watch {_safe_sid(sid)}'
+
+
+def watch(root, sid: str, *, deadline_s: int = WATCH_DEADLINE_S, poll_s: int = WATCH_POLL_S,
+          now=time.monotonic, sleep=time.sleep, stall_check=None) -> int:
+    """Poll <root>/inbox/<sid>/*.md (depth 1; done/ never counts). Mail -> print the INBOX line
+    (it names the re-arm command, since this process exits) and return 0. stall_check() runs every
+    WATCH_STALL_EVERY polls; a non-None string is printed and returns 0. Deadline -> 1."""
+    d = Path(root) / "inbox" / _safe_sid(sid)
+    start, polls = now(), 0
+    while True:
+        try:
+            n = sum(1 for _ in d.glob("*.md"))
+        except OSError:
+            n = 0
+        if n:
+            print(f"INBOX: {n} message(s) for {sid[:8]} — shown on your next turn. Afterwards "
+                  f"re-arm with run_in_background: {arm_command(sid)}")
+            return 0
+        if stall_check is not None and polls and polls % WATCH_STALL_EVERY == 0:
+            msg = stall_check()
+            if msg:
+                print(msg)
+                return 0
+        if now() - start >= deadline_s:
+            print("INBOX-WATCH: no message in 12 h — watcher ended.")
+            return 1
+        sleep(poll_s)
+        polls += 1
+
+
 def render_lineage_section(events, is_alive) -> str:
     """Markdown `## Lineage`: one row per member, then one line per event."""
     drv = driver(events)
@@ -445,9 +487,15 @@ def main(argv) -> int:
             return 0
         print(USAGE, file=sys.stderr)
         return 2
-    if argv[0] != "show" or len(argv) != 2:
+    if argv[0] not in ("show", "watch") or len(argv) != 2:
         print(f"fa_lineage.py: unknown arguments: {' '.join(argv)}\n{USAGE}", file=sys.stderr)
         return 2
+    if argv[0] == "watch":
+        try:
+            _safe_sid(argv[1])
+        except ValueError as e:
+            print(f"fa_lineage.py: {e}\n{USAGE}", file=sys.stderr)
+            return 2
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import fa_capture
     try:
@@ -455,6 +503,8 @@ def main(argv) -> int:
     except ValueError as e:
         print(f"fa_lineage.py: {e}", file=sys.stderr)
         return 2
+    if argv[0] == "watch":
+        return watch(root, argv[1])
     sessions = Path(os.environ.get("HOME") or Path.home()) / ".claude" / "sessions"
     print(render_lineage_section(read(root, argv[1]), lambda s: live_name(s, sessions) is not None), end="")
     return 0
