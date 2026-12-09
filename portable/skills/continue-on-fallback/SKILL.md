@@ -40,6 +40,9 @@ lanes alike.
 - **Confirm the remote key exists** with `remote-provider-doctor.py <provider>`
   (read-only, no quota) before relying on a remote lane — a free-tier model list
   changes and a hardcoded model id may already be gone.
+- **The envelope says who actually served** (2026-12-08 dispatch guards): `served_by`, `pool`,
+  `substituted`, `requested`. If `substituted` is true the lane you asked for did NOT answer —
+  say so; never present the result as the requested model's.
 
 ## The failover is automatic and policy-bound — don't second-guess it
 

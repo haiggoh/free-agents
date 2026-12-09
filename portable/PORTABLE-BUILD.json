@@ -58,7 +58,7 @@
     "hooks/guard-tool-owned-state.py": "5f63e99b938b3d3b7c46e0270b0f6d2f3a85f3202350c19754b3e03bd6c489ac",
     "hooks/hooks.json": "2c65a01096a9c5626152a0d3b654c1c409350148358a7343e8fb344b0ac1fd5c",
     "hooks/inbox-notice.py": "1aebf51e909345d2f074730005501213db613ca3e5eeb38bec3d4071361ce393",
-    "hooks/knowledge-primer.py": "6de30fd4f9f2ec8e62a584ca42916b41059f7cd96586b0fa9996fd72a799c7c1",
+    "hooks/knowledge-primer.py": "d0a787b447601144a781a663393fe7bc868163a84ae05e223da535bd00d06dec",
     "hooks/lineage-stop.py": "5fa22b45598f946c6e6fe389bb95cf56c0e9f6f6859953607901531aba21e88c",
     "hooks/midstream-nudge.py": "33b040ed2347bd8a43e9172dcd1dbba767a6c011c6131def4f88d8400b90edf1",
     "hooks/offload-nudge.py": "64629c4aa8b554c033bd26a957fd4d8e6e1eecb461e59023071ff2f50b35cb05",
@@ -68,18 +68,18 @@
     "hooks/session-title-prefix.py": "6cc1c79242391db3e09d8910c6b6461dcdc0973f978a9e306c7a90938a4506f6",
     "hooks/superseded-notice.py": "c07c915519ae7ab2799b6ce11f4c49c2f4782231c233a73ccfe4a8aa269aca9b",
     "hooks/transcript-identity.py": "2ce181688f6408debb8fd82c5c08eb17d56ea8403b4ebdacb15e38e53dad99f6",
-    "skills/brief-the-delegate/SKILL.md": "48191a554e8af3d784b97cccf7a65c5554f5a73c619892c5be805f6542911e3a",
+    "skills/brief-the-delegate/SKILL.md": "b59062b3e4d80ca74855b7057771b629bc0702b6bb4944d992843efee2d11aee",
     "skills/compose-the-payload/SKILL.md": "7767fb462df602e709594d79b2c0b9a401cbd659b3e5dd20be810e2006f4ffc0",
-    "skills/continue-on-fallback/SKILL.md": "b164be0de226cc9083ebb0b839f5c228770d7efee4e10662b126cd6858a1cffa",
+    "skills/continue-on-fallback/SKILL.md": "70f2d8abb8ca004f6b36fbbad07f7ee9f1c80dd172782cada6b8b717efe7d64c",
     "skills/free-agents/SKILL.md": "d5f79494e0eafa485a3afd43a52b3eb1e04ee6bb0522c3eb6da22b73ffe3e990",
     "skills/free-session-handover/SKILL.md": "21dcec95a2d74ddf9dcbe7a8daae5433c9e8de95b845f58b45d5581b8362bff8",
     "skills/guard-shared-runtime/SKILL.md": "4fe64d49be987acc604265442a2709817fa78de99460e28160958c815f91976c",
     "skills/isolate-parallel-work/SKILL.md": "111529ceb72fcae06c218f5c256f85296f8bb7d0620396ff71d1a60d378c2d77",
-    "skills/offload/SKILL.md": "d9a3dca04cc244c789480eb30cf1dabb5f61a9a5f4422466da241cf47e9918a5",
-    "skills/verify-delegated-work/SKILL.md": "bca40230e044016a7f50a7656c87b0e3dacd008d67cb8afe8bf84f33800c6474"
+    "skills/offload/SKILL.md": "a8145b81b00fef18bf280b9e33c3b7d22717a2988293baa77e6f358a629f733b",
+    "skills/verify-delegated-work/SKILL.md": "f5ea4957a1e039aa74b82f11a79544f88a93d9e17f72e8dc6cc4055a0a45e05e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "5f2d300df12342ab782fa81e2b7147a7a8961130",
+  "source_commit": "f50e5e2a495c89c5c0e510201f4a2776f6e0c589",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "1"
 }
