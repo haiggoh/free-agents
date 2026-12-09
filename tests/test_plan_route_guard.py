@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -294,6 +295,108 @@ class RegistrationTests(unittest.TestCase):
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0)
         self.assertIn("plan", r.stdout.lower())
+
+
+PLANS_DIR_ENV = "FA_PLANS_DIR"   # plans-dir override, must match hooks/plan-route-guard.py
+
+
+class PostBashTests(unittest.TestCase):
+    """--post-bash mode: a Bash command that writes a plan file gets the same untagged-task
+    check the Write/Edit PreToolUse route runs, reported as PostToolUse advisory output."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.home = base / "home"
+        self.home.mkdir()
+        self.plans = base / "plans"
+        self.plans.mkdir()
+        self._old_cfg = os.environ.get("CLAUDE_CONFIG_DIR")
+        cfg = base / "cfg"
+        cfg.mkdir()
+        os.environ["CLAUDE_CONFIG_DIR"] = str(cfg)
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        if self._old_cfg is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self._old_cfg
+
+    def _run(self, payload, extra_env=None):
+        env = dict(os.environ)
+        env["HOME"] = str(self.home)
+        env["CLAUDE_PLUGIN_ROOT"] = str(ROOT)
+        env["ANTHROPIC_BASE_URL"] = "https://paid-gateway.example"
+        env[PLANS_DIR_ENV] = str(self.plans)
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            [sys.executable, str(ROOT / "hooks" / "plan-route-guard.py"), "--post-bash"],
+            input=payload, capture_output=True, text=True, env=env, timeout=60)
+
+    def _bash_payload(self, command):
+        return json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+
+    def test_bash_heredoc_plan_write_is_checked(self):
+        plan = self.plans / "p.md"
+        plan.write_text(PLAN_UNTAGGED)
+        cmd = "cat > %s <<'EOF'\n%sEOF\n" % (plan, PLAN_UNTAGGED)
+        r = self._run(self._bash_payload(cmd))
+        self.assertEqual(r.returncode, 0, "PostToolUse is advisory: never blocks")
+        self.assertIn("## Task 2: Beta", r.stdout)
+        self.assertIn("PostToolUse", r.stdout)
+
+    def test_bash_recent_mtime_alone_is_checked(self):
+        # the command does not name the plan, but the file was just modified
+        plan = self.plans / "touched.md"
+        plan.write_text(PLAN_UNTAGGED)
+        r = self._run(self._bash_payload("echo hi > /tmp/x.txt"))
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("## Task 2: Beta", r.stdout)
+
+    def test_bash_non_plan_write_is_ignored(self):
+        plan = self.plans / "old.md"
+        plan.write_text(PLAN_UNTAGGED)
+        old = time.time() - 300
+        os.utime(plan, (old, old))   # stale mtime and not named by the command
+        r = self._run(self._bash_payload("echo hi > /tmp/x.txt"))
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, "")
+
+    def test_bash_tagged_plan_write_passes(self):
+        plan = self.plans / "p.md"
+        plan.write_text(PLAN_ALL_TAGGED)
+        cmd = "cat > %s <<'EOF'\n%sEOF\n" % (plan, PLAN_ALL_TAGGED)
+        r = self._run(self._bash_payload(cmd))
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, "")
+
+    def test_bash_archived_plan_is_ignored(self):
+        arch = self.plans / "_ARCHIVED"
+        arch.mkdir()
+        plan = arch / "old.md"
+        plan.write_text(PLAN_UNTAGGED)   # recent mtime AND named by the command
+        cmd = "cat > %s <<'EOF'\n%sEOF\n" % (plan, PLAN_UNTAGGED)
+        r = self._run(self._bash_payload(cmd))
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, "")
+
+    def test_post_bash_plans_env_missing_dir_exits_2(self):
+        missing = str(Path(self.tmp.name) / "no-such-dir")
+        r = self._run(self._bash_payload("echo hi"), extra_env={PLANS_DIR_ENV: missing})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn(PLANS_DIR_ENV, r.stderr)
+
+    def test_hooks_json_has_post_bash_entry(self):
+        doc = json.loads((ROOT / "hooks" / "hooks.json").read_text())
+        entries = doc["hooks"]["PostToolUse"]
+        entry = next((e for e in entries if e.get("matcher") == "Bash"), None)
+        self.assertIsNotNone(entry, "PostToolUse needs a Bash entry")
+        cmds = [h.get("command", "") for h in entry.get("hooks", [])]
+        self.assertTrue(any("plan-route-guard.py" in c and "--post-bash" in c for c in cmds), cmds)
+        self.assertTrue(all(h.get("timeout") == 5 for h in entry["hooks"]))
 
 
 def _load_named(name, path):

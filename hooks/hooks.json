@@ -140,6 +140,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/plan-route-guard.py\" --post-bash",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "Stop": [
