@@ -38,6 +38,10 @@ def test_true_recovery_standdown_in_inbox_names_rearm(tmp_path):
     notice(run_as(tmp_path, SRC, token=OTHER_TOKEN))            # new key -> true recovery
     (f,) = _inbox(tmp_path)
     assert f"watch {SUCC}" in f.read_text()
+    # M1 finding: the stand-down must be IN the journal, not only in the inbox
+    evs = fl.read(root, SRC)
+    assert any(e["kind"] == "delta" and e["what"] == "standdown" and e["to"] == SUCC
+               and e["delta_id"] == f.stem for e in evs), evs
 
 
 def test_short_revival_notice_forbids_message_standdown(tmp_path):
