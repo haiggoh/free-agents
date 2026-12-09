@@ -295,6 +295,8 @@ def _post_bash(env) -> int:
         print(f"plan-route-guard: {PLANS_DIR_ENV} is set but is not a directory: {override}",
               file=sys.stderr)
         return 2
+    if not _plan_check_on(env):   # check off (or a free session): never scan the plans dir
+        return 0
     try:
         raw = sys.stdin.read()
         if not raw.strip():
@@ -315,7 +317,7 @@ def _post_bash(env) -> int:
             if not p.is_file():
                 continue
             try:
-                recent = (now - p.stat().st_mtime) <= 120
+                recent = 0 <= (now - p.stat().st_mtime) <= 120   # a future mtime is not "recent"
             except OSError:
                 recent = False
             if not (recent or _named_in_command(p, command, env)):

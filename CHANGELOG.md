@@ -13,6 +13,12 @@ The plan-route guard checked plan files only on Write/Edit/MultiEdit, so a plan 
 - The plans dir override for tests, when SET to a missing directory, exits 2 naming the variable.
 - Implemented by a free Mistral Large 4 session; RED verified by the coordinator against the
   0.75.1 hook (6 new tests fail there, pass here).
+- Final review (free Gemini 3.8 Flash dispatch): a plan with a FUTURE mtime (clock skew,
+  `touch -t`) no longer counts as "recent" forever; with the plan check off (or on a free
+  session) the Bash route returns before scanning the plans dir at all. A third finding (move
+  `additionalContext` to the top level) was dismissed: `hookSpecificOutput.additionalContext`
+  with `hookEventName: "PostToolUse"` is the documented shape, already used by this repo's
+  `cloud-agent-intercept.py` and `inbox-notice.py`.
 
 ## [0.75.1] — 2026-12-08 — local-capable models SHOWN by default; stand-down inbox fix
 

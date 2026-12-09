@@ -348,6 +348,24 @@ class PostBashTests(unittest.TestCase):
         self.assertIn("## Task 2: Beta", r.stdout)
         self.assertIn("PostToolUse", r.stdout)
 
+    def test_bash_future_mtime_is_not_recent(self):
+        # final review 0.75.2 #2: a future mtime (clock skew, touch -t, archive) must not read
+        # as "recent" forever and get reported after every unrelated Bash call
+        plan = self.plans / "future.md"
+        plan.write_text(PLAN_UNTAGGED)
+        later = time.time() + 3600
+        os.utime(plan, (later, later))
+        r = self._run(self._bash_payload("echo hi > /tmp/x.txt"))
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+    def test_bash_plan_check_off_reports_nothing(self):
+        # final review 0.75.2 #3 is a COST fix (no scan when the check is off) — same output
+        # before and after, so this guards the behaviour; it is not a RED test by design
+        plan = self.plans / "p.md"
+        plan.write_text(PLAN_UNTAGGED)
+        r = self._run(self._bash_payload("cat > %s" % plan), {"FA_PLAN_CHECK": "0"})
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
     def test_bash_recent_mtime_alone_is_checked(self):
         # the command does not name the plan, but the file was just modified
         plan = self.plans / "touched.md"
