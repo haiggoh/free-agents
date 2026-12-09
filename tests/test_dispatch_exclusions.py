@@ -94,6 +94,17 @@ def test_list_shows_exclusion_with_reason(monkeypatch, tmp_path):
     assert "✓ available" in out and "A" in out
 
 
+def test_session_fallbacks_never_contain_excluded_models():
+    # T6-1: the user's 2026-12-07 decision covers SESSIONS too — a throttled free session's
+    # proxy must never fall over to an excluded model. Derived from prefs.exclusions, not literal.
+    prefs = json.loads((ROOT / "config" / "dispatch-preferences.json").read_text())
+    excluded = {x.get("model") or x["id"] for x in prefs.get("exclusions", [])}
+    for entry in prefs["session_fallbacks"]["order"]:
+        model = entry.get("model", "")
+        assert not any(frag in model for frag in excluded), (entry, excluded)
+        assert "nemotron" not in model.lower(), entry
+
+
 def test_pinning_an_excluded_id_is_refused(monkeypatch, tmp_path):
     env = make_env(tmp_path, base_prefs())
     Stub(monkeypatch, {("p1", "m1"): [("ok", "x")], ("p9", "mx"): [("ok", "x")]})

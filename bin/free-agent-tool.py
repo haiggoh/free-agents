@@ -786,9 +786,14 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
         if throttled:
             demoted = [e for e in order
                        if e.get("kind") == "remote" and e.get("provider") in throttled]
-            order = [e for e in order
-                     if not (e.get("kind") == "remote" and e.get("provider") in throttled)]
-            order = order + demoted
+            keep = [e for e in order
+                    if not (e.get("kind") == "remote" and e.get("provider") in throttled)]
+            # R1b (user 2026-12-09T02:13:20Z, verified in source transcript): the POOL boundary
+            # is the line — demoted entries go after every unthrottled CURATED entry (remote or
+            # local; curated locals may legitimately answer during a throttle) and before the
+            # first UNVETTED entry; at the end when no unvetted entries are present
+            cut = next((i for i, e in enumerate(keep) if e.get("pool") == "unvetted"), len(keep))
+            order = keep[:cut] + demoted + keep[cut:]
     except Exception:
         pass                                    # limiter stack unavailable: plain curated order
     return order

@@ -66,12 +66,13 @@ def test_no_random_spread_without_throttle(fat):
 
 
 def test_throttled_provider_demoted_behind_unthrottled(fat, monkeypatch):
-    # R1 (b): only an actually-throttled provider (headroom <= 0.05 / active cooldown) moves
+    # R1 (b): only an actually-throttled provider (headroom <= 0.05 / active cooldown) moves —
+    # behind every unthrottled CURATED entry (curated locals included), before the unvetted pool
     import rate_limiter
     monkeypatch.setattr(rate_limiter, "provider_headroom", lambda p: 0.0 if p == "p0" else 1.0)
-    ids = [e["id"] for e in fat.candidates({"order": REMOTES},
-                                           {"ANTHROPIC_BASE_URL": "https://x.invalid"})]
-    assert ids == ["r1", "r2", "r0"], ids
+    prefs = {"order": REMOTES + CURATED_LOCALS}
+    ids = [e["id"] for e in fat.candidates(prefs, {"ANTHROPIC_BASE_URL": "https://x.invalid"})]
+    assert ids == ["r1", "r2", "cl0", "cl1", "r0"], ids
 
 
 def test_demotion_is_transient_per_dispatch(fat, monkeypatch):
@@ -85,6 +86,18 @@ def test_demotion_is_transient_per_dispatch(fat, monkeypatch):
     assert [e["id"] for e in fat.candidates(prefs, env)] == ["r1", "r2", "r0"]
     state["throttled"] = False
     assert [e["id"] for e in fat.candidates(prefs, env)] == ["r0", "r1", "r2"]
+
+
+def test_demoted_remote_sits_at_the_pool_boundary(fat, monkeypatch):
+    # R1b (e, corrected by user 2026-12-09T02:13Z): demoted throttled entries go AFTER every
+    # unthrottled CURATED entry (remote or local) and BEFORE the first UNVETTED entry
+    import rate_limiter
+    monkeypatch.setattr(rate_limiter, "load_detected", lambda p, env=None: p == "p0")
+    monkeypatch.setattr(rate_limiter, "provider_headroom", lambda p: 1.0)
+    ids = _ids(fat, 0)
+    assert ids[:5] == ["r1", "r2", "cl0", "cl1", "r0"], ids
+    first_unvetted = next(i for i, e in enumerate(ids) if e.startswith("local-f"))
+    assert ids.index("r0") < first_unvetted, ids
 
 
 def test_task_exception_applies_on_top_of_demotion(fat, monkeypatch):

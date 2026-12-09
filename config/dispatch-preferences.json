@@ -211,6 +211,7 @@
   "exclusions": [
     {
       "id": "nvidia-nemotron-3-ultra",
+      "model": "nvidia/nemotron-3-ultra-550b-a55b",
       "reason": "ri-picked-up-92 QC incident 2026-12-07 (placeholder tests, red suite, no commit after 84 min); user decision 2026-12-07: out of the runtime dispatch ladder. Removed from order by the 2026-12-08 dispatch guards; stays in session_fallbacks (a different surface)."
     }
   ],
@@ -229,10 +230,6 @@
       {
         "provider": "nvidia",
         "model": "stepfun-ai/step-5-preview"
-      },
-      {
-        "provider": "nvidia",
-        "model": "nvidia/nemotron-3-ultra-550b-a55b"
       }
     ]
   },
