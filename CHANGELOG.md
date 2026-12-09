@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.75.2] — 2026-12-09 — the plan-route guard also sees plans written through Bash
+
+The plan-route guard checked plan files only on Write/Edit/MultiEdit, so a plan written with
+`cat > ~/.claude/plans/p.md <<'EOF'`, `tee` or `sed -i` was never checked for untagged tasks.
+
+- `hooks/plan-route-guard.py --post-bash` (new PostToolUse `Bash` entry in `hooks/hooks.json`):
+  after a Bash command, every plan file directly under the plans dir that the command names, or
+  that changed in the last 120 s, goes through the SAME untagged-task check as the Write/Edit
+  route, with the same message. `_ARCHIVED/` and `_PLAYBOOKS/` are skipped. PostToolUse cannot
+  block, so this route is advisory after the fact; the Write/Edit route is unchanged.
+- The plans dir override for tests, when SET to a missing directory, exits 2 naming the variable.
+- Implemented by a free Mistral Large 4 session; RED verified by the coordinator against the
+  0.75.1 hook (6 new tests fail there, pass here).
+
 ## [0.75.1] — 2026-12-08 — local-capable models SHOWN by default; stand-down inbox fix
 
 The remote picker hides "locally-runnable" models behind a filter that defaulted to HIDDEN. Those
