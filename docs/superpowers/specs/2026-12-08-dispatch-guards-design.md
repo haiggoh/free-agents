@@ -133,8 +133,14 @@ served-by/pool; never pick by ping; never tighten caps for durable work); the Se
    flag — a caller depending on silent substitution is the defect being fixed.
 6. **Status-line stream (answered by the project).** stderr: the tool's `free-agents: …` progress
    lines already go there; stdout stays the envelope only.
-7. **Gemini quota (answered by the project).** Runtime headroom ordering already exists ("remote
-   entries may swap places by provider headroom", `--list`); no new feature.
+7. **Gemini quota — SUPERSEDED by user decision R1 (2026-12-09T01:29:00Z, verified in source
+   transcript e77fb81b).** The old 0.62.0 C7 capacity-weighted spread (which randomly promoted
+   lower entries whenever headrooms differed) is REMOVED from `candidates()`. Now only a provider
+   that is actually throttled — active 429 cooldown (`load_detected`) or headroom ≤ 0.05 — is
+   demoted, behind the unthrottled entries, per provider ROUTE. The demotion is transient:
+   re-evaluated from live throttle state on every dispatch, never persisted; when the throttle
+   ends the provider returns to its curated slot. Otherwise the curated order holds exactly —
+   no random promotion, and Gemini keeps its curated first slot while its quota lasts.
 8. **Hotswap exit-1-after-success (designer's call).** The plan's task starts with a reproduction
    step; if it does not reproduce on demand it is split from the readiness work into its own release.
 

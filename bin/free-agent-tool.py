@@ -767,27 +767,30 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
         refill = sorted((order[i] for i in slots), key=lambda e: want.index(e["id"]))
         for i, e in zip(slots, refill):
             order[i] = e
-    # 0.62.0 C7 (dispatch): capacity-weighted spread — but ONLY when the headrooms actually
-    # differ. With all-equal headroom the spread buys nothing and determinism is worth more
-    # (the alternates-adjacent-to-primary invariant of build_plan, reproducible attempts).
+    # 2026-12-09 R1 (user decision, verified in source transcript e77fb81b 2026-12-09T01:29:00Z):
+    # the old 0.62.0 C7 weighted spread randomly promoted lower entries. Now ONLY a provider
+    # that is ACTUALLY throttled is demoted — active 429 cooldown (load_detected) or headroom
+    # at/below 0.05 — moved behind the unthrottled entries (locals never move). Re-evaluated
+    # from live throttle state on EVERY dispatch, never persisted to a file; demotion is per
+    # provider ROUTE (alternates of the same model on other providers stay usable).
+    # Otherwise the curated order holds exactly.
     try:
-        import provider_limits as _pl
         import rate_limiter as _rl
-        _limits = _pl.load()
-        slots = [i for i, e in enumerate(order) if e.get("kind") == "remote"]
-        _hrs = [round(_rl.provider_headroom(order[i].get("provider", "")), 6) for i in slots]
-        if _hrs and len(set(_hrs)) > 1:
-            # 2026-12-06: permute ONLY the remote entries, among the slots remote entries
-            # already hold — locals (curated or csl fallbacks) never move. Ranking the whole
-            # list let ~25 fallback locals (headroom 1.0 each) open most runs.
-            spread = rank_entries([order[i] for i in slots], need_context=0, need_output=0,
-                                  limits=_limits, headroom=_rl.provider_headroom, rng=_spread_rng())
-            if len(spread) == len(slots):
-                order = list(order)
-                for i, e in zip(slots, spread):
-                    order[i] = e
+        throttled = set()
+        for e in order:
+            if e.get("kind") != "remote":
+                continue
+            prov = e.get("provider", "")
+            if _rl.load_detected(prov, env) or _rl.provider_headroom(prov) <= 0.05:
+                throttled.add(prov)
+        if throttled:
+            demoted = [e for e in order
+                       if e.get("kind") == "remote" and e.get("provider") in throttled]
+            order = [e for e in order
+                     if not (e.get("kind") == "remote" and e.get("provider") in throttled)]
+            order = order + demoted
     except Exception:
-        pass                                    # limits stack unavailable: plain order
+        pass                                    # limiter stack unavailable: plain curated order
     return order
 
 
