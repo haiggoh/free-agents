@@ -186,3 +186,53 @@ def test_cap_cut_timeout_not_recorded_as_failure(monkeypatch, tmp_path):
     rc, out = list_capture(env)
     assert "verified" in out and "failed" not in out, out
 
+
+def _plant_ok_then_fail(monkeypatch, tmp_path, fail_msg, **extra):
+    env = make_env(tmp_path, base_prefs(), **extra)
+    now = time.time()
+    plant_record(env, "A", {"last_ok": time.strftime("%Y-%m-%d"), "last_ok_ts": now,
+                            "last_payload_bytes": 100})
+    Stub(monkeypatch, {("p1", "m1"): [("fail", fail_msg)]})
+    rc, out, err = run_capture({"prompt": "x"}, env)
+    assert rc == 1
+    rec = json.loads((Path(env["LA_USER_STATE_DIR"]) / "dispatch-verification.json").read_text())["A"]
+    rc2, listing = list_capture(env)
+    _ = (out, err, rc2)
+    return rec, listing
+
+
+def test_transient_503_after_ok_still_verified(monkeypatch, tmp_path):
+    # R4b fixture, yesterday's exact string
+    rec, listing = _plant_ok_then_fail(
+        monkeypatch, tmp_path, "✖ REMOTE gemini failed: [transient] HTTP 503 — [{")
+    assert "last_fail" not in rec, rec
+    assert "verified" in listing and "failed" not in listing, listing
+
+
+def test_payment_402_after_ok_still_verified(monkeypatch, tmp_path):
+    rec, listing = _plant_ok_then_fail(
+        monkeypatch, tmp_path, "✖ REMOTE openrouter failed: [payment] HTTP 402 Payment Required")
+    assert "last_fail" not in rec, rec
+    assert "verified" in listing and "failed" not in listing, listing
+
+
+def test_lane_caused_failures_still_recorded(monkeypatch, tmp_path):
+    # empty answer = lane-caused, must keep recording
+    rec, listing = _plant_ok_then_fail(
+        monkeypatch, tmp_path, "✖ REMOTE nvidia finished with NO answer text in 407.7s")
+    assert "last_fail" in rec, rec
+    assert "failed since" in listing, listing
+    # machine-tier timeout (no caller cap) = a real lane limit, must keep recording
+    rec, listing = _plant_ok_then_fail(
+        monkeypatch, tmp_path, "timed out after 1800s", FA_DISPATCH_TIMEOUT_TIER="patient")
+    assert "last_fail" in rec, rec
+    assert "failed since" in listing, listing
+
+
+def test_error_class_units():
+    assert fat._error_class("✖ REMOTE gemini failed: [transient] HTTP 503 — [{") == "transient"
+    assert fat._error_class("✖ REMOTE openrouter failed: [payment] HTTP 402 x") == "payment"
+    assert fat._error_class("[quota] exceeded") == "quota"
+    assert fat._error_class("[429] Too Many Requests") == "http-429"
+    assert fat._error_class("used 4290 of 8192 tokens") != "http-429"   # word-bounded 429
+
