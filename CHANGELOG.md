@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.76.0] — 2026-12-09 — no lineage Stop hook; a lineage never ends with nobody driving
+
+A takeover successor used to be nagged by a Stop hook ("Stop hook reported a problem") every time
+it went idle without an inbox watcher. And after a source recovered and then walled again, the
+successor it had stood down was never told to drive again: a fresh window opened instead, and on a
+wall nobody captured, nobody drove at all.
+
+### Removed
+- **`hooks/lineage-stop.py`** and its Stop registration. Its markers (`<takeover root>/.stop-nudged/`,
+  `inbox/<sid>/.armed`) are now inert and safe to delete by hand; nothing removes them for you.
+
+### Added
+- **`fa_lineage.py watch SID`**: the inbox watcher as a CLI (poll 20 s, 12 h deadline, depth-1
+  `*.md` only). Both launch prompts now tell the successor to start it once with
+  `run_in_background`; on mail it exits and names its own re-arm command.
+- **One stand-down channel (part A).** `fa-takeover takeback` now delivers the stand-down to the
+  successor's inbox too; the short-revival notice tells the source NOT to stand a successor down by
+  message (the journal cannot see that); every delta — also an empty one — says "You are the
+  driver of this lineage"; stand-downs tell the successor to keep its watcher, because the work
+  may come back.
+- **Hand-back on a captured re-wall (part B).** When a recovered source walls again, `fa-takeover
+  auto` resumes the successor it stood down (`launch{route:"resume"}`, `launch.json`
+  `window:"resume"`) instead of opening a new window — if it is alive and the new handoff fits.
+  `--force-launch` (the missed-ack fallback, 300 s) never resumes, so a dead resume still ends in a
+  fresh window.
+- **Dead-man check (part C).** The stood-down successor's watcher resumes it
+  (`launch{route:"resume-self"}`) when the driver's transcript ENDS on a budget wall older than the
+  hold cap + 120 s and no launch/recovery is newer — the case no capture saw. A driver that ended
+  normally, recovered, or was taken back by hand never triggers it.
+
 ## [0.75.1] — 2026-12-08 — local-capable models SHOWN by default; stand-down inbox fix
 
 The remote picker hides "locally-runnable" models behind a filter that defaulted to HIDDEN. Those

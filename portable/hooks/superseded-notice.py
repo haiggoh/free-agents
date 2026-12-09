@@ -181,8 +181,6 @@ def standdown_for(payload, root: Path, sessions_dir: Path):
 
 # --- 0.75.0 Task 4: revival classification from the lineage journal -------------------
 
-STANDDOWN_TEXT = ("Your source session {src8} is working again ({why}). Please stop driving the "
-                  "branch: keep your work committed, then wait for instructions.")
 NEARLY_USED_UP = ("Your budget key is nearly used up (an early stop happened). Committing your "
                   "work now would be a good idea.")
 KEY_UNREADABLE = "(The key this session uses could not be read.)"
@@ -262,9 +260,10 @@ def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime,
         drv = fa_lineage.driver(events)
         if drv and drv != sid and fa_lineage.live_name(drv, sessions_dir):
             parts.append(f"⚠️ free-agents: this session ({sid[:8]}) hit a budget wall and was "
-                         f"SUPERSEDED — its successor {drv[:8]} is alive and driving. Before "
-                         f"acting, check what the successor already did and coordinate with it. "
-                         f"If you deliberately resumed here, take the work back with: "
+                         f"SUPERSEDED — its successor {drv[:8]} is alive and driving. Do NOT tell "
+                         f"the successor to stand down by message — the lineage journal cannot "
+                         f"see that, and a later wall can leave nobody driving. Check what it "
+                         f"already did; to take the work back, run: "
                          f"fa-takeover takeback {sid[:8]}")
         if _open_holds(events):
             parts.append(NEARLY_USED_UP)
@@ -286,7 +285,7 @@ def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime,
             # 0.75.0 (M3 F5): the stand-down reaches a live successor EXACTLY like a delta —
             # an inbox file the parked successor's armed watcher / PostToolUse hook drains and
             # acks — AND through the journal (its next UserPromptSubmit prints the text).
-            body = STANDDOWN_TEXT.format(src8=sid[:8], why=label)
+            body = fa_lineage.standdown_text(sid[:8], label, fa_lineage.arm_command(succ))
             try:
                 fa_lineage.deliver(root, lineage, succ, "standdown", body)
             except Exception:
@@ -325,8 +324,8 @@ def journal_standdown(root: Path, sid: str, now: datetime, transcript_path=None)
     if kind == "recovered":
         why = {"new_key": "new key", "reset": "budget reset",
                "manual": "manual take-back"}.get(ev.get("why") or "", ev.get("why") or "recovered")
-        text = "⚠️ free-agents: " + STANDDOWN_TEXT.format(
-            src8=str(ev.get("sid") or "")[:8], why=why)
+        text = "⚠️ free-agents: " + fa_lineage.standdown_text(
+            str(ev.get("sid") or "")[:8], why, fa_lineage.arm_command(sid))
     else:
         text = (f"⚠️ free-agents: this session ({sid[:8]}) is SUPERSEDED — a newer successor "
                 f"{str(ev.get('successor') or '')[:8]} is driving now. Before acting, check "
