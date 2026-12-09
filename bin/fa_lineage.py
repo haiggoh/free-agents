@@ -100,6 +100,21 @@ def gate(events, walled_sid: str, is_alive):
     return "launch", None
 
 
+def resumable(events, walled_sid: str, is_alive):
+    """0.76.0 part B: the successor a re-walled source should hand the work back to — the
+    successor of the last launch BEFORE the last recovered{sid: walled_sid}, iff no launch
+    follows that recovery (nobody took over since), it is not the walled sid, and it is alive."""
+    rec = max((i for i, e in enumerate(events)
+               if e.get("kind") == "recovered" and e.get("sid") == walled_sid), default=None)
+    if rec is None or any(e.get("kind") == "launch" for e in events[rec + 1:]):
+        return None
+    prev = next((e.get("successor") for e in reversed(events[:rec])
+                 if e.get("kind") == "launch" and e.get("successor")), None)
+    if not prev or prev == walled_sid or not is_alive(prev):
+        return None
+    return prev
+
+
 def members(events) -> list:
     """Every sid named by wall / launch / recovered, first-seen order."""
     seen = []

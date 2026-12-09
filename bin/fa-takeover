@@ -73,6 +73,12 @@ AUTO_LAUNCH_PROMPT = ('Continue {loc} — {topic} — read {handoff} first and f
                       'adopt its standing rules for the whole session, write the reconciliation, '
                       'then continue autonomously from its Next action.')
 
+# 0.76.0 part B: what a stood-down successor reads when the work comes back to it
+RESUME_TEXT = ("⚠️ free-agents: the source session {src8} hit its budget wall again — YOU are the "
+               "driver again. Read {handoff} (what the source did since you stood down), reconcile "
+               "with the branch's git log, then continue autonomously from its Next action. Keep "
+               "your inbox watcher running (re-arm if it ended): {arm}")
+
 # 0.76.0: the successor arms its inbox watcher ONCE at launch (replaces the lineage Stop hook)
 ARM_SENTENCE = (" Before anything else, start your lineage inbox watcher with run_in_background "
                 "(it wakes you if the source session sends you a delta, a stand-down or a "
@@ -432,6 +438,36 @@ def _source_recovered_after_wall(transcript_path) -> bool:
     return fa_transcript.recovered_after_wall(transcript_path)[0]
 
 
+def _try_resume(root: Path, pkg_dir: Path, manifest: dict, lineage: str, events, source_sid: str,
+                tk: str):
+    """EXIT_OK after resuming the stood-down successor, else None (launch as usual)."""
+    prev = fa_lineage.resumable(events, source_sid, _alive_fn(events))
+    if prev is None:
+        return None
+    handoff = pkg_dir / "handoff.md"
+    try:
+        tokens = fa_capture.estimate_tokens(handoff.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    window = int((manifest.get("dest") or {}).get("window_tokens") or 0)
+    if not window or not fa_lineage.fits(tokens, window, fa_lineage.successor_ctx_tokens(prev)):
+        return None
+    body = (RESUME_TEXT.replace("{src8}", str(source_sid)[:8]).replace("{handoff}", str(handoff))
+            .replace("{arm}", fa_lineage.arm_command(prev)))
+    fa_lineage.deliver(root, lineage, prev, "resume", body)
+    ev = _launch_event(tk, prev, "resume")
+    _write_lineage_section(pkg_dir, events + [ev], _alive_fn(events + [ev]))
+    route = manifest["dest"]["route"]
+    rec = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+           "route": "resume", "requested_route": route, "window": "resume", "verify": "await_ack",
+           "outcome": "RESUMED", "successor_session_id": prev, "actual_model": "unverified"}
+    fa_capture._write_file_durable(pkg_dir / "launch.json", json.dumps(rec, indent=2, sort_keys=True) + "\n")
+    os.chmod(pkg_dir / "launch.json", 0o600)
+    fa_lineage.append(root, lineage, ev)
+    print(f"fa-takeover: resumed stood-down successor {prev[:8]} — no new window")
+    return EXIT_OK
+
+
 def cmd_auto(args) -> int:
     root = _root()
     pkg_dir = root / args.takeover_id
@@ -579,6 +615,13 @@ def cmd_auto(args) -> int:
         print(f"fa-takeover: launch aborted — keyswitch verdict {verdict!r} for wall {wall_id}; "
               f"claim released", file=sys.stderr)
         return EXIT_REFUSED
+    # 0.76.0 part B: a source that recovered and walled again hands the work BACK to the
+    # successor it stood down (no new window). --force-launch (the missed-ack fallback) never
+    # resumes, so a dead resume falls through to a fresh window exactly as before.
+    if not args.force_launch:
+        resumed = _try_resume(root, pkg_dir, manifest, lineage, events, source_sid, args.takeover_id)
+        if resumed is not None:
+            return resumed
     route = manifest["dest"]["route"]
     effort = args.effort or effort_resolve._last_launch(route) or "max"
     handoff = pkg_dir / "handoff.md"
