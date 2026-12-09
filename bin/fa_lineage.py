@@ -321,11 +321,31 @@ def build_delta(manifest) -> tuple:
         tail = [r for r in records if isinstance(r[0], int) and r[0] > lc]
         entries = fa_capture._recent_entries(tail)
         body = "\n\n".join(f"({role}, line {ln})\n{t}" for ln, role, t in entries)
-        md = (f"## Delta from source {str(src.get('session_id') or '')[:8]} "
-              f"(records after line {lc})\n\n{body}\n")
+        src8 = str(src.get('session_id') or '')[:8]
+        # 0.76.0 part A: the role travels with every delta, also an empty one — a successor
+        # told to stand down by an unjournalled message must still learn that it drives
+        md = (f"## Delta from source {src8} (records after line {lc})\n\n"
+              f"{DELTA_ROLE.format(src8=src8)}\n\n{body}\n")
         return md, fa_capture.estimate_tokens(md)
     except Exception:
         return "", 0
+
+
+DELTA_ROLE = ("You are the driver of this lineage: source {src8} hit its budget wall again. "
+              "Continue; the records below are what it did meanwhile (none = nothing new).")
+
+STANDDOWN_BASE = ("Your source session {src8} is working again ({why}). Please stop driving the "
+                  "branch: keep your work committed, then wait for instructions.")
+
+
+def standdown_text(src8: str, why: str, arm: str) -> str:
+    """0.76.0 part A: the ONE stand-down wording (journal + inbox + takeback). It keeps the
+    stood-down successor's watcher alive: the work may be handed back (resume / dead-man)."""
+    text = STANDDOWN_BASE.format(src8=src8, why=why)
+    if arm:
+        text += (f" Leave your inbox watcher running (re-arm it if it ended: {arm}) — the work "
+                 f"may come back to you.")
+    return text
 
 
 def fits(delta_tokens: int, window_tokens: int, successor_ctx_tokens: int,

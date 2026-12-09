@@ -844,6 +844,10 @@ def cmd_takeback(args) -> int:
         if fa_lineage.live_name(drv_before, sessions):
             succ = drv_before
     if succ:
+        # 0.76.0 part A: the stand-down reaches the successor's inbox (its armed watcher wakes
+        # it), not only its next prompt — the journal stays the one channel
+        fa_lineage.deliver(root, lineage, succ, "standdown", fa_lineage.standdown_text(
+            sid[:8], "manual take-back", fa_lineage.arm_command(succ)))
         print(f"fa-takeover: {sid[:8]} is the driver again (manual take-back); its successor "
               f"{succ[:8]} was asked to stand down.")
     else:
