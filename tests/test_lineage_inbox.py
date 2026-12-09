@@ -242,7 +242,6 @@ def test_await_ack_mode_help_and_exit(tmp_path):
 # --- Task 7: the inbox hooks -----------------------------------------------------------
 
 INBOX_HOOK = REPO / "hooks" / "inbox-notice.py"
-STOP_HOOK = REPO / "hooks" / "lineage-stop.py"
 SN_HOOK = REPO / "hooks" / "superseded-notice.py"
 
 
@@ -300,39 +299,6 @@ def test_inbox_hook_help_and_bad_flag(tmp_path):
     assert r.returncode == 2 and "usage" in r.stderr.lower()
 
 
-def test_stop_hook_blocks_once_then_caps(tmp_path):
-    root = tmp_path / "takeovers"
-    jwall(root, "L", "sessA")
-    jlaunch(root, "L", "tk-1", SUCC)          # SUCC is a lineage successor
-    r = run_hook(STOP_HOOK, tmp_path, {"session_id": SUCC, "hook_event_name": "Stop"})
-    assert r.returncode == 0, r.stderr
-    out = json.loads(r.stdout)
-    assert out["decision"] == "block"
-    assert "run_in_background" in out["reason"] and "inbox" in out["reason"]
-    assert (root / ".stop-nudged" / SUCC).is_file()
-    r2 = run_hook(STOP_HOOK, tmp_path, {"session_id": SUCC, "hook_event_name": "Stop"})
-    assert r2.returncode == 0 and r2.stdout.strip() == "", r2.stdout   # capped: once per 10 min
-
-
-def test_stop_hook_silent_for_non_member(tmp_path):
-    root = tmp_path / "takeovers"
-    jwall(root, "L", "sessA")
-    r = run_hook(STOP_HOOK, tmp_path, {"session_id": "cccccccc-0000-0000-0000-000000000000",
-                                       "hook_event_name": "Stop"})
-    assert r.returncode == 0 and r.stdout.strip() == ""
-
-
-def test_stop_hook_silent_when_armed_pid_alive(tmp_path):
-    root = tmp_path / "takeovers"
-    jwall(root, "L", "sessA")
-    jlaunch(root, "L", "tk-1", SUCC)
-    armed = root / "inbox" / SUCC
-    armed.mkdir(parents=True, exist_ok=True)
-    (armed / ".armed").write_text(f"{os.getpid()}\n")
-    r = run_hook(STOP_HOOK, tmp_path, {"session_id": SUCC, "hook_event_name": "Stop"})
-    assert r.returncode == 0 and r.stdout.strip() == ""
-
-
 def test_userpromptsubmit_drains_inbox(tmp_path):
     root = tmp_path / "takeovers"
     jwall(root, "L", "sessA")
@@ -347,11 +313,12 @@ def test_userpromptsubmit_drains_inbox(tmp_path):
     assert not list((root / "inbox" / SUCC).glob("*.md"))
 
 
-def test_hooks_json_registers_both():
+def test_hooks_json_inbox_hook_and_no_lineage_stop():
     doc = json.loads((REPO / "hooks" / "hooks.json").read_text())
     pt = [h for m in doc["hooks"]["PostToolUse"] if m.get("matcher") == ""
           for h in m["hooks"]]
     assert any("inbox-notice.py" in h["command"] for h in pt), pt
     st = [h for m in doc["hooks"]["Stop"] for h in m["hooks"]]
-    assert any("lineage-stop.py" in h["command"] for h in st), st
-    assert INBOX_HOOK.is_file() and STOP_HOOK.is_file()
+    assert not any("lineage-stop" in h["command"] for h in st), st
+    assert INBOX_HOOK.is_file()
+    assert not (REPO / "hooks" / "lineage-stop.py").exists()
