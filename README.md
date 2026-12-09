@@ -329,8 +329,8 @@ lineage — source plus every successor — explicit and keeps exactly ONE drive
 - With a live driver, a plain `auto` delivers the source's post-wall records as a delta
   (`<root>/inbox/<sid>/<delta_id>.md`) when it fits the driver's window; otherwise it supersedes
   and force-launches S2. Delivery is proven by the successor's own `ack`, delivered to a busy
-  successor by `hooks/inbox-notice.py` (PostToolUse) and to an idle one by the watcher its Stop
-  hook arms (`hooks/lineage-stop.py`).
+  successor by `hooks/inbox-notice.py` (PostToolUse) and to an idle one by the inbox watcher it
+  arms at launch (`fa_lineage.py watch <sid>`).
 
 ## Automatic handover (📡)
 
