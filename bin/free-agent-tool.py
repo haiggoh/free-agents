@@ -393,15 +393,22 @@ def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: i
             _stop_started_since(started)
         raise RuntimeError(_hotswap_timeout_message(exc, started, timeout_s,
                                                     _hotswap_meta_dir())) from exc
-    if result.returncode != 0:
-        if server == "once":
-            _release_once_holders(result.stdout)
-            _stop_started_since(started)
-        raise RuntimeError(_hotswap_failure_message(result))
-
-    # Extract port from output
     import re
-    port_match = re.search(r'SUCCESS_PORT=(\d+)', result.stdout)
+    port_match = re.search(r'SUCCESS_PORT=(\d+)', result.stdout or "")
+    if result.returncode != 0:
+        if port_match:
+            # 2026-12-08 shape E: the script printed SUCCESS_PORT (the server IS live) but
+            # still exited 1 afterwards — trust the port, warn loudly, do NOT release holders
+            print(f"free-agents: hotswap exited {result.returncode} AFTER printing "
+                  f"SUCCESS_PORT={port_match.group(1)} — proceeding with a warning; the "
+                  "trailing exit code is the bug", file=sys.stderr)
+        else:
+            if server == "once":
+                _release_once_holders(result.stdout)
+                _stop_started_since(started)
+            raise RuntimeError(_hotswap_failure_message(result))
+
+    # Extract port from output (port_match computed above, before the exit-code branch)
     if not port_match:
         raise RuntimeError(f"Could not find port in hotswap output: {result.stdout}")
     port = port_match.group(1)
@@ -438,27 +445,41 @@ def release_run_server(port: int, session_id) -> int:
 
 
 def _local_chat(port, payload) -> str:
-    """POST one chat completion to the local server on `port`; return the answer text."""
-    curl_result = subprocess.run(
-        [
-            "curl", "-s",
-            f"http://localhost:{port}/v1/chat/completions",
-            "-H", "Content-Type: application/json",
-            "-d", json.dumps(payload)
-        ],
-        capture_output=True,
-        text=True,
-        timeout=1800
-    )
+    """POST one chat completion to the local server on `port`; return the answer text.
 
-    if curl_result.returncode != 0:
-        raise RuntimeError(f"Curl dispatch failed: {curl_result.stderr}")
-
-    try:
-        response = json.loads(curl_result.stdout)
-        return response["choices"][0]["message"]["content"]
-    except (json.JSONDecodeError, KeyError) as err:
-        raise RuntimeError(f"Failed to parse response: {curl_result.stdout[:500]}") from err
+    A server still LOADING the model answers {"detail": "model loading"} — wait bounded
+    (FA_LOCAL_LOADING_WAIT_S, default 600 s; poll FA_LOCAL_LOADING_POLL_S, default 5 s)
+    instead of failing the attempt (2026-12-08 dispatch guards, shape D)."""
+    wait_s = float(os.environ.get("FA_LOCAL_LOADING_WAIT_S", "600"))
+    poll_s = float(os.environ.get("FA_LOCAL_LOADING_POLL_S", "5"))
+    deadline = time.monotonic() + wait_s
+    while True:
+        curl_result = subprocess.run(
+            [
+                "curl", "-s",
+                f"http://localhost:{port}/v1/chat/completions",
+                "-H", "Content-Type: application/json",
+                "-d", json.dumps(payload)
+            ],
+            capture_output=True,
+            text=True,
+            timeout=1800
+        )
+        if curl_result.returncode != 0:
+            raise RuntimeError(f"Curl dispatch failed: {curl_result.stderr}")
+        try:
+            response = json.loads(curl_result.stdout)
+            return response["choices"][0]["message"]["content"]
+        except (json.JSONDecodeError, KeyError) as err:
+            detail = ""
+            try:
+                detail = str(json.loads(curl_result.stdout).get("detail", ""))
+            except (json.JSONDecodeError, AttributeError):
+                pass
+            if "loading" in detail.lower() and time.monotonic() < deadline:
+                time.sleep(poll_s)
+                continue
+            raise RuntimeError(f"Failed to parse response: {curl_result.stdout[:500]}") from err
 
 
 def execute_api_dispatch(_alias: str, prompt: str, subdir: str, repo: str) -> str:

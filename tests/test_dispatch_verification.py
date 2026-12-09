@@ -141,3 +141,17 @@ def test_failure_recorded_and_shown(monkeypatch, tmp_path):
     assert rc == 1
     rc, out = list_capture(env)
     assert "failed since" in out, out
+
+
+def test_fail_after_ok_shows_failed_since(monkeypatch, tmp_path):
+    # QC nit from 85b9198: the last_fail > last_ok precedence branch had no coverage
+    env = make_env(tmp_path, base_prefs())
+    now = time.time()
+    plant_record(env, "A", {
+        "last_ok": time.strftime("%Y-%m-%d", time.localtime(now - 86400)),
+        "last_ok_ts": now - 86400, "last_payload_bytes": 100,
+        "last_fail": time.strftime("%Y-%m-%d"), "last_fail_ts": now})
+    rc, out = list_capture(env)
+    assert "failed since" in out, out
+    _ = monkeypatch
+

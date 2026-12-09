@@ -278,6 +278,35 @@ wait_ready() {
     fi
 }
 
+# --- generation readiness (2026-12-08 dispatch guards, shape D): /v1/models answering 200 is
+# NOT readiness — a loading server answers {"detail":"model loading"} to a real request.
+# Readiness is one minimal REAL completion; bounded by HOTSWAP_LOADED_TIMEOUT (default: the
+# wait_ready window). SUCCESS_PORT is printed only after this passes.
+wait_loaded() {
+    local port="$1" spoof="$2" label="${3:-server}" pid="${4:-}"
+    local timeout="${HOTSWAP_LOADED_TIMEOUT:-${HOTSWAP_READY_TIMEOUT:-480}}"
+    local deadline=$(( SECONDS + timeout ))
+    while :; do
+        local resp
+        resp=$(curl -s --max-time 5 -X POST "http://localhost:$port/v1/chat/completions" \
+            -H "Content-Type: application/json" \
+            -d "{\"model\":\"$spoof\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":3}" 2>/dev/null) || resp=""
+        if grep -q '"choices"' <<< "$resp"; then
+            echo "✅ $label ready — a real generation answered"
+            return 0
+        fi
+        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+            echo "❌ $label startup FAILED — pid $pid DEAD during load (port $port)" >&2
+            return 1
+        fi
+        if (( SECONDS >= deadline )); then
+            echo "❌ $label not ready — no real generation within ${timeout}s (port $port, last: ${resp:0:200})" >&2
+            return 1
+        fi
+        sleep 2
+    done
+}
+
 # _require_backend_bin <label> <binary> -> returns only when the binary can RUN; otherwise prints
 # why and the one repair command, and exits 1 BEFORE any "Launching" line or port is claimed.
 # Every launch branch calls this: a dead binary must fail here in milliseconds, not at wait_ready's
@@ -587,6 +616,7 @@ if [ "$SERVE" = "rapid" ]; then
 
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$RAPID_PID" "$SPOOF_PRIMARY"
     tail -n 12 "$LOG_FILE"
+    wait_loaded "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" "$RAPID_PID" || exit 1
     _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
     _succeed "$TARGET_PORT" 1
