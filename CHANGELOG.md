@@ -30,6 +30,16 @@ wall nobody captured, nobody drove at all.
   hold cap + 120 s and no launch/recovery is newer — the case no capture saw. A driver that ended
   normally, recovered, or was taken back by hand never triggers it.
 
+### Fixed
+- **The no-ack fallback never ran (since 0.75.0).** `deliver()` spawned
+  `takeover-hold.py --await-ack <lineage> <delta_id>` (3 args) but `main()` accepted the mode only
+  with 4, so every ack watcher exited `unknown arguments` (14 in a live `hold.log`) and an
+  unanswered delta never force-launched a fresh successor. The arity now matches, with a test
+  that feeds `main()` the exact argv `deliver()` builds.
+- **A stand-down spawns no ack watcher.** With the fallback live, a stand-down unanswered for
+  300 s would have force-launched a NEW successor beside the recovered source (two drivers). The
+  journal already moved the driver, so a stand-down has no fallback; deltas and resumes keep theirs.
+
 ## [0.75.1] — 2026-12-08 — local-capable models SHOWN by default; stand-down inbox fix
 
 The remote picker hides "locally-runnable" models behind a filter that defaulted to HIDDEN. Those

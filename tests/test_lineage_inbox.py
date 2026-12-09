@@ -239,6 +239,35 @@ def test_await_ack_mode_help_and_exit(tmp_path):
     assert r.returncode == 2
 
 
+def test_await_ack_cli_accepts_the_argv_deliver_builds(tmp_path, monkeypatch):
+    """0.76.0 review: deliver() spawned `--await-ack L <delta_id>` (3 args) while main() demanded
+    4, so every live ack watcher died with 'unknown arguments' (14 in the 0.75.x hold.log).
+    Feed main() EXACTLY the argv deliver() builds — the seam the unit tests skipped."""
+    root = tmp_path / "takeovers"
+    monkeypatch.setenv("FA_TAKEOVER_DIR", str(root))
+    spawned = []
+    monkeypatch.setattr("subprocess.Popen", lambda argv, **kw: spawned.append(argv))
+    fl.deliver(root, "L", SUCC, "delta", "body")
+    ran = []
+    monkeypatch.setattr(th, "run_await_ack", lambda r, a, b: ran.append((a, b)))
+    assert th.main(spawned[0][2:]) == 0
+    assert ran and ran[0][0] == "L" and ran[0][1] == spawned[0][4]
+
+
+def test_standdown_spawns_no_ack_watcher(tmp_path, monkeypatch):
+    """0.76.0 review: a stand-down's no-ack fallback would force-launch a NEW successor while the
+    recovered source already drives (two drivers). The journal already moved the driver, so a
+    stand-down needs no fallback; a delta and a resume keep theirs."""
+    root = tmp_path / "takeovers"
+    spawned = []
+    monkeypatch.setattr("subprocess.Popen", lambda argv, **kw: spawned.append(argv))
+    fl.deliver(root, "L", SUCC, "standdown", "stop")
+    assert spawned == []
+    fl.deliver(root, "L", SUCC, "resume", "go")
+    fl.deliver(root, "L", SUCC, "delta", "go")
+    assert len(spawned) == 2
+
+
 # --- Task 7: the inbox hooks -----------------------------------------------------------
 
 INBOX_HOOK = REPO / "hooks" / "inbox-notice.py"

@@ -162,7 +162,7 @@ def main(argv) -> int:
     # Arguments BEFORE any side effect: probing this tool must not claim a hold or spawn.
     if len(argv) == 3 and argv[0] == "--hold":
         mode, a, b = "hold", argv[1], argv[2]
-    elif len(argv) == 4 and argv[0] == "--await-ack":
+    elif len(argv) == 3 and argv[0] == "--await-ack":
         mode, a, b = "await-ack", argv[1], argv[2]
     else:
         print(f"takeover-hold.py: unknown arguments: {' '.join(argv)}\n{USAGE}", file=sys.stderr)

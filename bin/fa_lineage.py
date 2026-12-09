@@ -406,7 +406,9 @@ def deliver(root, lineage_root: str, to_sid: str, kind: str, body: str) -> str:
     tokens = fa_capture.estimate_tokens(body)
     append(root, lineage_root, {"kind": "delta", "to": to_sid, "delta_id": delta_id,
                                 "path": str(p), "tokens": tokens, "what": kind})
-    if os.environ.get("FA_HOLD_SPAWN") != "0":   # the test seam, same as the hold spawn
+    # a stand-down needs no no-ack fallback: the journal already moved the driver, and a
+    # force-launch here would start a second driver beside the recovered source
+    if kind != "standdown" and os.environ.get("FA_HOLD_SPAWN") != "0":  # test seam as for hold
         import subprocess
         log = open(Path(root) / "hold.log", "a", encoding="utf-8")
         try:
