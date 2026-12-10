@@ -21,6 +21,8 @@ even when another of your JoyIA keys still had plenty of budget. It also held so
   $3 of its cap) launches at once. A wall the gateway says is premature is held, as before.
   Without a gateway answer, the same-key evidence of 0.75.0 decides.
 - The spool records `#fa-keyswitch-session`, `#fa-launch-profile`, `#fa-launch-via`.
+- The keyswitch consult waits up to 5 s by default (was 3 s; `FA_KEYSWITCH_TIMEOUT_S`, range 2–5):
+  keyswitch 0.3.0 reads the gateway's spend (≤ 2 s) and joyia, and a cut-short consult falls back.
 - **Takeovers open in a Herdr tab when the walled session ran in one.** The successor (paid or
   free) gets a new tab in the same Herdr space instead of a Terminal window, through
   `hc run --bg --keep --no-parent` and your interactive zsh. The tab id is checked at capture

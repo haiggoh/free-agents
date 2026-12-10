@@ -81,12 +81,12 @@ def _is_loopback(url: str) -> bool:
 # 0.71.0 Task 1: consult joyia-keyswitch before claiming a wall (never imports its code).
 KEYSWITCH_BIN_ENV = "FA_KEYSWITCH_BIN"
 KEYSWITCH_TIMEOUT_ENV = "FA_KEYSWITCH_TIMEOUT_S"
-DEFAULT_KEYSWITCH_TIMEOUT_S = 3.0
+DEFAULT_KEYSWITCH_TIMEOUT_S = 5.0  # 0.77.0: keyswitch 0.3.0 reads the gateway (2 s) + joyia (~0.5 s/call)
 KEYSWITCH_TIMEOUT_RANGE = (2.0, 5.0)
 
 
 def _keyswitch_timeout_s() -> float:
-    """FA_KEYSWITCH_TIMEOUT_S, default 3 s; set but not a number in [2, 5] aborts loudly."""
+    """FA_KEYSWITCH_TIMEOUT_S, default 5 s; set but not a number in [2, 5] aborts loudly."""
     raw = os.environ.get(KEYSWITCH_TIMEOUT_ENV)
     if raw is None or raw == "":
         return DEFAULT_KEYSWITCH_TIMEOUT_S

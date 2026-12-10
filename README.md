@@ -348,9 +348,12 @@ is (re)installed at the next session start on any machine — one visible notice
   runs the capture immediately instead of at the next SessionStart.
 - keyswitch interplay: before claiming a wall, the capture consults
   `joyia-keyswitch check --from-payload` with a hard timeout (`FA_KEYSWITCH_TIMEOUT_S`, default
-  3, range [2, 5]; binary override `FA_KEYSWITCH_BIN`). A `swapped` or Team= `stop` verdict
-  means no successor is launched; `handover` (rc 4) or any fail-open case behaves as if
-  keyswitch were absent. `fa-takeover auto` re-reads the verdict right before opening the
+  5, range [2, 5]; binary override `FA_KEYSWITCH_BIN`, else PATH, else `~/.local/bin`). A `swapped`
+  (lean session: the notice names the new key) or Team= `stop` verdict means no successor is
+  launched; `switch` (rc 5, keyswitch 0.3.0+) opens a PAID successor on the new key
+  (`--resume <id> --fork-session`, through `claude-projects --profile` when the source had one);
+  `handover` (rc 4) or any fail-open case behaves as if keyswitch were absent, except that the
+  gateway's wall verdict (`real` / `premature`) decides the hold. `fa-takeover auto` re-reads the verdict right before opening the
   window, and aborts the launch if a swap/stop landed in between.
 - One successor per source session per budget-wall episode. A source that recovered after its
   own wall is skipped (its claim released so a later wall can launch); a successor that never
