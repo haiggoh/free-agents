@@ -822,3 +822,69 @@ def test_keyswitch_found_in_local_bin_without_path(tmp_path, monkeypatch):
     assert bwc._resolve_keyswitch_bin() == str(stub)
     stub.chmod(0o644)  # not executable: never resolved
     assert bwc._resolve_keyswitch_bin() is None
+
+
+# --- 0.77.0 Task 5: consume keyswitch 0.3.0's verdict JSON (rc 5 = joyia route switched).
+
+def _ks_json(verdict, rc, wall="real", key="Joyia-Code3", route="joyia", left=27.5):
+    line = json.dumps({"verdict": verdict, "wall": wall, "key": key, "route": route,
+                       "headroom_usd": left})
+    return f"echo '{line}'\nexit {rc}"
+
+
+def _manifest(tmp_path):
+    (pkg,) = packages(tmp_path)
+    return json.loads((pkg / "manifest.json").read_text())
+
+
+def test_rc5_is_switch_and_packages(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, _ks_json("switch", 5))
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1\n#fa-launch-profile deep")
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    m = _manifest(tmp_path)
+    assert m["keyswitch"]["verdict"] == "switch" and m["keyswitch"]["key"] == "Joyia-Code3"
+    assert m["launch"] == {"profile": "deep", "via": None}
+    assert "verdict=switch" in (tmp_path / "takeovers" / "hook.log").read_text()
+
+
+def test_rc0_lean_emits_notice_no_package(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, _ks_json("swapped", 0, route="lean") +
+                    "\n# sk-SHOULD-NEVER-APPEAR")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1\n#fa-keyswitch-session 1")
+    out = _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert packages(tmp_path) == []
+    msg = json.loads(out)["systemMessage"]
+    assert "Joyia-Code3" in msg and "next message" in msg
+    assert "sk-" not in msg
+
+
+def test_old_keyswitch_without_json_still_works(tmp_path, monkeypatch):
+    for rc, n_pkgs in ((0, 0), (3, 0), (4, 1)):
+        sub = tmp_path / f"rc{rc}"
+        sub.mkdir()
+        _stub_keyswitch(sub, monkeypatch, f"exit {rc}")
+        _spool(sub, "1.json", "#fa-endpoint https://llmgw.example/v1", payload())
+        _run_pending(sub, monkeypatch, _ks_env(sub))
+        assert len(packages(sub)) == n_pkgs, rc
+        if n_pkgs:
+            assert _manifest(sub)["keyswitch"] == {}
+
+
+def test_wall_verdict_lands_in_manifest(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, _ks_json("handover", 4, wall="premature", key=None,
+                                                    left=None))
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    ks = _manifest(tmp_path)["keyswitch"]
+    assert ks == {"verdict": "handover", "wall": "premature", "key": None, "route": "joyia",
+                  "headroom_usd": None}
+
+
+def test_consult_parses_json_line_seam(tmp_path, monkeypatch):
+    """The consult's OWN parse of the stub's stdout (spawn seam), incl. garbage tolerance."""
+    _stub_keyswitch(tmp_path, monkeypatch, "echo 'noise'\n" + _ks_json("switch", 5))
+    sp = tmp_path / "s.json"
+    sp.write_text("{}")
+    assert bwc.consult_keyswitch(sp, 3.0)[0] == "switch"
+    _stub_keyswitch(tmp_path, monkeypatch, "echo '{not json'\nexit 5")
+    assert bwc.consult_keyswitch(sp, 3.0) == ("switch", {})

@@ -118,9 +118,11 @@ def _resolve_keyswitch_bin():
 def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
     """Ask joyia-keyswitch `check --from-payload` about this wall.
 
-    Returns ("swapped"|"stop"|"proceed", rc|None). rc 0 -> swapped, rc 3 -> stop (Team=),
-    rc 4 -> proceed (handover); absent binary, timeout, OSError and rc 1/2 -> proceed
-    (fail-open), each with one log line when `log` is given.
+    Returns (verdict, info). rc 0 -> swapped, rc 3 -> stop (Team=), rc 5 -> switch (0.77.0:
+    keyswitch 0.3.0 pointed joyia at another key with headroom), rc 4 -> proceed (handover);
+    absent binary, timeout, OSError and rc 1/2 -> proceed (fail-open), each with one log line
+    when `log` is given. info = keyswitch 0.3.0's stdout JSON line {verdict, wall, key, route,
+    headroom_usd}, or {} (an older keyswitch prints none).
     """
     def _log(msg):
         if log is not None:
@@ -128,26 +130,48 @@ def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
     bin_path = _resolve_keyswitch_bin()
     if bin_path is None:
         _log("keyswitch consult: no joyia-keyswitch on PATH — proceed (fail-open)")
-        return "proceed", None
+        return "proceed", {}
     try:
         r = subprocess.run([bin_path, "check", "--from-payload", str(payload)],
                            capture_output=True, text=True, timeout=timeout_s)
     except subprocess.TimeoutExpired:
         _log(f"keyswitch consult {Path(payload).name}: timeout after {timeout_s:g}s — proceed (fail-open)")
-        return "proceed", None
+        return "proceed", {}
     except OSError as e:
         _log(f"keyswitch consult {Path(payload).name}: {e!r} — proceed (fail-open)")
-        return "proceed", None
+        return "proceed", {}
     rc = r.returncode
+    info = _verdict_json(r.stdout) if rc in (0, 3, 4, 5) else {}
+    name = Path(payload).name
+    wall = info.get("wall") or "?"
     if rc == 0:
-        return "swapped", rc
+        _log(f"keyswitch consult {name}: verdict=swapped rc=0 wall={wall}")
+        return "swapped", info
     if rc == 3:
-        return "stop", rc
+        return "stop", info
+    if rc == 5:
+        _log(f"keyswitch consult {name}: verdict=switch rc=5 wall={wall} key={info.get('key')}")
+        return "switch", info
     if rc == 4:
-        _log(f"keyswitch consult {Path(payload).name}: verdict=handover rc=4 — proceed")
+        _log(f"keyswitch consult {name}: verdict=handover rc=4 wall={wall} — proceed")
     else:
-        _log(f"keyswitch consult {Path(payload).name}: verdict=proceed rc={rc} (error — fail-open)")
-    return "proceed", rc
+        _log(f"keyswitch consult {name}: verdict=proceed rc={rc} (error — fail-open)")
+    return "proceed", info
+
+
+_KS_FIELDS = ("verdict", "wall", "key", "route", "headroom_usd")
+
+
+def _verdict_json(stdout: str) -> dict:
+    """The LAST stdout line that is a JSON object with a verdict; {} when there is none."""
+    for line in reversed((stdout or "").splitlines()):
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(doc, dict) and "verdict" in doc:
+            return {k: doc.get(k) for k in _KS_FIELDS}
+    return {}
 
 
 def _log(root: Path, msg: str) -> None:
@@ -383,7 +407,9 @@ def main(argv=None) -> int:
                 hdrs = getattr(parsed, "headers", {})  # from the SAME read as endpoint/raw
                 status = _capture_from(raw, endpoint, spool_path=f,
                                        no_takeover=hdrs.get("no_takeover"),
-                                       walled_tmpdir=hdrs.get("tmpdir"))
+                                       walled_tmpdir=hdrs.get("tmpdir"),
+                                       launch={"profile": hdrs.get("launch_profile"),
+                                               "via": hdrs.get("launch_via")})
                 try:
                     if status == "error":
                         # keep the evidence: an exception must not delete the only record of
@@ -428,7 +454,9 @@ def main(argv=None) -> int:
     except Exception:
         return 0
     _capture_from(raw, os.environ.get("ANTHROPIC_BASE_URL", ""),  # stdin = same session
-                  no_takeover=os.environ.get("FA_NO_TAKEOVER"))
+                  no_takeover=os.environ.get("FA_NO_TAKEOVER"),
+                  launch={"profile": os.environ.get("CLAUDE_PROJECTS_PROFILE") or None,
+                          "via": os.environ.get("CLAUDE_PROJECTS_VIA") or None})
     _flush()
     return 0
 
@@ -465,7 +493,7 @@ def _release_overdue(root, *, run=None, now=None) -> None:
 
 
 def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
-                  walled_tmpdir=None) -> str:
+                  walled_tmpdir=None, launch=None) -> str:
     """Returns "skip" (not a wall / not applicable), "done" (packaged, refused or already
     claimed) or "error" (an exception: the caller keeps the payload)."""
     try:
@@ -548,13 +576,23 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
         spool = tmp_spool
     try:
         try:
-            verdict, _rc = consult_keyswitch(spool, _keyswitch_timeout_s(),
+            verdict, ks_info = consult_keyswitch(spool, _keyswitch_timeout_s(),
                                             log=lambda m: _log(root, m))
         except ValueError as e:
             _log(root, f"budget-wall-capture: keyswitch consult refused: {e}")
             _emit(root, _notice(session_id, "keyswitch consult refused", "config",
                                 f"Nothing was launched ({e}). See hook.log."))
             return "error"
+        if verdict == "swapped" and ks_info.get("key"):
+            # D7: the lean helper already serves the new key — this window continues as is
+            left = ks_info.get("headroom_usd")
+            _log(root, f"keyswitch verdict swapped for wall {wall_id} — key "
+                       f"{ks_info['key']}, no package")
+            _emit(root, _notice(session_id, "no takeover (keyswitch switched key)", wall_id,
+                                f"Now on key {ks_info['key']}"
+                                + (f" (${left:.2f} left)" if isinstance(left, (int, float)) else "")
+                                + " — continue in this window with your next message."))
+            return "done"
         if verdict in ("swapped", "stop"):
             _log(root, f"keyswitch verdict {verdict} for wall {wall_id} — no package")
             _emit(root, _notice(session_id, f"no takeover (keyswitch: {verdict})", wall_id,
@@ -613,6 +651,10 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
             base_overhead_tokens=fa_capture.DEFAULT_BASE_OVERHEAD_TOKENS,
             reason=reason, scanner=fa_capture.require_scanner(), allow_findings=False,
             mode="continue" if auto_enabled else "reconcile", root=root)
+        # 0.77.0: fa-takeover auto reads the wall verdict + launch route from the manifest
+        pkg.manifest["keyswitch"] = ks_info
+        pkg.manifest["launch"] = {"profile": (launch or {}).get("profile") or None,
+                                  "via": (launch or {}).get("via") or None}
         out = fa_capture.write_package(pkg, root)
         _settle(pkg.takeover_id)
         _journal_wall(root, pkg, session_id, err_line, walls[-1].text if walls else text, records)
