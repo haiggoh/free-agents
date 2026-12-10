@@ -235,7 +235,8 @@ SPOOL_ENDPOINT_UNSET = "#fa-endpoint-unset"
 SPOOL_HEADERS = {"#fa-no-takeover ": "no_takeover", "#fa-tmpdir ": "tmpdir",
                  # 0.77.0: launch route/profile markers (an unknown header would stay in raw)
                  "#fa-keyswitch-session ": "keyswitch_session",
-                 "#fa-launch-profile ": "launch_profile", "#fa-launch-via ": "launch_via"}
+                 "#fa-launch-profile ": "launch_profile", "#fa-launch-via ": "launch_via",
+                 "#fa-hc-terminal ": "hc_terminal", "#fa-hc-ppid ": "hc_ppid"}
 
 
 def _split_headers(text: str):
@@ -409,7 +410,9 @@ def main(argv=None) -> int:
                                        no_takeover=hdrs.get("no_takeover"),
                                        walled_tmpdir=hdrs.get("tmpdir"),
                                        launch={"profile": hdrs.get("launch_profile"),
-                                               "via": hdrs.get("launch_via")})
+                                               "via": hdrs.get("launch_via"),
+                                               "hc_terminal": hdrs.get("hc_terminal"),
+                                               "hc_ppid": hdrs.get("hc_ppid")})
                 try:
                     if status == "error":
                         # keep the evidence: an exception must not delete the only record of
@@ -456,7 +459,9 @@ def main(argv=None) -> int:
     _capture_from(raw, os.environ.get("ANTHROPIC_BASE_URL", ""),  # stdin = same session
                   no_takeover=os.environ.get("FA_NO_TAKEOVER"),
                   launch={"profile": os.environ.get("CLAUDE_PROJECTS_PROFILE") or None,
-                          "via": os.environ.get("CLAUDE_PROJECTS_VIA") or None})
+                          "via": os.environ.get("CLAUDE_PROJECTS_VIA") or None,
+                          "hc_terminal": os.environ.get("HC_TERMINAL_ID") or None,
+                          "hc_ppid": str(os.getppid())})
     _flush()
     return 0
 
@@ -677,6 +682,13 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
         pkg.manifest["keyswitch"] = ks_info
         pkg.manifest["launch"] = {"profile": (launch or {}).get("profile") or None,
                                   "via": (launch or {}).get("via") or None}
+        try:  # the user's Herdr tab space, so the successor opens there (fail-open)
+            space = fa_capture.herdr_space((launch or {}).get("hc_terminal"),
+                                           (launch or {}).get("hc_ppid"))
+        except ValueError as e:
+            space = None
+            _log(root, f"budget-wall-capture: Herdr lookup skipped (invalid setting): {e}")
+        pkg.manifest["herdr"] = {"space": space} if space else None
         out = fa_capture.write_package(pkg, root)
         _settle(pkg.takeover_id)
         _journal_wall(root, pkg, session_id, err_line, walls[-1].text if walls else text, records)

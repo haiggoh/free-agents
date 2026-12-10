@@ -21,6 +21,12 @@ even when another of your JoyIA keys still had plenty of budget. It also held so
   $3 of its cap) launches at once. A wall the gateway says is premature is held, as before.
   Without a gateway answer, the same-key evidence of 0.75.0 decides.
 - The spool records `#fa-keyswitch-session`, `#fa-launch-profile`, `#fa-launch-via`.
+- **Takeovers open in a Herdr tab when the walled session ran in one.** The successor (paid or
+  free) gets a new tab in the same Herdr space instead of a Terminal window, through
+  `hc run --bg --keep --no-parent` and your interactive zsh. The tab id is checked at capture
+  (live, a `herdr.space` label, and the tab's process is an ancestor of the walled session), so a
+  stale `HC_TERMINAL_ID` inherited from elsewhere still gets a Terminal window. If `hc` fails, a
+  Terminal window opens and the reason is printed. `FA_HC_BIN` overrides where `hc` is found.
 
 ### Fixed
 - **keyswitch was never found by the launchd watcher** (F2): it searched PATH only, and launchd's

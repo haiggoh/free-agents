@@ -315,6 +315,74 @@ def _git_state(cwd) -> dict:
     return state
 
 
+HC_BIN_ENV = "FA_HC_BIN"
+
+
+def resolve_hc_bin():
+    """herdr-core's `hc`: FA_HC_BIN (set but not executable raises ValueError), else PATH, else
+    ~/.local/bin/hc (the launchd watcher's PATH lacks ~/.local/bin). None when absent."""
+    override = os.environ.get(HC_BIN_ENV)
+    if override:
+        if not (os.path.isfile(override) and os.access(override, os.X_OK)):
+            raise ValueError(f"{HC_BIN_ENV}={override!r} is not an executable file")
+        return override
+    import shutil
+    found = shutil.which("hc")
+    if found:
+        return found
+    local = os.path.join(os.path.expanduser("~"), ".local", "bin", "hc")
+    return local if os.path.isfile(local) and os.access(local, os.X_OK) else None
+
+
+def _ancestors(pid: int, limit: int = 64) -> list:
+    """pid and its ancestors (ps, LC_ALL=C); [] when pid is not running."""
+    chain = []
+    while pid > 1 and len(chain) < limit:
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True,
+                                 text=True, timeout=5, env={**os.environ, "LC_ALL": "C"})
+        except (OSError, subprocess.SubprocessError):
+            break
+        if out.returncode != 0 or not out.stdout.strip():
+            break
+        chain.append(pid)
+        try:
+            pid = int(out.stdout.strip())
+        except ValueError:
+            break
+    return chain
+
+
+def herdr_space(terminal, ppid):
+    """The Herdr space of the walled session's tab, or None. HC_TERMINAL_ID can be STALE or
+    inherited (memory herdr-tab-detection-and-spawn), so all must hold: `hc get` answers,
+    state live, a herdr.space label, and — while the recorded parent pid still runs — the
+    terminal's pid is that pid or one of its ancestors. Raises ValueError for a bad FA_HC_BIN."""
+    if not terminal:
+        return None
+    hc = resolve_hc_bin()
+    if hc is None:
+        return None
+    try:
+        r = subprocess.run([hc, "get", str(terminal), "--json"], capture_output=True, text=True,
+                           timeout=5, stdin=subprocess.DEVNULL)
+        doc = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("state") != "live":
+        return None
+    space = (doc.get("labels") or {}).get("herdr.space")
+    if not isinstance(space, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", space):
+        return None
+    try:
+        chain = _ancestors(int(ppid)) if ppid else []
+    except ValueError:
+        chain = []
+    if chain and doc.get("pid") not in chain:
+        return None
+    return space
+
+
 def build_package(transcript_path: str, *, cwd=None, dest_route: str,
                   dest_window_tokens: int, base_overhead_tokens: int, reason: str,
                   scanner=None, allow_findings: bool = False, now=None,

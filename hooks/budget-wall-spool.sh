@@ -67,6 +67,12 @@ f="$d/$$.json"
         v=${CLAUDE_PROJECTS_PROFILE//$'\n'/ }
         printf '#fa-launch-profile %s\n' "$v"
     fi
+    # 0.77.0: a Herdr tab's terminal id + this hook's parent pid, so the successor opens in a
+    # Herdr tab of the same space (the capture verifies both: the id alone can be stale)
+    if [ -n "${HC_TERMINAL_ID:-}" ]; then
+        v=${HC_TERMINAL_ID//$'\n'/ }
+        printf '#fa-hc-terminal %s\n#fa-hc-ppid %s\n' "$v" "$PPID"
+    fi
     if [ -n "${CLAUDE_PROJECTS_VIA:-}" ]; then
         v=${CLAUDE_PROJECTS_VIA//$'\n'/ }
         printf '#fa-launch-via %s\n' "$v"

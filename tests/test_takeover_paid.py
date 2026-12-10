@@ -141,3 +141,63 @@ def test_live_driver_gate_still_refuses_paid(tmp_path, monkeypatch):
     monkeypatch.setattr(ft, "_gate", lambda r, m: (lineage, [], "deliver", "drv-live-1234"))
     assert ft.main(["auto", pkg.takeover_id, "--released"]) != 0
     assert _windows(sink) == []
+
+
+# --- Herdr (user 2026-12-10): a source that ran in a Herdr tab gets its successor in a new tab
+# of the SAME space — paid and free alike, through the one window path.
+
+def _with_herdr(root, pkg, space="spTEST1"):
+    mpath = root / pkg.takeover_id / "manifest.json"
+    m = json.loads(mpath.read_text())
+    m["herdr"] = {"space": space}
+    mpath.write_text(json.dumps(m))
+
+
+def _hc_stub(tmp_path, monkeypatch):
+    stub = tmp_path / "hc"
+    stub.write_text("#!/bin/sh\nexit 0\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("FA_HC_BIN", str(stub))
+    return str(stub)
+
+
+@pytest.mark.parametrize("verdict", ["switch", "handover"])
+def test_herdr_source_opens_a_herdr_tab(tmp_path, monkeypatch, verdict):
+    pkg, root, sid, lineage, sink = _paid_pkg(tmp_path, monkeypatch, verdict=verdict,
+                                              key="Joyia-Code3" if verdict == "switch" else None)
+    _with_herdr(root, pkg)
+    hc = _hc_stub(tmp_path, monkeypatch)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    (w,) = _windows(sink)
+    h = w["herdr"]
+    assert h["space"] == "spTEST1"
+    a = h["argv"]
+    assert a[:5] == [hc, "run", "--bg", "--keep", "--no-parent"]
+    assert "herdr.space=spTEST1" in a and any(x.startswith("herdr.tab=tb") for x in a)
+    assert a[a.index("--") + 1:a.index("--") + 3] == ["/bin/zsh", "-lic"]
+    assert w["argv"][0] in a[-1]              # the successor command runs inside the tab
+
+
+def test_no_herdr_keeps_terminal_window(tmp_path, monkeypatch):
+    pkg, root, sid, lineage, sink = _paid_pkg(tmp_path, monkeypatch)
+    _hc_stub(tmp_path, monkeypatch)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    assert "herdr" not in _windows(sink)[0]
+
+
+def test_hc_failure_falls_back_to_terminal(tmp_path, monkeypatch, capsys):
+    calls = []
+
+    class R:
+        def __init__(self, rc):
+            self.returncode, self.stdout, self.stderr = rc, "", "boom"
+
+    def fake_run(argv, **kw):
+        calls.append(argv)
+        return R(1 if argv[0].endswith("hc") else 0)
+    monkeypatch.delenv("FA_NOTIFY_SINK", raising=False)
+    monkeypatch.setattr(ft.subprocess, "run", fake_run)   # nothing real is executed
+    ft._open_terminal_window(["joyia", "agent", "claude"], window_title="t", cwd="/tmp",
+                             herdr_space="spTEST1", hc_bin="/x/hc")
+    assert calls[0][0] == "/x/hc" and calls[1][0] == "osascript"
+    assert "Herdr tab failed" in capsys.readouterr().err

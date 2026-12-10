@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 HOOK = REPO / "bin" / "budget-wall-capture.py"
 FIX = Path(__file__).parent / "fixtures" / "transcripts"
@@ -888,3 +890,59 @@ def test_consult_parses_json_line_seam(tmp_path, monkeypatch):
     assert bwc.consult_keyswitch(sp, 3.0)[0] == "switch"
     _stub_keyswitch(tmp_path, monkeypatch, "echo '{not json'\nexit 5")
     assert bwc.consult_keyswitch(sp, 3.0) == ("switch", {})
+
+
+# --- 0.77.0 (user 2026-12-10): a walled session running in a Herdr tab gets its successor in a
+# Herdr tab of the same space. The spool records HC_TERMINAL_ID + PPID (builtins); the capture
+# verifies them (HC_TERMINAL_ID can be STALE: live + herdr.space label + pid ancestry).
+
+def _stub_hc(tmp_path, monkeypatch, *, state="live", space="spTEST1", pid=None, rc=0):
+    labels = {"herdr.space": space, "herdr.tab": "tbX"} if space else {}
+    doc = json.dumps({"state": state, "pid": pid if pid is not None else os.getpid(),
+                      "labels": labels})
+    stub = tmp_path / "hc-stub"
+    stub.write_text(f"#!/bin/sh\n[ \"$1\" = get ] || exit 9\necho '{doc}'\nexit {rc}\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("FA_HC_BIN", str(stub))
+    return stub
+
+
+def _herdr_spool(tmp_path, ppid=None):
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1\n#fa-hc-terminal t34\n"
+                               f"#fa-hc-ppid {ppid if ppid is not None else os.getpid()}")
+
+
+def test_spool_records_herdr_terminal(tmp_path):
+    f = _run_spool_env_i(tmp_path, {"HC_TERMINAL_ID": "t34"})
+    head = [ln for ln in f.read_text().split("\n") if ln.startswith("#fa-")]
+    assert "#fa-hc-terminal t34" in head
+    assert any(ln.startswith("#fa-hc-ppid ") and ln.split()[1].isdigit() for ln in head), head
+    assert bwc._try_parse_spool(f) is not None
+    assert "#fa-hc-terminal" not in _run_spool_env_i(tmp_path / "b", {}).read_text()
+
+
+@pytest.mark.parametrize("kw,expect", [
+    ({}, "spTEST1"),                         # live tab, its pid an ancestor -> same space
+    ({"state": "finished"}, None),           # not live
+    ({"space": None}, None),                 # a core terminal, not a Herdr tab
+    ({"rc": 1}, None),                       # stale id: hc get -> not_found
+    ({"pid": 999999}, None),                 # inherited var from a live tab elsewhere
+])
+def test_capture_resolves_herdr_space(tmp_path, monkeypatch, kw, expect):
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 4")
+    _stub_hc(tmp_path, monkeypatch, **kw)
+    _herdr_spool(tmp_path)
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    (pkg,) = packages(tmp_path)
+    m = json.loads((pkg / "manifest.json").read_text())
+    assert m["herdr"] == ({"space": expect} if expect else None)
+
+
+def test_invalid_hc_override_never_blocks_capture(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 4")
+    monkeypatch.setenv("FA_HC_BIN", str(tmp_path / "no-such-hc"))
+    _herdr_spool(tmp_path)
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    (pkg,) = packages(tmp_path)
+    assert json.loads((pkg / "manifest.json").read_text())["herdr"] is None
+    assert "FA_HC_BIN" in (tmp_path / "takeovers" / "hook.log").read_text()

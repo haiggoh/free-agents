@@ -336,12 +336,40 @@ def _safe_topic(manifest: dict, source_sid: str):
     return topic, title_source, src.get("project") or "unknown", src.get("branch")
 
 
-def _open_terminal_window(argv: list, window_title=None, cwd=None) -> None:
+def _herdr_of(manifest: dict):
+    """(space, hc_bin) when the source ran in a live Herdr tab (verified at capture), else
+    (None, None). An invalid FA_HC_BIN is reported and falls back to a Terminal window."""
+    h = manifest.get("herdr") if isinstance(manifest.get("herdr"), dict) else {}
+    space = h.get("space")
+    if not space:
+        return None, None
+    try:
+        hc = fa_capture.resolve_hc_bin()
+    except ValueError as e:
+        print(f"fa-takeover: {e} — opening a Terminal window instead", file=sys.stderr)
+        return None, None
+    return (space, hc) if hc else (None, None)
+
+
+def _open_terminal_window(argv: list, window_title=None, cwd=None, herdr_space=None,
+                          hc_bin=None) -> None:
     """The ONE window-open path: with FA_NOTIFY_SINK set, append {"kind":"window","argv":...}
     to the sink (the test fence) and return; otherwise open a REAL Terminal window via
     osascript (a launchd watcher has no TTY — launch-remote-window.sh refuses headless).
     0.71.0 Task 3: window_title sets the tab's custom title (recorded in the sink in tests)."""
     sink = os.environ.get("FA_NOTIFY_SINK") or None  # an EMPTY sink is unset (env -i passthrough)
+    script = " ".join(shlex.quote(c) for c in argv)
+    if cwd:  # 0.77.0: joyia resolves a folder's key link from the cwd it starts in
+        script = f"cd {shlex.quote(cwd)} && {script}"
+    hc_argv = None
+    if herdr_space and hc_bin:
+        # 0.77.0 (user): a source in a Herdr tab gets a new tab in the SAME space. --no-parent:
+        # a child terminal would end with its parent; the user's interactive zsh, never bash -lc
+        # (path_helper puts Apple python first — memory herdr-tab-detection-and-spawn)
+        hc_argv = [hc_bin, "run", "--bg", "--keep", "--no-parent", "--no-notify",
+                   "--label", f"herdr.space={herdr_space}",
+                   "--label", f"herdr.tab=tb{uuid.uuid4().hex}",
+                   "--cwd", cwd or str(_home()), "--", "/bin/zsh", "-lic", script]
     if sink is not None:
         parent = Path(sink).parent
         if not parent.is_dir():
@@ -349,16 +377,25 @@ def _open_terminal_window(argv: list, window_title=None, cwd=None) -> None:
         rec = {"kind": "window", "argv": argv}
         if cwd:
             rec["cwd"] = cwd
+        if hc_argv:
+            rec["herdr"] = {"space": herdr_space, "argv": hc_argv}
         if window_title:
             rec["window_title"] = window_title
         with open(sink, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec) + "\n")
         return
-    script = " ".join(shlex.quote(c) for c in argv)
-    if cwd:  # 0.77.0: joyia resolves a folder's key link from the cwd it starts in
-        script = f"cd {shlex.quote(cwd)} && {script}"
-    esc = script.replace("\\", "\\\\").replace('"', '\\"')
     clean = {k: v for k, v in os.environ.items() if k not in SESSION_IDENTITY_VARS}
+    if hc_argv:
+        try:
+            r = subprocess.run(hc_argv, capture_output=True, text=True, timeout=20, env=clean)
+            if r.returncode == 0:
+                return
+            why = (r.stderr or "").strip().splitlines()[-1:] or [f"rc={r.returncode}"]
+        except (OSError, subprocess.SubprocessError) as e:
+            why = [repr(e)]
+        print(f"fa-takeover: Herdr tab failed ({why[0]}) — opening a Terminal window instead",
+              file=sys.stderr)
+    esc = script.replace("\\", "\\\\").replace('"', '\\"')
     subprocess.run(["osascript", "-e", f'tell application "Terminal" to do script "{esc}"'],
                    check=False, env=clean)
     subprocess.run(["osascript", "-e", 'tell application "Terminal" to activate'], check=False, env=clean)
@@ -654,7 +691,9 @@ def cmd_auto(args) -> int:
     ev = _launch_event(args.takeover_id, succ, route)
     _write_lineage_section(pkg_dir, events + [ev], _alive_fn(events + [ev]))  # before it can be read
     try:
-        _open_terminal_window(argv, window_title=window_title)  # no --permission-mode plan on the AUTO path (D6)
+        space, hc = _herdr_of(manifest)
+        _open_terminal_window(argv, window_title=window_title,  # no --permission-mode plan on the AUTO path (D6)
+                              herdr_space=space, hc_bin=hc)
     except SystemExit:
         raise
     except Exception as e:
@@ -750,8 +789,9 @@ def _launch_paid(root: Path, pkg_dir: Path, manifest: dict, lineage: str, events
     ev = _launch_event(tk, succ, route)
     _write_lineage_section(pkg_dir, events + [ev], _alive_fn(events + [ev]))
     try:
+        space, hc = _herdr_of(manifest)
         _open_terminal_window(argv, window_title=f"paid takeover ({ks.get('key')}): {loc} — {topic}",
-                              cwd=cwd)
+                              cwd=cwd, herdr_space=space, hc_bin=hc)
     except SystemExit:
         raise
     except Exception as e:
