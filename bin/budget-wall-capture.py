@@ -101,13 +101,18 @@ def _keyswitch_timeout_s() -> float:
 
 
 def _resolve_keyswitch_bin():
-    """FA_KEYSWITCH_BIN when set (set-but-missing/non-executable aborts loudly), else PATH."""
+    """FA_KEYSWITCH_BIN when set (set-but-missing/non-executable aborts loudly), else PATH,
+    else $HOME/.local/bin (0.77.0, F2: the launchd watcher's PATH lacks ~/.local/bin)."""
     override = os.environ.get(KEYSWITCH_BIN_ENV)
     if override:
         if not (os.path.isfile(override) and os.access(override, os.X_OK)):
             raise ValueError(f"{KEYSWITCH_BIN_ENV}={override!r} is not an executable file")
         return override
-    return shutil.which("joyia-keyswitch")
+    found = shutil.which("joyia-keyswitch")
+    if found:
+        return found
+    local = os.path.join(os.path.expanduser("~"), ".local", "bin", "joyia-keyswitch")
+    return local if os.path.isfile(local) and os.access(local, os.X_OK) else None
 
 
 def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
@@ -203,7 +208,10 @@ SPOOL_ENDPOINT = "#fa-endpoint "
 SPOOL_ENDPOINT_UNSET = "#fa-endpoint-unset"
 # 0.72.1: the WALLED session's FA_NO_TAKEOVER and TMPDIR, recorded by the spool hook for the same
 # reason as the endpoint — the --pending / watcher legs run in another process without that env.
-SPOOL_HEADERS = {"#fa-no-takeover ": "no_takeover", "#fa-tmpdir ": "tmpdir"}
+SPOOL_HEADERS = {"#fa-no-takeover ": "no_takeover", "#fa-tmpdir ": "tmpdir",
+                 # 0.77.0: launch route/profile markers (an unknown header would stay in raw)
+                 "#fa-keyswitch-session ": "keyswitch_session",
+                 "#fa-launch-profile ": "launch_profile", "#fa-launch-via ": "launch_via"}
 
 
 def _split_headers(text: str):

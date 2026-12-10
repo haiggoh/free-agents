@@ -773,3 +773,52 @@ def test_marker_found_after_other_headers():
     assert bwc._spool_marker(text) == "1"
     endpoint, raw = bwc._parse_spool(text)
     assert endpoint == "https://x/v1" and json.loads(raw)["session_id"] == "sess-bw"
+
+
+# --- 0.77.0 Task 4 (paid-key takeover): route/profile markers ride the spool; keyswitch is
+# found in ~/.local/bin even when the launchd watcher's PATH lacks it (F2).
+
+def _run_spool_env_i(tmp_path, extra):
+    spool = REPO / "hooks" / "budget-wall-spool.sh"
+    e = {"FA_TAKEOVER_DIR": str(tmp_path / "takeovers"),
+         "ANTHROPIC_BASE_URL": "https://llmgw.example/v1", **extra}
+    r = subprocess.run(["/usr/bin/env", "-i", *[f"{k}={v}" for k, v in e.items()],
+                        "/bin/bash", str(spool)], input=json.dumps(payload()),
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return sorted((tmp_path / "takeovers" / ".pending").glob("*.json"))[0]
+
+
+def test_spool_writes_keyswitch_marker(tmp_path):
+    f = _run_spool_env_i(tmp_path, {"JOYIA_KEYSWITCH_SESSION": "1",
+                                    "CLAUDE_PROJECTS_PROFILE": "deep\nwork",
+                                    "CLAUDE_PROJECTS_VIA": "keyswitch"})
+    head = [ln for ln in f.read_text().split("\n") if ln.startswith("#fa-")]
+    assert "#fa-keyswitch-session 1" in head
+    assert "#fa-launch-profile deep work" in head  # newline squashed: no injected line
+    assert "#fa-launch-via keyswitch" in head
+    parsed = bwc._try_parse_spool(f)
+    assert parsed is not None, "a new header must not break the capture's own parse"
+    assert json.loads(parsed[1])["session_id"] == "sess-bw"
+    assert parsed.headers == {"keyswitch_session": "1", "launch_profile": "deep work",
+                              "launch_via": "keyswitch"}
+
+
+def test_spool_omits_marker_when_unset(tmp_path):
+    f = _run_spool_env_i(tmp_path, {})
+    text = f.read_text()
+    for h in ("#fa-keyswitch-session", "#fa-launch-profile", "#fa-launch-via"):
+        assert h not in text
+
+
+def test_keyswitch_found_in_local_bin_without_path(tmp_path, monkeypatch):
+    stub = tmp_path / ".local" / "bin" / "joyia-keyswitch"
+    stub.parent.mkdir(parents=True)
+    stub.write_text("#!/bin/sh\nexit 4\n")
+    stub.chmod(0o755)
+    monkeypatch.delenv("FA_KEYSWITCH_BIN", raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert bwc._resolve_keyswitch_bin() == str(stub)
+    stub.chmod(0o644)  # not executable: never resolved
+    assert bwc._resolve_keyswitch_bin() is None

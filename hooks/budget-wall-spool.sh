@@ -58,6 +58,19 @@ f="$d/$$.json"
         v=${TMPDIR//$'\n'/ }
         printf '#fa-tmpdir %s\n' "$v"
     fi
+    # 0.77.0: the launch route + profile, so a paid successor reopens the SAME way (D7/D10)
+    if [ -n "${JOYIA_KEYSWITCH_SESSION:-}" ]; then
+        v=${JOYIA_KEYSWITCH_SESSION//$'\n'/ }
+        printf '#fa-keyswitch-session %s\n' "$v"
+    fi
+    if [ -n "${CLAUDE_PROJECTS_PROFILE:-}" ]; then
+        v=${CLAUDE_PROJECTS_PROFILE//$'\n'/ }
+        printf '#fa-launch-profile %s\n' "$v"
+    fi
+    if [ -n "${CLAUDE_PROJECTS_VIA:-}" ]; then
+        v=${CLAUDE_PROJECTS_VIA//$'\n'/ }
+        printf '#fa-launch-via %s\n' "$v"
+    fi
     while IFS= read -r line || [ -n "$line" ]; do
         printf '%s\n' "$line"
     done
