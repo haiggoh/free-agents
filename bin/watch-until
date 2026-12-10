@@ -500,6 +500,9 @@ def main(argv=None):
         parser.error("need 0 < min-interval <= max-interval and a positive deadline")
     if args.session_progress and bool(args.regex) == bool(args.stall):
         parser.error("--session-progress needs exactly one of --regex or --stall")
+    if args.stall is not None and stall_s < 30 * 60 and not os.environ.get("WATCH_UNTIL_ALLOW_SMALL_STALL"):
+        parser.error("--stall must be at least 30 (minutes) — the shipped stall threshold; "
+                     "smaller values bypass it (obs 0237). Use watch-until --session-progress.")
 
     if args.git_tag:
         probe = make_git_tag_probe(args.git_tag[0], args.git_tag[1])

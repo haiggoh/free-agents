@@ -33,6 +33,14 @@ If the delegate needs to generate large amounts of text (e.g., boilerplate, list
 
 Every "never X" / "do not X" in a brief gets its positive alternative in the same sentence: "Don't X — instead, do Y". Bare negations are followed worst by open models (prohibited actions endorsed 77% under negated vs 24% affirmative phrasing; Truong et al. 2026). Keep the prohibition; add the INSTEAD.
 
+## Paths in a brief are ABSOLUTE; trimmed inputs declare their omissions
+
+Every file a brief names is written as an absolute `~/...` path — never "this directory" /
+"here" / a bare filename: the delegate's cwd is the repo or worktree it works in, not the
+brief's location, and a relative path resolves against the READER's context (obs 0210).
+Any input trimmed for the delegate (a diff, a file set, a log excerpt) carries a one-line
+manifest of what was left out and why — an undeclared omission is read as absence (obs 0238).
+
 ## Example
 ```json
 {

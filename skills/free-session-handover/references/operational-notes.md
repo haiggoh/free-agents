@@ -148,3 +148,20 @@ four checks are not. And ask of every test: does it test the requirement itself,
 surface appearance of it — could the whole suite pass with the requirement unmet? If yes,
 name the smallest code mutation that breaks the requirement yet stays green, and strengthen
 the test until that mutation goes red.
+
+## Handoff first prompt: absolute paths (obs 0222)
+
+Name the handoff in `--prompt` by ABSOLUTE path (`$HOME/...` taken from `echo` output and
+copied verbatim — never retyped, and write `~` only for paths you compose yourself). A
+successor launched in a linked worktree resolves a bare repo-relative path against the
+canonical checkout, not its own cwd; in a worktree those differ, and the file may not exist
+there because the branch is unmerged (measured 2026-12-07, ~3 min lost; and 2026-12-10, a
+hand-`~`-ified path dropped the dot and 404'd).
+
+## Stall watching: one enforced route + the hung-200 recipe (obs 0237)
+
+Watch a free session ONLY with `watch-until --session-progress <sid> --stall 30` — watch-until
+now refuses `--stall` below 30, because hand-rolled mtime loops bypassed the shipped >=30-min
+threshold twice in one day. A session hung on a content-less `200 OK` does NOT fail over by
+itself (measured 2026-12-09, proxies 4148/4149): `herdr-core interrupt` + "continue" unstuck
+it. Keep proposing the lane switch; never swap unasked.

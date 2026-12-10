@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.78.0] — 2026-12-10 — obs 0207/0210/0222/0227/0237/0238: handover/offload/brief text rules + watch-until --stall>=30 refusal
+
+### Changed — delegation-contract text rules in offload / free-session-handover / brief-the-delegate + one barrier
+
+- obs 0207: the offload routing block's `free:session` line now states the lifetime (dies with the launching session; use `free:handover` for runs that must outlive it) and the missing inbox (instructions go in the brief; watch with `watch-until --session-progress`).
+- obs 0227: announce the ROUTE and the ladder's first rung BEFORE a dispatch; report `model_used`/`family` from the result envelope AFTER (offload SKILL.md + offload-nudge text).
+- obs 0210 + 0238: brief-the-delegate gains a section — file references in a brief are ABSOLUTE `~/...` paths (the delegate's cwd is not the brief's dir), and any trimmed review input carries a one-line manifest of what was omitted and why.
+- obs 0222: free-session-handover step 2 requires the `--prompt` handoff path ABSOLUTE, copied verbatim from `echo` output, never retyped or hand-`~`-ified; full recipes moved to `references/operational-notes.md` (SKILL.md kept at 1498/1500).
+- obs 0237: `watch-until --stall` below 30 is now refused (exit 2) — the shipped >=30-min threshold is the one enforced route; the hung-200 recipe (`herdr-core interrupt` + continue) is documented. `WATCH_UNTIL_ALLOW_SMALL_STALL=1` remains the test-only escape hatch; new test pins the refusal.
+- Tests: tests/test_watch_until.py (stall refusal), test_skill_budget.py green (all skills <= 1500).
+
 ## [0.77.0] — 2026-12-10 — paid-key takeover: switch a walled session to a key with headroom
 
 When a session hit the JoyIA budget wall, free-agents always handed the work to a FREE session,
