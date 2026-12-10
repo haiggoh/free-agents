@@ -158,19 +158,24 @@ HOLD_NOTICE = ("Takeover held: this looks like an early stop (the same key is st
                "by another session). It starts by {hhmm} at the latest.")
 
 
-def _hold_check(root: Path, lineage: str, events, source_sid: str, tk: str) -> str:
+def _hold_check(root: Path, lineage: str, events, source_sid: str, tk: str,
+                wall: str = "unknown") -> str:
     """The hold notice when this wall looks premature, else "" (launch now).
 
-    Evidence: another session is still spending on the SAME key today. No hint (a wall we
-    cannot attribute) or nobody else on the key is no evidence, and no evidence launches.
+    0.77.0: keyswitch's gateway verdict decides first — `real` (the key really is at its cap)
+    never holds, `premature` (the gateway says it is not) always holds. Without a gateway
+    answer (`unknown`/absent) the evidence is today's: another session still spending on the
+    SAME key. No hint or nobody else on the key is no evidence, and no evidence launches.
     """
+    if wall == "real":
+        return ""
     hint = fa_lineage.wall_hint_for(events, tk)
     if not hint:
         return ""
     ledger = fa_lineage.read_ledger(fa_lineage.ledger_dir(),
                                     datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     others = fa_lineage.same_key_others(ledger, hint, source_sid)
-    if not others:
+    if not others and wall != "premature":
         return ""
     cap_s = fa_lineage.hold_tunables()["cap"]
     cap_at = (fa_lineage.first_wall_ts(events, tk) or datetime.now(timezone.utc)) \
@@ -331,7 +336,7 @@ def _safe_topic(manifest: dict, source_sid: str):
     return topic, title_source, src.get("project") or "unknown", src.get("branch")
 
 
-def _open_terminal_window(argv: list, window_title=None) -> None:
+def _open_terminal_window(argv: list, window_title=None, cwd=None) -> None:
     """The ONE window-open path: with FA_NOTIFY_SINK set, append {"kind":"window","argv":...}
     to the sink (the test fence) and return; otherwise open a REAL Terminal window via
     osascript (a launchd watcher has no TTY — launch-remote-window.sh refuses headless).
@@ -342,12 +347,16 @@ def _open_terminal_window(argv: list, window_title=None) -> None:
         if not parent.is_dir():
             raise SystemExit(f"fa-takeover: FA_NOTIFY_SINK={sink!r} — its directory does not exist")
         rec = {"kind": "window", "argv": argv}
+        if cwd:
+            rec["cwd"] = cwd
         if window_title:
             rec["window_title"] = window_title
         with open(sink, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec) + "\n")
         return
     script = " ".join(shlex.quote(c) for c in argv)
+    if cwd:  # 0.77.0: joyia resolves a folder's key link from the cwd it starts in
+        script = f"cd {shlex.quote(cwd)} && {script}"
     esc = script.replace("\\", "\\\\").replace('"', '\\"')
     clean = {k: v for k, v in os.environ.items() if k not in SESSION_IDENTITY_VARS}
     subprocess.run(["osascript", "-e", f'tell application "Terminal" to do script "{esc}"'],
@@ -515,8 +524,11 @@ def cmd_auto(args) -> int:
                   f"moves the driver off {drv[:8]}", file=sys.stderr)
     # Task 5: a wall whose key is still spending elsewhere today looks premature — hold it
     # (EXIT_HELD 7). --released is the watcher/backstop arriving: it skips ONLY this.
-    if not args.released:
-        notice = _hold_check(root, lineage, events, source_sid_of(manifest), args.takeover_id)
+    ks = manifest.get("keyswitch") if isinstance(manifest.get("keyswitch"), dict) else {}
+    paid = ks.get("verdict") == "switch" and bool(ks.get("key"))
+    if not args.released and not paid:  # D6: a paid switch never holds
+        notice = _hold_check(root, lineage, events, source_sid_of(manifest), args.takeover_id,
+                             wall=ks.get("wall") or "unknown")
         if notice:
             print(f"fa-takeover: {notice}")
             return EXIT_HELD
@@ -618,6 +630,9 @@ def cmd_auto(args) -> int:
     # 0.76.0 part B: a source that recovered and walled again hands the work BACK to the
     # successor it stood down (no new window). --force-launch (the missed-ack fallback) never
     # resumes, so a dead resume falls through to a fresh window exactly as before.
+    if paid:
+        return _launch_paid(root, pkg_dir, manifest, lineage, events, source_sid, ks,
+                            args.takeover_id, launched)
     if not args.force_launch:
         resumed = _try_resume(root, pkg_dir, manifest, lineage, events, source_sid, args.takeover_id)
         if resumed is not None:
@@ -668,6 +683,90 @@ def cmd_auto(args) -> int:
             log.close()
     print(f"fa-takeover: auto successor launched ({route}) for session {str(source_sid)[:8]} "
           f"— verify: fa-takeover verify {args.takeover_id}")
+    return EXIT_OK
+
+
+PAID_MAX_CTX_ENV = "FA_PAID_RESUME_MAX_CTX"
+DEFAULT_PAID_MAX_CTX = 400_000
+
+
+def _paid_max_ctx() -> int:
+    raw = os.environ.get(PAID_MAX_CTX_ENV)
+    if raw is None or raw == "":
+        return DEFAULT_PAID_MAX_CTX
+    try:
+        v = int(raw)
+    except ValueError:
+        v = 0
+    if v <= 0:
+        raise ValueError(f"{PAID_MAX_CTX_ENV}={raw!r} must be a positive integer (tokens)")
+    return v
+
+
+def _paid_argv(manifest: dict, source_sid: str, succ: str, handoff: Path) -> list:
+    """D5/D8/D10: resume the source on the new key as a FORK (the old window may still be
+    open: two drivers must never share one transcript); through claude-projects when the
+    source was launched with a profile; a fresh session reading handoff.md when the source
+    context is too big to resume. Raises ValueError for an invalid FA_PAID_RESUME_MAX_CTX."""
+    max_ctx = _paid_max_ctx()
+    resume = ["--resume", source_sid, "--fork-session", "--session-id", succ]
+    if fa_lineage.successor_ctx_tokens(source_sid) > max_ctx:
+        topic, title_source, project, branch = _safe_topic(manifest, source_sid)
+        return ["joyia", "agent", "claude",
+                _auto_prompt(topic, handoff, project, branch, bare=(title_source == "id"),
+                             arm=fa_lineage.arm_command(succ)),
+                "--session-id", succ]
+    launch = manifest.get("launch") if isinstance(manifest.get("launch"), dict) else {}
+    cwd = (manifest.get("source") or {}).get("cwd") or str(_home())
+    if launch.get("profile"):
+        return ["claude-projects", cwd, "--profile", launch["profile"],
+                "--via", launch.get("via") or "joyia", "--exec", "--", *resume]
+    return ["joyia", "agent", "claude", *resume]
+
+
+def _launch_paid(root: Path, pkg_dir: Path, manifest: dict, lineage: str, events,
+                 source_sid: str, ks: dict, tk: str, launched: Path) -> int:
+    """0.77.0 (D4): keyswitch pointed joyia at a key with headroom — open a PAID successor
+    window on the same launch route. Callers already passed the lineage gate, the claim and
+    the recovered-source check; a refusal here releases the claim."""
+    succ = str(uuid.uuid4())
+    handoff = pkg_dir / "handoff.md"
+    route = f"paid:{ks.get('key')}"
+    cwd = (manifest.get("source") or {}).get("cwd") or None
+
+    def _release():
+        try:
+            (launched / source_sid).unlink()
+        except OSError:
+            pass
+    try:
+        argv = _paid_argv(manifest, source_sid, succ, handoff)
+    except ValueError as e:
+        _release()
+        print(f"fa-takeover: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    topic, _ts_src, project, branch = _safe_topic(manifest, source_sid)
+    loc = f"{project} ({branch})" if branch else str(project)
+    ev = _launch_event(tk, succ, route)
+    _write_lineage_section(pkg_dir, events + [ev], _alive_fn(events + [ev]))
+    try:
+        _open_terminal_window(argv, window_title=f"paid takeover ({ks.get('key')}): {loc} — {topic}",
+                              cwd=cwd)
+    except SystemExit:
+        raise
+    except Exception as e:
+        _release()
+        print(f"fa-takeover: window open failed: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    rec = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+           "route": route, "requested_route": route, "window": "terminal",
+           "verify": "not_applicable", "successor_session_id": succ,
+           "actual_model": "unverified", "keyswitch": ks}
+    fa_capture._write_file_durable(pkg_dir / "launch.json", json.dumps(rec, indent=2, sort_keys=True) + "\n")
+    os.chmod(pkg_dir / "launch.json", 0o600)
+    fa_lineage.append(root, lineage, ev)
+    print(f"fa-takeover: paid successor launched on key {ks.get('key')} for session "
+          f"{str(source_sid)[:8]} — close the old window (D8: the successor is a fork)")
     return EXIT_OK
 
 
