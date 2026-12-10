@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.77.0] — 2026-12-10 — paid-key takeover: switch a walled session to a key with headroom
+
+When a session hit the JoyIA budget wall, free-agents always handed the work to a FREE session,
+even when another of your JoyIA keys still had plenty of budget. It also held some takeovers for
+10 minutes on a guess that the wall was premature. Three bugs meant the key-switch helper
+(`joyia-keyswitch`) was never actually consulted.
+
+### Added
+- **Paid takeover on a key with headroom.** With joyia-keyswitch 0.3.0 installed, a walled session
+  switches to the first key in your keyswitch order that still has at least $10 left (checked
+  against the gateway's own per-key spend). A `joyia agent claude` session gets a new window
+  running `--resume <id> --fork-session` on that key, from the same folder (a fresh session
+  reading the handoff when its context is over 400 000 tokens, `FA_PAID_RESUME_MAX_CTX`). A
+  session started through `claude-projects --profile <p>` reopens through the same profile. A
+  `joyia-keyswitch launch` session keeps its window: the notice names the new key and your
+  next message continues there. Close the old window after a paid takeover: the successor is a
+  fork with its own session id.
+- **The wall verdict decides the hold.** A wall the gateway confirms (the key's spend is within
+  $3 of its cap) launches at once. A wall the gateway says is premature is held, as before.
+  Without a gateway answer, the same-key evidence of 0.75.0 decides.
+- The spool records `#fa-keyswitch-session`, `#fa-launch-profile`, `#fa-launch-via`.
+
+### Fixed
+- **keyswitch was never found by the launchd watcher** (F2): it searched PATH only, and launchd's
+  PATH has no `~/.local/bin`. It now tries `FA_KEYSWITCH_BIN`, then PATH, then
+  `~/.local/bin/joyia-keyswitch`. All 72 consults in `hook.log` said "no joyia-keyswitch on PATH".
+- **A found keyswitch could not read the spool** (F3, fixed on the keyswitch side in 0.3.0): it
+  expected one header line; spools carry up to three since 0.72.1.
+- **The hold backstop never ran** (F4): it did `import takeover_hold`, but the file is
+  `takeover-hold.py` (1 332 `ModuleNotFoundError` lines in `hook.log`). It now loads the file by
+  path. No hold was overdue when this shipped, so nothing old is released by the upgrade.
+
+### Unchanged for you if
+You have one JoyIA key, or no joyia-keyswitch: no verdict comes back, and the free takeover of
+0.76.0 runs exactly as before.
+
 ## [0.76.0] — 2026-12-09 — no lineage Stop hook; a lineage never ends with nobody driving
 
 A takeover successor used to be nagged by a Stop hook ("Stop hook reported a problem") every time

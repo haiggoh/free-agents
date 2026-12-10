@@ -475,6 +475,28 @@ def _journal_wall(root, pkg, session_id, err_line, wall_text, records) -> None:
         _log(root, f"budget-wall-capture: lineage journal append failed: {e!r}")
 
 
+def _load_takeover_hold():
+    """The hyphenated bin/takeover-hold.py cannot be `import`ed (F4: 1 332 ModuleNotFoundError
+    lines in hook.log, the backstop never ran). Load it by path, once, as `takeover_hold`."""
+    mod = sys.modules.get("takeover_hold")
+    if mod is not None:
+        return mod
+    import importlib.machinery
+    import importlib.util
+    path = str(Path(__file__).resolve().parent / "takeover-hold.py")
+    loader = importlib.machinery.SourceFileLoader("takeover_hold", path)
+    spec = importlib.util.spec_from_file_location("takeover_hold", path, loader=loader)
+    assert spec is not None and spec.loader is not None, path
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["takeover_hold"] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop("takeover_hold", None)
+        raise
+    return mod
+
+
 def _release_overdue(root, *, run=None, now=None) -> None:
     """0.75.0 Task 5: the hold's BACKSTOP — release every hold past its cap, exactly as the
     watcher would (why="backstop"). Called at SessionStart (--pending) and after every
@@ -482,7 +504,7 @@ def _release_overdue(root, *, run=None, now=None) -> None:
     `now` is the test seam (M2: the backstop must be clock-injectable like the watcher is).
     Fail-open: a release failure is logged only and never breaks the capture."""
     try:
-        import takeover_hold
+        takeover_hold = _load_takeover_hold()
         at = now or datetime.now(timezone.utc)
         for f in sorted((root / "lineage").glob("*.jsonl")):
             for kind, tk in fa_lineage.overdue(fa_lineage.read(root, f.stem), at):
