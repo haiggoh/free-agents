@@ -946,3 +946,26 @@ def test_invalid_hc_override_never_blocks_capture(tmp_path, monkeypatch):
     (pkg,) = packages(tmp_path)
     assert json.loads((pkg / "manifest.json").read_text())["herdr"] is None
     assert "FA_HC_BIN" in (tmp_path / "takeovers" / "hook.log").read_text()
+
+
+# --- M2/M3 QC (GLM 5.3, 2026-12-10): the consult through the REAL --pending entry point, with
+# keyswitch found ONLY in $HOME/.local/bin (the launchd watcher's PATH lacks it: F2), and a
+# token-shaped field in its JSON that must never reach the manifest or the notice.
+
+def test_pending_subprocess_finds_local_bin_keyswitch(tmp_path):
+    lb = tmp_path / ".local" / "bin"
+    lb.mkdir(parents=True)
+    line = json.dumps({"verdict": "switch", "wall": "real", "key": "Joyia-Code3", "route": "joyia",
+                       "headroom_usd": 27.5, "token": "tok-PLANTED-xyz"})
+    (lb / "joyia-keyswitch").write_text(f"#!/bin/sh\necho '{line}'\nexit 5\n")
+    (lb / "joyia-keyswitch").chmod(0o755)
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    env = {**base_env(tmp_path), "PATH": "/usr/bin:/bin"}
+    r = subprocess.run([sys.executable, str(REPO / "bin" / "budget-wall-capture.py"), "--pending"],
+                       env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    (pkg,) = packages(tmp_path)
+    manifest = (pkg / "manifest.json").read_text()
+    assert json.loads(manifest)["keyswitch"]["verdict"] == "switch"
+    assert "tok-PLANTED-xyz" not in manifest + r.stdout
+    assert "verdict=switch" in (tmp_path / "takeovers" / "hook.log").read_text()

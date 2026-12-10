@@ -201,3 +201,41 @@ def test_hc_failure_falls_back_to_terminal(tmp_path, monkeypatch, capsys):
                              herdr_space="spTEST1", hc_bin="/x/hc")
     assert calls[0][0] == "/x/hc" and calls[1][0] == "osascript"
     assert "Herdr tab failed" in capsys.readouterr().err
+
+
+# --- M2/M3 QC (GLM 5.3, 2026-12-10)
+
+def test_hc_success_opens_no_terminal_window(monkeypatch):
+    """Row 20: a Herdr tab that opened must be the ONLY window (two windows = two drivers)."""
+    calls = []
+
+    class R:
+        returncode, stdout, stderr = 0, "", ""
+
+    monkeypatch.delenv("FA_NOTIFY_SINK", raising=False)
+    monkeypatch.setattr(ft.subprocess, "run", lambda argv, **kw: calls.append(argv) or R())
+    ft._open_terminal_window(["joyia", "agent", "claude"], window_title="t", cwd="/tmp",
+                             herdr_space="spTEST1", hc_bin="/x/hc")
+    assert [c[0] for c in calls] == ["/x/hc"]
+    assert calls[0][-1] == "cd /tmp && joyia agent claude"   # the exact tab command
+
+
+@pytest.mark.parametrize("ctx,fresh", [(100, False), (101, True)])
+def test_resume_threshold_is_strictly_greater(tmp_path, monkeypatch, ctx, fresh):
+    """Row 10: ctx == FA_PAID_RESUME_MAX_CTX still resumes; one token more starts fresh."""
+    pkg, root, sid, lineage, sink = _paid_pkg(tmp_path, monkeypatch)
+    monkeypatch.setenv("FA_PAID_RESUME_MAX_CTX", "100")
+    monkeypatch.setattr(ft.fa_lineage, "successor_ctx_tokens", lambda _sid: ctx)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    argv = _windows(sink)[0]["argv"]
+    assert ("--resume" not in argv) is fresh
+    assert argv[-2] == "--session-id"
+
+
+def test_profile_via_marker_is_passed_through(tmp_path, monkeypatch):
+    """Row 9: the recorded launch route (#fa-launch-via) is replayed, not forced to joyia."""
+    pkg, root, sid, lineage, sink = _paid_pkg(tmp_path, monkeypatch,
+                                              launch={"profile": "deep", "via": "keyswitch"})
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    argv = _windows(sink)[0]["argv"]
+    assert argv[argv.index("--via") + 1] == "keyswitch"
