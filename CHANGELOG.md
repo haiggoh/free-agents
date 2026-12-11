@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.79.0] — 2026-12-11 — dispatch guards: fail fast, no silent substitution, caps flagged
+
+A dispatch could fail in ways nobody saw: a watcher missed the failure, a caller's tight timeout
+wrote a good remote lane off, a "pinned" request quietly fell through 13 untested local models,
+and one temporary 429 marked a lane failed for days. This release makes each of those visible
+or impossible. Design: `docs/superpowers/specs/2026-12-08-dispatch-guards-design.md`.
+
+### Added
+- **Status lines for watchers.** `free-agent-tool.py` prints `FA_STATUS: LANE_FAILED <id> <class>`
+  per failed attempt, `FA_STATUS: DONE <served-id> <pool>` once, or `FA_STATUS: FAILED <reason>`
+  at the end (stderr). `watch-until` reports `DETECTED-FAILED`, `DETECTED-DONE` and
+  `DETECTED-LANE_FAILED` from the matched line only, so a watcher wakes on a real error.
+- **Caller caps are flagged.** A `FA_DISPATCH_*_S` value below the machine's timeout tier is
+  named in the output (`cut at caller cap …; tier … allows …`), and a lane cut by it is not
+  written off.
+- **Last-verified records.** `--list` shows each entry as `verified <date> ≤ <KB>`,
+  `unverified`, or `failed since <date>`, from real dispatches.
+- **Pinned lanes.** `"lanes": [...]` runs only the curated entries named; the result envelope
+  says `requested`, `served_by`, `pool` and `substituted`. Unvetted local models are a fallback
+  only with `FA_DISPATCH_ALLOW_UNVETTED=1`.
+
+### Changed
+- **The curated ladder is the authority.** Only an entry that is actually throttled right now
+  moves down, and only while the throttle lasts. It moves behind the unthrottled curated entries
+  (local ones included, such as Laguna S) but stays ahead of every unvetted entry. The old random
+  headroom spread is gone. A task's preferred models (e.g. GLM for QC) keep their slots.
+- **Nemotron 3 Ultra is excluded** from the ladder and the session fallbacks, with its evidence.
+- **Local models load before they are judged.** A bounded `model loading` wait plus one real
+  generation must succeed before a local lane counts as up, on every launch branch.
+  A hotswap that reports success and then exits 1 counts as success.
+- An invalid `FA_DISPATCH_*` value now aborts and names the variable.
+
+### Fixed
+- Only failures the lane caused are recorded: a 429, 5xx, 402, quota, connection error,
+  caller-cap cut or RAM-preflight refusal no longer marks a lane failed. A refusal shows as
+  `host-capacity` (it was misread as `stall`, because the refusal text contains that word).
+- `tests/test_la_evict_holders.sh` no longer leaks fake server processes: 2 were left running
+  per test run.
+
 ## [0.78.0] — 2026-12-10 — obs 0207/0210/0222/0227/0237/0238: handover/offload/brief text rules + watch-until --stall>=30 refusal
 
 ### Changed — delegation-contract text rules in offload / free-session-handover / brief-the-delegate + one barrier
