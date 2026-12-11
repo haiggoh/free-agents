@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.78.1] — 2026-12-11 — obs 0229: briefs built from a plan by extraction, then counted
+
+- `skills/brief-the-delegate`: a brief that comes from a written plan is copied out by heading
+  (or points the delegate at the sections), never retyped, and is checked before launch — task
+  heading count, Do-not list present, size. An extraction that matched nothing still looks
+  like a brief (measured 2026-12-08: briefs with zero task sections, caught only by a count).
+- `skills/offload`: inputs too big to attach split into a deterministic extractor plus a
+  dispatch that only classifies the extracted rows, so every label is checkable at `file:line`.
+
 ## [0.78.0] — 2026-12-10 — obs 0207/0210/0222/0227/0237/0238: handover/offload/brief text rules + watch-until --stall>=30 refusal
 
 ### Changed — delegation-contract text rules in offload / free-session-handover / brief-the-delegate + one barrier

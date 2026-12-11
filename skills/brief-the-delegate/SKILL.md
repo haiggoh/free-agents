@@ -41,6 +41,15 @@ brief's location, and a relative path resolves against the READER's context (obs
 Any input trimmed for the delegate (a diff, a file set, a log excerpt) carries a one-line
 manifest of what was left out and why — an undeclared omission is read as absence (obs 0238).
 
+## Build a brief from an approved plan by extraction, then count it
+
+When the brief comes from a written plan, copy its sections out by heading (a script, or a
+pointer telling the delegate which sections to read) — never retype them: a retyped brief
+drifts from the approved text. Then check the brief before launch: the count of task
+headings it carries, the Do-not list present, the total size. An extraction that matched
+nothing still looks like a brief (measured: a stop pattern hit the task's own heading and
+produced briefs with ZERO task sections; only `grep -c '^### Task'` = 0 caught it; obs 0229).
+
 ## Example
 ```json
 {
