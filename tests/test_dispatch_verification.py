@@ -245,6 +245,17 @@ def test_ram_preflight_refusal_not_recorded_as_failure(monkeypatch, tmp_path):
     assert "verified" in listing and "failed" not in listing, listing
 
 
+def test_ram_preflight_pass_banner_does_not_excuse_a_real_failure(monkeypatch, tmp_path):
+    # QC (GLM 5.3, 2026-12-11): the preflight's SUCCESS line also says "RAM preflight" —
+    # a lane that passed it and then failed must still be recorded.
+    msg = ("✅ RAM preflight: laguna-fast needs ~69.0 GB (weights 59.0 + 10.0 overhead); "
+           "90.1 GB available, 16 GB floor kept. Clear.\ntimed out after 1800s")
+    assert fat._error_class(msg) == "timeout"
+    rec, listing = _plant_ok_then_fail(monkeypatch, tmp_path, msg, FA_DISPATCH_TIMEOUT_TIER="patient")
+    assert "last_fail" in rec, rec
+    assert "failed since" in listing, listing
+
+
 def test_ram_preflight_refusal_status_class(monkeypatch, tmp_path):
     env = make_env(tmp_path, base_prefs())
     Stub(monkeypatch, {("p1", "m1"): [("fail", RAM_REFUSAL)]})

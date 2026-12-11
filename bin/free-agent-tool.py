@@ -1041,8 +1041,10 @@ def _error_class(msg) -> str:
         return "payment"
     if "[quota]" in m:
         return "quota"
-    # before "stall": the RAM preflight's refusal prose says "unrecoverable stall" (2026-12-11)
-    if "ram preflight" in m:
+    # before "stall": the RAM preflight's refusal prose says "unrecoverable stall" (2026-12-11).
+    # Anchored on the refusal VERDICT — the pass line ("✅ RAM preflight: … Clear.") must not excuse
+    # a lane that then really failed (QC 2026-12-11).
+    if re.search(r"not launching .*ram preflight", m):
         return "host-capacity"
     if "timed out" in m or "timeout" in m:
         return "timeout"
