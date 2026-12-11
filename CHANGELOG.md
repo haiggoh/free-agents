@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.78.1] — 2026-12-11 — tests can no longer touch real joyia-keyswitch state or joyia keys
+
+### Fixed
+- **Tests repointed real joyia keys.** Budget-wall tests that did not stub keyswitch spawned
+  the real `~/.local/bin/joyia-keyswitch`, which wrote verdicts (`sess-a-2`, `sess-rel-cwd-2`, …)
+  into the user's `~/.config/joyia-keyswitch` — and a `switch` verdict lands only after
+  `joyia keys default|link` succeeded. An autouse fixture in `tests/conftest.py` now points
+  `KEYSWITCH_CONFIG_DIR` at a temp dir and `JOYIA_BIN` at a refusing stub for every test; a
+  test that needs its own still sets them. Tests only — no installed behaviour changes.
+  Pairs with joyia-keyswitch 0.3.1, which finds joyia outside PATH (so consults from the
+  SessionStart hook can switch at all).
+
 ## [0.78.0] — 2026-12-10 — obs 0207/0210/0222/0227/0237/0238: handover/offload/brief text rules + watch-until --stall>=30 refusal
 
 ### Changed — delegation-contract text rules in offload / free-session-handover / brief-the-delegate + one barrier
