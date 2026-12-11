@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.79.3] — 2026-12-11 — fix(obs 0227): announce route + ladder's first rung before a dispatch, report model_used/family from the envelope after
+
+- (release notes go here)
+
 ## [0.79.2] — 2026-12-11 — tests can no longer touch real joyia-keyswitch state or joyia keys
 
 ### Fixed
