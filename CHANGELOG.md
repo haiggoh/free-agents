@@ -2,7 +2,17 @@
 
 ## [0.79.3] — 2026-12-11 — fix(obs 0227): announce route + ladder's first rung before a dispatch, report model_used/family from the envelope after
 
-- (release notes go here)
+### Fixed
+- **The SessionStart nudge announced a model a fall-over ladder may never answer.** The obs-0227
+  rule landed only as a note outside the pinned routing block in `skills/offload/SKILL.md`, and
+  `hooks/offload-nudge.py`'s free-lane nudge still said "Announce the model and route before
+  offloading" — installs 0.78.0–0.79.2 all shipped that line. Step 3 of the single-source routing
+  block (emitted verbatim into paid-mode nudges) and the free-lane `free_nudge()` now both read:
+  announce the ROUTE + first rung BEFORE, report `model_used`/`family` from the result envelope
+  AFTER. The in-depth reference matches.
+- Tests: two new pins (routing block, free-lane nudge) plus one updated pin; each mutation
+  (old wording restored) verified red. Budgets hold: routing block 1382 B ≤ 1500, whole nudge
+  3931 B ≤ 4000.
 
 ## [0.79.2] — 2026-12-11 — tests can no longer touch real joyia-keyswitch state or joyia keys
 
