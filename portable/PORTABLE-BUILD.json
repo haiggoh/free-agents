@@ -74,11 +74,11 @@
     "skills/free-session-handover/SKILL.md": "7ff300477913dcb92b8fdd86892d3f67b54d2f206bf8510dda94c29aef81c9a1",
     "skills/guard-shared-runtime/SKILL.md": "4fe64d49be987acc604265442a2709817fa78de99460e28160958c815f91976c",
     "skills/isolate-parallel-work/SKILL.md": "111529ceb72fcae06c218f5c256f85296f8bb7d0620396ff71d1a60d378c2d77",
-    "skills/offload/SKILL.md": "a6c95f54c0ad8911f92ec7b014f649e00ef0f7d591b93505a3d20182130bfd84",
+    "skills/offload/SKILL.md": "eef33d7834874439f7d064d6f8d54307273d1ca9417a5acb28bd62a0217be42c",
     "skills/verify-delegated-work/SKILL.md": "f5ea4957a1e039aa74b82f11a79544f88a93d9e17f72e8dc6cc4055a0a45e05e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "7cd3b9f27f490c6e7f3127635091129287baa1c2",
+  "source_commit": "9fc039005a30584b7a716c7a2c937071e8687c7f",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "1"
 }

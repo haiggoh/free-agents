@@ -89,7 +89,7 @@ RUN_DIR/result.json for `--background`); non-zero: what failed and what you did.
 the proxy-log cause (e.g. "NVIDIA 429") — propose `remote-session.sh --swap-model <port>
 <alias>`; do not swap unasked. Report the verdict line visibly when it exits (section above).
 
-For a dispatch log, watch `'FA_STATUS: (FAILED|DONE)'` with `watch-until --file-regex` (recipe: `references/offload-in-depth.md`, "Watching a dispatch").
+For a dispatch log: `watch-until --file-regex <dispatch-log> 'FA_STATUS: (FAILED|DONE)' --deadline 2h` (details: `references/offload-in-depth.md`, "Watching a dispatch").
 
 ## Decide at decomposition — annotate every step before reading any input
 
