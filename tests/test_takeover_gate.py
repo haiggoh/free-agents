@@ -201,7 +201,7 @@ def test_capture_route_is_gated(tmp_path, monkeypatch):
         t.mkdir()
         sink = t / "sink.jsonl"
         auto_env(t, monkeypatch, sink)
-        bw._stub_keyswitch(t, monkeypatch, "exit 4")  # proceed; never the real joyia-keyswitch
+        bw._stub_keyswitch(t, monkeypatch, "exit 4")  # proceed; never the real key-switch helper
         root = t / "takeovers"
         old = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat().replace("+00:00", "Z")
         fl.append(root, "sess-bw", {"kind": "launch", "tk": "tk-0", "successor": "S1", "route": "r", "ts": old})

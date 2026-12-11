@@ -328,10 +328,10 @@ def test_claim_in_progress_is_not_doubled(tmp_path, monkeypatch):
     assert rc == 0 and out == "" and packages(tmp_path) == []
 
 
-# --- 0.71.0 Task 1: consult joyia-keyswitch BEFORE the .seen claim ----------------
+# --- 0.71.0 Task 1: consult the key-switch helper BEFORE the .seen claim ----------------
 
 def _stub_keyswitch(tmp_path, monkeypatch, body):
-    """A stub joyia-keyswitch on a tmp PATH (the real one is never on PATH in tests)."""
+    """A stub key-switch helper on a tmp PATH (the real one is never on PATH in tests)."""
     stubdir = tmp_path / "stub-bin"
     stubdir.mkdir(exist_ok=True)
     stub = stubdir / "joyia-keyswitch"
@@ -532,7 +532,7 @@ def _hook_log(tmp_path):
 
 
 def _keyswitch_stub(tmp_path):
-    """A stub joyia-keyswitch that records each call (a planted positive for 'not consulted')."""
+    """A stub key-switch helper that records each call (a planted positive for 'not consulted')."""
     stub = tmp_path / "ks-stub"
     stub.write_text("#!/usr/bin/env bash\necho called >> \"$(dirname \"$0\")/ks-called\"\nexit 0\n")
     stub.chmod(0o755)
@@ -826,7 +826,7 @@ def test_keyswitch_found_in_local_bin_without_path(tmp_path, monkeypatch):
     assert bwc._resolve_keyswitch_bin() is None
 
 
-# --- 0.77.0 Task 5: consume keyswitch 0.3.0's verdict JSON (rc 5 = joyia route switched).
+# --- 0.77.0 Task 5: consume keyswitch 0.3.0's verdict JSON (rc 5 = gateway CLI route switched).
 
 def _ks_json(verdict, rc, wall="real", key="Joyia-Code3", route="joyia", left=27.5):
     line = json.dumps({"verdict": verdict, "wall": wall, "key": key, "route": route,

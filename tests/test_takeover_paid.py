@@ -2,7 +2,7 @@
 
 keyswitch 0.3.0 writes {verdict, wall, key, route, headroom_usd} into the manifest's
 `keyswitch` block (Task 5). `fa-takeover auto` then: verdict=switch -> no hold, a PAID
-successor (`joyia agent claude --resume <sid> --fork-session`) from the source cwd, or a
+successor (`<gateway-cli> agent claude --resume <sid> --fork-session`) from the source cwd, or a
 fresh session reading handoff.md when the source context is huge; otherwise the hold
 follows the wall verdict (real -> none, premature -> hold, unknown -> today's evidence).
 Every window goes through FA_NOTIFY_SINK; nothing opens, nothing touches live state.
@@ -55,7 +55,7 @@ def test_switch_resume_argv_has_fork_session(tmp_path, monkeypatch):
     argv = w["argv"]
     assert argv[:6] == ["joyia", "agent", "claude", "--resume", sid, "--fork-session"]
     assert argv[6] == "--session-id" and uuid.UUID(argv[7]) and len(argv) == 8
-    assert w["cwd"] == "/tmp"                       # joyia resolves the folder's key link
+    assert w["cwd"] == "/tmp"                       # the gateway CLI resolves the folder's key link
     launch = [e for e in fl.read(root, lineage) if e["kind"] == "launch"][-1]
     assert launch["route"] == "paid:Joyia-Code3" and launch["successor"] == argv[7]
     rec = json.loads((root / pkg.takeover_id / "launch.json").read_text())
@@ -233,7 +233,7 @@ def test_resume_threshold_is_strictly_greater(tmp_path, monkeypatch, ctx, fresh)
 
 
 def test_profile_via_marker_is_passed_through(tmp_path, monkeypatch):
-    """Row 9: the recorded launch route (#fa-launch-via) is replayed, not forced to joyia."""
+    """Row 9: the recorded launch route (#fa-launch-via) is replayed, not forced to the gateway CLI."""
     pkg, root, sid, lineage, sink = _paid_pkg(tmp_path, monkeypatch,
                                               launch={"profile": "deep", "via": "keyswitch"})
     assert ft.main(["auto", pkg.takeover_id]) == 0

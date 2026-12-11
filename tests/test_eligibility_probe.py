@@ -47,8 +47,8 @@ class EligibilityProbe(unittest.TestCase):
                 os.environ[k] = v
 
     def probe(self, child, env=None):
-        # A stub credential command by default: the real `joyia ... --setup-only` must never
-        # run from a test (it reached it once here — the default resolves when joyia is on PATH).
+        # A stub credential command by default: the real `<gateway-cli> ... --setup-only` must never
+        # run from a test (it reached it once here — the default resolves when the gateway CLI is on PATH).
         stub = Path(self.tmp.name, "cred-default.sh")
         if not stub.exists():
             stub.write_text('#!/bin/sh\necho \'{"ANTHROPIC_AUTH_TOKEN": "sk-fixture-default"}\'\n')
@@ -135,7 +135,7 @@ if __name__ == "__main__":
 
 class CredentialCommandRobustness(unittest.TestCase):
     """The default credential command wraps its JSON in an ANSI banner (measured 2026-10-24
-    against `joyia agent claude --setup-only --json`): prose lines, then a multi-line JSON
+    against `<gateway-cli> agent claude --setup-only --json`): prose lines, then a multi-line JSON
     object. The probe must find the object, not fail on the first line."""
 
     def test_credential_command_with_a_banner_prefix_parses(self):

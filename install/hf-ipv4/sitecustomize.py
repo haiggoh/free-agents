@@ -8,7 +8,7 @@
 #     endpoints black-hole on some networks here; hf/requests otherwise try IPv6
 #     first and hang in SYN_SENT. See memory hf-download-ipv6-blackhole.
 #
-# (2) OS trust store injection — on CORPORATE wifi (P7S1-Corp: *.fhm.de, DNS
+# (2) OS trust store injection — on CORPORATE wifi (corporate network: internal domains, DNS
 #     172.21.4.50) a TLS-intercepting proxy makes every Python HTTPS request fail with
 #     `[SSL: CERTIFICATE_VERIFY_FAILED] self-signed certificate in certificate chain`,
 #     because certifi's bundle has no corporate CA while the macOS Keychain does.

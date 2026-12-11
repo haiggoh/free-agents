@@ -74,7 +74,7 @@ def auto_env(tmp_path, monkeypatch, sink, *, auto: "str | None" = "1", config_di
     stub.write_text("#!/usr/bin/env bash\nexit 0\n")
     stub.chmod(0o755)
     # M3 F11: pin the keyswitch consult to a stub (exit 4 = handover -> proceed), so the
-    # hook never depends on whatever joyia-keyswitch is on the real PATH
+    # hook never depends on whatever key-switch helper is on the real PATH
     ksdir = tmp_path / "stub-ks"
     ksdir.mkdir(exist_ok=True)
     (ksdir / "joyia-keyswitch").write_text("#!/usr/bin/env bash\nexit 4\n")

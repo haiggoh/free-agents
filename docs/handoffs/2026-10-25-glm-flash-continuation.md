@@ -42,7 +42,7 @@ yours: propose, record, and move on.
    RemoteLiveFilter (0.43.3, for the pattern). Find each timing dependency and make it
    condition-based, or add a contention-tolerant retry. FA_TEST_WORKERS=6 is the workaround,
    not the fix.
-4. **fa-joyia-safeguards-request** — DRAFT (do not send) the JoyIA pass-through feature request:
+4. **fa-gateway-safeguards-request** — DRAFT (do not send) the gateway pass-through feature request:
    the gateway should pass the safeguards / safeguard_results fields through unchanged, so auto
    mode's safety checks stop billing as normal token usage. The verdict evidence is in the spec
    §8b (docs/superpowers/specs/2026-10-23-cloud-screen-and-token-profiles-design.md) and the
@@ -142,7 +142,7 @@ yours: propose, record, and move on.
   predecessor's UNTRACKED handoff copy at this path, so the ff-merge refused; verified it identical
   to the branch's commit up to the Progress log, removed the stale duplicate, re-shipped clean.
   0.44.0 carries: the thinking toggle + review fixes + the two gate-flake fixes (item 3) + the
-  Task-10 prefill tool + the JoyIA DRAFT (item 4).
+  Task-10 prefill tool + the gateway DRAFT (item 4).
 - 2026-10-25 1x:xx — the tool's FIRST LIVE RUN found two defects the stubbed tests could not
   (obs 0047 logged): a timed-out launch ORPHANED the launcher's LiteLLM proxy on scratch :4146
   (wrapper-only kill; the proxy ignored SIGTERM and needed SIGKILL), and the hardcoded 900s

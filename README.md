@@ -270,7 +270,7 @@ Linux are the same idea on other backends ([docs/CUDA.md](docs/CUDA.md)).
 
 ## Budget-wall takeover (0.60.0, auto-launch 0.64.0)
 
-When a paid session hits the JoyIA budget wall, the session dies — and until now nothing captured
+When a paid session hits the gateway budget wall, the session dies — and until now nothing captured
 its context, because the handover skills need a working model on the outgoing side. 0.60.0 adds a
 **deterministic, no-model** takeover path:
 
@@ -347,7 +347,7 @@ is (re)installed at the next session start on any machine — one visible notice
   runner `takeover-watch-runner.sh` under `${XDG_STATE_HOME:-~/.local/state}/free-agents/`)
   runs the capture immediately instead of at the next SessionStart.
 - keyswitch interplay: before claiming a wall, the capture consults
-  `joyia-keyswitch check --from-payload` with a hard timeout (`FA_KEYSWITCH_TIMEOUT_S`, default
+  `<key-switch-helper> check --from-payload` with a hard timeout (`FA_KEYSWITCH_TIMEOUT_S`, default
   5, range [2, 5]; binary override `FA_KEYSWITCH_BIN`, else PATH, else `~/.local/bin`). A `swapped`
   (lean session: the notice names the new key) or Team= `stop` verdict means no successor is
   launched; `switch` (rc 5, keyswitch 0.3.0+) opens a PAID successor on the new key
@@ -898,7 +898,7 @@ The filter uses an **exact** catalogue match (a normalised id, never fuzzy) as e
 unclassified remote model with an acquisition row is marked `potentially-local-capable`, with its
 size in the reason. It stays visible on purpose — the GREY ZONE: such near-line models may run
 locally but not reliably, and where reliable local operation ends has not been pinned down. A broken catalogue changes nothing (fail-open); `LA_LC_ACQUISITION_EVIDENCE=0`
-turns the evidence off. A JoyIA export saved as `foo.psv.md` is found too.
+turns the evidence off. A gateway export saved as `foo.psv.md` is found too.
 
 ## Downloading models
 
@@ -1370,7 +1370,7 @@ environment on macOS and is not evidence either way here.
 
 **What this does not cover.** It silences *Claude Code's* nonessential traffic. It does not touch
 anything **you** have configured: if your `settings.json` runs hooks that call out — this repo's
-maintainer has four `joyia ping` hooks on session/input/task/stop — those still fire, in separate
+maintainer has four `<gateway-cli> ping` hooks on session/input/task/stop — those still fire, in separate
 short-lived processes, which also means a per-process socket check will not see them. Turning your
 own instrumentation off is your call, not the launcher's.
 
@@ -1398,7 +1398,7 @@ that isn't explicitly allowlisted would prompt. To make MCP tools work without p
 the shipped `config/launch-profiles/allowlist-master.example.json`, a modest non-destructive set,
 is used and the launcher says so) is merged with the active lean profile (`lean-local-general.json` or
 `lean-cloud-general.json`) at runtime. The profiles add the `mcp__*` wildcard, which admits **any**
-MCP tool (current: blender, davinci-resolve, joyia, adobe-for-creativity, filesystem, github — and
+MCP tool (current: blender, davinci-resolve, an internal company server, adobe-for-creativity, filesystem, github — and
 any future ones). This replaces the previous inline 400+ line allowlist duplicated in each launcher.
 
 **Default is OFF:** MCPs are disabled by default in free-API sessions to conserve provider quota.
@@ -1567,7 +1567,7 @@ Rendered, it lands on line 1 beside the context figure, colour escalating as the
 approaches:
 
 ```
-JoyIA · Opus 5 (1M) · ctx 34% · ram 74.0/103.9G 71%
+<gateway-mark> · Opus 5 (1M) · ctx 34% · ram 74.0/103.9G 71%
 ```
 
 ## The fork patches (required for direct routing)

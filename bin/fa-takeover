@@ -359,7 +359,7 @@ def _open_terminal_window(argv: list, window_title=None, cwd=None, herdr_space=N
     0.71.0 Task 3: window_title sets the tab's custom title (recorded in the sink in tests)."""
     sink = os.environ.get("FA_NOTIFY_SINK") or None  # an EMPTY sink is unset (env -i passthrough)
     script = " ".join(shlex.quote(c) for c in argv)
-    if cwd:  # 0.77.0: joyia resolves a folder's key link from the cwd it starts in
+    if cwd:  # 0.77.0: the gateway CLI resolves a folder's key link from the cwd it starts in
         script = f"cd {shlex.quote(cwd)} && {script}"
     hc_argv = None
     if herdr_space and hc_bin:
@@ -439,7 +439,7 @@ def _wall_id_for_package(root: Path, pkg_dir: Path, manifest: dict, source_sid: 
 
 def _keyswitch_verdict(wall_id: str):
     """Read keyswitch's verdict file for this wall (KEYSWITCH_CONFIG_DIR or
-    ~/.config/joyia-keyswitch/verdicts/<wall-id>); None when absent/unreadable (fail-open)."""
+    ~/.config/<key-switch-helper>/verdicts/<wall-id>); None when absent/unreadable (fail-open)."""
     cfg = os.environ.get("KEYSWITCH_CONFIG_DIR") or str(_home() / ".config" / "joyia-keyswitch")
     try:
         data = json.loads((Path(cfg) / "verdicts" / wall_id).read_text(encoding="utf-8"))
@@ -765,7 +765,7 @@ def _paid_argv(manifest: dict, source_sid: str, succ: str, handoff: Path) -> lis
 
 def _launch_paid(root: Path, pkg_dir: Path, manifest: dict, lineage: str, events,
                  source_sid: str, ks: dict, tk: str, launched: Path) -> int:
-    """0.77.0 (D4): keyswitch pointed joyia at a key with headroom — open a PAID successor
+    """0.77.0 (D4): keyswitch pointed the gateway CLI at a key with headroom — open a PAID successor
     window on the same launch route. Callers already passed the lineage gate, the claim and
     the recovered-source check; a refusal here releases the claim."""
     succ = str(uuid.uuid4())
