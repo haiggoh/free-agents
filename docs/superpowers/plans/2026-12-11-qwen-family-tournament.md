@@ -1,0 +1,114 @@
+# Qwen-Family Tournament Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans (native: the session that wrote this executes every task, then one final review). Steps use checkbox (`- [ ]`) syntax.
+
+**Goal:** Rank every Qwen-family model we have (plus Qwen4-35B-A3B and two re-downloaded 80Bs) on graded local tests and a real session trial, decide keep/supersede per model, write per-model infobox text from our findings + public benchmarks, and free disk from genuinely inferior ones.
+
+**Architecture:** Extend `bin/tournament-dispatch.py` (Stage A smoke; already launches/kills one model at a time on a scratch port) with a `--suite` Stage B: a frozen, deterministically graded task set plus perf probes, run while the model is served. The top 3 then drive a real local Claude Code session on a fixture repo. Verdicts use the 2026-08-20 addendum's two lanes and disposition vocabulary.
+
+**Tech Stack:** Python 3 stdlib, Rapid-MLX (resolved via `config-lib.sh`), pytest, `install/download-models.sh`.
+
+**Spec:** this conversation (user, 2026-12-11) + `~/.claude/plans/Addendum — Expanded Tournament Candidates, Dual Deployment Lanes, and Reversible SSD Space Reclamation (2026-08-20).md`.
+
+**Routing:** local model runs are $0 compute on this machine; drafting the task set (Task 3) and the public-benchmark extraction (Task 8) go `free:dispatch`; the rest is small exact edits or needs this window's approvals.
+
+## Global Constraints
+
+- Field (13): Qwen3.6-27B-UD-MLX-4bit, Qwen3.6-35B-A3B-4bit, qwen36-35b-a3b-mlx4-text, Qwen3.8-27B-4bit (+MTP), qwen-agentworld-4bit, Qwen4-35B-A3B-MLX-AD-4bit, KAT-Coder-V2.5-Dev-OptiQ-4bit, kat-v2.5-6bit-xl, Ornith-1.5-35B-A3B-MLX-4bit, agents-a1-kimi-bf16, Ternary-Bonsai-27B-mlx-2bit, Qwen3-Coder-Next-4bit, Qwen3-Next-80B-A3B-Thinking-4bit.
+- Rapid-MLX for every model; a failed load is a recorded FINDING (`status: load-failed`).
+- Task set + weights committed and sha256 recorded BEFORE the first decisive run; every result carries the sha. A task change = new sha = all models re-run.
+- Parser/runtime failures are scored separately from model failures; raw output kept.
+- No promotion/retirement because a model is newest or wins one benchmark.
+- Never touch ports 8000-8010 or 4141-4190; scratch port 8021.
+- Deleting from `~/.models` needs the user's explicit yes per directory. Catalog rows are NEVER removed.
+- Public benchmarks are read only AFTER local results exist (sanity check).
+- Nothing ships until the user says so.
+
+## Review Focus
+
+1. Thinking tags emitted while `thinking=false` — graders strip `<think>…</think>` first (Task 3 test).
+2. Fenced vs bare code/JSON answers — extraction accepts both (Task 3 test).
+3. A load beyond free RAM — existing preflight SKIPS with a recorded reason, run continues (Task 6 log check).
+4. A hung generation — per-request timeout records `timeout`, next task runs (Task 3 test).
+5. 80B at 32K context near the RAM limit — perf probe records peak memory and stops at the first failing size without losing the model's other results (Task 4 test).
+
+---
+
+### Task 0: Preflight — `cloud:live-state (this window's ports/RAM/disk; checkable now)`
+
+- [ ] Baseline to `~/.claude/logs/tournament-qwen-2026-12/preflight.txt`: `df -g ~/.models`, vm_stat free RAM, `curl` 8000-8010 + 8021 (list what answers, touch nothing), Rapid bin via `config-lib.sh`.
+- [ ] Settle the Task 7 launch route by reading `bin/local-session.sh` (how it starts Rapid and sets `ANTHROPIC_BASE_URL`); write the exact headless command (`claude -p --strict-mcp-config --output-format json` with that env) into Task 7. If none works headless, Task 7 uses `launch-claude-session` and grades from the transcript.
+
+### Task 1: Make room, re-download the 80Bs — `cloud:approval (per-directory deletion yes from the user in this window)`
+
+- [ ] Copy `mistral-small4-q4q5`'s manifest (repo, revision, alias) into a new waypoint `re-download-temporarily-deleted-models` with the exact `download-models.sh --select` line, "after the Qwen cleanup frees space".
+- [ ] After the user's yes: delete `~/.models/mistral-small4-q4q5` (163 GB); verify the `df` gain.
+- [ ] Catalog rows for both 80Bs in the local catalog (`qwen3-coder-next-4bit` exists; add `qwen3-next-80b-thinking-4bit`, same 10-field schema). Download both in the background, `--headroom-gb 30`; require `Validation PASSED` for each.
+
+### Task 2: Enter the field — `cloud:spec (11 exact registry rows)`
+
+**Files:** Modify `bin/tournament-dispatch.py` (MODELS); Create `tests/test_tournament_models.py`.
+
+- [ ] Failing test `test_models_registry_is_consistent`: aliases unique; `serve` ∈ {vllm, mlx_lm, rapid, omlx}; each entry has `dir`, `role`, `thinking`; each of the 13 field dirs appears in exactly one `serve="rapid"` entry.
+- [ ] Add the 11 missing rapid entries: thinking `"true"` only where the model card says reasoning (Next-80B-Thinking; check agentworld, Ornith); `rapid_parser` candidate `qwen3_coder_xml` for MoE, `qwen` for dense, each marked TEST CANDIDATE. Drop "OPEN" from the Qwen4 role (it loaded 2026-12-11).
+- [ ] Green; commit.
+
+### Task 3: Stage B task set + graders — `free:dispatch (draft tasks + hidden tests, checkable by running them)`
+
+**Files:** Create `bin/tournament_suite.py`, `config/tournament-suite/tasks.json`, `tests/test_tournament_suite.py`.
+
+**Interfaces — Produces:** `run_suite(port: int, model_id: str, tasks_path: str, timeout_s: int = 300) -> dict` returning `{"suite_sha": str, "tasks": [{"id", "category", "score": 0..1, "status": "ok|wrong|timeout|parse-error|runtime-error", "latency_s", "out_tokens", "raw"}], "by_category": {cat: mean}}`; `grade(task: dict, text: str) -> tuple[float, str]`.
+
+- [ ] Dispatch (free) a draft of 20 tasks in 5 categories, 4 each: `code` (write a function; grader runs hidden pytest in a temp dir, score = passed/total), `tools` (sequential dependent calls, parallel independent calls, malformed-call recovery, state carried across tool results — mock tool executor in the suite, score = correct final answer AND correct call sequence), `extract` (JSON against a schema, exact field match), `longctx` (needle at 4K/16K/32K + one multi-hop), `reason` (exact numeric/logic answers). Review every task by running its grader against a known-good and a known-bad answer.
+- [ ] Failing tests: `test_grade_strips_think_tags`, `test_grade_accepts_fenced_and_bare`, `test_code_grader_counts_hidden_tests` (good=1.0, one-bug=partial, syntax error=0 `parse-error`), `test_timeout_recorded_and_next_task_runs` (fake server that hangs on task 1), `test_suite_sha_is_file_sha256`.
+- [ ] Implement; green. Commit the task set — this is the FREEZE; write its sha256 into this plan.
+
+### Task 4: Perf probe — `cloud:spec (small, exact)`
+
+**Files:** Modify `bin/tournament_suite.py`; test in `tests/test_tournament_suite.py`.
+**Produces:** `perf_probe(port, model_id, server_pid, sizes=(4096, 16384, 32768)) -> list[{"ctx", "ttft_s", "decode_tok_s", "peak_mem_gb", "status"}]`.
+
+- [ ] Failing test `test_perf_probe_stops_at_first_failing_size` (fake server errors at 16K → 4K ok, 16K failed, 32K absent, no exception).
+- [ ] Implement: streamed request with a filler prompt of N tokens, TTFT = first content delta, decode rate over 256 output tokens; peak memory = max `footprint`/`ps -o rss` sampled each second for the server pid (wired/Metal noted if readable — RSS alone is known to under-report on MLX). Green; commit.
+
+### Task 5: Wire `--suite` — `cloud:spec (one flag)`
+
+- [ ] `tournament-dispatch.py --suite` runs `run_suite` + `perf_probe` after Stage A for each model while it is served, writes them into the model's result, then kills only what it launched. Results go to `~/.claude/logs/tournament-<UTCdate>/` as today. Test via `--only` against the fake server from Task 3. Commit.
+- [ ] **Milestone QC (mandatory):** out-of-family `/offload` review of Tasks 2-5 diffs + the frozen task set per `_PLAYBOOKS/Playbook-milestone-qc-offload-test-proof.md`; every proposed mutation must go RED.
+
+### Task 6: Run the field — `cloud:live-state (orchestration only — the model compute itself is local, $0; background run + watch-until)`
+
+- [ ] `tournament-dispatch.py --suite --include-large --scratch-port 8021` in the background (80Bs are >40G). One verdict line per model in the log; on completion check every model has `suite_sha` == frozen sha or a recorded skip/load-failed reason.
+- [ ] Rank Lane 2 aggregate = mean of category scores (equal weights, frozen in Task 3) with tok/s and peak memory as tie-breaking columns; Lane 1 = per-category leader.
+
+### Task 7: Session trial for the top 3 — `cloud:live-state (drives local sessions on this machine's endpoint)`
+
+**Files:** Create `tests/fixtures/tournament-session-repo/` (tiny Python package: 3 failing tests + a one-paragraph feature request in `TASK.md`).
+
+- [ ] For each of the top 3 Lane-2 models: copy the fixture to a fresh `mktemp -d` under `/tmp`, run the Task 0 headless command with prompt "Read TASK.md, make all tests pass, do not edit tests", 30-min cap. Grade: pytest pass count, tests unmodified (`git diff --stat tests/` empty), wall time, turns, tool-call errors.
+
+### Task 8: Public benchmark sanity check — `free:dispatch (extraction from model cards, checkable against the source text)`
+
+- [ ] `curl` each model's HF card (and base-model card for fine-tunes) to files; dispatch extraction of reported benchmarks (name, score, setting) into one table. Spot-check 3 numbers against the card text myself.
+- [ ] Flag every case where the public ordering contradicts ours by a wide margin; re-run that pair's suite once to rule out a runtime fault before believing either.
+
+### Task 9: Verdicts + report — `cloud:final-judgment (keep/delete calls are this plan's security-critical output)`
+
+- [ ] `docs/measurements/2026-12-qwen-tournament.md`: field table (arch dense/MoE, active params, size, load time, tok/s, peak mem, per-category scores, session-trial result, public benchmarks), Lane 2's five verdicts (quality-first, balanced, speed-first, default, fallback), Lane 1 role winners, and a disposition per model from the addendum vocabulary with a one-line reason. "Superseded" requires: another model at ≥ its score in EVERY category it leads AND no unique modality/role.
+- [ ] Waypoint updates: tournament item gets the result pointer.
+
+### Task 10: Infobox text — `cloud:spec (one data file + one renderer line)`
+
+**Files:** Create `config/model-notes.json` (`{subdir: "one or two sentences"}`), Modify `bin/session_picker_model.py:1729` (`info_text`), catalog labels in `config/model-catalog.psv`; test in `tests/test_session_picker_pty.py` (`LocalInfoBox`).
+
+- [ ] Failing test `test_info_box_shows_model_note`: highlighted Qwen4 row's info box contains its note text from `model-notes.json`; a model without a note renders exactly as today.
+- [ ] Write notes for all 13 from Task 9 + Task 8 (what it is, what it won/lost here, when to pick it); `info_text` appends the note as the last line. Green; commit.
+
+### Task 11: Disk cleanup — `cloud:approval (per-directory yes)`
+
+- [ ] Present the `propose-deletion` list with sizes; delete only what the user approves; verify `df`.
+- [ ] Then, space permitting, re-download `mistral-small4-q4q5` from the Task 1 waypoint and close it with evidence. Catalog rows of deleted models stay.
+
+### Task 12: Ship — `cloud:approval (release gated on the user)`
+
+- [ ] Only on the user's go: CHANGELOG, version bump via rtc-ship `--bump-versions`, full suite `pytest -n auto`, ship.
