@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.79.1] — 2026-12-11 — tests can no longer touch real joyia-keyswitch state or joyia keys
+## [0.79.2] — 2026-12-11 — tests can no longer touch real joyia-keyswitch state or joyia keys
 
 ### Fixed
 - **Tests repointed real joyia keys.** Budget-wall tests that did not stub keyswitch spawned
@@ -14,6 +14,20 @@
 - **A gate test that depended on machine load.** `test_consult_timeout_proceeds` failed at
   6.9 s against `< 4` on a gate at load average 33 — the stub now sleeps 30 s and the bound is
   `< 15`, still failing if the 2 s timeout never fires.
+
+## [0.79.1] — 2026-12-11 — fa-takeover: fresh paid successor launches via joyia-keyswitch
+
+- **Fixed: a paid takeover of a large session never started.** When the source context was too
+  big to resume as a fork, `fa-takeover` opened `joyia agent claude '<first prompt>' --session-id …`.
+  joyia (0.37.0) reads a positional argument as an unknown command and printed its help, and its
+  `-p` would make the session headless, so it has no way to pass an interactive first prompt.
+  That path now runs `joyia-keyswitch launch -- '<first prompt>' --session-id …`, which sets up
+  the same gateway env and starts `claude` with the prompt. The resume/fork path is unchanged.
+- New `FA_TAKEOVER_KEYSWITCH` overrides the keyswitch path; set but not executable aborts loudly.
+  With no keyswitch found, the takeover is refused and its claim released, instead of opening a
+  window that dies.
+- The old test pinned the broken argv. A new seam test feeds the built argv to the installed
+  keyswitch's real parser (dry run, `PATH=/usr/bin:/bin`).
 
 ## [0.79.0] — 2026-12-11 — dispatch guards: fail fast, no silent substitution, caps flagged
 

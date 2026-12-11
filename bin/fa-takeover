@@ -11,7 +11,8 @@ delivered/not read · 6 needs a TTY · 7 takeover held (a premature-wall hold is
 
 Environment: FA_TAKEOVER_DIR (takeover state root, override of the XDG default —
 an invalid value aborts loudly), FA_TAKEOVER_LAUNCHER (launch-remote-window.sh override),
-FA_TAKEOVER_ROUTE (default route for the hook), XDG_STATE_HOME. No model or route name
+FA_TAKEOVER_KEYSWITCH (joyia-keyswitch path for a fresh paid successor; set but not
+executable aborts loudly), FA_TAKEOVER_ROUTE (default route for the hook), XDG_STATE_HOME. No model or route name
 is hardcoded: routes resolve from the roster config/remote-agents.sh at run time.
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ import fcntl
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -742,6 +744,21 @@ def _paid_max_ctx() -> int:
     return v
 
 
+def _keyswitch_bin() -> str:
+    """Absolute joyia-keyswitch path (the window's fresh shell may lack this PATH).
+    FA_TAKEOVER_KEYSWITCH set but not executable → ValueError, never a fallthrough."""
+    override = os.environ.get("FA_TAKEOVER_KEYSWITCH")
+    if override:
+        if not os.access(override, os.X_OK):
+            raise ValueError(f"FA_TAKEOVER_KEYSWITCH={override!r} is not an executable file")
+        return override
+    found = shutil.which("joyia-keyswitch") or str(_home() / ".local" / "bin" / "joyia-keyswitch")
+    if not os.access(found, os.X_OK):
+        raise ValueError("joyia-keyswitch not found (PATH, ~/.local/bin); set FA_TAKEOVER_KEYSWITCH "
+                         "— a fresh paid successor needs it to pass its first prompt")
+    return found
+
+
 def _paid_argv(manifest: dict, source_sid: str, succ: str, handoff: Path) -> list:
     """D5/D8/D10: resume the source on the new key as a FORK (the old window may still be
     open: two drivers must never share one transcript); through claude-projects when the
@@ -751,7 +768,10 @@ def _paid_argv(manifest: dict, source_sid: str, succ: str, handoff: Path) -> lis
     resume = ["--resume", source_sid, "--fork-session", "--session-id", succ]
     if fa_lineage.successor_ctx_tokens(source_sid) > max_ctx:
         topic, title_source, project, branch = _safe_topic(manifest, source_sid)
-        return ["joyia", "agent", "claude",
+        # 0.78.1: `joyia agent claude <prompt>` parses the prompt as an unknown COMMAND (joyia
+        # 0.37.0; its -p means headless print mode), so a fresh successor goes through
+        # keyswitch's own launcher, which execs claude with the prompt positional.
+        return [_keyswitch_bin(), "launch", "--",
                 _auto_prompt(topic, handoff, project, branch, bare=(title_source == "id"),
                              arm=fa_lineage.arm_command(succ)),
                 "--session-id", succ]
@@ -1046,7 +1066,8 @@ def build_parser() -> argparse.ArgumentParser:
                     "and reading. Exit codes: 0 ok, 2 usage, 3 refused, 4 not found, "
                     "5 not delivered/not read, 6 needs a TTY, 7 held (premature-wall hold).",
         epilog="Env: FA_TAKEOVER_DIR (state root override; invalid aborts loudly), "
-               "FA_TAKEOVER_LAUNCHER, FA_TAKEOVER_ROUTE, XDG_STATE_HOME, "
+               "FA_TAKEOVER_LAUNCHER, FA_TAKEOVER_KEYSWITCH (joyia-keyswitch path for a fresh "
+               "paid successor; set but not executable aborts loudly), FA_TAKEOVER_ROUTE, XDG_STATE_HOME, "
                "FA_NOTIFY_SINK (record window opens instead of opening one), "
                "FA_TAKEOVER_DETACHED_VERIFY=0 (skip the detached verify spawn), "
                "LA_SESSION_MENU_CONFIG_DIR, FA_AUTO_TAKEOVER (0/1; anything else aborts loudly), "

@@ -10,6 +10,9 @@ Every window goes through FA_NOTIFY_SINK; nothing opens, nothing touches live st
 Run: pytest tests/test_takeover_paid.py -q
 """
 import json
+import os
+import shutil
+import subprocess
 import sys
 import uuid
 from pathlib import Path
@@ -79,10 +82,32 @@ def test_switch_huge_ctx_launches_fresh_with_handoff(tmp_path, monkeypatch):
     (proj / f"{sid}.jsonl").write_text(json.dumps(
         {"type": "user", "message": {"role": "user", "content": "x" * 4000}}) + "\n")
     monkeypatch.setenv("FA_PAID_RESUME_MAX_CTX", "100")
+    ks = tmp_path / "bin" / "joyia-keyswitch"
+    ks.parent.mkdir()
+    ks.write_text("#!/bin/sh\n")
+    ks.chmod(0o755)
+    monkeypatch.setenv("FA_TAKEOVER_KEYSWITCH", str(ks))
     assert ft.main(["auto", pkg.takeover_id]) == 0
     argv = _windows(sink)[0]["argv"]
-    assert argv[:3] == ["joyia", "agent", "claude"] and "--resume" not in argv
+    # `joyia agent claude <prompt>` is refused by joyia (positional = unknown command, and
+    # -p means headless print mode), so the fresh path execs keyswitch's own claude launcher.
+    assert argv[:3] == [str(ks), "launch", "--"] and "--resume" not in argv
     assert str(root / pkg.takeover_id / "handoff.md") in argv[3]
+    assert argv[4:] == ["--session-id", argv[5]] and len(argv) == 6
+
+
+def test_switch_huge_ctx_without_keyswitch_refuses_loudly(tmp_path, monkeypatch, capsys):
+    pkg, root, sid, lineage, sink = _paid_pkg(tmp_path, monkeypatch)
+    proj = tmp_path / ".claude" / "projects" / "-tmp"
+    proj.mkdir(parents=True)
+    (proj / f"{sid}.jsonl").write_text(json.dumps(
+        {"type": "user", "message": {"role": "user", "content": "x" * 4000}}) + "\n")
+    monkeypatch.setenv("FA_PAID_RESUME_MAX_CTX", "100")
+    monkeypatch.setenv("FA_TAKEOVER_KEYSWITCH", str(tmp_path / "nope" / "joyia-keyswitch"))
+    assert ft.main(["auto", pkg.takeover_id]) != 0
+    assert "FA_TAKEOVER_KEYSWITCH" in capsys.readouterr().err
+    assert _windows(sink) == []
+    assert not (root / ".launched" / sid).exists(), "a refused launch releases its claim"
 
 
 def test_invalid_max_ctx_aborts_loudly(tmp_path, monkeypatch, capsys):
@@ -239,3 +264,30 @@ def test_profile_via_marker_is_passed_through(tmp_path, monkeypatch):
     assert ft.main(["auto", pkg.takeover_id]) == 0
     argv = _windows(sink)[0]["argv"]
     assert argv[argv.index("--via") + 1] == "keyswitch"
+
+
+def test_fresh_argv_parses_in_the_real_keyswitch(tmp_path, monkeypatch):
+    """Spawn seam: the argv _paid_argv builds must pass keyswitch's REAL parser (dry-run,
+    spawner-like PATH) with the prompt positional — the argv-shape test alone stayed green
+    while joyia refused every launch."""
+    real = shutil.which("joyia-keyswitch") or os.path.expanduser("~/.local/bin/joyia-keyswitch")
+    if not os.access(real, os.X_OK):
+        pytest.skip("joyia-keyswitch not installed on this machine")
+    pkg, root, sid, lineage, sink = _paid_pkg(tmp_path, monkeypatch)
+    proj = tmp_path / ".claude" / "projects" / "-tmp"
+    proj.mkdir(parents=True)
+    (proj / f"{sid}.jsonl").write_text(json.dumps(
+        {"type": "user", "message": {"role": "user", "content": "x" * 4000}}) + "\n")
+    monkeypatch.setenv("FA_PAID_RESUME_MAX_CTX", "100")
+    monkeypatch.setenv("FA_TAKEOVER_KEYSWITCH", real)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    argv = _windows(sink)[0]["argv"]
+    cfg = tmp_path / "kscfg"
+    cfg.mkdir()
+    env = {"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"], "KEYSWITCH_CONFIG_DIR": str(cfg)}
+    r = subprocess.run([argv[0], argv[1], "--dry-run", *argv[2:]], capture_output=True,
+                       text=True, timeout=60, env=env)
+    assert r.returncode == 0, r.stderr
+    line = [ln for ln in r.stdout.splitlines() if ln.startswith("argv: ")][0]
+    assert line.startswith("argv: claude ") and "handoff.md" in line
+    assert line.endswith(f"--session-id {argv[5]}")
