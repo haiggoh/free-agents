@@ -229,6 +229,30 @@ def test_lane_caused_failures_still_recorded(monkeypatch, tmp_path):
     assert "failed since" in listing, listing
 
 
+# 2026-12-11 Laguna S re-check, verbatim: the RAM preflight refused the load (host capacity,
+# transient); its own prose contains "stall", which classified it as a lane failure.
+RAM_REFUSAL = ("Hotswap failed (exit 1): …     C) close a live local session (that frees its server "
+               "AND its client)\n      D) proceed anyway — only if you know the numbers are wrong. "
+               "Risk: an unrecoverable stall.\n\n🛑 Not launching laguna-fast on port 8000 — see the "
+               "RAM preflight above.\n   Nothing was killed. Free memory yourself, or retry once a "
+               "server exits.\n   Override with LA_SKIP_RAM_PREFLIGHT=1 if you are certain the "
+               "numbers are wrong.")
+
+
+def test_ram_preflight_refusal_not_recorded_as_failure(monkeypatch, tmp_path):
+    rec, listing = _plant_ok_then_fail(monkeypatch, tmp_path, RAM_REFUSAL)
+    assert "last_fail" not in rec, rec   # the host was full, the lane never ran
+    assert "verified" in listing and "failed" not in listing, listing
+
+
+def test_ram_preflight_refusal_status_class(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs())
+    Stub(monkeypatch, {("p1", "m1"): [("fail", RAM_REFUSAL)]})
+    _rc, _out, err = run_capture({"prompt": "x"}, env)
+    assert "FA_STATUS: LANE_FAILED A host-capacity" in err, err
+    assert fat._error_class(RAM_REFUSAL) == "host-capacity"
+
+
 def test_error_class_units():
     assert fat._error_class("✖ REMOTE gemini failed: [transient] HTTP 503 — [{") == "transient"
     assert fat._error_class("✖ REMOTE openrouter failed: [payment] HTTP 402 x") == "payment"

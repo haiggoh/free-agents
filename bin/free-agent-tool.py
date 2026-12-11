@@ -60,7 +60,7 @@ starts with "-" is refused (exit 2) rather than taken as a flag.
 
 Status lines (stderr; stdout stays envelope-only):
   FA_STATUS: LANE_FAILED <id> <error-class>   per failed attempt (class: http-429 | transient | payment | quota |
-                                               timeout | conn | stall | error)
+                                               host-capacity | timeout | conn | stall | error)
   FA_STATUS: DONE <served-id> <pool>          exactly once when a lane answered
   FA_STATUS: FAILED <reason>                  final when no lane answered (all-lanes-failed | wall-clock-cap | pool-boundary)
   Watch the TERMINAL states with: watch-until --file-regex LOG 'FA_STATUS: (FAILED|DONE)' — the verdict
@@ -1084,6 +1084,9 @@ def _error_class(msg) -> str:
         return "payment"
     if "[quota]" in m:
         return "quota"
+    # before "stall": the RAM preflight's refusal prose says "unrecoverable stall" (2026-12-11)
+    if "ram preflight" in m:
+        return "host-capacity"
     if "timed out" in m or "timeout" in m:
         return "timeout"
     if "refused" in m or "connection" in m:
@@ -1221,11 +1224,12 @@ def execute_plan(plan, full_prompt, env, policy, *, role=None, start_index=0,
                         note(f"free-agents: cut at caller cap {f['caller']:g}s; "
                              f"tier {f['tier']} allows {f['tier_v']:g}s")
             # only lane-caused failures write last_fail — a transient 429/5xx/402/quota, a
-            # conn error, or a timeout cut by a caller cap must NOT write the lane off in
-            # --list (recreates shapes A/B)
+            # conn error, a full host (RAM preflight refusal), or a timeout cut by a caller cap
+            # must NOT write the lane off in --list (recreates shapes A/B)
             cap_cut = bool(flag_for) and any(f["name"] == flag_for
                                              for f in policy.get("_cap_flags") or [])
-            if cls not in ("http-429", "conn", "transient", "payment", "quota") and not cap_cut:
+            if (cls not in ("http-429", "conn", "transient", "payment", "quota", "host-capacity")
+                    and not cap_cut):
                 record_verification(env, entry["id"], ok=False,
                                     payload_bytes=len(full_prompt.encode("utf-8", "replace")))
             if on_event:
