@@ -13,19 +13,17 @@
 
 ## [0.77.0] — 2026-12-10 — paid-key takeover: switch a walled session to a key with headroom
 
-When a session hit the JoyIA budget wall, free-agents always handed the work to a FREE session,
-even when another of your JoyIA keys still had plenty of budget. It also held some takeovers for
-10 minutes on a guess that the wall was premature. Three bugs meant the key-switch helper
-(`joyia-keyswitch`) was never actually consulted.
+When a session hit the gateway's budget wall, free-agents always handed the work to a FREE session,
+even when another of your gateway keys still had plenty of budget. It also held some takeovers for
+10 minutes on a guess that the wall was premature. Three bugs meant the key-switch helper was never actually consulted.
 
 ### Added
-- **Paid takeover on a key with headroom.** With joyia-keyswitch 0.3.0 installed, a walled session
+- **Paid takeover on a key with headroom.** With the key-switch helper (0.3.0) installed, a walled session
   switches to the first key in your keyswitch order that still has at least $10 left (checked
-  against the gateway's own per-key spend). A `joyia agent claude` session gets a new window
+  against the gateway's own per-key spend). A session started by the gateway's launcher CLI gets a new window
   running `--resume <id> --fork-session` on that key, from the same folder (a fresh session
   reading the handoff when its context is over 400 000 tokens, `FA_PAID_RESUME_MAX_CTX`). A
-  session started through `claude-projects --profile <p>` reopens through the same profile. A
-  `joyia-keyswitch launch` session keeps its window: the notice names the new key and your
+  session started through `claude-projects --profile <p>` reopens through the same profile. A session started by the key-switch helper's launcher keeps its window: the notice names the new key and your
   next message continues there. Close the old window after a paid takeover: the successor is a
   fork with its own session id.
 - **The wall verdict decides the hold.** A wall the gateway confirms (the key's spend is within
@@ -33,7 +31,7 @@ even when another of your JoyIA keys still had plenty of budget. It also held so
   Without a gateway answer, the same-key evidence of 0.75.0 decides.
 - The spool records `#fa-keyswitch-session`, `#fa-launch-profile`, `#fa-launch-via`.
 - The keyswitch consult waits up to 5 s by default (was 3 s; `FA_KEYSWITCH_TIMEOUT_S`, range 2–5):
-  keyswitch 0.3.0 reads the gateway's spend (≤ 2 s) and joyia, and a cut-short consult falls back.
+  keyswitch 0.3.0 reads the gateway's spend (≤ 2 s) and the gateway CLI, and a cut-short consult falls back.
 - **Takeovers open in a Herdr tab when the walled session ran in one.** The successor (paid or
   free) gets a new tab in the same Herdr space instead of a Terminal window, through
   `hc run --bg --keep --no-parent` and your interactive zsh. The tab id is checked at capture
@@ -44,7 +42,7 @@ even when another of your JoyIA keys still had plenty of budget. It also held so
 ### Fixed
 - **keyswitch was never found by the launchd watcher** (F2): it searched PATH only, and launchd's
   PATH has no `~/.local/bin`. It now tries `FA_KEYSWITCH_BIN`, then PATH, then
-  `~/.local/bin/joyia-keyswitch`. All 72 consults in `hook.log` said "no joyia-keyswitch on PATH".
+  the helper's `~/.local/bin` install. All 72 consults in `hook.log` said the key-switch helper was not on PATH.
 - **A found keyswitch could not read the spool** (F3, fixed on the keyswitch side in 0.3.0): it
   expected one header line; spools carry up to three since 0.72.1.
 - **The hold backstop never ran** (F4): it did `import takeover_hold`, but the file is
@@ -52,7 +50,7 @@ even when another of your JoyIA keys still had plenty of budget. It also held so
   path. No hold was overdue when this shipped, so nothing old is released by the upgrade.
 
 ### Unchanged for you if
-You have one JoyIA key, or no joyia-keyswitch: no verdict comes back, and the free takeover of
+You have one gateway key, or no key-switch helper: no verdict comes back, and the free takeover of
 0.76.0 runs exactly as before.
 
 ## [0.76.0] — 2026-12-09 — no lineage Stop hook; a lineage never ends with nobody driving
@@ -402,7 +400,7 @@ the user switches it on.
 ## [0.72.0] — 2026-12-06 — Takeover coordination: keyswitch consult, no stale successors, readable handovers
 
 ### Added
-- **Consult joyia-keyswitch before claiming a budget wall** (`bin/budget-wall-capture.py`): after classify + loopback check and before the `.seen` O_EXCL claim, `joyia-keyswitch check --from-payload <spool>` runs with a hard timeout (`FA_KEYSWITCH_TIMEOUT_S`, default 3 s, range [2, 5]; `FA_KEYSWITCH_BIN` override, set-but-missing aborts loudly). rc 0 (swapped) / 3 (Team= stop) → no package, spool consumed, verdict logged + noticed; rc 4 (handover) and every fail-open case (absent binary, timeout, OSError, rc 1/2) → today's path unchanged, one log line. A wall naming `Team=` is skipped even without keyswitch. `fa-takeover auto` re-reads the verdict file (`KEYSWITCH_CONFIG_DIR`/`~/.config/joyia-keyswitch/verdicts/<wall-id>`) right before opening the window and aborts — releasing the claim, recording `ABORTED_BY_KEYSWITCH` — when a swap/stop landed in between.
+- **Consult the key-switch helper before claiming a budget wall** (`bin/budget-wall-capture.py`): after classify + loopback check and before the `.seen` O_EXCL claim, the key-switch helper's `check --from-payload <spool>` runs with a hard timeout (`FA_KEYSWITCH_TIMEOUT_S`, default 3 s, range [2, 5]; `FA_KEYSWITCH_BIN` override, set-but-missing aborts loudly). rc 0 (swapped) / 3 (Team= stop) → no package, spool consumed, verdict logged + noticed; rc 4 (handover) and every fail-open case (absent binary, timeout, OSError, rc 1/2) → today's path unchanged, one log line. A wall naming `Team=` is skipped even without keyswitch. `fa-takeover auto` re-reads the verdict file (`KEYSWITCH_CONFIG_DIR`/`<helper config dir>/verdicts/<wall-id>`) right before opening the window and aborts — releasing the claim, recording `ABORTED_BY_KEYSWITCH` — when a swap/stop landed in between.
 - **No stale or orphaned successors** (`bin/fa-takeover`): a source that replied after its own wall is skipped (`SOURCE_RECOVERED`, claim released so a later wall launches); a window that opened but whose successor never started releases the claim (`NOT_STARTED`, only when the claim still names that package); terminal outcomes (`not_launched`/`aborted_by_keyswitch`) are never relabelled; a late successor upgrades a timeout record to DELIVERED+READ; the claim is re-read before the retire-rename so a stale racer cannot steal the winner's fresh claim.
 - **Human-legible takeovers** (`bin/fa_capture.py`, `bin/fa-takeover`): the title follows the `/resume` picker precedence (customTitle field on any record → aiTitle → summary → first meaningful prompt → `session <id8>`; a generic `<user>-<suffix>` customTitle is skipped), re-implemented locally. Project/branch come from the session's git state (cwd repo, else the repo of the most recent tool-input file_path, else cwd basename; transcript `gitBranch` fallback). The auto launch prompt leads `Continue <project> (<branch>) — <title>`, the Terminal tab gets custom title `📡 takeover: <project> (<branch>) — <title>`, the handoff H1 is `# Takeover of <title> (<project>, <branch>) — from session <id8>`, package dirs keep the `tk-<stamp>-<hex8>` prefix (every lookup globs `tk-*`) and append `-<project>-<slug>`, and `fa-takeover list` shows title/project/branch. Titles and project names are secret-scanned at capture AND re-scanned fail-closed at launch, so a key-shaped string never reaches the manifest, prompt, window title or directory name.
 - **The opt-out setting governs the watcher on every install** (`bin/takeover_watch.py::ensure_watcher`, called from the SessionStart hook — not the `--from-watcher` leg): setting ON and (agent missing, or the plist not pointing at the versionless runner) → install + one visible notice; OFF and installed → uninstall + one notice; otherwise silent. A failed `launchctl bootstrap` now raises (CLI exit 2) instead of reading as success. `FA_ENSURE_WATCHER=0` is the documented test fence so hook tests with a tmp HOME never reach the real launchctl. The menu row's label and key (`i`) are one constant each in `bin/session_menu_state.py`, read by csl, the SessionStart notice and the README.
@@ -3674,9 +3672,9 @@ number cannot masquerade as current. Known lever: `mcp=all|none` (→ `LA_REMOTE
 The live measurement receipt lands with the Task 11 level proposal, which stops for user
 approval per the plan.
 
-### Docs — the JoyIA safeguards pass-through request (DRAFT, not sent)
+### Docs — the gateway safeguards pass-through request (DRAFT, not sent)
 
-`docs/joyia/2026-10-25-safeguards-passthrough-request.md` — the [decided] follow-up to the
+The draft request in `docs/` — the [decided] follow-up to the
 not-eligible verdict (0.43.5): the gateway should pass `safeguards` / `safeguard_results`
 through unchanged so auto mode's safety checks stop billing as normal token usage. Evidence
 cited from the cached verdict; presented to the user for sending — this session sends nothing.
@@ -3703,7 +3701,7 @@ cited from the cached verdict; presented to the user for sending — this sessio
 
 ### Docs — the eligibility verdict, measured and documented
 
-- **NOT-ELIGIBLE on the JoyIA gateway: auto mode's safety checks are billed.** The evidence is
+- **NOT-ELIGIBLE on the company LLM gateway: auto mode's safety checks are billed.** The evidence is
   cross-validated, not inferred: budget-tally's 9-day least-squares fit against the gateway's own
   cost counter ($0.0265 per classifier call, rms $2.85/day, 2026-09-15..26), auto-mode-classifier
   error dumps measuring 60–97k tokens per call, and today's ledger estimate (0.0795 = exactly
@@ -3717,8 +3715,7 @@ cited from the cached verdict; presented to the user for sending — this sessio
 
 ### Fixed
 
-- **The eligibility probe survives the credential command's banner.** `joyia agent claude
-  --setup-only --json` wraps its JSON in an ANSI-decorated preamble, so the probe refused with
+- **The eligibility probe survives the credential command's banner.** The gateway's credential command (`--setup-only --json`) wraps its JSON in an ANSI-decorated preamble, so the probe refused with
   "printed no JSON"; it now extracts the first balanced JSON object from the output (tested
   against a banner-prefixed fixture) and its CLI runner returns what probe() expects. First
   real run (user-authorized): verdict `unknown` — no system notice in the stream, and absence
@@ -7030,7 +7027,7 @@ Thin wrapper calling `install/local-model-manifest.py backfill` for common opera
 ### Fixed — argument parsing + explicit MCP patterns + dry-run preflight option
 
 - **csl argument parsing fixed**: Changed from single `case` to `while` loop so multiple flags work (`csl --enable-mcp --dry-run`). Previously only the first flag was processed.
-- **Explicit MCP patterns (not wildcard)**: Replaced `mcp__*` with explicit per-server patterns for all 19 configured MCP servers (adobe-for-creativity, context7, openai-developers, vercel, greptile, linear, expo, imessage, circleback, fakechat, mintlify, exa, browser-use, render, github, magnific, blender, davinci-resolve, joyia). Claude Code does not support wildcards in allow rules.
+- **Explicit MCP patterns (not wildcard)**: Replaced `mcp__*` with explicit per-server patterns for all 19 configured MCP servers (adobe-for-creativity, context7, openai-developers, vercel, greptile, linear, expo, imessage, circleback, fakechat, mintlify, exa, browser-use, render, github, magnific, blender, davinci-resolve, and one internal company server). Claude Code does not support wildcards in allow rules.
 - **launch-claude-agent.sh --dry-run-skip-preflight**: New flag/env `LA_DRY_RUN_SKIP_PREFLIGHT=1` to skip RAM preflight during dry-run for quick config inspection without the warning.
 - **RAM preflight runs during regular --dry-run** (correct behavior — warns about concurrent sessions that would block launch).
 - **Profile files updated**: Both `lean-local-general.json` and `lean-cloud-general.json` now list explicit `mcp__<server>__*` patterns instead of wildcard.
@@ -7044,7 +7041,7 @@ Thin wrapper calling `install/local-model-manifest.py backfill` for common opera
 - **Local blind-trust**: `launch-claude-agent.sh --enable-mcp` (or `LA_ENABLE_MCP=1`) generates blind-trust settings merging master + profile allowlists, includes `mcp__*`. `csl` gains `--enable-mcp` flag and `u` key in local picker for blind-trust MCP toggle.
 - **Remote blind-trust**: `remote-session.sh --enable-mcp` (or `LA_REMOTE_ENABLE_MCP=1`) does the same for free-API sessions. `csl remote` and remote picker (`m` key) allow MCP toggle in ALL auto-mode states including blind-trust.
 - **Inline allowlists removed**: Both launchers no longer duplicate the 400+ line inline allowlist; they read from portable JSON profiles at runtime.
-- **Wildcard `mcp__*`**: Instead of listing current servers (blender, davinci-resolve, joyia, adobe, filesystem, github), the wildcard admits any MCP tool added later.
+- **Wildcard `mcp__*`**: Instead of listing current servers (blender, davinci-resolve, an internal company server, adobe, filesystem, github), the wildcard admits any MCP tool added later.
 
 ### Fixed — remote picker MCP toggle in blind-trust
 
@@ -7630,7 +7627,7 @@ Milestones 4 and 5 were released with correct version strings and a green test s
 ### Changed
 
 - Local sessions now display actual model identity (e.g., Qwen alias) instead of compatibility spoof (Opus)
-- Cloud sessions remain unchanged (still show JoyIA mark)
+- Cloud sessions remain unchanged (still show gateway mark)
 - Free API sessions distinguishable from local sessions via session_kind
 
 ### Technical
@@ -8576,7 +8573,7 @@ linear and every commit is attributable).
 - **`bin/launch-local-auto-mode.sh`** — the standalone auto-mode harness: it warms a server that has
   a slot free for the classifier, launches straight into `--permission-mode auto`, and hands the
   session a first action chosen to exercise the classifier, so a run either proves local routing or
-  fails closed. Opt-in via `JOYIA_LOCAL_AUTO_CLASSIFIER=1`; the `csl` toggle covers everyday use.
+  fails closed. Opt-in via an environment variable documented in the README; the `csl` toggle covers everyday use.
 - `tests/test_csl_menu.sh` sections 5–9, covering the auto-mode default, the `CSL_AUTO_MODE=0`
   opt-out, the telemetry default and its `CSL_TELEMETRY=1` opt-in, both `a`/`t` toggles, and in every
   case the value the launcher actually receives rather than the menu text that describes it.
