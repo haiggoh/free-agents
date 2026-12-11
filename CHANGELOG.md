@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.79.1] — 2026-12-11 — fa-takeover: fresh paid successor launches via joyia-keyswitch
+
+- **Fixed: a paid takeover of a large session never started.** When the source context was too
+  big to resume as a fork, `fa-takeover` opened `joyia agent claude '<first prompt>' --session-id …`.
+  joyia (0.37.0) reads a positional argument as an unknown command and printed its help, and its
+  `-p` would make the session headless, so it has no way to pass an interactive first prompt.
+  That path now runs `joyia-keyswitch launch -- '<first prompt>' --session-id …`, which sets up
+  the same gateway env and starts `claude` with the prompt. The resume/fork path is unchanged.
+- New `FA_TAKEOVER_KEYSWITCH` overrides the keyswitch path; set but not executable aborts loudly.
+  With no keyswitch found, the takeover is refused and its claim released, instead of opening a
+  window that dies.
+- The old test pinned the broken argv. A new seam test feeds the built argv to the installed
+  keyswitch's real parser (dry run, `PATH=/usr/bin:/bin`).
+
 ## [0.79.0] — 2026-12-11 — dispatch guards: fail fast, no silent substitution, caps flagged
 
 A dispatch could fail in ways nobody saw: a watcher missed the failure, a caller's tight timeout
