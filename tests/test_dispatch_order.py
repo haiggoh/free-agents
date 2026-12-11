@@ -9,7 +9,6 @@ import contextlib
 import importlib.util
 import io
 import os
-import random
 import sys
 from pathlib import Path
 from unittest import mock
@@ -39,15 +38,16 @@ def fat(monkeypatch, tmp_path):
     monkeypatch.setattr(mod, "availability", lambda *a, **k: "")
     monkeypatch.setattr(mod, "local_fallback_entries", lambda env, role=None: list(FALLBACKS))
     monkeypatch.setattr(rate_limiter, "provider_headroom", lambda p: HEADROOM.get(p, 1.0))
+    monkeypatch.setattr(rate_limiter, "load_detected", lambda p, env=None: False)
     monkeypatch.setattr(provider_limits, "load", lambda: mock.Mock(model=lambda *a: None))
     monkeypatch.setenv("FREE_AGENTS_CONFIG_DIR", str(tmp_path))   # toggles OFF
     return mod
 
 
 def _ids(fat, seed, prefs=PREFS):
-    with mock.patch.object(fat, "_spread_rng", lambda: random.Random(seed)):
-        return [e["id"] for e in fat.candidates(prefs, {"ANTHROPIC_BASE_URL": "https://x.invalid"},
-                                                local_fallback=True)]
+    _ = seed
+    return [e["id"] for e in fat.candidates(prefs, {"ANTHROPIC_BASE_URL": "https://x.invalid"},
+                                            local_fallback=True)]
 
 
 def test_locals_never_precede_curated_order(fat):
@@ -58,24 +58,65 @@ def test_locals_never_precede_curated_order(fat):
         assert ids[5:] == [e["id"] for e in FALLBACKS], seed
 
 
-def test_spread_only_permutes_remote_slots(fat):
-    seen = {tuple(_ids(fat, s)[:3]) for s in range(200)}
-    assert len(seen) > 1, "the spread no longer spreads remote entries at all"
+def test_no_random_spread_without_throttle(fat):
+    # R1 (a): differing headrooms alone never reorder — 40 calls give the curated order always
+    curated = tuple([e["id"] for e in REMOTES + CURATED_LOCALS + FALLBACKS])
+    assert {tuple(_ids(fat, s)) for s in range(40)} == {curated}
 
 
-def test_no_spread_when_headrooms_equal(fat, monkeypatch):
+def test_throttled_provider_demoted_behind_unthrottled(fat, monkeypatch):
+    # R1 (b): only an actually-throttled provider (headroom <= 0.05 / active cooldown) moves —
+    # behind every unthrottled CURATED entry (curated locals included), before the unvetted pool
     import rate_limiter
+    monkeypatch.setattr(rate_limiter, "provider_headroom", lambda p: 0.0 if p == "p0" else 1.0)
+    prefs = {"order": REMOTES + CURATED_LOCALS}
+    ids = [e["id"] for e in fat.candidates(prefs, {"ANTHROPIC_BASE_URL": "https://x.invalid"})]
+    assert ids == ["r1", "r2", "cl0", "cl1", "r0"], ids
+
+
+def test_demotion_is_transient_per_dispatch(fat, monkeypatch):
+    # R1 (c): throttle state is read live on every call; once it clears the provider is back
+    import rate_limiter
+    state = {"throttled": True}
+    monkeypatch.setattr(rate_limiter, "load_detected",
+                        lambda p, env=None: state["throttled"] and p == "p0")
     monkeypatch.setattr(rate_limiter, "provider_headroom", lambda p: 1.0)
-    assert {tuple(_ids(fat, s)[:3]) for s in range(50)} == {("r0", "r1", "r2")}
+    prefs, env = {"order": REMOTES}, {"ANTHROPIC_BASE_URL": "https://x.invalid"}
+    assert [e["id"] for e in fat.candidates(prefs, env)] == ["r1", "r2", "r0"]
+    state["throttled"] = False
+    assert [e["id"] for e in fat.candidates(prefs, env)] == ["r0", "r1", "r2"]
+
+
+def test_demoted_remote_sits_at_the_pool_boundary(fat, monkeypatch):
+    # R1b (e, corrected by user 2026-12-09T02:13Z): demoted throttled entries go AFTER every
+    # unthrottled CURATED entry (remote or local) and BEFORE the first UNVETTED entry
+    import rate_limiter
+    monkeypatch.setattr(rate_limiter, "load_detected", lambda p, env=None: p == "p0")
+    monkeypatch.setattr(rate_limiter, "provider_headroom", lambda p: 1.0)
+    ids = _ids(fat, 0)
+    assert ids[:5] == ["r1", "r2", "cl0", "cl1", "r0"], ids
+    first_unvetted = next(i for i, e in enumerate(ids) if e.startswith("local-f"))
+    assert ids.index("r0") < first_unvetted, ids
+
+
+def test_task_exception_applies_on_top_of_demotion(fat, monkeypatch):
+    # R1 (d): the curated task exception refills in place on top of the demotion pass
+    import rate_limiter
+    monkeypatch.setattr(rate_limiter, "load_detected", lambda p, env=None: p == "p1")
+    monkeypatch.setattr(rate_limiter, "provider_headroom", lambda p: 1.0)
+    prefs = {"order": REMOTES,
+             "task_exceptions": {"validator": {"order": ["r2", "r0"], "evidence": "fixture"}}}
+    env = {"ANTHROPIC_BASE_URL": "https://x.invalid"}
+    ids = [e["id"] for e in fat.candidates(prefs, env, role="validator")]
+    assert ids == ["r2", "r0", "r1"], ids
 
 
 def test_list_matches_run(fat):
-    with mock.patch.object(fat, "_spread_rng", lambda: random.Random(11)):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), mock.patch.object(fat, "load_preferences", lambda env: PREFS):
-            want = [e["id"] for e in fat.candidates(PREFS, dict(os.environ), local_fallback=True)]
-            with mock.patch.object(sys, "argv", ["free-agent-tool.py", "--list"]):
-                fat.main()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), mock.patch.object(fat, "load_preferences", lambda env: PREFS):
+        want = [e["id"] for e in fat.candidates(PREFS, dict(os.environ), local_fallback=True)]
+        with mock.patch.object(sys, "argv", ["free-agent-tool.py", "--list"]):
+            fat.main()
     listed = [ln.split(".", 1)[1].split()[0] for ln in out.getvalue().splitlines()
               if ln.strip()[:1].isdigit()]
     assert listed == want[:len(listed)] and len(listed) >= 5, out.getvalue()

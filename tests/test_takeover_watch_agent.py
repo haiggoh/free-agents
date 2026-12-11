@@ -174,7 +174,7 @@ def test_dry_run_writes_nothing_and_calls_no_launchctl(tmp_path, monkeypatch):
 
 def test_takeover_watch_help():
     assert (REPO / "bin" / "takeover_watch.py").exists(), "bin/takeover_watch.py missing"
-    # fixed width: argparse wraps to COLUMNS and split "--dry-\nrun" under a narrow shell
+    # argparse wraps to the terminal width; a narrow one splits "--dry-\nrun" (red on main 2026-12-11)
     r = subprocess.run([sys.executable, str(REPO / "bin" / "takeover_watch.py"), "--help"],
                        capture_output=True, text=True, timeout=30,
                        env={**os.environ, "COLUMNS": "200"})

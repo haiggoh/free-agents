@@ -71,6 +71,11 @@ parsing, effort/token settings) before concluding the model "can't do it", and n
 bad run demote a model: latency alone is not a failure signal either (long waits can be
 warm-up, not death).
 
+**Check the envelope's provenance fields** (2026-12-08 dispatch guards): `served_by` / `pool` /
+`substituted` — a `substituted: true` result was NOT served by the requested lane; report that,
+never silently accept a swap. And `cap_note` names any caller cap that cut a timeout: that
+verdict is the cap cutting the lane, not the lane failing.
+
 ## Universal application
 This skill applies to **any** handoff: local models, cloud subagents, or external scripts. The principle is identical: capture truth, delegate, compare, and enforce a ceiling.
 

@@ -556,13 +556,14 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         # 2026-10-28) and retired ids are filtered even if listed (0.49.7 H5).
         # 2026-11-18: deepseek-ai/deepseek-v4.1-flash is gone too (NVIDIA 410 EOL
         # 2026-11-16T08:00:00Z) — same rule, chain is now three fallbacks.
+        # 2026-12-08 T6-1: nvidia-nemotron-3-ultra is EXCLUDED (ri-picked-up-92, user decision
+        # 2026-12-07) — removed from session_fallbacks in prefs, so the chain is two fallbacks.
         self.assertEqual(models, ['nvidia_nim/mistralai/mistral-large-4-1t-a52b',
-                                  'nvidia_nim/stepfun-ai/step-5-preview',
-                                  'nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b'])
+                                  'nvidia_nim/stepfun-ai/step-5-preview'])
         # Every spoofed id AND the generic "*" key (measured: a "claude-*" key does not match a
         # subagent id such as claude-haiku-9) list the chain in order.
-        self.assertIn('"*": ["la-fallback-1", "la-fallback-2", "la-fallback-3"]', block)
-        self.assertIn('"claude-opus-5-5": ["la-fallback-1", "la-fallback-2", "la-fallback-3"]', block)
+        self.assertIn('"*": ["la-fallback-1", "la-fallback-2"]', block)
+        self.assertIn('"claude-opus-5-5": ["la-fallback-1", "la-fallback-2"]', block)
         self.assertNotIn('"claude-*":', block)
         # A throttled model fails over at once instead of retrying itself three times.
         self.assertIn('    RateLimitErrorRetries: 0\n', text)
@@ -571,8 +572,8 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
 
     def test_fallbacks_reuse_the_model_specific_params(self):
         text, _ = self._write_cfg(model='z-ai/glm-5.3-flash')
-        ultra = text.split('  - model_name: "la-fallback-3"\n', 1)[1].split('  - model_name:', 1)[0]
-        self.assertIn('enable_thinking: false', ultra.split('litellm_settings:')[0])
+        step5 = text.split('  - model_name: "la-fallback-2"\n', 1)[1].split('  - model_name:', 1)[0]
+        self.assertIn('stepfun-ai/step-5-preview', step5)
         mistral = text.split('  - model_name: "la-fallback-1"\n', 1)[1].split('  - model_name:', 1)[0]
         self.assertIn('mistralai/mistral-large-4-1t-a52b', mistral)   # 2026-10-31: Le Chonk leads
         self.assertIn('      api_key: os.environ/NVIDIA_API_KEY\n', mistral)

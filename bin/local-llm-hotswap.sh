@@ -290,22 +290,30 @@ _require_backend_bin() {
     exit 1
 }
 
+# --- readiness gate: one real minimal generation, retried until the deadline (2026-12-08
+# dispatch guards T5-1): a slow first generation (23 s measured on 2026-12-08) gets the
+# REMAINING window as --max-time — never a fixed short cap — and a failure at the deadline is
+# FATAL (the caller exits 1 before SUCCESS_PORT). /v1/models answering 200 is not readiness.
 _preflight_warmup() {
-    local port="$1" spoof="$2" timeout="${3:-$(( ${LA_SERVER_TIMEOUT_S:-300} / 4 ))}"
-    [ "${LA_HOTSWAP_PREFLIGHT:-1}" = "0" ] && return 0
-    local start=$SECONDS resp code ms
-    resp=$(curl -s --max-time "$timeout" -X POST "http://localhost:$port/v1/chat/completions" \
-        -H "Content-Type: application/json" \
-        -d "{\"model\":\"$spoof\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":3}") || true
-    ms=$(( (SECONDS - start) * 1000 ))
-    code=$(printf '%s' "$resp" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("choices",[{}])[0].get("finish_reason","?"))' 2>/dev/null || echo "?")
-    if [ "$code" = "?" ] || [ -z "$code" ]; then
-        echo "⚠️  Preflight warmup FAILED (finish_reason=$code, ${ms}ms) — server may still be initializing."
-        echo "   First caller turn may pay the full cold-prefill penalty."
-        return 1
-    fi
-    echo "✅ Preflight warmup OK (finish_reason=$code, ${ms}ms)"
-    return 0
+    local port="$1" spoof="$2" label="${3:-server}"
+    local timeout="${HOTSWAP_LOADED_TIMEOUT:-${HOTSWAP_READY_TIMEOUT:-480}}"
+    [ "${LA_HOTSWAP_PREFLIGHT:-1}" = "0" ] && { echo "✅ $label ready (preflight disabled)"; return 0; }
+    local deadline=$(( SECONDS + timeout )) resp
+    while :; do
+        local remaining=$(( deadline - SECONDS ))
+        [ "$remaining" -le 0 ] && break
+        resp=$(curl -s --max-time "$remaining" -X POST "http://localhost:$port/v1/chat/completions" \
+            -H "Content-Type: application/json" \
+            -d "{\"model\":\"$spoof\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":3}" 2>/dev/null) || resp=""
+        if grep -q '"choices"' <<< "$resp"; then
+            echo "✅ $label ready — a real generation answered"
+            return 0
+        fi
+        [ "$remaining" -le 0 ] && break
+        sleep 2
+    done
+    echo "❌ $label not ready — no real generation within ${timeout}s (port $port, last: ${resp:0:200})" >&2
+    return 1
 }
 
 # --- Memory guard: per-model KV precision (Phase 4 plumbing) ------------------------------------
@@ -587,7 +595,7 @@ if [ "$SERVE" = "rapid" ]; then
 
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$RAPID_PID" "$SPOOF_PRIMARY"
     tail -n 12 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
     _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
@@ -655,8 +663,8 @@ if [ "$SERVE" = "omlx" ]; then
     mv -f "$OMLX_META.tmp.$$" "$OMLX_META"
 
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$OMLX_PID" "$SPOOF_PRIMARY"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
     tail -n 12 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
     _succeed "$TARGET_PORT" 1
     exit 0
@@ -718,11 +726,13 @@ if [ "$SERVE" = "moespresso" ]; then
     _wait_ready_generate() {
         local port="$1" logf="$2" label="${3:-server}" pid="${4:-}"
         local timeout="${HOTSWAP_READY_TIMEOUT:-480}"
-        local deadline=$(( SECONDS + timeout )) resp
-        until resp=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$port/v1/chat/completions" \
+        local deadline=$(( SECONDS + timeout )) resp remaining=$timeout
+        until resp=$(curl -s --max-time "$remaining" -X POST "http://127.0.0.1:$port/v1/chat/completions" \
                      -H "Content-Type: application/json" \
                      -d '{"model":"__readiness__","messages":[{"role":"user","content":"hi"}],"max_tokens":1}') \
               && grep -q '"choices"' <<<"$resp"; do
+            remaining=$(( deadline - SECONDS ))
+            [ "$remaining" -lt 5 ] && remaining=5   # T5-4: never a fixed 5 s cap on a slow first generation
             if (( SECONDS >= deadline )); then
                 { echo "❌ $label startup FAILED — no completion from port $port after ${timeout}s (log $logf)"
                   if [ -n "$pid" ]; then kill -0 "$pid" 2>/dev/null \
@@ -735,7 +745,7 @@ if [ "$SERVE" = "moespresso" ]; then
     }
     _wait_ready_generate "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$MOE_PID"
     tail -n 12 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
     _succeed "$TARGET_PORT" 1
     exit 0
@@ -750,7 +760,7 @@ if [ "$SERVE" = "mlx_lm" ]; then
         --max-tokens 4096 > "$LOG_FILE" 2>&1 &
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$!" "$MODEL_DIR"
     echo "ℹ️  $MODEL_NAME model id = $MODEL_DIR  (use as the 'model' field when dispatching)"
-    _preflight_warmup "$TARGET_PORT" "$MODEL_DIR"
+    _preflight_warmup "$TARGET_PORT" "$MODEL_DIR" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$MODEL_DIR"
     _succeed "$TARGET_PORT" 1; exit 0
 fi
@@ -806,7 +816,7 @@ if [ "$CUDA_TIER" = "A" ]; then
 
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$VLLM_PID" "$SPOOF_PRIMARY"
     tail -n 8 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
     _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
@@ -834,7 +844,7 @@ if [ "$CUDA_TIER" = "B" ]; then
         EXL2_PID=$!
         wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$EXL2_PID" "$SPOOF_PRIMARY"
         tail -n 8 "$LOG_FILE"
-        _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+        _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
         echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
         _succeed "$TARGET_PORT" 1
         [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
@@ -893,7 +903,7 @@ if [ "$CUDA_TIER" = "B" ]; then
 
         wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$VLLM_PID" "$SPOOF_PRIMARY"
         tail -n 8 "$LOG_FILE"
-        _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+        _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
         echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
         _succeed "$TARGET_PORT" 1
         [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
@@ -964,7 +974,7 @@ if [ "$CUDA_TIER" = "B" ]; then
 
         wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$LLAMA_PID" "$SPOOF_PRIMARY"
         tail -n 8 "$LOG_FILE"
-        _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+        _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
         echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
         _succeed "$TARGET_PORT" 1
         [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
@@ -1003,7 +1013,7 @@ if [ "$CUDA_TIER" = "C" ] || [ "$LA_HARDWARE" = "cpu-only" ]; then
 
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$LLAMA_PID" "$MODEL_DIR"
     tail -n 8 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$MODEL_DIR"
+    _preflight_warmup "$TARGET_PORT" "$MODEL_DIR" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$MODEL_DIR"
     _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
@@ -1028,7 +1038,7 @@ if [ "$SERVE" = "sglang" ]; then
     SGL_PID=$!
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$SGL_PID" "$SPOOF_PRIMARY"
     tail -n 8 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
     _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
@@ -1051,7 +1061,7 @@ if [ "$SERVE" = "exl2" ]; then
     EXL2_PID=$!
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$EXL2_PID" "$SPOOF_PRIMARY"
     tail -n 8 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
     _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
@@ -1083,7 +1093,7 @@ echo "🚀 Launching $MODEL_NAME on free port $TARGET_PORT  (🧠 thinking: $VLL
 nohup "$LA_VENV/vllm-mlx" serve --models-config "$TMP_CONFIG" --port "$TARGET_PORT" "${EXTRA_ARGS[@]}" > "$LOG_FILE" 2>&1 &
 wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$!" "$SPOOF_PRIMARY"
 tail -n 8 "$LOG_FILE"
-_preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+_preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
 echo "DISPATCH_MODEL=$MODEL_NAME"
 _succeed "$TARGET_PORT" 1
 [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"

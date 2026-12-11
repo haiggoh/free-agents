@@ -286,10 +286,14 @@ def test_rate_limited_lane_gets_patient_timeout_only_under_detected_load(monkeyp
     state.write_text(json.dumps({"cooldown_until": time.time() + 600, "consecutive_429s": 1}))
     env = make_env(tmp_path, _prefs_nv_gg(), providers=("nvidia", "gemini"),
                    LA_NVIDIA_THROTTLE_STATE=str(state))
-    stub = Stub(monkeypatch, {("nvidia", "m-nv"): [("fail", "429")], ("gemini", "m-gg"): [("ok", "gg")]})
+    stub = Stub(monkeypatch, {("gemini", "m-gg"): [("fail", "boom")],
+                              ("nvidia", "m-nv"): [("ok", "nv answer")]})
     rc, _out, _ = run_capture({"prompt": "x"}, env)
     assert rc == 0
-    nv, gg = stub.calls
+    gg, nv = stub.calls
+    # R1: an actively throttled provider is demoted behind the unthrottled ones (transient),
+    # but still attempted — and still auto-gets the patient timeout while the cooldown is active
+    assert [c["provider"] for c in stub.calls] == ["gemini", "nvidia"], stub.calls
     assert (nv["provider"], nv["timeout_s"], nv["stall_s"]) == ("nvidia", 1800, 600), \
         "nvidia attempt auto-gets the patient timeout while the cooldown is active"
     assert (gg["provider"], gg["timeout_s"], gg["stall_s"]) == ("gemini", 900, 300), \
