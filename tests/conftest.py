@@ -200,6 +200,22 @@ def _sandbox_free_agents_config_dir(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _sandbox_joyia_keyswitch(tmp_path_factory, monkeypatch):
+    """EVERY test runs with joyia-keyswitch's state and joyia's key store out of reach.
+    Measured 2026-12-11: budget-wall tests that did not stub keyswitch spawned the REAL
+    ~/.local/bin/joyia-keyswitch, which wrote verdicts (sess-a-2, sess-rel-cwd-2, …) into the
+    user's ~/.config/joyia-keyswitch — and a `switch` verdict lands only after
+    `joyia keys default|link` succeeded, so tests repointed real joyia keys. A test that needs
+    its own keyswitch or joyia still sets FA_KEYSWITCH_BIN / JOYIA_BIN itself."""
+    d = tmp_path_factory.mktemp("joyia-keyswitch")
+    stub = d / "joyia-refuses"
+    stub.write_text("#!/bin/sh\necho 'joyia is fenced in tests' >&2\nexit 97\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("KEYSWITCH_CONFIG_DIR", str(d / "config"))
+    monkeypatch.setenv("JOYIA_BIN", str(stub))
+
+
+@pytest.fixture(autouse=True)
 def _reassert_live_state_fences(monkeypatch):
     """F1: re-assert the run-level fences for EVERY test — a test that sets an override on
     os.environ directly and pops it on cleanup (test_cycle_ui_0554.py BackendUpgradeToggles,
