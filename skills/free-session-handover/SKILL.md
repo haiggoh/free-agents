@@ -104,8 +104,7 @@ measured failure: `references/operational-notes.md`.
 
 A running successor can be messaged directly: `ToolSearch select:SendMessage` → `ListAgents {}` →
 `SendMessage {"to": "<name> [short-id]", …}` (lands as a `<cross-session-message>` turn; delivered
-≠ read). Recipe, caveats, where the tools are absent: `references/operational-notes.md`
-§Cross-session messaging.
+≠ read). See `references/operational-notes.md` §Cross-session messaging, §Peer splits, §New key (0218 0242).
 
 ## Standing rules template (paste into the handoff)
 

@@ -58,6 +58,31 @@ def test_locals_never_precede_curated_order(fat):
         assert ids[5:] == [e["id"] for e in FALLBACKS], seed
 
 
+def test_obs0162_role_filters_unpinned_default_lanes(fat):
+    prefs = {"order": [dict(r) for r in REMOTES]
+             + [{"id": "only-reasoner", "kind": "remote", "provider": "p9", "model": "m",
+                 "display": "only-reasoner", "roles": ["reasoner"]}]}
+    env = {"ANTHROPIC_BASE_URL": "https://x.invalid"}
+    ids = [e["id"] for e in fat.candidates(prefs, env, role="validator")]
+    assert "only-reasoner" not in ids and ids == ["r0", "r1", "r2"], ids
+    # an explicit --lanes pin still works and is NOT role-filtered
+    pinned = [e["id"] for e in fat.candidates(prefs, env, role="validator", lanes=["only-reasoner"])]
+    assert pinned == ["only-reasoner"], pinned
+    # a role NO entry lists (all entries tagged, none matching) falls back to the
+    # unfiltered order — the role_matched warning path, never an empty dispatch
+    all_tagged = {"order": [dict(r, roles=["operator"]) for r in REMOTES]
+                  + [{"id": "only-reasoner", "kind": "remote", "provider": "p9", "model": "m",
+                      "display": "only-reasoner", "roles": ["reasoner"]}]}
+    unmatched = [e["id"] for e in fat.candidates(all_tagged, env, role="nosuchrole")]
+    assert "only-reasoner" in unmatched and len(unmatched) == 4, unmatched
+
+
+def test_obs0162_resolved_order_is_announced(fat, capsys):
+    fat.announce_order([{"id": "a"}, {"id": "b"}], role="validator")
+    err = capsys.readouterr().err
+    assert "dispatch order" in err and "role=validator" in err and "a > b" in err, err
+
+
 def test_no_random_spread_without_throttle(fat):
     # R1 (a): differing headrooms alone never reorder — 40 calls give the curated order always
     curated = tuple([e["id"] for e in REMOTES + CURATED_LOCALS + FALLBACKS])

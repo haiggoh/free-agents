@@ -75,6 +75,23 @@ Routing: cloud:tool use, not delegatable
 ## Task 2: Beta — cloud:review
 """
 
+PLAN_PHASE_GROUP_OVER_TAGGED_TASKS = """# Plan
+## Phase 0 — forced preflight
+## Phase 1 — implementation
+### Task 1: Alpha — free:dispatch
+body
+### Task 2: Beta — cloud:spec
+body
+"""
+
+PLAN_UNTAGGED_LEVEL3_TASK = """# Plan
+## Phase 0
+### Task 1: Alpha — free:dispatch
+body
+### Task 2: Beta
+body
+"""
+
 
 class DecideTests(unittest.TestCase):
     def setUp(self):
@@ -109,6 +126,17 @@ class DecideTests(unittest.TestCase):
         self.assertIsNotNone(reason)
         self.assertIn("tasks without a route tag", reason)
         self.assertIn("## Task 2: Beta", reason)
+
+    def test_phase_group_headings_are_not_tasks(self):
+        # obs 0199: with ### Task headings present, ## Phase groups are containers, not
+        # tasks — counting them forced tags onto plan-airtight's mandatory Phase 0.
+        self.assertIsNone(guard.decide(str(self.plan), PLAN_PHASE_GROUP_OVER_TAGGED_TASKS, self.env()))
+
+    def test_untagged_level3_task_still_denied_and_named(self):
+        # obs 0199: the container fix must not swallow a genuinely untagged ### Task.
+        reason = guard.decide(str(self.plan), PLAN_UNTAGGED_LEVEL3_TASK, self.env())
+        self.assertIsNotNone(reason)
+        self.assertIn("### Task 2: Beta", reason)
 
     def test_tag_in_first_list_item_counts(self):
         self.assertIsNone(guard.decide(str(self.plan), PLAN_TAG_IN_LIST, self.env()))

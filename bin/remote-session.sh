@@ -13,6 +13,9 @@
 #   remote-session.sh --list               # print the remote roster and key status
 #   remote-session.sh --verify <alias>     # check credential + model id live, launch nothing
 #   remote-session.sh --dry-run <alias>    # print the plan and the env, start nothing
+#   remote-session.sh --result-file F ...   # write ONLY the result envelope JSON to F; exit 1
+#                                           # when the provider closed the stream mid-response
+#                                           # (obs 0226: the [free-agents] marker in result text)
 #   remote-session.sh --stop               # stop ORPHANED proxies (their session has exited)
 #   remote-session.sh --stop <port> [--force]  # one proxy; --force even if its session is alive
 #   remote-session.sh --swap-model <port> <alias> [--force]
@@ -2008,6 +2011,8 @@ while [[ $# -gt 0 ]]; do
         --remote-model)   [[ $# -ge 2 ]] || { echo 'remote-session: --remote-model needs an ID' >&2; exit 2; }
                           REMOTE_MODEL="$2"; _valid_model "$REMOTE_MODEL" || exit 2; shift 2 ;;
         --dry-run)        DRY_RUN=1; shift ;;
+        --result-file)    [[ $# -ge 2 ]] || { echo 'remote-session: --result-file needs a path' >&2; exit 2; }
+                          LA_RESULT_FILE="$2"; shift 2 ;;
         --include-trials) INCLUDE_TRIALS=1; shift ;;
         --local-capable-shown) LOCAL_CAPABLE_SHOWN=1; shift ;;
         --show-paid-only) SHOW_PAID_ONLY_MODELS=1; shift ;;
@@ -3128,15 +3133,32 @@ fi
 # portability: cost-tracker must not require free-agents installed.
 export LA_REMOTE_PROXY_PORT_MIN LA_REMOTE_PROXY_PORT_MAX
 
-# For free_api sessions, wrap claude with telemetry wrapper to capture streaming token rate
-if [[ "${LA_SESSION_KIND:-}" == "free_api" && -x "$SCRIPT_DIR/la-remote-telemetry-wrapper.sh" ]]; then
-    # The wrapper expects: session_id followed by claude args
-    wrapped_cmd=("$SCRIPT_DIR/la-remote-telemetry-wrapper.sh" "$LA_SESSION_ID" "${claude_cmd[@]}")
-    ( _clear_provider_env
-    la_scrub_session_identity "${claude_cmd[@]}"
-    "${wrapped_cmd[@]}" )
-else
-    ( _clear_provider_env
-    la_scrub_session_identity "${claude_cmd[@]}"
-    "${claude_cmd[@]}" )
+_run_final_claude() {
+    # For free_api sessions, wrap claude with telemetry wrapper to capture streaming token rate
+    if [[ "${LA_SESSION_KIND:-}" == "free_api" && -x "$SCRIPT_DIR/la-remote-telemetry-wrapper.sh" ]]; then
+        # The wrapper expects: session_id followed by claude args
+        wrapped_cmd=("$SCRIPT_DIR/la-remote-telemetry-wrapper.sh" "$LA_SESSION_ID" "${claude_cmd[@]}")
+        ( _clear_provider_env
+        la_scrub_session_identity "${claude_cmd[@]}"
+        "${wrapped_cmd[@]}" )
+    else
+        ( _clear_provider_env
+        la_scrub_session_identity "${claude_cmd[@]}"
+        "${claude_cmd[@]}" )
+    fi
+}
+
+if [[ -n "${LA_RESULT_FILE:-}" ]]; then
+    # obs 0226: capture stdout, keep the human output on stdout, write ONLY the result
+    # envelope to --result-file, and exit non-zero when the provider closed the stream
+    # mid-response (the [free-agents] marker in the result text) instead of reporting success.
+    _cap="$(mktemp "${TMPDIR:-/tmp}/la-rs-cap.XXXXXX")"
+    _run_final_claude > "$_cap"
+    _rc=$?
+    cat "$_cap"
+    python3 "$SCRIPT_DIR/la-result-envelope.py" --input "$_cap" --result-file "$LA_RESULT_FILE" --child-exit "$_rc"
+    _prc=$?
+    rm -f "$_cap"
+    exit "$_prc"
 fi
+_run_final_claude

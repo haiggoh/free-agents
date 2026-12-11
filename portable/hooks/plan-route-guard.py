@@ -90,6 +90,10 @@ def parse_plan(text: str) -> Optional[PlanReport]:
     tasks = []
     routing_line = None
     stack = []                       # (level, tag) of enclosing task headings
+    # obs 0199: when the plan has ### Task headings, ## group headings (Phase/…) are
+    # containers, not tasks — counting them forced tags onto plan-airtight's Phase 0,
+    # and an untagged ### Task must not inherit a tag through such a container.
+    min_level = 3 if any(re.match(r"^### Task\b", ln) for ln in lines) else 2
     for idx, line in enumerate(lines):
         hm = ANY_HEADING_RE.match(line)
         if hm:
@@ -99,7 +103,7 @@ def parse_plan(text: str) -> Optional[PlanReport]:
             else:
                 while stack and stack[-1][0] >= level:
                     stack.pop()
-            if TASK_HEADING_RE.match(line):
+            if level >= min_level and TASK_HEADING_RE.match(line):
                 block = [line]
                 nonempty = 0
                 j = idx + 1

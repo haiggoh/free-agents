@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.80.0] — 2026-12-11 — obs 0162/0199/0218/0226/0229/0234/0242: derived default lanes, plan-route containers, stream-closed result envelope, handover skill rules
+
+### Changed
+- obs 0162: an UNPINNED dispatch's default lane list is now the roster owner's order ∩ the requested role ∩ live availability (keys/weights), and the resolved order is printed to stderr before the first attempt (`announce_order`). Entries whose `roles` omit the role are excluded; role-less entries stay; an explicit `"lanes"` pin is never role-filtered; a role nothing matches falls back with `role_matched: false`. Pinned by `test_obs0162_*` in tests/test_dispatch_order.py.
+- obs 0199: plan-route-guard counts only `### Task`-level headings when the plan has any — `## Phase` group headings are containers, not tasks (plan-airtight's mandatory Phase 0 no longer trips the guard), and an untagged `### Task` is still refused and named. Pinned in tests/test_plan_route_guard.py.
+- obs 0226: `remote-session.sh --result-file F` writes ONLY the result envelope JSON (atomically) while stdout keeps the human output; `bin/la-result-envelope.py` marks a provider stream-closed mid-response (the `[free-agents] The provider closed this response` marker in the result text) as `is_error: true`, `subtype: "provider_stream_closed"`, exit 1 — no more success envelope on a rate-limit stub. Pinned by tests/test_result_envelope.py.
+- obs 0218/0229/0234/0242 (skill text): handover operational-notes gains §Peer splits (verify the writer on disk first: ListAgents + `git worktree list` + branch log + plan file) and §New key (`--select-key` before joyia's `--`; NOT_STARTED verdicts say "key picker"; "Do NOT invoke any Skill" default brief line for Mistral/GLM sessions); brief-the-delegate gains extract-never-retype with a heading-count check before launch; verify-delegated-work names the QC-policy-first lane rule (latency only sizes timeouts, cap defaults to the machine tier); offload lists the four roles, documents the role-filtered default lanes, and marks Gemini 3.8 Flash dispatch-only for sessions. Pinned by tests/test_skill_lane_rules_0162_0218_0229_0234_0242.sh.
+- obs 0195: already present since 0.19.7 — the tool-owned-state guard allows reads of the registry/cache (hooks/guard-tool-owned-state.py); no code change. obs 0234's runner-cap half lives in ~/.cache/memcls tools (outside this repo) — carried as a new observation.
+
 ## [0.79.2] — 2026-12-11 — tests can no longer touch real joyia-keyswitch state or joyia keys
 
 ### Fixed

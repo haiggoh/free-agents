@@ -66,6 +66,15 @@ For a *lasting* decision or a plan — not a mechanical edit — convene two del
 ## Fold in standing rules (if available)
 If a standing-rules index for delegated work exists (e.g., from a separate plugin), fold the relevant lines into the prompt. This skill does not maintain the index; it only uses it.
 
+## Build the brief from the plan by extraction, never retyping (obs 0229)
+
+Copy the task sections out of the approved plan by heading with a script, put the numbered
+delegate rules in front, then **check before launch**: count the task headings in the output
+against the plan's, confirm the Do-not list is present, and check the total size. An empty
+extraction looks fine unless counted (measured: a stop pattern that matched the heading's own
+line produced ZERO task sections). When the inputs are too big to attach, split the work into
+a mechanical extractor plus a classifying dispatch — the model judges rows; it never recalls them.
+
 ## Lane choice rules (2026-12-08 dispatch guards)
 
 Never pick a lane by ping latency — latency sizes timeouts, it does not choose reviewers. For

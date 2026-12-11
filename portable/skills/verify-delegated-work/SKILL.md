@@ -71,6 +71,13 @@ parsing, effort/token settings) before concluding the model "can't do it", and n
 bad run demote a model: latency alone is not a failure signal either (long waits can be
 warm-up, not death).
 
+**Pick the reviewer lane from the QC policy, never from probe latency (obs 0234):** resolve a
+QC/review dispatch's lane from the quality policy first (dispatch-ladder-quality-policy: GLM
+among NVIDIA lanes for tool-using review sessions; Gemini for a stateless dispatch when quota
+allows); a latency probe only sizes the timeout. A per-attempt cap defaults to the machine's
+timeout tier and may go tighter only with an explicit flag — a tighter cap is flagged on stderr
+("cut at caller cap Ns; tier T allows Ms") and its timeouts read as the cap cutting the lane.
+
 **Check the envelope's provenance fields** (2026-12-08 dispatch guards): `served_by` / `pool` /
 `substituted` — a `substituted: true` result was NOT served by the requested lane; report that,
 never silently accept a swap. And `cap_note` names any caller cap that cut a timeout: that

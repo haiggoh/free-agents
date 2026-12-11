@@ -116,13 +116,15 @@ more dispatches to the same local model follow in this session; a one-off stays 
 
 ## Council routing — pick by role, review across families
 
-Dispatches take `"role"` (operator/reasoner/validator/utility) and `"avoid_family"` (a roster
-family from `bin/free-agent-tool.py --list` — e.g. `zhipu` for GLM; unknown names are refused
-loudly). Roles are a SUGGESTION (2026-11-09): role-listing entries run first, any other available
-model can fill the role as fallback — the lines are blurred. For an adversarial review,
-family diversity beats same-family strength. When nothing on
-the machine matches, the result says `"family_avoided": false` / `"role_matched": false` plus a
-recommendation to add a model — pass that on rather than treating the review as cross-family.
+Dispatches take `"role"` (operator/reasoner/validator/utility; anything else is refused
+loudly) and `"avoid_family"` (a roster family from `bin/free-agent-tool.py --list`; unknown
+names are refused loudly). The default lane order is the roster order ∩ role ∩ live
+availability, printed before the first attempt (obs 0162): entries whose `roles` omit the
+role are excluded, role-less entries stay, an explicit `"lanes"` pin is never role-filtered,
+and a role nothing matches falls back with `"role_matched": false`. For an adversarial
+review, family diversity beats same-family strength; pass on the `"family_avoided": false`
+warning rather than treating the review as cross-family. Gemini 3.8 Flash is dispatch-only as
+a headless session (obs 0242) — never pick it for a `-p` session lane.
 
 ## Dispatch reviews: ask only what the payload can answer
 

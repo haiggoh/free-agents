@@ -751,6 +751,13 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
         if lanes and e.get("id") not in lanes:
             continue
         order.append({**e, "pool": "curated"})
+    if role and not lanes:
+        # obs 0162: an unpinned default lane list is the roster owner's order ∩ the requested
+        # role ∩ live availability (availability() above) — never a name pinned from history.
+        # Entries without a roles list stay eligible; a role nothing lists keeps the order.
+        role_fit = [e for e in order if not e.get("roles") or role in e["roles"]]
+        if role_fit:
+            order = role_fit
     # 0.56.14 (user): the auto-generated LOCAL list rides at the END of the order — a
     # fallback for after the curated dispatch preferences are exhausted (remote sessions too).
     # Unit tests calling candidates() without local_fallback see only the curated order, so
@@ -808,6 +815,14 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
     except Exception:
         pass                                    # limiter stack unavailable: plain curated order
     return order
+
+
+def announce_order(order, role=None):
+    """obs 0162: print the resolved lane order before the first dispatch — derived from the
+    roster owner's order ∩ role ∩ live probe, never remembered from a past run."""
+    tag = f" (role={role})" if role else ""
+    print("free-agents: dispatch order" + tag + ": "
+          + " > ".join(str(e.get("id", "?")) for e in order), file=sys.stderr)
 
 
 def degraded_candidates(prefs, env, role=None, avoid_family=None, local_ok=None,
@@ -1277,6 +1292,7 @@ def run(input_data, env, out_path=None) -> int:
         print(json.dumps({"error": "no dispatch model is available (no keys, no local weights) — "
                                    "run free-agent-tool.py --list"}), file=sys.stderr)
         return 1
+    announce_order(order, role)   # obs 0162: resolved order is visible before the first attempt
     if avoid and not family_avoided:
         print(f"free-agents: only the {avoid} model family is available, so this review comes from the "
               "same family as the work it checks. A second family catches more: add one, e.g. an API "
