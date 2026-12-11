@@ -9,7 +9,6 @@ import contextlib
 import importlib.util
 import io
 import os
-import random
 import sys
 from pathlib import Path
 from unittest import mock
@@ -113,12 +112,11 @@ def test_task_exception_applies_on_top_of_demotion(fat, monkeypatch):
 
 
 def test_list_matches_run(fat):
-    with mock.patch.object(fat, "_spread_rng", lambda: random.Random(11)):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), mock.patch.object(fat, "load_preferences", lambda env: PREFS):
-            want = [e["id"] for e in fat.candidates(PREFS, dict(os.environ), local_fallback=True)]
-            with mock.patch.object(sys, "argv", ["free-agent-tool.py", "--list"]):
-                fat.main()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), mock.patch.object(fat, "load_preferences", lambda env: PREFS):
+        want = [e["id"] for e in fat.candidates(PREFS, dict(os.environ), local_fallback=True)]
+        with mock.patch.object(sys, "argv", ["free-agent-tool.py", "--list"]):
+            fat.main()
     listed = [ln.split(".", 1)[1].split()[0] for ln in out.getvalue().splitlines()
               if ln.strip()[:1].isdigit()]
     assert listed == want[:len(listed)] and len(listed) >= 5, out.getvalue()
