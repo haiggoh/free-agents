@@ -91,6 +91,12 @@ MODELS = [
          role="the incumbent operator's weights on the Rapid-MLX backend — the vllm-vs-rapid "
               "backend A/B (rapid is the primary session backend); rapid_parser is a TEST "
               "CANDIDATE, not a settled fact"),
+    dict(alias="qwen4-35b-a3b-ad4", dir="Qwen4-35B-A3B-MLX-AD-4bit", serve="rapid",
+         tool_parser=None, rapid_parser="qwen3_coder_xml", reasoning_parser=None,
+         thinking="false",
+         role="Qwen4 MoE challenger (35B / 3B active, 35.6G mixed-precision AD-4bit, vision "
+              "tower) — qwen4_moe is a NEW architecture: whether rapid loads it at all is "
+              "OPEN (upstream ran it only on CUDA mlx-vlm); rapid_parser is a TEST CANDIDATE"),
 ]
 
 def now(): return time.monotonic()
