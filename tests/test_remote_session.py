@@ -56,6 +56,7 @@ class RemoteSessionTests(unittest.TestCase):
                     'config/broken-nvidia-models.json',
                     'bin/session-fallbacks.py', 'bin/fa_tls.py',   # 0.54.0: anthropic-route.py imports it
                     'bin/fa_pre_trust.py',   # 0.59.0: pre-trust helper under test
+                    'bin/la-result-envelope.py',   # obs 0226: --result-file envelope post-processor
                     # 0.63.3 R1-A: effort_resolve.py resolves the config dir through
                     # session_menu_state.config_dir() — the fixture root must carry it.
                     'bin/session_menu_state.py'):
@@ -2200,3 +2201,45 @@ if __name__ == '__main__':
     if '--help' in sys.argv or '-h' in sys.argv:
         print(__doc__)
     unittest.main()
+
+
+class ResultFileSeamTests(RemoteSessionTests):
+    """obs 0226 seam: remote-session.sh --result-file must capture the real launch, write
+    ONLY the result envelope to the file, and exit 1 when the result text carries the
+    provider stream-closed marker (deleting the LA_RESULT_FILE branch turns these RED)."""
+
+    def _claude_stub_with_stdout(self):
+        self.stub('claude', '''#!/bin/sh
+if [ "${1:-}" = --help ]; then echo "Offline forbidden-launch sentinel"; exit 0; fi
+if [ "${1:-}" = --version ]; then echo "2.1.286"; exit 0; fi
+python3 -c "import json, sys, os; json.dump(sys.argv[1:], open(os.environ['CLAUDE_ARGV'], 'w'))" "$@"
+if [ -n "${STUB_CLAUDE_STDOUT:-}" ]; then printf '%s\\n' "$STUB_CLAUDE_STDOUT"; fi
+exit "${STUB_CLAUDE_EXIT:-0}"
+''')
+
+    def test_result_file_gets_only_the_envelope(self):
+        self._stub_full_launch()
+        self._claude_stub_with_stdout()
+        target = self._target()
+        rf = self.root / 'result.json'
+        env_line = json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                               "result": "ok"})
+        self.env['STUB_CLAUDE_STDOUT'] = env_line
+        r = self.run_launch('gemini-flash', '--prompt', 'x', '--result-file', str(rf), cwd=target)
+        self.assertTrue(rf.exists(), 'no result file: ' + r.stdout[-500:] + r.stderr[-500:])
+        self.assertEqual(rf.read_text().strip(), env_line)
+        self.assertEqual(r.returncode, 0, r.stderr[-500:])
+
+    def test_result_file_stream_closed_exits_1(self):
+        self._stub_full_launch()
+        self._claude_stub_with_stdout()
+        target = self._target()
+        rf = self.root / 'result2.json'
+        env_line = json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                               "result": "partial\n[free-agents] The provider closed this response mid-stream (RateLimitError, 0 s after the last data)"})
+        self.env['STUB_CLAUDE_STDOUT'] = env_line
+        r = self.run_launch('gemini-flash', '--prompt', 'x', '--result-file', str(rf), cwd=target)
+        self.assertEqual(r.returncode, 1, (r.returncode, r.stderr[-500:]))
+        env = json.loads(rf.read_text())
+        self.assertIs(env['is_error'], True)
+        self.assertEqual(env['subtype'], 'provider_stream_closed')

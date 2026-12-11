@@ -130,15 +130,17 @@ class CouncilTests(Base):
         return [e["id"] for e in fat.candidates(prefs(self.A, self.B, self.C), self.env,
                                                 local_ok=lambda a: True, **req)]
 
-    def test_role_no_longer_reorders_the_curated_ladder(self):
-        # 2026-12-08 dispatch guards (approved): role tags stopped reordering — an uncurated
-        # tag once skipped a proven model. The curated preference order is the authority;
-        # a role only keys curated task_exceptions (pinned in test_dispatch_pools.py).
-        self.assertEqual(self.ids(role="validator"), ["r1", "r2", "l1"])
-        self.assertEqual(self.ids(role="operator"), ["r1", "r2", "l1"])
+    def test_role_filters_without_reordering_the_curated_ladder(self):
+        # 2026-12-08 dispatch guards (approved): role tags never REORDER — an uncurated tag
+        # once skipped a proven model; task_exceptions stay the only reorder (pinned in
+        # test_dispatch_pools.py). obs 0162 adds the filter half: an unpinned default lane
+        # list is the roster order ∩ role — entries whose roles omit the role drop out,
+        # the kept entries' relative order is unchanged.
+        self.assertEqual(self.ids(role="validator"), ["r1", "r2"])       # l1 is operator-only
+        self.assertEqual(self.ids(role="operator"), ["r1", "l1"])        # r2 is reasoner/validator
 
     def test_avoid_family_skips_that_family(self):
-        self.assertEqual(self.ids(role="validator", avoid_family="google"), ["r2", "l1"])
+        self.assertEqual(self.ids(role="validator", avoid_family="google"), ["r2"])
 
     def test_entries_without_roles_serve_every_role(self):
         self.key("gemini")

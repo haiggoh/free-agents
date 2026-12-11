@@ -271,3 +271,13 @@ def test_error_class_units():
     assert fat._error_class("[429] Too Many Requests") == "http-429"
     assert fat._error_class("used 4290 of 8192 tokens") != "http-429"   # word-bounded 429
 
+
+
+def test_run_announces_resolved_order_before_dispatch(monkeypatch, tmp_path):
+    # obs 0162 seam: run() itself must print the resolved lane order before dispatching —
+    # deleting the announce_order() call in run() turns this RED.
+    env = make_env(tmp_path, base_prefs())
+    Stub(monkeypatch, {("p1", "m1"): [("ok", "answer")]})
+    rc, out, err = run_capture({"prompt": "x", "role": "operator"}, env)
+    assert rc == 0, out
+    assert "dispatch order (role=operator): A" in err, err

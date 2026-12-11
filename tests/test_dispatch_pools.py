@@ -101,18 +101,23 @@ def err_envelope(err):
     raise AssertionError(f"no JSON envelope on stderr: {err!r}")
 
 
-def test_role_does_not_reorder_without_task_exception(monkeypatch, tmp_path):
+def test_role_filters_without_reordering_without_task_exception(monkeypatch, tmp_path):
+    # obs 0162: role filters the default lane list (B is validator-only, drops out for
+    # operator); the kept entries keep their curated relative order. C's empty roles list
+    # stays eligible.
     env = make_env(tmp_path, base_prefs())
     ids = [e["id"] for e in fat.candidates(base_prefs(), env, local_ok=lambda a: True,
                                            role="operator")]
-    assert ids == ["A", "B", "C"], ids
+    assert ids == ["A", "C"], ids
 
 
 def test_task_exception_reorders_only_listed_ids(monkeypatch, tmp_path):
+    # obs 0162 filter first (A is operator-only, drops out for validator), then the curated
+    # exception refills B ahead of the remaining listed ids; C (empty roles) stays put.
     env = make_env(tmp_path, base_prefs())
     ids = [e["id"] for e in fat.candidates(base_prefs(), env, local_ok=lambda a: True,
                                            role="validator")]
-    assert ids == ["B", "A", "C"], ids   # curated exception; C (no roles) stays put
+    assert ids == ["B", "C"], ids
 
 
 def test_task_exception_refills_in_place_never_hoists(monkeypatch, tmp_path):
