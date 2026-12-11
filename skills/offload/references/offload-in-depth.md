@@ -514,3 +514,12 @@ Offloading pays off only when you **supervise** it. The repeatable loop:
 
 Grab cheap ground truth **before** dispatching (e.g. `ls` the real files) so step 5 is a comparison,
 not a fresh guess. The supervision is real cloud attention — that's the cost; the legwork compute is $0.
+
+## Watching a dispatch
+
+For a dispatch log (`free-agent-tool.py`), watch the FA_STATUS grammar instead — one command,
+fail-fast on the TERMINAL states only: `watch-until --file-regex <dispatch-log> 'FA_STATUS: (FAILED|DONE)' --deadline 2h`
+exits `DETECTED-FAILED <line>` on the final FAILED, `DETECTED-DONE <line>` on success. A lane
+failure is a normal ladder step: add `LANE_FAILED` to the pattern if you want those events too
+(verdict `DETECTED-LANE_FAILED`). Arm it with `run_in_background` beside the dispatch; the long
+deadline stays only as the hang backstop.

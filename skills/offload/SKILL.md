@@ -89,12 +89,7 @@ RUN_DIR/result.json for `--background`); non-zero: what failed and what you did.
 the proxy-log cause (e.g. "NVIDIA 429") — propose `remote-session.sh --swap-model <port>
 <alias>`; do not swap unasked. Report the verdict line visibly when it exits (section above).
 
-For a dispatch log (`free-agent-tool.py`), watch the FA_STATUS grammar instead — one command,
-fail-fast on the TERMINAL states only: `watch-until --file-regex <dispatch-log> 'FA_STATUS: (FAILED|DONE)' --deadline 2h`
-exits `DETECTED-FAILED <line>` on the final FAILED, `DETECTED-DONE <line>` on success. A lane
-failure is a normal ladder step: add `LANE_FAILED` to the pattern if you want those events too
-(verdict `DETECTED-LANE_FAILED`). Arm it with `run_in_background` beside the dispatch; the long
-deadline stays only as the hang backstop.
+For a dispatch log, watch `'FA_STATUS: (FAILED|DONE)'` with `watch-until --file-regex` (recipe: `references/offload-in-depth.md`, "Watching a dispatch").
 
 ## Decide at decomposition — annotate every step before reading any input
 
