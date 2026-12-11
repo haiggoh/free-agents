@@ -54,7 +54,12 @@ PIDS=()
 mkdir -p "$LOG_DIR" "$META"
 
 cleanup() {
-    local pid
+    local pid m
+    # start_server runs inside $(…), so its PIDS+= is lost in the subshell; the meta files
+    # it writes survive — without them every run leaked its unevicted stubs (2026-12-11: 20).
+    for m in "$META"/server_*.meta; do
+        [ -f "$m" ] && PIDS+=("$(sed -n 's/^pid=//p' "$m")")
+    done
     for pid in "${PIDS[@]:-}"; do kill -TERM "$pid" 2>/dev/null || true; done
     sleep 0.2
     for pid in "${PIDS[@]:-}"; do kill -KILL "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done

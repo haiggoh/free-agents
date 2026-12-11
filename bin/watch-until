@@ -102,7 +102,20 @@ def run_engine(probe, *, deadline_s, min_interval, max_interval, now, sleep,
 
 
 def _verdict(r):
-    return ("STALL " if r.stall else "DETECTED ") + r.evidence
+    prefix = "STALL " if r.stall else "DETECTED "
+    if not r.stall and "FA_STATUS:" in r.evidence:
+        # classify on the MATCHED LINE, never on the pattern text in the evidence — an
+        # unparenthesized alternation ('FA_STATUS: DONE|FA_STATUS: FAILED') contains both
+        # literals in the pattern itself
+        m = re.search(r"matched line: (.*)$", r.evidence)
+        text = m.group(1) if m else r.evidence
+        if re.search(r"FA_STATUS: FAILED\b", text):
+            prefix = "DETECTED-FAILED "
+        elif re.search(r"FA_STATUS: LANE_FAILED\b", text):
+            prefix = "DETECTED-LANE_FAILED "   # an event, not the final verdict
+        elif re.search(r"FA_STATUS: DONE\b", text):
+            prefix = "DETECTED-DONE "
+    return prefix + r.evidence
 
 
 # ---------------------------------------------------------------- predicates
@@ -160,9 +173,14 @@ def make_file_regex_probe(path, pattern):
         except OSError:
             return ProbeResult(False, False, None, f"{path} not readable yet", False)
         m = rx.search(text)
-        return ProbeResult(bool(m), False, (st.st_size, st.st_mtime),
-                           f"{path} matches {pattern!r}" if m
-                           else f"{path} present, {pattern!r} not yet matched", False)
+        if m:
+            ls = text.rfind("\n", 0, m.start()) + 1
+            le = text.find("\n", m.start())
+            matched = text[ls:] if le == -1 else text[ls:le]
+            ev = f"{path} matches {pattern!r} — matched line: {matched!r}"
+        else:
+            ev = f"{path} present, {pattern!r} not yet matched"
+        return ProbeResult(bool(m), False, (st.st_size, st.st_mtime), ev, False)
     return probe
 
 
@@ -442,6 +460,9 @@ def build_parser():
                "\n"
                "  # early failure signal on a long run: fire the moment the log gains ✖/STALLED\n"
                "  watch-until --cmd \"grep -aqE '✖|STALLED' /tmp/ship.log\" --deadline 60m\n"
+               "\n"
+               "  # fail-fast on a dispatch log, terminal states only: DETECTED-FAILED vs DETECTED-DONE\n"
+               "  watch-until --file-regex /tmp/dispatch.log 'FA_STATUS: (FAILED|DONE)' --deadline 2h\n"
                "\n"
                "  # always bounded: --deadline caps every run; the harness/run_in_background\n"
                "  # notification is the wake-up, never a per-poll loop",

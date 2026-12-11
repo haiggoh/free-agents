@@ -5,7 +5,10 @@ free-agent-tool.py — run a subagent task on a FREE model instead of a paid Son
 Usage:
   free-agent-tool.py < task.json     # {"prompt", "description"?, "files"?: [paths],
                                      #  "role"?: operator|reasoner|validator|utility,
-                                     #  "avoid_family"?: e.g. "google" for a cross-family review}
+                                     #  "avoid_family"?: e.g. "google" for a cross-family review
+                                     #  "lanes"?: ["entry-id", ...]  pin the curated entries: the
+                                     #      unvetted local pool is excluded unless
+                                     #      FA_DISPATCH_ALLOW_UNVETTED=1 (else FAILED pool-boundary)
   free-agent-tool.py --list          # show the dispatch order and what is available now; sends nothing
   free-agent-tool.py --help
   free-agent-tool.py --out FILE < task.json
@@ -55,6 +58,15 @@ a FILE in a missing directory exits 2 BEFORE anything is dispatched; a failed wr
 names FILE on stderr. --out cannot be combined with --list/--help, and a FILE value that
 starts with "-" is refused (exit 2) rather than taken as a flag.
 
+Status lines (stderr; stdout stays envelope-only):
+  FA_STATUS: LANE_FAILED <id> <error-class>   per failed attempt (class: http-429 | transient | payment | quota |
+                                               host-capacity | timeout | conn | stall | error)
+  FA_STATUS: DONE <served-id> <pool>          exactly once when a lane answered
+  FA_STATUS: FAILED <reason>                  final when no lane answered (all-lanes-failed | wall-clock-cap | pool-boundary)
+  Watch the TERMINAL states with: watch-until --file-regex LOG 'FA_STATUS: (FAILED|DONE)' — the verdict
+  is DETECTED-FAILED / DETECTED-DONE. Add LANE_FAILED to the pattern for per-lane events
+  (DETECTED-LANE_FAILED); a lane failure is a normal ladder step, not the final verdict.
+
 Environment:
   FA_DISPATCH_PREFS            preference file (default config/dispatch-preferences.local.json if
                                present, else config/dispatch-preferences.json)
@@ -69,12 +81,23 @@ Environment:
                                (nvidia) auto-gets the patient timeout while LA_NVIDIA_THROTTLE_STATE
                                shows an active 429 cooldown; other providers keep the tier's values
   FA_DISPATCH_ROUTING=role     legacy: pick by role through council-router.sh instead
+  A cap set below the active tier is ALLOWED but flagged: one stderr line per cap at start, the
+  envelope gains "cap_note", and every timeout verdict names the cap
+  ("cut at caller cap Ns; tier T allows Ms") — a timeout then reads as the cap cutting it, not
+  the lane failing.
+  FA_DISPATCH_ALLOW_UNVETTED=1   with "lanes": allow the unvetted local pool as fallback
+                                 (default off for pinned dispatches). The envelope always records
+                                 requested / served_by / pool / substituted.
+
+  --list also shows each entry's last VERIFIED real dispatch: "verified <date> ≤ <KB>" /
+  "unverified since <date>" (> 7 days stale) / "failed since <date>". Records live in
+  $LA_USER_STATE_DIR/dispatch-verification.json — machine-local, never in the repo — and are
+  written on every real attempt, success or failure.
   LA_API_KEYS_DIR              credential directory (default ~/.api_keys)
 """
 
 import json
 import os
-import random
 import re
 import subprocess
 import sys
@@ -371,15 +394,22 @@ def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: i
             _stop_started_since(started)
         raise RuntimeError(_hotswap_timeout_message(exc, started, timeout_s,
                                                     _hotswap_meta_dir())) from exc
-    if result.returncode != 0:
-        if server == "once":
-            _release_once_holders(result.stdout)
-            _stop_started_since(started)
-        raise RuntimeError(_hotswap_failure_message(result))
-
-    # Extract port from output
     import re
-    port_match = re.search(r'SUCCESS_PORT=(\d+)', result.stdout)
+    port_match = re.search(r'SUCCESS_PORT=(\d+)', result.stdout or "")
+    if result.returncode != 0:
+        if port_match:
+            # 2026-12-08 shape E: the script printed SUCCESS_PORT (the server IS live) but
+            # still exited 1 afterwards — trust the port, warn loudly, do NOT release holders
+            print(f"free-agents: hotswap exited {result.returncode} AFTER printing "
+                  f"SUCCESS_PORT={port_match.group(1)} — proceeding with a warning; the "
+                  "trailing exit code is the bug", file=sys.stderr)
+        else:
+            if server == "once":
+                _release_once_holders(result.stdout)
+                _stop_started_since(started)
+            raise RuntimeError(_hotswap_failure_message(result))
+
+    # Extract port from output (port_match computed above, before the exit-code branch)
     if not port_match:
         raise RuntimeError(f"Could not find port in hotswap output: {result.stdout}")
     port = port_match.group(1)
@@ -416,27 +446,56 @@ def release_run_server(port: int, session_id) -> int:
 
 
 def _local_chat(port, payload) -> str:
-    """POST one chat completion to the local server on `port`; return the answer text."""
-    curl_result = subprocess.run(
-        [
-            "curl", "-s",
-            f"http://localhost:{port}/v1/chat/completions",
-            "-H", "Content-Type: application/json",
-            "-d", json.dumps(payload)
-        ],
-        capture_output=True,
-        text=True,
-        timeout=1800
-    )
+    """POST one chat completion to the local server on `port`; return the answer text.
 
-    if curl_result.returncode != 0:
-        raise RuntimeError(f"Curl dispatch failed: {curl_result.stderr}")
+    A server still LOADING the model answers {"detail": "model loading"} — wait bounded
+    (FA_LOCAL_LOADING_WAIT_S, default 600 s; poll FA_LOCAL_LOADING_POLL_S, default 5 s)
+    instead of failing the attempt (2026-12-08 dispatch guards, shape D)."""
+    def _env_float(name, default):
+        raw = os.environ.get(name)
+        if raw is None or raw == "":
+            return default
+        try:
+            v = float(raw)
+        except ValueError:
+            raise ValueError(f"{name}={raw!r} is not a number of seconds") from None
+        if not v > 0:
+            raise ValueError(f"{name}={raw!r} must be a positive number of seconds")
+        return v
 
-    try:
-        response = json.loads(curl_result.stdout)
-        return response["choices"][0]["message"]["content"]
-    except (json.JSONDecodeError, KeyError) as err:
-        raise RuntimeError(f"Failed to parse response: {curl_result.stdout[:500]}") from err
+    wait_s = _env_float("FA_LOCAL_LOADING_WAIT_S", 600.0)
+    poll_s = _env_float("FA_LOCAL_LOADING_POLL_S", 5.0)
+    deadline = time.monotonic() + wait_s
+    while True:
+        curl_result = subprocess.run(
+            [
+                "curl", "-s",
+                f"http://localhost:{port}/v1/chat/completions",
+                "-H", "Content-Type: application/json",
+                "-d", json.dumps(payload)
+            ],
+            capture_output=True,
+            text=True,
+            timeout=1800
+        )
+        if curl_result.returncode != 0:
+            raise RuntimeError(f"Curl dispatch failed: {curl_result.stderr}")
+        try:
+            response = json.loads(curl_result.stdout)
+            return response["choices"][0]["message"]["content"]
+        except (json.JSONDecodeError, KeyError) as err:
+            detail = ""
+            try:
+                detail = str(json.loads(curl_result.stdout).get("detail", ""))
+            except (json.JSONDecodeError, AttributeError):
+                pass
+            if "loading" in detail.lower():
+                if time.monotonic() < deadline:
+                    time.sleep(poll_s)
+                    continue
+                raise RuntimeError(f"model still loading on port {port} after {wait_s:g}s "
+                                   f"(FA_LOCAL_LOADING_WAIT_S): {curl_result.stdout[:200]}") from err
+            raise RuntimeError(f"Failed to parse response: {curl_result.stdout[:500]}") from err
 
 
 def execute_api_dispatch(_alias: str, prompt: str, subdir: str, repo: str) -> str:
@@ -672,112 +731,93 @@ def request_role(input_data):
     return None if st == "general-purpose" else ROLE_MAP.get(st)
 
 
-def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fallback=False) -> list:
-    """Available entries in preference order. A role is a SUGGESTION, not a hard requirement
-    (user 2026-11-09: the lines are blurred — any model can fill another role when it needs
-    to): entries listing the role come first, every other available entry follows as fallback.
-    An entry with no roles serves every role. avoid_family skips one model family, so a review
-    comes from a different family than the work it checks."""
-    matching, rest = [], []
+def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fallback=False,
+               lanes=None) -> list:
+    """Available entries in preference order — the curated order is the authority
+    (2026-12-08 dispatch guards): role tags no longer reorder it; a requested role only keys
+    the curated task_exceptions below (and thinking defaults). avoid_family skips one model
+    family. lanes (a pinned caller's entry ids) restrict the curated pool. Every returned
+    entry is tagged pool=curated|unvetted; unvetted locals are appended only when
+    local_fallback is true (a pinned caller passes it only with FA_DISPATCH_ALLOW_UNVETTED=1)."""
+    excluded = {x.get("id") for x in prefs.get("exclusions") or []}
+    order = []
     for e in prefs.get("order", []):
+        if e.get("id") in excluded:
+            continue                      # curated exclusion (prefs.exclusions, carries reason)
         if avoid_family and e.get("family") == avoid_family:
             continue
         if availability(e, env, local_ok):      # non-empty reason = not available now
             continue
-        if not role or not e.get("roles") or role in e["roles"]:
-            matching.append(e)
-        else:
-            rest.append(e)
+        if lanes and e.get("id") not in lanes:
+            continue
+        order.append({**e, "pool": "curated"})
     # 0.56.14 (user): the auto-generated LOCAL list rides at the END of the order — a
     # fallback for after the curated dispatch preferences are exhausted (remote sessions too).
-    # run() always passes local_fallback=True; unit tests calling candidates() without it
-    # see only the curated order, so real machine aliases never leak into them.
+    # Unit tests calling candidates() without local_fallback see only the curated order, so
+    # real machine aliases never leak into them.
     if local_fallback:
-        seen = {e.get("id") for e in matching + rest}
+        seen = {e.get("id") for e in order}
         for e in local_fallback_entries(env, role):
             if e["id"] in seen:
                 continue
             seen.add(e["id"])
-            (matching if (not role or not e.get("roles") or role in e["roles"]) else rest).append(e)
-    order = matching + rest
+            order.append({**e, "pool": "unvetted"})
     # csl local-only toggles: remote entries are dropped here, so every caller of
     # candidates() (run, the intercept's dispatch) sees the same filter
     if _dispatch_local_only(env):
         order = [e for e in order if e.get("kind") == "local"]
-    # 0.62.0 C7 (dispatch): capacity-weighted spread — but ONLY when the headrooms actually
-    # differ. With all-equal headroom the spread buys nothing and determinism is worth more
-    # (the alternates-adjacent-to-primary invariant of build_plan, reproducible attempts).
+    # curated task exception: a request role may reorder ONLY the ids the maintainer listed in
+    # prefs.task_exceptions[role].order (each entry carries its evidence) — never role tags
+    exc = (prefs.get("task_exceptions") or {}).get(role or "") or {}
+    want = exc.get("order") or []
+    if want:
+        # refill IN PLACE: the listed ids swap within the slots they already occupy, so a
+        # curated exception never hoists a lane ahead of a higher-ranked one (Gemini stays
+        # first for stateless dispatches; QC only swaps GLM above Mistral)
+        slots = [i for i, e in enumerate(order) if e.get("id") in want]
+        refill = sorted((order[i] for i in slots), key=lambda e: want.index(e["id"]))
+        for i, e in zip(slots, refill):
+            order[i] = e
+    # 2026-12-09 R1 (user decision, verified in source transcript e77fb81b 2026-12-09T01:29:00Z):
+    # the old 0.62.0 C7 weighted spread randomly promoted lower entries. Now ONLY a provider
+    # that is ACTUALLY throttled is demoted — active 429 cooldown (load_detected) or headroom
+    # at/below 0.05 — moved behind the unthrottled entries (locals never move). Re-evaluated
+    # from live throttle state on EVERY dispatch, never persisted to a file; demotion is per
+    # provider ROUTE (alternates of the same model on other providers stay usable).
+    # Otherwise the curated order holds exactly.
     try:
-        import provider_limits as _pl
         import rate_limiter as _rl
-        _limits = _pl.load()
-        slots = [i for i, e in enumerate(order) if e.get("kind") == "remote"]
-        _hrs = [round(_rl.provider_headroom(order[i].get("provider", "")), 6) for i in slots]
-        if _hrs and len(set(_hrs)) > 1:
-            # 2026-12-06: permute ONLY the remote entries, among the slots remote entries
-            # already hold — locals (curated or csl fallbacks) never move. Ranking the whole
-            # list let ~25 fallback locals (headroom 1.0 each) open most runs.
-            spread = rank_entries([order[i] for i in slots], need_context=0, need_output=0,
-                                  limits=_limits, headroom=_rl.provider_headroom, rng=_spread_rng())
-            if len(spread) == len(slots):
-                order = list(order)
-                for i, e in zip(slots, spread):
-                    order[i] = e
+        throttled = set()
+        for e in order:
+            if e.get("kind") != "remote":
+                continue
+            prov = e.get("provider", "")
+            if _rl.load_detected(prov, env) or _rl.provider_headroom(prov) <= 0.05:
+                throttled.add(prov)
+        if throttled:
+            demoted = [e for e in order
+                       if e.get("kind") == "remote" and e.get("provider") in throttled]
+            keep = [e for e in order
+                    if not (e.get("kind") == "remote" and e.get("provider") in throttled)]
+            # R1b (user 2026-12-09T02:13:20Z, verified in source transcript): the POOL boundary
+            # is the line — demoted entries go after every unthrottled CURATED entry (remote or
+            # local; curated locals may legitimately answer during a throttle) and before the
+            # first UNVETTED entry; at the end when no unvetted entries are present
+            cut = next((i for i, e in enumerate(keep) if e.get("pool") == "unvetted"), len(keep))
+            order = keep[:cut] + demoted + keep[cut:]
     except Exception:
-        pass                                    # limits stack unavailable: plain order
+        pass                                    # limiter stack unavailable: plain curated order
     return order
 
 
-def _spread_rng():
-    """The capacity spread's random source (a seam: tests seed it)."""
-    return random.Random()
-
-
-def pref_weight(rank: int) -> float:
-    """Preference weight of the rank-th entry: 1/(1+r)."""
-    return 1.0 / (1.0 + rank)
-
-
-def rank_entries(entries, *, need_context, need_output, limits, headroom, rng):
-    """0.62.0 C7: eligible entries ordered by weighted random draw WITHOUT replacement,
-    weight = pref_weight(original rank) * headroom(provider). Ineligible entries (model
-    max_output < need_output) are dropped; headroom-0 entries move to the END in original
-    order. A seeded rng makes tests deterministic."""
-    import random as _random  # noqa: F401  (type only; the caller's rng drives)
-    ranked = list(enumerate(entries))
-    eligible = []
-    for rank, e in ranked:
-        if e.get("kind") != "remote":
-            eligible.append((rank, e))
-            continue
-        prov = e.get("provider", "")
-        facts = limits.model(prov, e.get("model", "")) if prov else None
-        if facts is not None and facts.max_output is not None and facts.max_output < need_output:
-            continue                            # dropped: can never produce enough output
-        eligible.append((rank, e))
-    zero = [(r, e) for r, e in eligible if e.get("kind") == "remote"
-            and headroom(e.get("provider", "")) <= 0.0]
-    live = [(r, e) for r, e in eligible if (r, e) not in zero]
-    out = []
-    pool = list(live)
-    while pool:
-        weights = [pref_weight(r) * max(headroom(e.get("provider", "")), 1e-9)
-                   for r, e in pool]
-        pick = rng.choices([e for _r, e in pool], weights=weights, k=1)[0]
-        pool = [pe for pe in pool if pe[1] is not pick]
-        out.append(pick)
-    out.extend(e for _r, e in zero)              # exhausted providers last, still reachable
-    return out
-
-
-def degraded_candidates(prefs, env, role=None, avoid_family=None, local_ok=None, local_fallback=False):
+def degraded_candidates(prefs, env, role=None, avoid_family=None, local_ok=None,
+                        local_fallback=False, lanes=None):
     """candidates() with avoid_family relaxed when it would leave nothing (user 2026-10-23).
-    Role is already soft inside candidates() (matching entries first, the rest after), so it
-    never has to give way. Returns (order, role_honoured, family_avoided); an empty order means
-    nothing is set up. role_honoured = some available entry actually lists the role."""
+    Returns (order, role_honoured, family_avoided); an empty order means nothing is set up.
+    role_honoured = some available entry actually lists the role."""
     for a in (avoid_family, None):
         order = candidates(prefs, env, local_ok=local_ok, role=role, avoid_family=a,
-                           local_fallback=local_fallback)
+                           local_fallback=local_fallback, lanes=lanes)
         if order:
             honoured = bool(role) and any((not e.get("roles")) or role in e["roles"]
                                           for e in order)
@@ -967,6 +1007,18 @@ def resolve_policy(env, prefs):
         v = _env_seconds(env, name)
         if v is not None:
             policy[key] = v
+    cap_flags = []
+    for name, key in (("FA_DISPATCH_WALL_S", "wall_clock_cap_s"),
+                      ("FA_DISPATCH_ATTEMPT_TIMEOUT_S", "attempt_max_s"),
+                      ("FA_DISPATCH_STALL_S", "attempt_stall_s")):
+        v = _env_seconds(env, name)
+        if v is not None:
+            tier_v = tiers[tier].get(key)
+            if tier_v is None:
+                tier_v = DEFAULT_PAID_FALLBACK.get(key)
+            if tier_v is not None and v < tier_v:
+                cap_flags.append({"name": name, "caller": v, "tier": tier, "tier_v": tier_v})
+    policy["_cap_flags"] = cap_flags
     policy["_tier"] = tier
     policy["_tiers"] = tiers
     # 2026-11-18 (QC review): persist override provenance so a --resume in a fresh shell (env var
@@ -974,6 +1026,38 @@ def resolve_policy(env, prefs):
     policy["_attempt_max_s_overridden"] = "FA_DISPATCH_ATTEMPT_TIMEOUT_S" in env
     policy["_attempt_stall_s_overridden"] = "FA_DISPATCH_STALL_S" in env
     return policy
+
+
+def _error_class(msg) -> str:
+    """FA_STATUS error class from a failure message: http-429 | transient | payment | quota |
+    timeout | conn | stall | error. The provider's own category tags ([transient]/[payment]/
+    [quota]) win; bare HTTP codes are word-bounded so token counts never misclassify."""
+    m = str(msg).lower()
+    if "[429]" in m or re.search(r"\b429\b", m):
+        return "http-429"
+    if "[transient]" in m or re.search(r"\b5\d\d\b", m):
+        return "transient"
+    if "[payment]" in m or re.search(r"\b402\b", m):
+        return "payment"
+    if "[quota]" in m:
+        return "quota"
+    # before "stall": the RAM preflight's refusal prose says "unrecoverable stall" (2026-12-11).
+    # Anchored on the refusal VERDICT — the pass line ("✅ RAM preflight: … Clear.") must not excuse
+    # a lane that then really failed (QC 2026-12-11).
+    if re.search(r"not launching .*ram preflight", m):
+        return "host-capacity"
+    if "timed out" in m or "timeout" in m:
+        return "timeout"
+    if "refused" in m or "connection" in m:
+        return "conn"
+    if "stall" in m:
+        return "stall"
+    return "error"
+
+
+def _failed_reason(status: str) -> str:
+    """FA_STATUS: FAILED reason — only the documented values (see --help)."""
+    return {"failed": "all-lanes-failed", "decision_needed": "wall-clock-cap"}.get(status, status)
 
 
 def build_plan(order, env):
@@ -1086,19 +1170,41 @@ def execute_plan(plan, full_prompt, env, policy, *, role=None, start_index=0,
             text = dispatch_entry(entry, full_prompt, env, thinking_effort=think_effort,
                                   timeout_s=budget, stall_s=attempt_stall, effort=effort_arg)
         except DispatchFailed as err:
+            cls = _error_class(str(err))
             rec.update(ok=False, error=str(err))
             attempts.append({k: rec[k] for k in ("id", "provider", "model", "ok", "error")})
             note(f"free-agents: {entry['id']} failed ({err}) — trying the next preference")
+            note(f"FA_STATUS: LANE_FAILED {entry['id']} {cls}")
+            flag_for = {"timeout": "FA_DISPATCH_ATTEMPT_TIMEOUT_S",
+                        "stall": "FA_DISPATCH_STALL_S"}.get(cls)
+            if flag_for:
+                for f in policy.get("_cap_flags") or []:
+                    if f["name"] == flag_for:
+                        note(f"free-agents: cut at caller cap {f['caller']:g}s; "
+                             f"tier {f['tier']} allows {f['tier_v']:g}s")
+            # only lane-caused failures write last_fail — a transient 429/5xx/402/quota, a
+            # conn error, a full host (RAM preflight refusal), or a timeout cut by a caller cap
+            # must NOT write the lane off in --list (recreates shapes A/B)
+            cap_cut = bool(flag_for) and any(f["name"] == flag_for
+                                             for f in policy.get("_cap_flags") or [])
+            if (cls not in ("http-429", "conn", "transient", "payment", "quota", "host-capacity")
+                    and not cap_cut):
+                record_verification(env, entry["id"], ok=False,
+                                    payload_bytes=len(full_prompt.encode("utf-8", "replace")))
             if on_event:
                 on_event(rec)
             i += 1
             continue
         rec.update(ok=True)
         attempts.append({k: rec[k] for k in ("id", "provider", "model", "ok")})
+        note(f"FA_STATUS: DONE {entry['id']} {entry.get('pool', 'curated')}")
+        record_verification(env, entry["id"], ok=True,
+                            payload_bytes=len(full_prompt.encode("utf-8", "replace")))
         if on_event:
             on_event(rec)
         result = {"content": text, "model_used": entry["id"],
                   "display": entry.get("display", entry["id"]), "route": route_of(entry),
+                  "pool": entry.get("pool", "curated"),
                   "family": entry.get("family"), "alternate_of": entry.get("alternate_of"),
                   "thinking": resolved_thinking, "thinking_overridden": think_overridden,
                   "thinking_note": think_note, "attempts": attempts}
@@ -1140,13 +1246,32 @@ def run(input_data, env, out_path=None) -> int:
                                    "nothing, so the family you meant to avoid is what runs"}),
               file=sys.stderr)
         return 1
+    lanes = input_data.get("lanes")
+    if lanes:
+        known = {e.get("id") for e in prefs.get("order", [])}
+        excluded = {x.get("id") for x in prefs.get("exclusions") or []}
+        bad_excluded = [lane for lane in lanes if lane in excluded]
+        if bad_excluded:
+            print(json.dumps({"error": f"lanes {bad_excluded} are excluded from the dispatch "
+                                       "ladder (prefs.exclusions) — not pinnable"}), file=sys.stderr)
+            return 1
+        unknown = [lane for lane in lanes if lane not in known]
+        if unknown:
+            # a lane name that matches nothing would silently dispatch unpinned (the same
+            # trap as avoid_family, 2026-10-29): refuse and name the known ids
+            print(json.dumps({"error": f"lanes {unknown} match no curated dispatch entry "
+                                       f"(known: {', '.join(sorted(known)) or 'none'}) — run "
+                                       "free-agent-tool.py --list"}), file=sys.stderr)
+            return 1
+    pinned = bool(lanes)
+    allow_unvetted = env.get("FA_DISPATCH_ALLOW_UNVETTED") == "1"
     order, role_matched, family_avoided = degraded_candidates(
         prefs, env, role=role, avoid_family=avoid,
         # 0.56.14: the auto-generated local fallback list rides after the curated order on
-        # EVERY dispatch; the registry comes from the config la_load_config resolves, which
-        # conftest fences to an empty sandbox for the suite (LA_USER_STATE_DIR), so tests
-        # never see this machine's registered aliases
-        local_fallback=True)
+        # every UNPINNED dispatch; a pinned caller (lanes) reaches the unvetted pool only with
+        # FA_DISPATCH_ALLOW_UNVETTED=1 — otherwise it ends at the pool boundary instead of
+        # being silently served by a local (2026-12-08 dispatch guards, shape C)
+        local_fallback=(allow_unvetted or not pinned), lanes=lanes)
     # (the 0.56.14 opt-in 'agents_local_only' filter lives in candidates(), so every caller gets it)
     if not order:
         print(json.dumps({"error": "no dispatch model is available (no keys, no local weights) — "
@@ -1169,6 +1294,15 @@ def run(input_data, env, out_path=None) -> int:
         print(f"free-agents: {msg}", file=sys.stderr)
         print(json.dumps({"error": msg}), file=sys.stderr)
         return 2
+    cap_flags = policy.get("_cap_flags") or []
+    cap_note = None
+    if cap_flags:
+        cap_note = "; ".join(f"{f['name']}={f['caller']:g}s < tier {f['tier']} {f['tier_v']:g}s"
+                             for f in cap_flags)
+        for f in cap_flags:
+            print(f"free-agents: caller cap {f['name']}={f['caller']:g}s is tighter than tier "
+                  f"{f['tier']} ({f['tier_v']:g}s) — a timeout here means the cap cut it, not the lane",
+                  file=sys.stderr)
     plan = build_plan(order, env)
     status, result, attempts, _remaining = execute_plan(
         plan, full_prompt, env, policy, role=role,
@@ -1181,6 +1315,13 @@ def run(input_data, env, out_path=None) -> int:
         # execute_plan returns result=None only on non-ok statuses, so this guard is
         # behavior-identical — it narrows the tuple type for Pyright
         # (reportOptionalMemberAccess on result.get(...), waypoint free-agents-hygiene-pre)
+        if cap_note:
+            result["cap_note"] = cap_note
+        result["requested"] = lanes
+        result["served_by"] = result.get("model_used")
+        result["pool"] = result.get("pool", "curated")
+        result["substituted"] = (result["pool"] == "unvetted"
+                                 or bool(pinned and lanes and result.get("model_used") not in lanes))
         line = json.dumps(result)
         print(line)
         print(f"free-agents: ANSWERED BY {result.get('display') or result.get('model_used') or '?'}"
@@ -1189,6 +1330,9 @@ def run(input_data, env, out_path=None) -> int:
     allowed = exhausted(attempts, plan, policy)
     err_obj = {"error": "every dispatch preference failed", "attempts": attempts,
                "paid_fallback_allowed": allowed}
+    if cap_note:
+        err_obj["cap_note"] = cap_note
+    err_obj["requested"] = lanes
     if allowed:
         err_obj["paid_fallback_note"] = ("allowed only when the task's OWN free route is exhausted "
                                          "AND the agent states a reason — exhaustion alone never "
@@ -1201,12 +1345,82 @@ def run(input_data, env, out_path=None) -> int:
                 print(f"free-agents: could not write the paid-fallback mark ({err})", file=sys.stderr)
     line = json.dumps(err_obj)
     print(line, file=sys.stderr)
+    reason = _failed_reason(status)
+    if pinned and not allow_unvetted and status == "failed":
+        reason = "pool-boundary"    # a pinned dispatch ends here instead of crossing pools
+    print(f"FA_STATUS: FAILED {reason}", file=sys.stderr)
+    if status == "decision_needed":
+        for f in cap_flags:
+            if f["name"] == "FA_DISPATCH_WALL_S":
+                print(f"free-agents: cut at caller cap {f['caller']:g}s; tier "
+                      f"{f['tier']} allows {f['tier_v']:g}s", file=sys.stderr)
     reasons = "; ".join(f"{a.get('provider', '?')}/{a.get('id') or a.get('model', '?')}: "
                         f"{str(a.get('error', 'failed'))[:100]}"
                         for a in attempts if not a.get("ok")) or "no attempts recorded"
     print(f"free-agents: NO ANSWER — {reasons[:500]}", file=sys.stderr)   # per-lane causes, obs 0092
     _persist(out_path, line)      # exit stays 1 either way; a failed write is named, never silent
     return 1
+
+
+VERIFICATION_STALE_DAYS = 7
+
+
+def _verification_state_path(env) -> Path:
+    base = env.get("LA_USER_STATE_DIR") or os.environ.get("LA_USER_STATE_DIR")
+    base = Path(base) if base else Path.home() / ".local" / "state" / "free-agents"
+    return base / "dispatch-verification.json"
+
+
+def load_verification(env) -> dict:
+    try:
+        return json.loads(_verification_state_path(env).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def record_verification(env, entry_id, *, ok, payload_bytes):
+    """Best-effort machine-local record of a REAL attempt — never in the repo, never fails a
+    dispatch. last_payload_bytes is a MAX: a lane counts as verified only up to the largest
+    payload it has actually succeeded on."""
+    path = _verification_state_path(env)
+    data = load_verification(env)
+    rec = dict(data.get(entry_id) or {})
+    now = time.time()
+    import datetime as _dt
+    # datetime, not time.strftime: some tests fake fat.time wholesale (FakeTime has no strftime)
+    day = _dt.date.fromtimestamp(now).isoformat()
+    if ok:
+        rec["last_ok"] = day
+        rec["last_ok_ts"] = now
+        rec["last_payload_bytes"] = max(int(rec.get("last_payload_bytes") or 0), payload_bytes)
+    else:
+        rec["last_fail"] = day
+        rec["last_fail_ts"] = now
+    data[entry_id] = rec
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def verification_text(env, entry_id) -> str:
+    rec = load_verification(env).get(entry_id)
+    if not rec:
+        return "unverified (no real dispatch recorded)"
+    last_fail = rec.get("last_fail_ts") or 0
+    last_ok = rec.get("last_ok_ts") or 0
+    if last_fail and last_fail > last_ok:
+        return f"failed since {rec.get('last_fail')} (last ok {rec.get('last_ok')})"
+    if not last_ok:
+        return "unverified (no successful dispatch recorded)"
+    age_days = (time.time() - last_ok) / 86400
+    kb = (rec.get("last_payload_bytes") or 0) / 1024
+    if age_days > VERIFICATION_STALE_DAYS:
+        return f"unverified since {rec.get('last_ok')} (> {VERIFICATION_STALE_DAYS}d)"
+    return f"verified {rec.get('last_ok')} ≤ {kb:.1f}KB"
 
 
 def list_order(env) -> int:
@@ -1220,10 +1434,15 @@ def list_order(env) -> int:
     print("free-agents dispatch order (first available runs; failures fall over to the next):")
     for n, e in enumerate(shown, 1):
         print(f"  {n}. {e.get('display', e['id']):<42} ✓ available"
-              f"   [{route_of(e)}; {e.get('family', '?')}; {'/'.join(e.get('roles', [])) or 'all roles'}]")
+              f"   [{route_of(e)}; {e.get('family', '?')}; {'/'.join(e.get('roles', [])) or 'all roles'}]"
+              f" · {verification_text(env, e.get('id'))}")
     if fallbacks:
         print(f"  +{fallbacks} csl-registered local fallbacks (tried last)")
+    excluded = {x.get("id"): x.get("reason", "") for x in prefs.get("exclusions") or []}
     for e in prefs.get("order", []):
+        if e.get("id") in excluded:
+            print(f"  ✖ {e.get('display', e['id']):<42} excluded: {excluded[e['id']]}")
+            continue
         why = availability(e, env)
         if why:
             print(f"  ○ {e.get('display', e['id']):<42} {why}")

@@ -66,6 +66,14 @@ For a *lasting* decision or a plan — not a mechanical edit — convene two del
 ## Fold in standing rules (if available)
 If a standing-rules index for delegated work exists (e.g., from a separate plugin), fold the relevant lines into the prompt. This skill does not maintain the index; it only uses it.
 
+## Lane choice rules (2026-12-08 dispatch guards)
+
+Never pick a lane by ping latency — latency sizes timeouts, it does not choose reviewers. For
+durable work (memory, plans, shipped code) never set a cap tighter than the machine tier; a cap
+below the tier is flagged on stderr and its timeouts are named ("cut at caller cap Ns; tier T
+allows Ms"). Pin `"lanes"` when a specific model must answer — the unvetted local pool is
+excluded unless FA_DISPATCH_ALLOW_UNVETTED=1, and the run then ends FAILED pool-boundary.
+
 ## Branding (📡🦾)
 
 When you begin working under this skill, lead your first substantive reply with the session's lane mark + ` free-agents:` — 📡 on a remote free-API session, 🦾 on a local one.

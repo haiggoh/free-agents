@@ -22,9 +22,10 @@ BROKEN = ROOT / "config" / "broken-nvidia-models.json"
 class EolChainTests(unittest.TestCase):
     def test_shipped_chain_leads_with_le_chonk_and_has_no_glm_full(self):
         chain = sf.chain("nvidia", "mistralai/mistral-large-4-1t-a52b")  # own model skipped
+        # 2026-12-08 T6-1: nemotron-3-ultra is excluded (user decision 2026-12-07) and no
+        # longer in session_fallbacks, so the shipped chain is glm + step5
         self.assertEqual(chain, ["nvidia:z-ai/glm-5.3-flash",
-                                 "nvidia:stepfun-ai/step-5-preview",
-                                 "nvidia:nvidia/nemotron-3-ultra-550b-a55b"])
+                                 "nvidia:stepfun-ai/step-5-preview"])
         self.assertNotIn("nvidia:z-ai/glm-5.3", sf.chain("nvidia", "nvidia:x"))
         # retired 2026-11-18 (NVIDIA 410 EOL 2026-11-16T08:00:00Z, broken-nvidia-models.json)
         self.assertNotIn("nvidia:deepseek-ai/deepseek-v4.1-flash", sf.chain("nvidia", "nvidia:x"))
