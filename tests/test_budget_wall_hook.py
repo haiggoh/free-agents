@@ -390,13 +390,15 @@ def test_consult_error_proceeds(tmp_path, monkeypatch):
 
 def test_consult_timeout_proceeds(tmp_path, monkeypatch):
     import time as _time
-    _stub_keyswitch(tmp_path, monkeypatch, "sleep 10\nexit 0")
+    _stub_keyswitch(tmp_path, monkeypatch, "sleep 30\nexit 0")
     _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
     t0 = _time.monotonic()
     _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path, FA_KEYSWITCH_TIMEOUT_S="2"))
     dt = _time.monotonic() - t0
     assert len(packages(tmp_path)) == 1
-    assert dt < 4  # hard timeout 2 s, not the stub's 10 s sleep
+    # hard timeout 2 s, not the stub's 30 s sleep; the margin absorbs a loaded gate
+    # (2026-12-11: 6.9 s at load avg 33 failed the old `< 4`)
+    assert dt < 15
     assert "timeout" in (tmp_path / "takeovers" / "hook.log").read_text()
 
 

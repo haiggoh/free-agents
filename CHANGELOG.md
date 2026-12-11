@@ -11,6 +11,10 @@
   test that needs its own still sets them. Tests only — no installed behaviour changes.
   Pairs with joyia-keyswitch 0.3.1, which finds joyia outside PATH (so consults from the
   SessionStart hook can switch at all).
+- **Two gate tests that depended on the shell.** `test_takeover_watch_help` searched argparse
+  help that wraps to `COLUMNS` (`--dry-\nrun` in a narrow shell) — it now pins `COLUMNS=200`;
+  `test_consult_timeout_proceeds` failed at 6.9 s against `< 4` on a gate at load average 33 —
+  the stub now sleeps 30 s and the bound is `< 15`, still failing if the 2 s timeout never fires.
 
 ## [0.78.0] — 2026-12-10 — obs 0207/0210/0222/0227/0237/0238: handover/offload/brief text rules + watch-until --stall>=30 refusal
 
