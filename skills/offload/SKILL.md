@@ -55,7 +55,8 @@ the answer is not "a localhost port" or "a free provider's API", it was not free
    `cloud_session_env.py set plan_check 0`).
 3. **Announce the ROUTE + first rung BEFORE; report `model_used`/`family` from the
    result envelope AFTER** (fall-over ladder — obs 0227). Brief with `brief-the-delegate`;
-   fan-out: `superpowers:dispatching-parallel-agents`.
+   system prompt: `config/remote-agent-system-prompt.txt`; fan-out:
+   `superpowers:dispatching-parallel-agents`.
 4. **A paid subagent only with a stated reason** (security-critical, final check), once the
    task's OWN free route is exhausted (`"paid_fallback_allowed": true`):
    exhaustion alone never permits paid; the mark lets the ONE stated-reason call through.
