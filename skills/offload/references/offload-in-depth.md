@@ -169,10 +169,10 @@ decide the route BEFORE the call, not after a hook stops it:
 3. **A paid subagent** only with a stated reason: security-critical work, the final verification of
    a free result, or a free lane that is measured as failing right now.
 
-**Announce the model and route BEFORE every offload** ("offloading to Gemini 3.8 Flash, stateless
-dispatch"). Free models differ a lot in quality and speed, and the user needs to know which one ran.
-The tool also prints the model it tried on stderr and returns `model_used` and `route`. Repeat
-those in your reply.
+**Announce the ROUTE and the ladder's first rung BEFORE every offload; report `model_used` and
+`route` from the result envelope AFTER** (on a fall-over ladder the announced model may never
+answer — obs 0227). Free models differ a lot in quality and speed, and the user needs to know
+which one ran. The tool also prints the model it tried on stderr. Repeat those in your reply.
 
 The default DISPATCH order (maintainer, 2026-10-21; confirmed 2026-10-31): Gemini 3.8 Flash →
 Mistral Large 4 (Le Chonk, NVIDIA) → DeepSeek V4.1 Flash (NVIDIA) → GLM 5.3 Flash → Nemotron

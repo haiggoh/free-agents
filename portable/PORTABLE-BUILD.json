@@ -60,7 +60,7 @@
     "hooks/inbox-notice.py": "1aebf51e909345d2f074730005501213db613ca3e5eeb38bec3d4071361ce393",
     "hooks/knowledge-primer.py": "d0a787b447601144a781a663393fe7bc868163a84ae05e223da535bd00d06dec",
     "hooks/midstream-nudge.py": "33b040ed2347bd8a43e9172dcd1dbba767a6c011c6131def4f88d8400b90edf1",
-    "hooks/offload-nudge.py": "64629c4aa8b554c033bd26a957fd4d8e6e1eecb461e59023071ff2f50b35cb05",
+    "hooks/offload-nudge.py": "5fa582082deb3fe71f0072600282975f0bb8763e054eeb984a9e64fb52203928",
     "hooks/plan-route-guard.py": "5741b45ecfdd0a354427e55797dff4e33cc4b1f88aee1a4591bd880ab8c2d7f2",
     "hooks/read-pages-guard.py": "b83026eba0f623c87ca2cd0ff844f159629f5be4424414c2ce66459861ddd267",
     "hooks/release-run-holders.py": "1c81b639aafc39ce7e2eda3ba84a6efb28792869177da86bf83d2c08e7089813",
@@ -74,11 +74,11 @@
     "skills/free-session-handover/SKILL.md": "7ff300477913dcb92b8fdd86892d3f67b54d2f206bf8510dda94c29aef81c9a1",
     "skills/guard-shared-runtime/SKILL.md": "4fe64d49be987acc604265442a2709817fa78de99460e28160958c815f91976c",
     "skills/isolate-parallel-work/SKILL.md": "111529ceb72fcae06c218f5c256f85296f8bb7d0620396ff71d1a60d378c2d77",
-    "skills/offload/SKILL.md": "eef33d7834874439f7d064d6f8d54307273d1ca9417a5acb28bd62a0217be42c",
+    "skills/offload/SKILL.md": "881de555e7ee04e6e2df5fff887de4cd8714a2928c385f8dcd237f673270427d",
     "skills/verify-delegated-work/SKILL.md": "f5ea4957a1e039aa74b82f11a79544f88a93d9e17f72e8dc6cc4055a0a45e05e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "7fbe6cd2bd7b84c37ac5749c5c7418dfb92ebf51",
+  "source_commit": "b383bac3064124b128bc3ffc6200b2bd4ad1567a",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "1"
 }
