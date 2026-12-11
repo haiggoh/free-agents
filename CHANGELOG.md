@@ -9,6 +9,22 @@
 - obs 0218/0229/0234/0242 (skill text): handover operational-notes gains §Peer splits (verify the writer on disk first: ListAgents + `git worktree list` + branch log + plan file) and §New key (`--select-key` before joyia's `--`; NOT_STARTED verdicts say "key picker"; "Do NOT invoke any Skill" default brief line for Mistral/GLM sessions); brief-the-delegate gains extract-never-retype with a heading-count check before launch; verify-delegated-work names the QC-policy-first lane rule (latency only sizes timeouts, cap defaults to the machine tier); offload lists the four roles, documents the role-filtered default lanes, and marks Gemini 3.8 Flash dispatch-only for sessions. Pinned by tests/test_skill_lane_rules_0162_0218_0229_0234_0242.sh.
 - obs 0195: already present since 0.19.7 — the tool-owned-state guard allows reads of the registry/cache (hooks/guard-tool-owned-state.py); no code change. obs 0234's runner-cap half lives in ~/.cache/memcls tools (outside this repo) — carried as a new observation.
 
+
+
+## [0.79.3] — 2026-12-11 — fix(obs 0227): announce route + ladder's first rung before a dispatch, report model_used/family from the envelope after
+
+### Fixed
+- **The SessionStart nudge announced a model a fall-over ladder may never answer.** The obs-0227
+  rule landed only as a note outside the pinned routing block in `skills/offload/SKILL.md`, and
+  `hooks/offload-nudge.py`'s free-lane nudge still said "Announce the model and route before
+  offloading" — installs 0.78.0–0.79.2 all shipped that line. Step 3 of the single-source routing
+  block (emitted verbatim into paid-mode nudges) and the free-lane `free_nudge()` now both read:
+  announce the ROUTE + first rung BEFORE, report `model_used`/`family` from the result envelope
+  AFTER. The in-depth reference matches.
+- Tests: two new pins (routing block, free-lane nudge) plus one updated pin; each mutation
+  (old wording restored) verified red. Budgets hold: routing block 1382 B ≤ 1500, whole nudge
+  3931 B ≤ 4000.
+
 ## [0.79.2] — 2026-12-11 — tests can no longer touch real joyia-keyswitch state or joyia keys
 
 ### Fixed

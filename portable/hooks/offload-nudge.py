@@ -118,8 +118,9 @@ def free_nudge(root: str) -> str:
         "session's own model misses. For that, run a stateless dispatch: "
         f"`python3 {tool}` with {{\"prompt\": ..., \"files\": [paths], \"role\": \"validator\", "
         "\"avoid_family\": \"<this session's model family>\"} (attach the files; a dispatch cannot "
-        "read the disk). Announce the model and route before offloading. Guidance: the offload "
-        "skill (council routing)."
+        "read the disk). Announce the ROUTE and the ladder's first rung before offloading, and "
+        "report model_used/family from the result envelope after (obs 0227). Guidance: the "
+        "offload skill (council routing)."
     )
 
 

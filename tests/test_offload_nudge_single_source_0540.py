@@ -85,6 +85,21 @@ class NudgeSingleSourceTests(unittest.TestCase):
         text = run_nudge({"FA_ROUTE_AGENT": "free-first"})
         self.assertLessEqual(len(text.encode()), 4000, "the whole nudge stays compact")
 
+    def test_routing_block_announces_route_and_first_rung_not_model(self):
+        # obs 0227: on a fall-over ladder the announced model may never answer —
+        # announce the route + first rung BEFORE, report model_used/family AFTER
+        block = offload_routing.routing_block(str(ROOT))
+        self.assertIn("first rung", block)
+        self.assertIn("model_used", block)
+        self.assertNotIn("Announce the model and route", block)
+
+    def test_free_lane_nudge_announces_first_rung_and_reports_envelope(self):
+        # obs 0227: the free-lane council nudge carries its own copy of the announce rule
+        text = run_nudge({"ANTHROPIC_BASE_URL": "http://localhost:4141"})
+        self.assertIn("first rung", text)
+        self.assertIn("model_used", text)
+        self.assertNotIn("Announce the model and route before offloading", text)
+
     # 0.57.3: repeat gate flake (failed 3 gate runs 2026-11-13, passes standalone at low load) —
     # the --list subprocess races the shared box; deselected on loaded boxes via the gate's
     # -m 'not load_sensitive', still runs in full manual runs.

@@ -53,9 +53,10 @@ the answer is not "a localhost port" or "a free provider's API", it was not free
 2. **Plans: tag EVERY task** `free:dispatch|session|handover` or `cloud:<checkable reason>`;
    tool use is never a cloud reason. Untagged plans are refused (opt out:
    `cloud_session_env.py set plan_check 0`).
-3. **Announce the model and route to the user BEFORE offloading.** Brief with
-   `brief-the-delegate`; system prompts: `config/local-agent-system-prompt.txt`,
-   `config/remote-agent-system-prompt.txt`. Fan-out: `superpowers:dispatching-parallel-agents`.
+3. **Announce the ROUTE + first rung BEFORE; report `model_used`/`family` from the
+   result envelope AFTER** (fall-over ladder — obs 0227). Brief with `brief-the-delegate`;
+   system prompt: `config/remote-agent-system-prompt.txt`; fan-out:
+   `superpowers:dispatching-parallel-agents`.
 4. **A paid subagent only with a stated reason** (security-critical, final check), once the
    task's OWN free route is exhausted (`"paid_fallback_allowed": true`):
    exhaustion alone never permits paid; the mark lets the ONE stated-reason call through.
@@ -66,9 +67,7 @@ Notes outside the pinned routing block: `free:session` lives only as long as THI
 run that must outlive it (long, overnight, budget pressure) is a `free:handover`; and a
 headless `-p` session has no inbox (SendMessage is refused), so every instruction goes in the
 brief and progress is watched with `watch-until --session-progress <sid> --stall 30` (obs
-0207). Announce the ROUTE and the ladder's first rung BEFORE offloading, and report
-`model_used`/`family` from the result envelope AFTER — on a fall-over ladder the first rung
-may never answer (obs 0227).
+0207).
 
 ## Reporting background offloads — two visible reports, never thinking-only
 

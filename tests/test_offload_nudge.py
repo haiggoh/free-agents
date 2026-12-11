@@ -44,7 +44,7 @@ class NudgeTests(unittest.TestCase):
             self.assertIn("FREE OFFLOADING IS THE DEFAULT", text)
             # 0.54.0 (Task 9): the detailed routing now comes from the offload skill's marked
             # block (no hardcoded roster — "Gemini 3.8 Flash" must NOT appear any more)
-            for word in ("Agent", "Workflow", "fan-out", "Announce the model",
+            for word in ("Agent", "Workflow", "fan-out", "first rung",
                          "bin/free-agent-tool.py", "STATELESS", "SESSION"):
                 self.assertIn(word, text, word)
             self.assertNotIn("Gemini 3.8 Flash", text)
