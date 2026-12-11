@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 HOOK = REPO / "bin" / "budget-wall-capture.py"
 FIX = Path(__file__).parent / "fixtures" / "transcripts"
@@ -773,3 +775,197 @@ def test_marker_found_after_other_headers():
     assert bwc._spool_marker(text) == "1"
     endpoint, raw = bwc._parse_spool(text)
     assert endpoint == "https://x/v1" and json.loads(raw)["session_id"] == "sess-bw"
+
+
+# --- 0.77.0 Task 4 (paid-key takeover): route/profile markers ride the spool; keyswitch is
+# found in ~/.local/bin even when the launchd watcher's PATH lacks it (F2).
+
+def _run_spool_env_i(tmp_path, extra):
+    spool = REPO / "hooks" / "budget-wall-spool.sh"
+    e = {"FA_TAKEOVER_DIR": str(tmp_path / "takeovers"),
+         "ANTHROPIC_BASE_URL": "https://llmgw.example/v1", **extra}
+    r = subprocess.run(["/usr/bin/env", "-i", *[f"{k}={v}" for k, v in e.items()],
+                        "/bin/bash", str(spool)], input=json.dumps(payload()),
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return sorted((tmp_path / "takeovers" / ".pending").glob("*.json"))[0]
+
+
+def test_spool_writes_keyswitch_marker(tmp_path):
+    f = _run_spool_env_i(tmp_path, {"JOYIA_KEYSWITCH_SESSION": "1",
+                                    "CLAUDE_PROJECTS_PROFILE": "deep\nwork",
+                                    "CLAUDE_PROJECTS_VIA": "keyswitch"})
+    head = [ln for ln in f.read_text().split("\n") if ln.startswith("#fa-")]
+    assert "#fa-keyswitch-session 1" in head
+    assert "#fa-launch-profile deep work" in head  # newline squashed: no injected line
+    assert "#fa-launch-via keyswitch" in head
+    parsed = bwc._try_parse_spool(f)
+    assert parsed is not None, "a new header must not break the capture's own parse"
+    assert json.loads(parsed[1])["session_id"] == "sess-bw"
+    assert parsed.headers == {"keyswitch_session": "1", "launch_profile": "deep work",
+                              "launch_via": "keyswitch"}
+
+
+def test_spool_omits_marker_when_unset(tmp_path):
+    f = _run_spool_env_i(tmp_path, {})
+    text = f.read_text()
+    for h in ("#fa-keyswitch-session", "#fa-launch-profile", "#fa-launch-via"):
+        assert h not in text
+
+
+def test_keyswitch_found_in_local_bin_without_path(tmp_path, monkeypatch):
+    stub = tmp_path / ".local" / "bin" / "joyia-keyswitch"
+    stub.parent.mkdir(parents=True)
+    stub.write_text("#!/bin/sh\nexit 4\n")
+    stub.chmod(0o755)
+    monkeypatch.delenv("FA_KEYSWITCH_BIN", raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert bwc._resolve_keyswitch_bin() == str(stub)
+    stub.chmod(0o644)  # not executable: never resolved
+    assert bwc._resolve_keyswitch_bin() is None
+
+
+# --- 0.77.0 Task 5: consume keyswitch 0.3.0's verdict JSON (rc 5 = joyia route switched).
+
+def _ks_json(verdict, rc, wall="real", key="Joyia-Code3", route="joyia", left=27.5):
+    line = json.dumps({"verdict": verdict, "wall": wall, "key": key, "route": route,
+                       "headroom_usd": left})
+    return f"echo '{line}'\nexit {rc}"
+
+
+def _manifest(tmp_path):
+    (pkg,) = packages(tmp_path)
+    return json.loads((pkg / "manifest.json").read_text())
+
+
+def test_rc5_is_switch_and_packages(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, _ks_json("switch", 5))
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1\n#fa-launch-profile deep")
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    m = _manifest(tmp_path)
+    assert m["keyswitch"]["verdict"] == "switch" and m["keyswitch"]["key"] == "Joyia-Code3"
+    assert m["launch"] == {"profile": "deep", "via": None}
+    assert "verdict=switch" in (tmp_path / "takeovers" / "hook.log").read_text()
+
+
+def test_rc0_lean_emits_notice_no_package(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, _ks_json("swapped", 0, route="lean") +
+                    "\n# sk-SHOULD-NEVER-APPEAR")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1\n#fa-keyswitch-session 1")
+    out = _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert packages(tmp_path) == []
+    msg = json.loads(out)["systemMessage"]
+    assert "Joyia-Code3" in msg and "next message" in msg
+    assert "sk-" not in msg
+
+
+def test_old_keyswitch_without_json_still_works(tmp_path, monkeypatch):
+    for rc, n_pkgs in ((0, 0), (3, 0), (4, 1)):
+        sub = tmp_path / f"rc{rc}"
+        sub.mkdir()
+        _stub_keyswitch(sub, monkeypatch, f"exit {rc}")
+        _spool(sub, "1.json", "#fa-endpoint https://llmgw.example/v1", payload())
+        _run_pending(sub, monkeypatch, _ks_env(sub))
+        assert len(packages(sub)) == n_pkgs, rc
+        if n_pkgs:
+            assert _manifest(sub)["keyswitch"] == {}
+
+
+def test_wall_verdict_lands_in_manifest(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, _ks_json("handover", 4, wall="premature", key=None,
+                                                    left=None))
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    ks = _manifest(tmp_path)["keyswitch"]
+    assert ks == {"verdict": "handover", "wall": "premature", "key": None, "route": "joyia",
+                  "headroom_usd": None}
+
+
+def test_consult_parses_json_line_seam(tmp_path, monkeypatch):
+    """The consult's OWN parse of the stub's stdout (spawn seam), incl. garbage tolerance."""
+    _stub_keyswitch(tmp_path, monkeypatch, "echo 'noise'\n" + _ks_json("switch", 5))
+    sp = tmp_path / "s.json"
+    sp.write_text("{}")
+    assert bwc.consult_keyswitch(sp, 3.0)[0] == "switch"
+    _stub_keyswitch(tmp_path, monkeypatch, "echo '{not json'\nexit 5")
+    assert bwc.consult_keyswitch(sp, 3.0) == ("switch", {})
+
+
+# --- 0.77.0 (user 2026-12-10): a walled session running in a Herdr tab gets its successor in a
+# Herdr tab of the same space. The spool records HC_TERMINAL_ID + PPID (builtins); the capture
+# verifies them (HC_TERMINAL_ID can be STALE: live + herdr.space label + pid ancestry).
+
+def _stub_hc(tmp_path, monkeypatch, *, state="live", space="spTEST1", pid=None, rc=0):
+    labels = {"herdr.space": space, "herdr.tab": "tbX"} if space else {}
+    doc = json.dumps({"state": state, "pid": pid if pid is not None else os.getpid(),
+                      "labels": labels})
+    stub = tmp_path / "hc-stub"
+    stub.write_text(f"#!/bin/sh\n[ \"$1\" = get ] || exit 9\necho '{doc}'\nexit {rc}\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("FA_HC_BIN", str(stub))
+    return stub
+
+
+def _herdr_spool(tmp_path, ppid=None):
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1\n#fa-hc-terminal t34\n"
+                               f"#fa-hc-ppid {ppid if ppid is not None else os.getpid()}")
+
+
+def test_spool_records_herdr_terminal(tmp_path):
+    f = _run_spool_env_i(tmp_path, {"HC_TERMINAL_ID": "t34"})
+    head = [ln for ln in f.read_text().split("\n") if ln.startswith("#fa-")]
+    assert "#fa-hc-terminal t34" in head
+    assert any(ln.startswith("#fa-hc-ppid ") and ln.split()[1].isdigit() for ln in head), head
+    assert bwc._try_parse_spool(f) is not None
+    assert "#fa-hc-terminal" not in _run_spool_env_i(tmp_path / "b", {}).read_text()
+
+
+@pytest.mark.parametrize("kw,expect", [
+    ({}, "spTEST1"),                         # live tab, its pid an ancestor -> same space
+    ({"state": "finished"}, None),           # not live
+    ({"space": None}, None),                 # a core terminal, not a Herdr tab
+    ({"rc": 1}, None),                       # stale id: hc get -> not_found
+    ({"pid": 999999}, None),                 # inherited var from a live tab elsewhere
+])
+def test_capture_resolves_herdr_space(tmp_path, monkeypatch, kw, expect):
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 4")
+    _stub_hc(tmp_path, monkeypatch, **kw)
+    _herdr_spool(tmp_path)
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    (pkg,) = packages(tmp_path)
+    m = json.loads((pkg / "manifest.json").read_text())
+    assert m["herdr"] == ({"space": expect} if expect else None)
+
+
+def test_invalid_hc_override_never_blocks_capture(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 4")
+    monkeypatch.setenv("FA_HC_BIN", str(tmp_path / "no-such-hc"))
+    _herdr_spool(tmp_path)
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    (pkg,) = packages(tmp_path)
+    assert json.loads((pkg / "manifest.json").read_text())["herdr"] is None
+    assert "FA_HC_BIN" in (tmp_path / "takeovers" / "hook.log").read_text()
+
+
+# --- M2/M3 QC (GLM 5.3, 2026-12-10): the consult through the REAL --pending entry point, with
+# keyswitch found ONLY in $HOME/.local/bin (the launchd watcher's PATH lacks it: F2), and a
+# token-shaped field in its JSON that must never reach the manifest or the notice.
+
+def test_pending_subprocess_finds_local_bin_keyswitch(tmp_path):
+    lb = tmp_path / ".local" / "bin"
+    lb.mkdir(parents=True)
+    line = json.dumps({"verdict": "switch", "wall": "real", "key": "Joyia-Code3", "route": "joyia",
+                       "headroom_usd": 27.5, "token": "tok-PLANTED-xyz"})
+    (lb / "joyia-keyswitch").write_text(f"#!/bin/sh\necho '{line}'\nexit 5\n")
+    (lb / "joyia-keyswitch").chmod(0o755)
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    env = {**base_env(tmp_path), "PATH": "/usr/bin:/bin"}
+    r = subprocess.run([sys.executable, str(REPO / "bin" / "budget-wall-capture.py"), "--pending"],
+                       env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    (pkg,) = packages(tmp_path)
+    manifest = (pkg / "manifest.json").read_text()
+    assert json.loads(manifest)["keyswitch"]["verdict"] == "switch"
+    assert "tok-PLANTED-xyz" not in manifest + r.stdout
+    assert "verdict=switch" in (tmp_path / "takeovers" / "hook.log").read_text()

@@ -697,9 +697,17 @@ def run_hook_here(tmp_path, stdin):
 
 
 def test_portable_excludes_new_takeover_hooks():
-    """M3 row 7: inbox-notice/lineage-stop ship in portable/ (pinned set) but are NOT
-    registered in portable's hooks.json (host-only, like superseded-notice)."""
+    """M3 row 7: inbox-notice ships in portable/ (pinned set) but is NOT registered in
+    portable's hooks.json (host-only, like superseded-notice). The old lineage Stop hook was
+    removed (0.76.0): it is no longer shipped and still not registered."""
     ph = (REPO / "portable" / "hooks" / "hooks.json").read_text()
     assert "inbox-notice" not in ph and "lineage-stop" not in ph
     assert (REPO / "portable" / "hooks" / "inbox-notice.py").is_file()
-    assert (REPO / "portable" / "hooks" / "lineage-stop.py").is_file()
+    assert not (REPO / "portable" / "hooks" / "lineage-stop.py").exists()
+
+
+def test_portable_has_no_lineage_stop():
+    """The lineage Stop hook was removed (0.76.0): the portable builder must not name it —
+    neither in the pinned COPY_FILES list nor in HOST_ONLY_HOOK_MARKERS."""
+    text = (REPO / "scripts" / "build-portable.py").read_text()
+    assert "lineage-stop" not in text

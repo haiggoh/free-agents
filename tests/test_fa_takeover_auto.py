@@ -936,3 +936,56 @@ def test_distinct_id_racers_launch_once(tmp_path, monkeypatch):
     wins = [r for r in window_records(sink) if r.get("kind") == "window"]
     assert len(wins) == 2, wins            # the old episode's + exactly one new
     assert sorted(rcs) == [0, 3], rcs
+
+
+# --- 0.76.0 Task 2: the successor arms its inbox watcher at launch ---------------------
+
+def _arm_sid(prompt):
+    m = re.search(r'fa_lineage\.py" watch ([0-9a-f-]{36})', prompt)
+    assert m, prompt
+    return m.group(1)
+
+
+def test_auto_prompt_arms_watcher_for_launched_sid(tmp_path, monkeypatch):
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    argv = win_argv(sink)
+    prompt = argv[argv.index("--prompt") + 1]
+    assert "start your lineage inbox watcher with run_in_background" in prompt
+    assert _arm_sid(prompt) == argv[argv.index("--session-id") + 1]
+
+
+def test_manual_prompt_arms_watcher(tmp_path, monkeypatch, capsys):
+    import shlex
+    pkg, root = make_package(tmp_path)
+    auto_env(tmp_path, monkeypatch, tmp_path / "sink.jsonl")
+    monkeypatch.setattr(ft.sys, "stdin", type("NoTty", (), {"isatty": staticmethod(lambda: False)})())
+    ft.main(["launch", pkg.takeover_id])          # no TTY: prints the command, launches nothing
+    line = [ln for ln in capsys.readouterr().out.splitlines() if "--session-id" in ln][0]
+    argv = shlex.split(line)
+    prompt = argv[argv.index("--prompt") + 1]
+    assert _arm_sid(prompt) == argv[argv.index("--session-id") + 1]
+
+
+def test_arm_command_survives_window_quoting(tmp_path, monkeypatch):
+    """The real window path: shlex.join + AppleScript escaping must round-trip the prompt,
+    including a handoff path with a space and a double quote."""
+    import shlex
+    import fa_lineage as fl
+    handoff = tmp_path / 'odd "dir" x' / "handoff.md"
+    prompt = ft._auto_prompt("t", handoff, "proj", "br", arm=fl.arm_command(SID_FIXED))
+    argv = ["/bin/launcher", "route", "--prompt", prompt, "--", "--session-id", SID_FIXED]
+    calls = []
+    monkeypatch.delenv("FA_NOTIFY_SINK", raising=False)
+    monkeypatch.setattr(ft.subprocess, "run", lambda a, **k: calls.append(a))
+    ft._open_terminal_window(argv)
+    script = calls[0][2]
+    prefix, suffix = 'tell application "Terminal" to do script "', '"'
+    assert script.startswith(prefix) and script.endswith(suffix)
+    body = re.sub(r'\\(.)', r'\1', script[len(prefix):-len(suffix)])
+    assert shlex.split(body) == argv
+
+
+SID_FIXED = "dddddddd-1111-2222-3333-444444444444"

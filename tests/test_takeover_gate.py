@@ -213,3 +213,91 @@ def test_capture_route_is_gated(tmp_path, monkeypatch):
         assert rc == 0
         assert len(_windows(sink)) == (0 if alive else 1), alive
         assert len(_launches(root, "sess-bw")) == (1 if alive else 2), alive
+
+
+# --- 0.76.0 part B: a re-walled source hands the work back to its stood-down successor --
+
+RW = [{"kind": "wall", "sid": "A"}, {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+      {"kind": "recovered", "sid": "A", "why": "new_key"}, {"kind": "wall", "sid": "A"}]
+
+
+def test_resumable_returns_stood_down_successor():
+    assert fl.resumable(RW, "A", _alive_set("S1")) == "S1"
+
+
+def test_resumable_none_when_dead():
+    assert fl.resumable(RW, "A", _alive_set()) is None
+
+
+def test_resumable_none_without_recovery():
+    evs = [{"kind": "wall", "sid": "A"}, {"kind": "launch", "tk": "tk-1", "successor": "S1"}]
+    assert fl.resumable(evs, "A", _alive_set("S1")) is None
+
+
+def test_resumable_none_when_launch_after_recovery():
+    evs = RW + [{"kind": "launch", "tk": "tk-2", "successor": "S2"}]
+    assert fl.resumable(evs, "A", _alive_set("S1", "S2")) is None
+
+
+def test_resumable_none_when_successor_is_walled():
+    evs = [{"kind": "wall", "sid": "A"}, {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "recovered", "sid": "S1", "why": "manual"}]
+    assert fl.resumable(evs, "S1", _alive_set("S1")) is None
+
+
+def _rewall(tmp_path, monkeypatch, *, s1_pid=None, window_tokens=None):
+    """Journal: wall A -> launch S1 -> recovered A (S1 stood down); then a NEW wall package."""
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    src = _src(pkg)
+    fl.append(root, src, {"kind": "wall", "sid": src, "ts": _old_ts(60)})
+    fl.append(root, src, {"kind": "launch", "tk": "tk-old", "successor": "S1",
+                          "route": "r", "ts": _old_ts(50)})
+    fl.append(root, src, {"kind": "recovered", "sid": src, "why": "new_key", "ts": _old_ts(20)})
+    fl.append(root, src, {"kind": "wall", "sid": src, "tk": pkg.takeover_id, "ts": _old_ts(1)})
+    if s1_pid is not None:
+        _register(tmp_path, "S1", s1_pid)
+    if window_tokens is not None:
+        mp = root / pkg.takeover_id / "manifest.json"
+        m = json.loads(mp.read_text())
+        m["dest"]["window_tokens"] = window_tokens
+        mp.write_text(json.dumps(m))
+    return pkg, root, sink, src
+
+
+def test_rewall_after_recovery_resumes_stood_down_successor(tmp_path, monkeypatch):
+    pkg, root, sink, src = _rewall(tmp_path, monkeypatch, s1_pid=os.getpid())
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    assert _windows(sink) == []                                  # NO new window
+    evs = fl.read(root, src)
+    last_launch = _launches(root, src)[-1]
+    assert last_launch["successor"] == "S1" and last_launch["route"] == "resume"
+    assert fl.driver(evs) == "S1"
+    (f,) = sorted((root / "inbox" / "S1").glob("*.md"))
+    body = f.read_text()
+    assert "driver again" in body and str(root / pkg.takeover_id / "handoff.md") in body
+    assert any(e["kind"] == "delta" and e["what"] == "resume" for e in evs)
+    lj = json.loads((root / pkg.takeover_id / "launch.json").read_text())
+    assert lj["window"] == "resume" and lj["successor_session_id"] == "S1"
+
+
+def test_rewall_resume_skipped_when_successor_dead(tmp_path, monkeypatch):
+    pkg, root, sink, src = _rewall(tmp_path, monkeypatch, s1_pid=DEAD_PID)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    assert len(_windows(sink)) == 1
+    assert _launches(root, src)[-1]["successor"] != "S1"
+
+
+def test_force_launch_never_resumes(tmp_path, monkeypatch):
+    pkg, root, sink, src = _rewall(tmp_path, monkeypatch, s1_pid=os.getpid())
+    assert ft.main(["auto", pkg.takeover_id, "--released", "--force-launch"]) == 0
+    assert len(_windows(sink)) == 1
+    assert _launches(root, src)[-1]["route"] != "resume"
+
+
+def test_resume_not_fitting_launches_new(tmp_path, monkeypatch):
+    pkg, root, sink, src = _rewall(tmp_path, monkeypatch, s1_pid=os.getpid(), window_tokens=1)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    assert len(_windows(sink)) == 1
+    assert not (root / "inbox" / "S1").exists() or not list((root / "inbox" / "S1").glob("*.md"))

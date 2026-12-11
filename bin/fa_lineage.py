@@ -8,6 +8,8 @@ O_APPEND fd (< PIPE_BUF), so concurrent writers never interleave; a truncated or
 line is skipped on read and never blocks a launch.
 
 Usage: fa_lineage.py [--help] | show ROOT_SID   (prints the ## Lineage section, read-only)
+       fa_lineage.py watch SID   (inbox watcher a successor runs with run_in_background: exits 0
+                                  on mail in <root>/inbox/SID/, 1 after 12 h)
 Env:   FA_TAKEOVER_DIR (takeover root override; invalid aborts loudly), XDG_STATE_HOME, HOME
        (session liveness: $HOME/.claude/sessions/*.json),
        FA_COST_LEDGER_DIR (default ~/.claude/cost-ledger; set-but-relative aborts loudly),
@@ -24,7 +26,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-USAGE = "usage: fa_lineage.py [--help] | show ROOT_SID"
+USAGE = "usage: fa_lineage.py [--help] | show ROOT_SID | watch SID"
 MAX_LINE_BYTES = 4000  # < PIPE_BUF (4096 on macOS): one write stays atomic under O_APPEND
 _WALL_HINT = re.compile(r"\(sk-\.\.\.([A-Za-z0-9]{4})\)")
 
@@ -96,6 +98,21 @@ def gate(events, walled_sid: str, is_alive):
     if d and d != walled_sid and is_alive(d):
         return "deliver", d
     return "launch", None
+
+
+def resumable(events, walled_sid: str, is_alive):
+    """0.76.0 part B: the successor a re-walled source should hand the work back to — the
+    successor of the last launch BEFORE the last recovered{sid: walled_sid}, iff no launch
+    follows that recovery (nobody took over since), it is not the walled sid, and it is alive."""
+    rec = max((i for i, e in enumerate(events)
+               if e.get("kind") == "recovered" and e.get("sid") == walled_sid), default=None)
+    if rec is None or any(e.get("kind") == "launch" for e in events[rec + 1:]):
+        return None
+    prev = next((e.get("successor") for e in reversed(events[:rec])
+                 if e.get("kind") == "launch" and e.get("successor")), None)
+    if not prev or prev == walled_sid or not is_alive(prev):
+        return None
+    return prev
 
 
 def members(events) -> list:
@@ -319,11 +336,31 @@ def build_delta(manifest) -> tuple:
         tail = [r for r in records if isinstance(r[0], int) and r[0] > lc]
         entries = fa_capture._recent_entries(tail)
         body = "\n\n".join(f"({role}, line {ln})\n{t}" for ln, role, t in entries)
-        md = (f"## Delta from source {str(src.get('session_id') or '')[:8]} "
-              f"(records after line {lc})\n\n{body}\n")
+        src8 = str(src.get('session_id') or '')[:8]
+        # 0.76.0 part A: the role travels with every delta, also an empty one — a successor
+        # told to stand down by an unjournalled message must still learn that it drives
+        md = (f"## Delta from source {src8} (records after line {lc})\n\n"
+              f"{DELTA_ROLE.format(src8=src8)}\n\n{body}\n")
         return md, fa_capture.estimate_tokens(md)
     except Exception:
         return "", 0
+
+
+DELTA_ROLE = ("You are the driver of this lineage: source {src8} hit its budget wall again. "
+              "Continue; the records below are what it did meanwhile (none = nothing new).")
+
+STANDDOWN_BASE = ("Your source session {src8} is working again ({why}). Please stop driving the "
+                  "branch: keep your work committed, then wait for instructions.")
+
+
+def standdown_text(src8: str, why: str, arm: str) -> str:
+    """0.76.0 part A: the ONE stand-down wording (journal + inbox + takeback). It keeps the
+    stood-down successor's watcher alive: the work may be handed back (resume / dead-man)."""
+    text = STANDDOWN_BASE.format(src8=src8, why=why)
+    if arm:
+        text += (f" Leave your inbox watcher running (re-arm it if it ended: {arm}) — the work "
+                 f"may come back to you.")
+    return text
 
 
 def fits(delta_tokens: int, window_tokens: int, successor_ctx_tokens: int,
@@ -369,7 +406,9 @@ def deliver(root, lineage_root: str, to_sid: str, kind: str, body: str) -> str:
     tokens = fa_capture.estimate_tokens(body)
     append(root, lineage_root, {"kind": "delta", "to": to_sid, "delta_id": delta_id,
                                 "path": str(p), "tokens": tokens, "what": kind})
-    if os.environ.get("FA_HOLD_SPAWN") != "0":   # the test seam, same as the hold spawn
+    # a stand-down needs no no-ack fallback: the journal already moved the driver, and a
+    # force-launch here would start a second driver beside the recovered source
+    if kind != "standdown" and os.environ.get("FA_HOLD_SPAWN") != "0":  # test seam as for hold
         import subprocess
         log = open(Path(root) / "hold.log", "a", encoding="utf-8")
         try:
@@ -411,6 +450,99 @@ def drain_inbox(root, sid: str) -> list:
     return out
 
 
+# ─── 0.76.0: the inbox watcher a successor arms at launch (replaces the Stop hook) ─────
+
+WATCH_DEADLINE_S = 43200   # 12 h: a background task the session started; its exit wakes the session
+WATCH_POLL_S = 20
+WATCH_STALL_EVERY = 3      # the stall check (dead-man, Task 6) runs every 3rd poll
+
+
+def arm_command(sid: str) -> str:
+    """The exact command a successor runs with run_in_background to arm its inbox watcher."""
+    return f'python3 "{Path(__file__).resolve()}" watch {_safe_sid(sid)}'
+
+
+def watch(root, sid: str, *, deadline_s: int = WATCH_DEADLINE_S, poll_s: int = WATCH_POLL_S,
+          now=time.monotonic, sleep=time.sleep, stall_check=None) -> int:
+    """Poll <root>/inbox/<sid>/*.md (depth 1; done/ never counts). Mail -> print the INBOX line
+    (it names the re-arm command, since this process exits) and return 0. stall_check() runs every
+    WATCH_STALL_EVERY polls; a non-None string is printed and returns 0. Deadline -> 1."""
+    d = Path(root) / "inbox" / _safe_sid(sid)
+    start, polls = now(), 0
+    while True:
+        try:
+            n = sum(1 for _ in d.glob("*.md"))
+        except OSError:
+            n = 0
+        if n:
+            print(f"INBOX: {n} message(s) for {sid[:8]} — shown on your next turn. Afterwards "
+                  f"re-arm with run_in_background: {arm_command(sid)}")
+            return 0
+        if stall_check is not None and polls and polls % WATCH_STALL_EVERY == 0:
+            msg = stall_check()
+            if msg:
+                print(msg)
+                return 0
+        if now() - start >= deadline_s:
+            print("INBOX-WATCH: no message in 12 h — watcher ended.")
+            return 1
+        sleep(poll_s)
+        polls += 1
+
+
+def transcript_for(sid: str):
+    """Newest $HOME/.claude/projects/*/<sid>.jsonl, else None."""
+    home = Path(os.environ.get("HOME") or Path.home())
+    matches = sorted(home.glob(f".claude/projects/*/{_safe_sid(sid)}.jsonl"),
+                     key=lambda p: p.stat().st_mtime)
+    return str(matches[-1]) if matches else None
+
+
+def stall_grace_s() -> int:
+    """The dead-man grace: AFTER the hold cap, so a captured wall is always resumed (part B)
+    before the stood-down successor resumes itself (part C)."""
+    return hold_tunables()["cap"] + 120
+
+
+def driver_stalled(root, sid: str, now: datetime, grace_s: int, transcript_for=transcript_for):
+    """0.76.0 part C — the dead-man check of a STOOD-DOWN successor `sid`. Returns the resume
+    text (after journalling launch{route:"resume-self"}) iff: the lineage driver d is not sid;
+    sid is exactly the successor d stood down (resumable); d's transcript ends on a budget wall
+    (no real reply after it) at least grace_s old; and no launch/recovered is newer than that
+    wall. A driver that ended NORMALLY (no wall last) never triggers it. Never raises."""
+    try:
+        import fa_transcript
+        lineage = lineage_root_for(root, sid)
+        events = read(root, lineage)
+        d = driver(events)
+        if not d or d == sid or resumable(events, d, lambda s: s == sid) != sid:
+            return None
+        tp = transcript_for(d)
+        if not tp:
+            return None
+        recovered, wall_line = fa_transcript.recovered_after_wall(tp)
+        if recovered or wall_line is None:
+            return None
+        records, _m = fa_transcript.load_records(tp)
+        wall_ts = next((parse_ts(r.get("timestamp")) for ln, r in records if ln == wall_line), None)
+        if wall_ts is None or (now - wall_ts).total_seconds() < grace_s:
+            return None
+        if any(e.get("kind") in ("launch", "recovered") and (parse_ts(e.get("ts")) or wall_ts) > wall_ts
+               for e in events):
+            return None
+        newer = [e for e in events if e.get("kind") == "wall" and e.get("sid") == d and e.get("tk")
+                 and (parse_ts(e.get("ts")) or now) >= wall_ts - timedelta(minutes=1)]
+        handoff = Path(root) / newer[-1]["tk"] / "handoff.md" if newer else None
+        read_this = str(handoff) if handoff is not None and handoff.is_file() else tp
+        append(root, lineage, {"kind": "launch", "tk": newest_tk(events) or "", "successor": sid,
+                               "route": "resume-self"})
+        return (f"DRIVER-STALLED: {d[:8]} hit its budget wall at {wall_ts.isoformat()} and nothing "
+                f"took over in {grace_s} s — YOU are the driver again. Read {read_this}, reconcile "
+                f"with the branch's git log, then continue autonomously. Re-arm: {arm_command(sid)}")
+    except Exception:
+        return None
+
+
 def render_lineage_section(events, is_alive) -> str:
     """Markdown `## Lineage`: one row per member, then one line per event."""
     drv = driver(events)
@@ -445,9 +577,15 @@ def main(argv) -> int:
             return 0
         print(USAGE, file=sys.stderr)
         return 2
-    if argv[0] != "show" or len(argv) != 2:
+    if argv[0] not in ("show", "watch") or len(argv) != 2:
         print(f"fa_lineage.py: unknown arguments: {' '.join(argv)}\n{USAGE}", file=sys.stderr)
         return 2
+    if argv[0] == "watch":
+        try:
+            _safe_sid(argv[1])
+        except ValueError as e:
+            print(f"fa_lineage.py: {e}\n{USAGE}", file=sys.stderr)
+            return 2
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import fa_capture
     try:
@@ -455,6 +593,14 @@ def main(argv) -> int:
     except ValueError as e:
         print(f"fa_lineage.py: {e}", file=sys.stderr)
         return 2
+    if argv[0] == "watch":
+        try:
+            grace = stall_grace_s()
+        except ValueError as e:
+            print(f"fa_lineage.py: {e}", file=sys.stderr)
+            return 2
+        return watch(root, argv[1], stall_check=lambda: driver_stalled(
+            root, argv[1], datetime.now(timezone.utc), grace))
     sessions = Path(os.environ.get("HOME") or Path.home()) / ".claude" / "sessions"
     print(render_lineage_section(read(root, argv[1]), lambda s: live_name(s, sessions) is not None), end="")
     return 0

@@ -81,12 +81,12 @@ def _is_loopback(url: str) -> bool:
 # 0.71.0 Task 1: consult joyia-keyswitch before claiming a wall (never imports its code).
 KEYSWITCH_BIN_ENV = "FA_KEYSWITCH_BIN"
 KEYSWITCH_TIMEOUT_ENV = "FA_KEYSWITCH_TIMEOUT_S"
-DEFAULT_KEYSWITCH_TIMEOUT_S = 3.0
+DEFAULT_KEYSWITCH_TIMEOUT_S = 5.0  # 0.77.0: keyswitch 0.3.0 reads the gateway (2 s) + joyia (~0.5 s/call)
 KEYSWITCH_TIMEOUT_RANGE = (2.0, 5.0)
 
 
 def _keyswitch_timeout_s() -> float:
-    """FA_KEYSWITCH_TIMEOUT_S, default 3 s; set but not a number in [2, 5] aborts loudly."""
+    """FA_KEYSWITCH_TIMEOUT_S, default 5 s; set but not a number in [2, 5] aborts loudly."""
     raw = os.environ.get(KEYSWITCH_TIMEOUT_ENV)
     if raw is None or raw == "":
         return DEFAULT_KEYSWITCH_TIMEOUT_S
@@ -101,21 +101,28 @@ def _keyswitch_timeout_s() -> float:
 
 
 def _resolve_keyswitch_bin():
-    """FA_KEYSWITCH_BIN when set (set-but-missing/non-executable aborts loudly), else PATH."""
+    """FA_KEYSWITCH_BIN when set (set-but-missing/non-executable aborts loudly), else PATH,
+    else $HOME/.local/bin (0.77.0, F2: the launchd watcher's PATH lacks ~/.local/bin)."""
     override = os.environ.get(KEYSWITCH_BIN_ENV)
     if override:
         if not (os.path.isfile(override) and os.access(override, os.X_OK)):
             raise ValueError(f"{KEYSWITCH_BIN_ENV}={override!r} is not an executable file")
         return override
-    return shutil.which("joyia-keyswitch")
+    found = shutil.which("joyia-keyswitch")
+    if found:
+        return found
+    local = os.path.join(os.path.expanduser("~"), ".local", "bin", "joyia-keyswitch")
+    return local if os.path.isfile(local) and os.access(local, os.X_OK) else None
 
 
 def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
     """Ask joyia-keyswitch `check --from-payload` about this wall.
 
-    Returns ("swapped"|"stop"|"proceed", rc|None). rc 0 -> swapped, rc 3 -> stop (Team=),
-    rc 4 -> proceed (handover); absent binary, timeout, OSError and rc 1/2 -> proceed
-    (fail-open), each with one log line when `log` is given.
+    Returns (verdict, info). rc 0 -> swapped, rc 3 -> stop (Team=), rc 5 -> switch (0.77.0:
+    keyswitch 0.3.0 pointed joyia at another key with headroom), rc 4 -> proceed (handover);
+    absent binary, timeout, OSError and rc 1/2 -> proceed (fail-open), each with one log line
+    when `log` is given. info = keyswitch 0.3.0's stdout JSON line {verdict, wall, key, route,
+    headroom_usd}, or {} (an older keyswitch prints none).
     """
     def _log(msg):
         if log is not None:
@@ -123,26 +130,48 @@ def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
     bin_path = _resolve_keyswitch_bin()
     if bin_path is None:
         _log("keyswitch consult: no joyia-keyswitch on PATH — proceed (fail-open)")
-        return "proceed", None
+        return "proceed", {}
     try:
         r = subprocess.run([bin_path, "check", "--from-payload", str(payload)],
                            capture_output=True, text=True, timeout=timeout_s)
     except subprocess.TimeoutExpired:
         _log(f"keyswitch consult {Path(payload).name}: timeout after {timeout_s:g}s — proceed (fail-open)")
-        return "proceed", None
+        return "proceed", {}
     except OSError as e:
         _log(f"keyswitch consult {Path(payload).name}: {e!r} — proceed (fail-open)")
-        return "proceed", None
+        return "proceed", {}
     rc = r.returncode
+    info = _verdict_json(r.stdout) if rc in (0, 3, 4, 5) else {}
+    name = Path(payload).name
+    wall = info.get("wall") or "?"
     if rc == 0:
-        return "swapped", rc
+        _log(f"keyswitch consult {name}: verdict=swapped rc=0 wall={wall}")
+        return "swapped", info
     if rc == 3:
-        return "stop", rc
+        return "stop", info
+    if rc == 5:
+        _log(f"keyswitch consult {name}: verdict=switch rc=5 wall={wall} key={info.get('key')}")
+        return "switch", info
     if rc == 4:
-        _log(f"keyswitch consult {Path(payload).name}: verdict=handover rc=4 — proceed")
+        _log(f"keyswitch consult {name}: verdict=handover rc=4 wall={wall} — proceed")
     else:
-        _log(f"keyswitch consult {Path(payload).name}: verdict=proceed rc={rc} (error — fail-open)")
-    return "proceed", rc
+        _log(f"keyswitch consult {name}: verdict=proceed rc={rc} (error — fail-open)")
+    return "proceed", info
+
+
+_KS_FIELDS = ("verdict", "wall", "key", "route", "headroom_usd")
+
+
+def _verdict_json(stdout: str) -> dict:
+    """The LAST stdout line that is a JSON object with a verdict; {} when there is none."""
+    for line in reversed((stdout or "").splitlines()):
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(doc, dict) and "verdict" in doc:
+            return {k: doc.get(k) for k in _KS_FIELDS}
+    return {}
 
 
 def _log(root: Path, msg: str) -> None:
@@ -203,7 +232,11 @@ SPOOL_ENDPOINT = "#fa-endpoint "
 SPOOL_ENDPOINT_UNSET = "#fa-endpoint-unset"
 # 0.72.1: the WALLED session's FA_NO_TAKEOVER and TMPDIR, recorded by the spool hook for the same
 # reason as the endpoint — the --pending / watcher legs run in another process without that env.
-SPOOL_HEADERS = {"#fa-no-takeover ": "no_takeover", "#fa-tmpdir ": "tmpdir"}
+SPOOL_HEADERS = {"#fa-no-takeover ": "no_takeover", "#fa-tmpdir ": "tmpdir",
+                 # 0.77.0: launch route/profile markers (an unknown header would stay in raw)
+                 "#fa-keyswitch-session ": "keyswitch_session",
+                 "#fa-launch-profile ": "launch_profile", "#fa-launch-via ": "launch_via",
+                 "#fa-hc-terminal ": "hc_terminal", "#fa-hc-ppid ": "hc_ppid"}
 
 
 def _split_headers(text: str):
@@ -375,7 +408,11 @@ def main(argv=None) -> int:
                 hdrs = getattr(parsed, "headers", {})  # from the SAME read as endpoint/raw
                 status = _capture_from(raw, endpoint, spool_path=f,
                                        no_takeover=hdrs.get("no_takeover"),
-                                       walled_tmpdir=hdrs.get("tmpdir"))
+                                       walled_tmpdir=hdrs.get("tmpdir"),
+                                       launch={"profile": hdrs.get("launch_profile"),
+                                               "via": hdrs.get("launch_via"),
+                                               "hc_terminal": hdrs.get("hc_terminal"),
+                                               "hc_ppid": hdrs.get("hc_ppid")})
                 try:
                     if status == "error":
                         # keep the evidence: an exception must not delete the only record of
@@ -420,7 +457,11 @@ def main(argv=None) -> int:
     except Exception:
         return 0
     _capture_from(raw, os.environ.get("ANTHROPIC_BASE_URL", ""),  # stdin = same session
-                  no_takeover=os.environ.get("FA_NO_TAKEOVER"))
+                  no_takeover=os.environ.get("FA_NO_TAKEOVER"),
+                  launch={"profile": os.environ.get("CLAUDE_PROJECTS_PROFILE") or None,
+                          "via": os.environ.get("CLAUDE_PROJECTS_VIA") or None,
+                          "hc_terminal": os.environ.get("HC_TERMINAL_ID") or None,
+                          "hc_ppid": str(os.getppid())})
     _flush()
     return 0
 
@@ -439,6 +480,28 @@ def _journal_wall(root, pkg, session_id, err_line, wall_text, records) -> None:
         _log(root, f"budget-wall-capture: lineage journal append failed: {e!r}")
 
 
+def _load_takeover_hold():
+    """The hyphenated bin/takeover-hold.py cannot be `import`ed (F4: 1 332 ModuleNotFoundError
+    lines in hook.log, the backstop never ran). Load it by path, once, as `takeover_hold`."""
+    mod = sys.modules.get("takeover_hold")
+    if mod is not None:
+        return mod
+    import importlib.machinery
+    import importlib.util
+    path = str(Path(__file__).resolve().parent / "takeover-hold.py")
+    loader = importlib.machinery.SourceFileLoader("takeover_hold", path)
+    spec = importlib.util.spec_from_file_location("takeover_hold", path, loader=loader)
+    assert spec is not None and spec.loader is not None, path
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["takeover_hold"] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop("takeover_hold", None)
+        raise
+    return mod
+
+
 def _release_overdue(root, *, run=None, now=None) -> None:
     """0.75.0 Task 5: the hold's BACKSTOP — release every hold past its cap, exactly as the
     watcher would (why="backstop"). Called at SessionStart (--pending) and after every
@@ -446,7 +509,7 @@ def _release_overdue(root, *, run=None, now=None) -> None:
     `now` is the test seam (M2: the backstop must be clock-injectable like the watcher is).
     Fail-open: a release failure is logged only and never breaks the capture."""
     try:
-        import takeover_hold
+        takeover_hold = _load_takeover_hold()
         at = now or datetime.now(timezone.utc)
         for f in sorted((root / "lineage").glob("*.jsonl")):
             for kind, tk in fa_lineage.overdue(fa_lineage.read(root, f.stem), at):
@@ -457,7 +520,7 @@ def _release_overdue(root, *, run=None, now=None) -> None:
 
 
 def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
-                  walled_tmpdir=None) -> str:
+                  walled_tmpdir=None, launch=None) -> str:
     """Returns "skip" (not a wall / not applicable), "done" (packaged, refused or already
     claimed) or "error" (an exception: the caller keeps the payload)."""
     try:
@@ -540,13 +603,23 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
         spool = tmp_spool
     try:
         try:
-            verdict, _rc = consult_keyswitch(spool, _keyswitch_timeout_s(),
+            verdict, ks_info = consult_keyswitch(spool, _keyswitch_timeout_s(),
                                             log=lambda m: _log(root, m))
         except ValueError as e:
             _log(root, f"budget-wall-capture: keyswitch consult refused: {e}")
             _emit(root, _notice(session_id, "keyswitch consult refused", "config",
                                 f"Nothing was launched ({e}). See hook.log."))
             return "error"
+        if verdict == "swapped" and ks_info.get("key"):
+            # D7: the lean helper already serves the new key — this window continues as is
+            left = ks_info.get("headroom_usd")
+            _log(root, f"keyswitch verdict swapped for wall {wall_id} — key "
+                       f"{ks_info['key']}, no package")
+            _emit(root, _notice(session_id, "no takeover (keyswitch switched key)", wall_id,
+                                f"Now on key {ks_info['key']}"
+                                + (f" (${left:.2f} left)" if isinstance(left, (int, float)) else "")
+                                + " — continue in this window with your next message."))
+            return "done"
         if verdict in ("swapped", "stop"):
             _log(root, f"keyswitch verdict {verdict} for wall {wall_id} — no package")
             _emit(root, _notice(session_id, f"no takeover (keyswitch: {verdict})", wall_id,
@@ -605,6 +678,17 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
             base_overhead_tokens=fa_capture.DEFAULT_BASE_OVERHEAD_TOKENS,
             reason=reason, scanner=fa_capture.require_scanner(), allow_findings=False,
             mode="continue" if auto_enabled else "reconcile", root=root)
+        # 0.77.0: fa-takeover auto reads the wall verdict + launch route from the manifest
+        pkg.manifest["keyswitch"] = ks_info
+        pkg.manifest["launch"] = {"profile": (launch or {}).get("profile") or None,
+                                  "via": (launch or {}).get("via") or None}
+        try:  # the user's Herdr tab space, so the successor opens there (fail-open)
+            space = fa_capture.herdr_space((launch or {}).get("hc_terminal"),
+                                           (launch or {}).get("hc_ppid"))
+        except ValueError as e:
+            space = None
+            _log(root, f"budget-wall-capture: Herdr lookup skipped (invalid setting): {e}")
+        pkg.manifest["herdr"] = {"space": space} if space else None
         out = fa_capture.write_package(pkg, root)
         _settle(pkg.takeover_id)
         _journal_wall(root, pkg, session_id, err_line, walls[-1].text if walls else text, records)

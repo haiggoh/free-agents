@@ -314,6 +314,7 @@ class SessionProgress(unittest.TestCase):
                 "la_proxy_hooks: NVIDIA 429 — upstream rate limited; "
                 "model throttle: mistral-large-4-1t-a52b cools 30s (2. in a row)\n"
                 "Anthropic Adapter - mid-stream error: 'NoneType' object has no attribute '__aiter__'\n")
+            env["WATCH_UNTIL_ALLOW_SMALL_STALL"] = "1"   # test-only fast stall; the >=30m refusal is pinned separately
             r = run_watch(["--session-progress", sid, "--stall", "0.02",
                            "--proxy-log", str(log), "--deadline", "5", "--min-interval", "0.1"],
                           env=env)
@@ -416,6 +417,13 @@ class CliContract(unittest.TestCase):
         r = run_watch(["--self-test"], timeout=90)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("SELF-TEST", r.stdout)
+
+    def test_stall_below_30_is_refused(self):
+        # obs 0237: the shipped stall threshold is >=30 min; watch-until is the ONE
+        # enforced watch route and refuses smaller values
+        r = run_watch(["--session-progress", "x", "--stall", "5"], timeout=30)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("at least 30", r.stderr)
 
 
 if __name__ == "__main__":

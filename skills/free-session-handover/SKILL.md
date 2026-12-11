@@ -53,11 +53,12 @@ for the whole session, then continue autonomously from its Next action."*
    `offload` skill), never for a handover. The launcher takes its own free port in the proxy band (default 4141–4190, LA_REMOTE_PROXY_PORT_MIN/MAX);
    nothing needs stopping beforehand. A launch without its first prompt yields an IDLE session
    (measured twice, 2026-10-25): pass the handoff as the initial prompt — in the LINK form,
-   `--prompt "Read <handoff.md> first and follow it exactly…"` (0.50.8; the prompt TEXT names
-   the path, so the path lands in the successor's transcript — see step 3). Launch mechanics:
+   `--prompt "Read <handoff.md> first and follow it exactly…"` — handoff ABSOLUTE, never
+   retyped (obs 0222; references/operational-notes.md). (0.50.8; the prompt TEXT names the
+   path, so the path lands in the successor's transcript — step 3). Mechanics:
    - **prefer `bin/launch-remote-window.sh <alias> --effort <level> --prompt "Read <handoff.md>
-     first and follow it exactly…"`** (0.50.8): it hard-requires a TTY and execs `csl remote`, so a
-     real window opens when run in Terminal.app and it REFUSES headless from an agent Bash tool;
+     first and follow it exactly…"`** (0.50.8): it hard-requires a TTY and execs `csl remote` —
+     refuses headless from an agent Bash tool;
    - when the agent shell has no TTY, drive a REAL window via
      `~/.claude/scripts/sudo-in-terminal.sh --command "launch-remote-window.sh <alias>
      --prompt 'Read <handoff.md> first…' --effort <level>" --verify "curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:<port>/health/liveliness" --label '<t>'` (verify = HTTP 200 on a NEW port in the proxy band, default 4141-4190; never a listener listing);
@@ -141,6 +142,8 @@ session afterwards to resume). Full procedure: `references/operational-notes.md`
 
 Stalled (2026-12-05): silence is not a stall — threshold **at least 30 minutes**;
 AskUserQuestion waits are idle by design; swap only on proxy-log evidence; never swap unasked.
+Watch via `watch-until --session-progress <sid> --stall 30` (obs 0237); recipe:
+`references/operational-notes.md`.
 
 ## While a long sub-task runs
 

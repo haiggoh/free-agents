@@ -541,3 +541,23 @@ def test_sessionstart_pending_releases_an_overdue_hold(tmp_path, monkeypatch, ca
     rel = [e for e in fl.read(root, "sess-x") if e.get("kind") == "released"]
     assert len(rel) == 1, fl.read(root, "sess-x")
     assert rel[0]["why"] == "backstop" and rel[0]["tk"] == "tk-1"
+
+
+def test_pending_backstop_imports_in_subprocess(tmp_path):
+    """0.77.0 Task 7 (F4): the REAL `budget-wall-capture.py --pending` entry point, in its
+    own process (no sys.modules injection, Do-not 2): the backstop must import the hyphenated
+    takeover-hold.py and release an overdue hold. RED on 0.76.0 (ModuleNotFoundError)."""
+    root = tmp_path / "takeovers"
+    now = datetime.now(timezone.utc)
+    wall(root, "L", "sessA", "tk-1", ts=iso(now - timedelta(seconds=1200)))
+    held(root, "L", "tk-1", cap_at=now - timedelta(seconds=60), snapshot={"sess-live": 9.0},
+         ts=now - timedelta(seconds=1200))
+    env = {**base_env_like(tmp_path), "FA_HOLD_SPAWN": "0", "FA_AUTO_TAKEOVER": "1",
+           "PATH": "/usr/bin:/bin"}
+    r = subprocess.run([sys.executable, str(REPO / "bin" / "budget-wall-capture.py"), "--pending"],
+                       env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    log = (root / "hook.log").read_text() if (root / "hook.log").exists() else ""
+    assert "ModuleNotFoundError" not in log, log
+    kinds = [(e["kind"], e.get("why")) for e in fl.read(root, "L")]
+    assert ("released", "backstop") in kinds, (kinds, log)

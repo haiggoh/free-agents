@@ -62,6 +62,14 @@ the answer is not "a localhost port" or "a free provider's API", it was not free
    A failed dispatch chain is not by itself a reason — try the OTHER free route first.
 <!-- fa:routing:end -->
 
+Notes outside the pinned routing block: `free:session` lives only as long as THIS session — a
+run that must outlive it (long, overnight, budget pressure) is a `free:handover`; and a
+headless `-p` session has no inbox (SendMessage is refused), so every instruction goes in the
+brief and progress is watched with `watch-until --session-progress <sid> --stall 30` (obs
+0207). Announce the ROUTE and the ladder's first rung BEFORE offloading, and report
+`model_used`/`family` from the result envelope AFTER — on a fall-over ladder the first rung
+may never answer (obs 0227).
+
 ## Reporting background offloads — two visible reports, never thinking-only
 
 A background (`run_in_background`) completion notice shows only the Bash `description` and
@@ -75,8 +83,8 @@ RUN_DIR/result.json for `--background`); non-zero: what failed and what you did.
 ## Waiting on a background offload — arm the watcher, never poll
 
 `watch-until --session-progress <session-id> --regex '<handoff path>' --deadline 15m` for
-"started", then `watch-until --session-progress <session-id> --stall 20 --proxy-log
-"$TMPDIR/local-agents-remote/proxy-<port>.log" --deadline 8h` for "still alive" — both with
+"started", then `watch-until --session-progress <session-id> --stall 30 --proxy-log
+"$TMPDIR/local-agents-remote/proxy-<port>.log" --deadline 8h` for "still alive" (never below 30 — watch-until refuses it, obs 0237) — both with
 `run_in_background`; never a foreground `sleep`, never a polling loop. A STALL verdict names
 the proxy-log cause (e.g. "NVIDIA 429") — propose `remote-session.sh --swap-model <port>
 <alias>`; do not swap unasked. Report the verdict line visibly when it exits (section above).
