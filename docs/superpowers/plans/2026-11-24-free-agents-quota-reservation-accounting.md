@@ -12,7 +12,7 @@
 
 **Tech Stack:** Python 3 (LiteLLM venv for proxy tests — interpreter verified at Phase 0), pytest, fcntl-locked JSON sidecar.
 
-**Spec:** `~/.claude/plans/free-agents next patch — reservation lifecycle and quota reconciliation (Claude Code plan).md` (JoyIA review, 2026-11-24). This plan keeps its genuine findings and narrows its scope; the "Judgement" section says what was kept, changed and deferred, and why.
+**Spec:** `~/.claude/plans/free-agents next patch — reservation lifecycle and quota reconciliation (Claude Code plan).md` (gateway review, 2026-11-24). This plan keeps its genuine findings and narrows its scope; the "Judgement" section says what was kept, changed and deferred, and why.
 
 ---
 
@@ -27,9 +27,9 @@
 7. Stage by path; commit per task; push at M1 and M2. Commit trailer = the running model's line from `~/.claude/projects/-Users-bra0002h/memory/commit-attribution-by-model.md`.
 8. Out of scope: dependency upgrades, limiter-fairness changes, cooldown/fallback behaviour, the NiceGUI front end, mid-stream 500 handling (separate waypoint `free-agents-server-error-mid`).
 
-## Judgement of the JoyIA plan (decisions)
+## Judgement of the gateway plan (decisions)
 
-| JoyIA item | Verdict | Evidence / reason |
+| Gateway item | Verdict | Evidence / reason |
 |---|---|---|
 | A. booking can expire before reconciliation | **KEEP** | confirmed live 2026-11-24 on 0.63.2: `bin/la_proxy_hooks.py:500` `_RECORD_TTL = 600.0`; `_book_call` at `:852` / `:865` runs BEFORE `await bucket.aacquire`; `_take_booked` at `:968` returns 0 for a pruned entry. `rate_limiter.py` allows a stretched wait up to 1800 s and `stream_timeout` is 300 s (0.63.2). |
 | B. refund hits the newest stamp | **KEEP** | confirmed live: `bin/quota_ledger.py:176-191` `refund(n, now)` deducts from `stamps[-1]` and calls `_rollover(st, now)` first, so a refund after UTC midnight subtracts from the NEW day. Callers: `rate_limiter.py:919` and `:1365` (both limiter modes). |

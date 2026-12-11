@@ -78,10 +78,10 @@ def _is_loopback(url: str) -> bool:
     return fa_transcript.is_loopback_url(url)
 
 
-# 0.71.0 Task 1: consult joyia-keyswitch before claiming a wall (never imports its code).
+# 0.71.0 Task 1: consult the key-switch helper before claiming a wall (never imports its code).
 KEYSWITCH_BIN_ENV = "FA_KEYSWITCH_BIN"
 KEYSWITCH_TIMEOUT_ENV = "FA_KEYSWITCH_TIMEOUT_S"
-DEFAULT_KEYSWITCH_TIMEOUT_S = 5.0  # 0.77.0: keyswitch 0.3.0 reads the gateway (2 s) + joyia (~0.5 s/call)
+DEFAULT_KEYSWITCH_TIMEOUT_S = 5.0  # 0.77.0: keyswitch 0.3.0 reads the gateway (2 s) + the gateway CLI (~0.5 s/call)
 KEYSWITCH_TIMEOUT_RANGE = (2.0, 5.0)
 
 
@@ -116,10 +116,10 @@ def _resolve_keyswitch_bin():
 
 
 def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
-    """Ask joyia-keyswitch `check --from-payload` about this wall.
+    """Ask the key-switch helper `check --from-payload` about this wall.
 
     Returns (verdict, info). rc 0 -> swapped, rc 3 -> stop (Team=), rc 5 -> switch (0.77.0:
-    keyswitch 0.3.0 pointed joyia at another key with headroom), rc 4 -> proceed (handover);
+    keyswitch 0.3.0 pointed the gateway CLI at another key with headroom), rc 4 -> proceed (handover);
     absent binary, timeout, OSError and rc 1/2 -> proceed (fail-open), each with one log line
     when `log` is given. info = keyswitch 0.3.0's stdout JSON line {verdict, wall, key, route,
     headroom_usd}, or {} (an older keyswitch prints none).
@@ -590,7 +590,7 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
                    f"{session_id} — nothing packaged")
         return "skip"
 
-    # 0.71.0 Task 1: consult joyia-keyswitch BEFORE the O_EXCL claim. swapped/stop -> no
+    # 0.71.0 Task 1: consult the key-switch helper BEFORE the O_EXCL claim. swapped/stop -> no
     # package at all; proceed (or any fail-open) -> today's path unchanged.
     wall_id = f"{session_id}-{err_line if err_line is not None else 'stop'}"
     tmp_spool = None

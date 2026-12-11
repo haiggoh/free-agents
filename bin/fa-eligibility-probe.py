@@ -16,7 +16,7 @@ Env:
   ANTHROPIC_BASE_URL      localhost -> refuse (this is a free lane; nothing to measure)
   FA_STATE_DIR            override the cache dir (default ~/.local/state/free-agents)
 
-The credential command's output (e.g. `joyia agent claude --setup-only --json`) travels only
+The credential command's output (e.g. `<gateway-cli> agent claude --setup-only --json`) travels only
 in the child environment — never in argv, logs, the cache or this process's output.
 """
 from __future__ import annotations
@@ -98,7 +98,7 @@ def resolve_credential_command(env: dict) -> str | None:
 
 def _extract_json_object(text: str) -> dict:
     """The first balanced JSON object in `text` — the default credential command wraps its
-    JSON in an ANSI banner (measured 2026-10-24 against joyia's setup output), so a plain
+    JSON in an ANSI banner (measured 2026-10-24 against the gateway CLI's setup output), so a plain
     json.loads on the whole stdout fails on the banner line."""
     import re
     clean = re.sub(r"\x1b\[[0-9;]*m", "", text)

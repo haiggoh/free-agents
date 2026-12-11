@@ -26,7 +26,7 @@ Build verified: `claude 2.1.205`. Confirmed flags: `--settings`, `--tools`,
 These are the highest-impact reductions and are all reversible per-launch:
 
 - **`--disallowedTools "mcp__*"`**  → removes ALL MCP tool schemas from context. On this
-  machine that's the whole `joyia` server (aws/backstage/jira/xray/confluence/gitlab/
+  machine that's the whole company MCP server (aws/backstage/jira/xray/confluence/gitlab/
   memory/image/ocr/cc_live/…) + `filesystem` — dozens of schemas a local coding session
   rarely needs. Expected to be the single largest cut. (WebSearch is already broken via the
   gateway per CLAUDE.md, so losing web-ish MCP tools locally costs nothing.)

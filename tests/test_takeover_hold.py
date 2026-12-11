@@ -126,7 +126,7 @@ BUDGET_TEXT = ("API Error: 422 Budget has been exceeded! Key=Test-Key (sk-...tes
 def base_env_like(tmp_path):
     """The hook tests' hermetic env (HOME empty, stub scanner, no real launchctl, and — M2 F1 —
     the launch leg is fenced too: sink + stub launcher + stub keyswitch, so the capture path can
-    never reach a real osascript/Terminal window or a real joyia-keyswitch from PATH)."""
+    never reach a real osascript/Terminal window or a real key-switch helper from PATH)."""
     stub = tmp_path / "stub-launcher"
     stub.write_text("#!/usr/bin/env bash\nexit 0\n")
     stub.chmod(0o755)
@@ -431,7 +431,7 @@ def test_overdue_hold_released_by_backstop(tmp_path, monkeypatch):
 
 
 def test_ledger_line_format_pinned(tmp_path):
-    """A REAL cost-ledger line: 2026-12-07 5.0794504 0 k=HzPw -> (5.0794504, "HzPw")."""
+    """A REAL cost-ledger line: 2026-12-07 5.0794504 0 k=bbbb -> (5.0794504, "bbbb")."""
     led = write_ledger(tmp_path / "led", {
         "sessA": ["2026-12-07 5.0794504 0 k=HzPw\n",
                   "2026-12-06 1.5 0 k=HzPw\n",     # another UTC day: skipped

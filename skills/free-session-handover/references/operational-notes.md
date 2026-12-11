@@ -127,7 +127,7 @@ outrank it.
   semantics UNVERIFIED (likely queued, not injected): a lean session has a socket but may not see
   peer messages until released; measure before relying on a reply reaching it.
 - Remote free lanes (`remote-session.sh`: Z.ai, Mistral, NVIDIA …) and plain
-  `joyia agent claude`: present (deferred).
+  `<gateway-cli> agent claude`: present (deferred).
 
 **When to use it:** coordinator → worker steering, handoff notes to a live successor, "your branch
 moved, rebase" notices. Prefer it over tmux `send-keys` (`bin/la-memguard-inject.py` — memguard
