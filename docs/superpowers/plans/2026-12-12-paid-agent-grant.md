@@ -1,6 +1,6 @@
 # Per-session paid-agent grant — Implementation Plan
 
-**Status:** draft
+**Status:** completed (shipped as free-agents 0.81.0 + lasting-plans 2.6.1, tags v0.81.0/v2.6.1 live 2026-12-12)
 
 > **Lasting Plans:** when every task below is done, set the Status line to `completed` by running `lasting-plans complete "<this file>"` as the closing step.
 
