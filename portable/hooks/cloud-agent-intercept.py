@@ -29,6 +29,10 @@ try:
 except ImportError:                                   # standalone deploy without bin/: fail open
     cse = None
     fm = None
+try:
+    import fa_paid_grant as pg                        # per-session paid-agent grant (0.81.0)
+except ImportError:                                   # no grant module: no grants, normal guard
+    pg = None
 
     def _lane_mark(env=None):
         return "📡"
@@ -121,7 +125,14 @@ def build_deny_reason(tool_input: Dict[str, Any], plugin_root: str, mode: str,
             "task shape allows it. Force the mode with "
             "`bin/cloud_session_env.py set route agent paid`.\n"
         )
-    return head + tail + "\n--- routing (from the offload skill) ---\n" + routing + "\n"
+    grant_cli = os.path.join(plugin_root, "bin", "fa_paid_grant.py")
+    grant = (
+        f"If the USER explicitly asked for paid agents (e.g. Sonnet subagents), arm a grant for THIS "
+        f"session only: python3 \"{grant_cli}\" --quote '<their exact words>' [--model M --calls N] "
+        f"— or --plan <plan.md> for an airtight plan's paid-subagents: row. Never paraphrase the "
+        f"quote; it is checked against the user's own messages.\n"
+    )
+    return head + tail + grant + "\n--- routing (from the offload skill) ---\n" + routing + "\n"
 
 
 def decide(payload: Dict[str, Any], env: Dict[str, str]) -> Optional[Dict[str, Any]]:
@@ -148,6 +159,21 @@ def decide(payload: Dict[str, Any], env: Dict[str, str]) -> Optional[Dict[str, A
     tool_input = payload.get("tool_input", {})
     plugin_root = _plugin_root(env)
 
+    # 0.81.0: the user's verified request (bin/fa_paid_grant.py) opens the guard for THIS session
+    # only — in free-first AND free-only, since that request is the newer decision. A broken grant
+    # path is "no grant": the normal deny below, never a pass.
+    grant_note = ""
+    if pg is not None:
+        try:
+            verdict = pg.use_grant(str(payload.get("session_id") or ""), str(tool_name),
+                                   (tool_input or {}).get("model"))
+        except Exception:
+            verdict = None
+        if verdict and verdict[0] == "allow":
+            return None
+        if verdict:
+            grant_note = f"⚠ paid-agent grant: {verdict[1]}\n"
+
     if mode == "free-first" and fm is not None:
         try:
             # 0.54.0 4b: ATOMICALLY claim the mark keyed by tool_use_id (os.rename) — a second
@@ -164,8 +190,8 @@ def decide(payload: Dict[str, Any], env: Dict[str, str]) -> Optional[Dict[str, A
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": build_deny_reason(tool_input, plugin_root, mode, env,
-                                                          tool_name=tool_name),
+            "permissionDecisionReason": grant_note + build_deny_reason(tool_input, plugin_root, mode,
+                                                                       env, tool_name=tool_name),
         }
     }
 
@@ -297,6 +323,28 @@ def run_self_test() -> int:
                 os.environ.pop("FA_FALLBACK_MARK_DIR", None)
             else:
                 os.environ["FA_FALLBACK_MARK_DIR"] = old
+
+    # h) a per-session paid-agent grant lets ITS session through, not another one (0.81.0)
+    if pg is not None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old = os.environ.get("FA_FALLBACK_MARK_DIR")
+            os.environ["FA_FALLBACK_MARK_DIR"] = tmpdir
+            try:
+                pg.write_grant("sg", source="chat", quote="use sonnet agents", models=None, estimate=None)
+                ok = decide({"tool_name": "Agent", "tool_input": {"prompt": "p"}, "session_id": "sg"},
+                            dict(CLOUD)) is None
+                other = decide({"tool_name": "Agent", "tool_input": {"prompt": "p"}, "session_id": "sx"},
+                               dict(CLOUD))
+                if ok and other and other["hookSpecificOutput"]["permissionDecision"] == "deny":
+                    print("PASS: grant opens its own session only")
+                else:
+                    print(f"FAIL: grant -> own session passed={ok}, other={other}")
+                    all_pass = False
+            finally:
+                if old is None:
+                    os.environ.pop("FA_FALLBACK_MARK_DIR", None)
+                else:
+                    os.environ["FA_FALLBACK_MARK_DIR"] = old
 
     if _old_cfg is None:
         os.environ.pop("CLAUDE_CONFIG_DIR", None)

@@ -310,5 +310,75 @@ class RoutingMessage(unittest.TestCase):
         self.assertEqual(offload_routing.first_available_alias("no rows here"), "")
 
 
+class GrantRouting(unittest.TestCase):
+    """Plan 2026-12-12 Task 4: a per-session paid-agent grant (bin/fa_paid_grant.py) opens the guard
+    for ITS session only, in free-first AND free-only; everything else keeps the normal deny."""
+    setUp = Hook.setUp
+    run_hook = Hook.run_hook
+    write_settings = Hook.write_settings
+    GW = {"ANTHROPIC_BASE_URL": "https://gw.example"}
+
+    def arm(self, sid="sess-g1", models=None):
+        import fa_paid_grant as pg
+        old = os.environ.get("FA_FALLBACK_MARK_DIR")
+        os.environ["FA_FALLBACK_MARK_DIR"] = str(self.marks)
+        try:
+            pg.write_grant(sid, source="chat", quote="use sonnet agents please", models=models,
+                           estimate=None)
+        finally:
+            if old is None:
+                os.environ.pop("FA_FALLBACK_MARK_DIR", None)
+            else:
+                os.environ["FA_FALLBACK_MARK_DIR"] = old
+
+    def call(self, tool="Agent", sid="sess-g1", model=None, **env):
+        ti = {"prompt": "review", "description": "probe"}
+        if model:
+            ti["model"] = model
+        return self.run_hook({"tool_name": tool, "tool_input": ti, "session_id": sid,
+                              "tool_use_id": "tu-1"}, **{**self.GW, **env})
+
+    def test_grant_lets_agent_through_free_first(self):
+        self.arm()
+        self.assertIsNone(self.call(model="sonnet"))
+        self.assertIn("sess-g1", (self.marks / "grants.log").read_text())
+
+    def test_grant_overrides_free_only(self):
+        self.write_settings({cse_key(): "free-only"})
+        self.arm()
+        self.assertIsNone(self.call())
+
+    def test_other_session_still_denied(self):
+        self.arm(sid="sess-g1")
+        out = self.call(sid="sess-other")
+        self.assertEqual(out["permissionDecision"], "deny")
+
+    def test_filtered_grant_wrong_model_denied_with_hint(self):
+        self.arm(models={"sonnet": 2})
+        out = self.call(model="opus")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("pass model: sonnet", out["permissionDecisionReason"])
+        self.assertIsNone(self.call(model="sonnet"))
+
+    def test_workflow_through_under_grant(self):
+        self.arm(models={"sonnet": 1})
+        self.assertIsNone(self.call(tool="Workflow"))
+
+    def test_no_grant_keeps_normal_deny(self):
+        out = self.call(model="sonnet")
+        self.assertEqual(out["permissionDecision"], "deny")
+
+    def test_deny_text_names_grant_cli(self):
+        reason = self.call()["permissionDecisionReason"]
+        self.assertIn("fa_paid_grant.py", reason)
+        self.assertIn("--quote", reason)
+        self.assertIn("--plan", reason)
+        self.assertIn("Never paraphrase", reason)
+
+    def test_corrupt_grant_fails_closed_to_normal_deny(self):
+        (self.marks / "sess-g1.grant.json").write_text("{nope")
+        self.assertEqual(self.call()["permissionDecision"], "deny")
+
+
 if __name__ == "__main__":
     unittest.main()
