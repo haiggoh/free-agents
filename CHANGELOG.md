@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.81.0] — 2026-12-12 — per-session paid-agent grant: one session, the user's own verified words, no global switch
+
+### Added
+- `bin/fa_paid_grant.py`: arm a paid-subagent grant for ONE session when the user explicitly asked
+  for paid agents — without the global `set route agent paid` switch. Chat route
+  (`--quote '<user's exact words>'`) proves the quote in this session's own transcript; plan route
+  (`--plan <plan.md>`) proves it in the source session named in the plan's `paid-subagents:`
+  authority row (lasting-plans 2.6.1 adds that row) and writes the grant for the executing session.
+  Provenance: quote ≥ 12 chars, names paid agents, no negation (straight or curly apostrophe),
+  found only in the user's own messages — assistant text, tool output, hook-injected
+  `<system-reminder>` spans and `isMeta` records never count, and the containing message is
+  negation-checked too, so "don't use sonnet agents" cannot donate "use sonnet agents"
+  (`test_quote_only_in_assistant_text_refused`, `test_quote_only_in_tool_result_refused`,
+  `test_quote_only_in_system_reminder_or_meta_refused`, `test_negation_refused`,
+  `test_negated_message_cannot_donate_a_plain_substring`, `test_other_sessions_transcript_not_used`,
+  `test_quote_must_be_in_own_session_transcript`, `test_plan_route_forged_quote_refused`).
+- Grant semantics: 0o600 file beside the fallback mark, claimed under `fcntl.flock` so parallel
+  calls cannot overspend (`test_parallel_last_call_one_winner`); sliding idle window (default 4 h,
+  only granted calls refresh it — `test_idle_expiry_without_use`,
+  `test_uncapped_any_model_allows_and_slides`, `test_denied_call_does_not_slide_window`); optional
+  per-model caps — `--calls N` is the estimated minimum stored as `max(2N, N+4)`, `--calls-exact N`
+  is the user's own number, no hard maximum (`test_buffered_cap`, `test_buffered_cap_has_no_hard_maximum`,
+  `test_chat_grant_written_with_buffer`, `test_calls_exact_unbuffered_and_per_model`,
+  `test_per_model_buffered_caps_pair_in_order`, `test_per_model_cap_decrements`); corrupt or
+  foreign-session grants are absent, never permission (`test_corrupt_or_foreign_grant_is_absent`);
+  re-arming after a cap with the same verified quote is allowed and logged
+  (`test_rearm_after_cap_resets_with_same_quote`); the verbatim quote is stored in the grant file
+  (`test_quote_stored_verbatim`, `test_grant_file_stores_quote_verbatim`); `--show`/`--revoke`;
+  `--help` runs no side effect and unknown flags exit 2 before any write
+  (`test_help_exits_0_no_side_effect`, `test_unknown_flag_exit_2_no_grant`,
+  `test_bad_values_exit_2`, `test_plan_row_unknown_model_exit_2`,
+  `test_plan_row_calls_without_model_exit_2`, `test_quote_and_plan_are_mutually_exclusive`,
+  `test_session_env_required_for_show_and_revoke`, `test_missing_session_env_exit_2`,
+  `test_transcripts_dir_set_but_missing_exit_2`, `test_default_transcripts_root`).
+- `hooks/cloud-agent-intercept.py`: in `free-first` AND `free-only` the hook consults the grant
+  before denying — allow passes through, a grant deny is prepended to the normal redirect text,
+  an absent/corrupt grant or a grant-path exception is the normal deny, never a pass, and another
+  session's grant never applies (`test_grant_lets_agent_through_free_first`,
+  `test_grant_overrides_free_only`, `test_other_session_still_denied`,
+  `test_filtered_grant_wrong_model_denied_with_hint`, `test_grant_deny_keeps_the_full_redirect_text`,
+  `test_free_only_deny_text_also_names_grant_cli`, `test_workflow_through_under_grant`,
+  `test_hook_call_consumes_the_cap`, `test_grant_path_error_fails_open_to_normal_deny`,
+  `test_corrupt_grant_fails_closed_to_normal_deny`, `test_no_grant_keeps_normal_deny`).
+- Every granted call — Workflow included — appends one line to `<mark_dir>/grants.log` with
+  timestamp, event, session, tool, model, source (`test_log_line_written`,
+  `test_log_line_fields_exact`, `test_workflow_use_is_logged`); the deny reason names both arming
+  routes and says never to paraphrase the quote (`test_deny_text_names_grant_cli`). Portable copy
+  rebuilt (`tests/test_portable*.py`).
+- README and the offload skill name the grant as the session-scoped alternative to
+  `set route agent paid`; the dev rules file points at it too (git-excluded, never ships).
+
+### Known limitation (shortcut)
+- A capped grant does not bound Workflow fan-out: the guard cannot see the models a workflow's
+  script starts, so a Workflow consumes no call count (it is still logged) —
+  `test_workflow_allowed_under_filtered_grant_no_decrement`. Upgrade if caps must bind workflows.
+
 ## [0.80.0] — 2026-12-11 — obs 0162/0199/0218/0226/0229/0234/0242: derived default lanes, plan-route containers, stream-closed result envelope, handover skill rules
 
 ### Changed
