@@ -107,7 +107,7 @@ def use_grant(session_id: str, tool_name: str, model: str | None,
             left = models[model]
             if left is not None:
                 if left <= 0:
-                    return ("deny", f"paid-agent grant: {model} cap reached — re-arm with the same "
+                    return ("deny", f"{model} cap reached — re-arm with the same "
                                     f"verified quote (fa_paid_grant.py --quote …) if more calls are needed")
                 models[model] = left - 1
         doc["last_used_at"] = now

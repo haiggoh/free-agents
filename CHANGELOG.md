@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.81.1] — 2026-12-12 — grant cap message names the grant once; lane_mark fallback typed
+
+### Fixed
+
+- **Paid-agent grant: the cap-reached deny names the grant once.** The live 0.81.0 dogfood showed
+  `⚠ paid-agent grant: paid-agent grant: haiku cap reached …` — the hook adds the prefix, so
+  `fa_paid_grant.use_grant` no longer repeats it. Pinned by
+  `GrantRouting::test_cap_reached_message_names_the_grant_once` (seen RED on 0.81.0).
+- **`hooks/cloud-agent-intercept.py`: the `_lane_mark` ImportError fallback is annotated `-> str`**,
+  matching the imported helper (Pyright `reportAssignmentType`; no behaviour change).
+
 ## [0.81.0] — 2026-12-12 — per-session paid-agent grant: one session, the user's own verified words, no global switch
 
 ### Added

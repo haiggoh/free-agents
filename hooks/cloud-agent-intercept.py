@@ -34,7 +34,7 @@ try:
 except ImportError:                                   # no grant module: no grants, normal guard
     pg = None
 
-    def _lane_mark(env=None):
+    def _lane_mark(env=None) -> str:
         return "📡"
 
 

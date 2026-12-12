@@ -360,6 +360,15 @@ class GrantRouting(unittest.TestCase):
         self.assertIn("pass model: sonnet", out["permissionDecisionReason"])
         self.assertIsNone(self.call(model="sonnet"))
 
+    def test_cap_reached_message_names_the_grant_once(self):
+        # 0.81.1: live dogfood showed "⚠ paid-agent grant: paid-agent grant: haiku cap reached"
+        self.arm(models={"haiku": 1})
+        self.assertIsNone(self.call(model="haiku"))
+        reason = self.call(model="haiku")["permissionDecisionReason"]
+        first = reason.splitlines()[0]
+        self.assertIn("haiku cap reached", first)
+        self.assertEqual(first.count("paid-agent grant"), 1, first)
+
     def test_workflow_through_under_grant(self):
         self.arm(models={"sonnet": 1})
         self.assertIsNone(self.call(tool="Workflow"))
