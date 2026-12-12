@@ -217,3 +217,138 @@ def parse_plan_row(text: str) -> dict | None:
     calls = re.search(r"calls:\s*(\d+)", m.group("opts"))
     return {"models": models, "calls": int(calls.group(1)) if calls else None,
             "source_session": m.group("sid"), "quote": m.group("q").strip()}
+
+
+# --- CLI -----------------------------------------------------------------------------------------
+
+import argparse  # noqa: E402
+
+EPILOG = """\
+Arm it ONLY when the user explicitly asked for paid agents, with their exact words — never paraphrase.
+Chat:  fa_paid_grant.py --quote '<user's words>' [--model sonnet --calls 3]
+Plan:  fa_paid_grant.py --plan <plan.md>   (row: paid-subagents: allowed [model: M] [calls: N]
+       — source-session: <sid> — "<user's words>"; the quote is proven in THAT session)
+Caps are optional. --calls N is an ESTIMATED MINIMUM, stored as max(2N, N+4); --calls-exact N is the
+user's own exact number. Re-arming with the same verified quote is allowed (logged as rearm).
+
+Environment:
+  CLAUDE_CODE_SESSION_ID  the session the grant is for (required)
+  FA_TRANSCRIPTS_DIR      transcripts root (default ~/.claude/projects); set-but-missing aborts
+  FA_FALLBACK_MARK_DIR    grant/mark dir (default ~/.claude/free-agents/paid-fallback)
+Exit: 0 ok · 1 refused (provenance) / no grant to show · 2 usage or environment error"""
+
+
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="fa_paid_grant.py", epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Per-session paid-agent grant: let THIS session use native paid subagents after "
+                    "the user's verified request, without the global `route agent paid` switch.")
+    src = ap.add_mutually_exclusive_group()
+    src.add_argument("--quote", help="the user's verbatim words asking for paid agents")
+    src.add_argument("--plan", help="airtight plan whose authority matrix has a paid-subagents: row")
+    src.add_argument("--show", action="store_true", help="print this session's grant")
+    src.add_argument("--revoke", action="store_true", help="end this session's grant")
+    ap.add_argument("--model", action="append", default=[], choices=MODELS,
+                    help="limit to this model (repeatable; pairs with --calls/--calls-exact in order)")
+    caps = ap.add_mutually_exclusive_group()
+    caps.add_argument("--calls", action="append", type=int, default=[],
+                      help="ESTIMATED minimum calls per --model; stored with headroom max(2N, N+4)")
+    caps.add_argument("--calls-exact", action="append", type=int, default=[],
+                      help="exact cap per --model, no headroom (the user's own number)")
+    ap.add_argument("--idle-hours", type=float, default=IDLE_S / 3600,
+                    help="grant ends after this long with no paid call (sliding; default 4)")
+    return ap
+
+
+def _models(ap, names, est, exact):
+    """Build the models map (None = any model, uncapped) and the estimate record."""
+    counts = est or exact
+    if counts and len(counts) != len(names):
+        ap.error("--calls/--calls-exact needs exactly one value per --model")
+    if any(n < 1 for n in counts):
+        ap.error("call counts must be >= 1")
+    if len(set(names)) != len(names):
+        ap.error("each --model at most once")
+    if not names:
+        return None, None
+    if not counts:
+        return {m: None for m in names}, None
+    if est:
+        return {m: buffered_cap(n) for m, n in zip(names, est)}, dict(zip(names, est))
+    return dict(zip(names, exact)), None
+
+
+def _describe(g: dict) -> str:
+    models = g.get("models")
+    if models is None:
+        what = "any model, no call cap"
+    else:
+        est = g.get("estimate") or {}
+        what = ", ".join(
+            f"{m} ({'no cap' if c is None else (f'estimate {est[m]} → cap {c}' if m in est else f'cap {c}')})"
+            for m, c in models.items())
+    return f"session {g['session_id']}: {what}, idle {g['idle_s'] / 3600:g}h, source {g['source']}"
+
+
+def main(argv=None) -> int:
+    ap = _parser()
+    a = ap.parse_args(argv)
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not sid:
+        ap.error("CLAUDE_CODE_SESSION_ID is not set — the grant must name the session it is for")
+    if a.show:
+        g = read_grant(sid)
+        print(f"grant: {_describe(g)}" if g else f"no live grant for session {sid}")
+        return 0 if g else 1
+    if a.revoke:
+        print("revoked" if revoke(sid) else "no grant to revoke")
+        return 0
+    if not (a.quote or a.plan):
+        ap.error("one of --quote, --plan, --show, --revoke is required")
+    if a.idle_hours <= 0:
+        ap.error("--idle-hours must be > 0")
+    try:
+        if a.plan:
+            try:
+                row = parse_plan_row(Path(a.plan).read_text(encoding="utf-8"))
+            except OSError as exc:
+                ap.error(f"cannot read plan {a.plan}: {exc}")
+            if row is None:
+                ap.error(f"{a.plan} has no `paid-subagents: allowed … source-session: … \"…\"` row")
+            names = a.model or (row["models"] or [])
+            est = a.calls or ([row["calls"]] * len(names) if row["calls"] and names else [])
+            if row["calls"] and not names:
+                ap.error("the plan row sets calls: without model:")
+            bad = [m for m in names if m not in MODELS]
+            if bad:
+                ap.error(f"unknown model in plan row: {bad}")
+            quote, src_sid, source = row["quote"], row["source_session"], f"plan:{a.plan}"
+            models, estimate = _models(ap, names, est, a.calls_exact)
+        else:
+            quote, src_sid, source = a.quote, sid, "chat"
+            models, estimate = _models(ap, a.model, a.calls, a.calls_exact)
+        transcript = find_transcript(src_sid)
+    except SystemExit as exc:
+        if isinstance(exc.code, str):
+            print(exc.code, file=sys.stderr)
+            return 2
+        raise
+    if transcript is None:
+        print(f"fa_paid_grant: refused — no transcript for session {src_sid}", file=sys.stderr)
+        return 1
+    why = check_quote(quote, transcript)
+    if why:
+        print(f"fa_paid_grant: refused — {why}", file=sys.stderr)
+        return 1
+    rearm = grant_path(sid).exists()
+    write_grant(sid, source=source, quote=quote, models=models, estimate=estimate,
+                idle_s=int(a.idle_hours * 3600))
+    g = read_grant(sid)
+    if g and rearm:
+        _log(g, "-", None, time.time(), event="rearm")
+    print(f"granted: {_describe(g) if g else sid}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
