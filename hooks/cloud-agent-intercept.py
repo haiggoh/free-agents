@@ -29,13 +29,14 @@ try:
 except ImportError:                                   # standalone deploy without bin/: fail open
     cse = None
     fm = None
-try:
+
+    def _lane_mark(env=None) -> str:                  # 0.81.2: fallback belongs to THIS import's except —
+        _ = env                                       # signature parity with emoji_constants.lane_mark
+        return "📡"                                   # a partial deploy (emoji_constants missing, fa_paid_grant
+try:                                                  # present) left _lane_mark unbound -> NameError on deny
     import fa_paid_grant as pg                        # per-session paid-agent grant (0.81.0)
 except ImportError:                                   # no grant module: no grants, normal guard
     pg = None
-
-    def _lane_mark(env=None) -> str:
-        return "📡"
 
 
 def is_free_session(base_url: Optional[str]) -> bool:

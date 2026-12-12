@@ -468,5 +468,72 @@ class GrantRouting(unittest.TestCase):
         self.assertIn("sess-e2e", (self.marks / "grants.log").read_text())
 
 
+class PartialDeploy(unittest.TestCase):
+    """0.81.2 (waypoint free-agents-lane-mark): the _lane_mark fallback must be bound by the
+    SAME except block that catches the emoji_constants import — a partial deploy must deny
+    cleanly, not crash with NameError, and a missing grant module must not shadow the real
+    lane_mark. The hook is copied into a temp plugin root whose bin/ is selectively populated,
+    so the hook's own sys.path insertion (_BIN) resolves against the temp bin only."""
+
+    def _run_partial_plugin(self, drop, extra_env=None):
+        # the temp bin/ is the REAL bin/ minus `drop` — fa_paid_grant imports
+        # fa_fallback_mark itself, so dropping fa_fallback_mark would fail the pg import and
+        # accidentally trigger the fallback; drop exactly the module under test.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        t = Path(tmp.name)
+        root = t / "plugin"
+        (root / "hooks").mkdir(parents=True)
+        (root / "bin").mkdir()
+        shutil.copy(HOOK, root / "hooks" / "cloud-agent-intercept.py")
+        for mod in (ROOT / "bin").glob("*.py"):
+            if mod.name not in drop:
+                shutil.copy(mod, root / "bin" / mod.name)
+        (root / "bin" / "free-agent-tool.py").write_text("print('{\"content\":\"ok\"}')\n")
+        sk = root / "skills" / "offload"
+        sk.mkdir(parents=True)
+        shutil.copy(ROOT / "skills" / "offload" / "SKILL.md", sk / "SKILL.md")
+        cfg = t / "cfg"
+        cfg.mkdir()
+        marks = t / "marks"
+        marks.mkdir()
+        e = {k: v for k, v in os.environ.items()
+             if k not in ("ANTHROPIC_BASE_URL", "FA_REPLACE_AGENTS", "FA_ROUTE_AGENT",
+                          "FA_ROUTE_WORKFLOW", "FA_FALLBACK_MARK_DIR", "CLAUDE_CONFIG_DIR",
+                          "FA_ROUTE_SESSION_ALIAS", "LA_SESSION_KIND_EMOJI")}
+        e.update(CLAUDE_CONFIG_DIR=str(cfg), FA_FALLBACK_MARK_DIR=str(marks),
+                 CLAUDE_PLUGIN_ROOT=str(root), ANTHROPIC_BASE_URL="https://gw.example",
+                 **(extra_env or {}))
+        payload = {"tool_name": "Agent",
+                   "tool_input": {"prompt": "probe", "description": "d"},
+                   "session_id": "sess-partial"}
+        return subprocess.run([sys.executable, str(root / "hooks" / "cloud-agent-intercept.py")],
+                              input=json.dumps(payload), capture_output=True, text=True,
+                              env=e, timeout=10)
+
+    def test_emoji_constants_missing_but_grant_module_present_denies_cleanly(self):
+        # pg imports fine, emoji_constants does not: _lane_mark must still be bound (fallback)
+        # and the deny must be a clean JSON verdict, not a NameError traceback.
+        r = self._run_partial_plugin(drop={"emoji_constants.py"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("free-agents:", out["permissionDecisionReason"])
+
+    def test_grant_module_missing_keeps_the_real_lane_mark(self):
+        # reverse direction: with emoji_constants present, a missing fa_paid_grant must NOT
+        # redefine _lane_mark to the literal — set LA_SESSION_KIND_EMOJI=local so the real
+        # lane_mark returns 🦾 while the fallback would return 📡.
+        import emoji_constants
+        local = emoji_constants.SESSION_EMOJI_LOCAL_STR
+        r = self._run_partial_plugin(drop={"fa_paid_grant.py"},
+                                     extra_env={"LA_SESSION_KIND_EMOJI": local})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn(local, out["permissionDecisionReason"])
+        self.assertNotIn("📡", out["permissionDecisionReason"].splitlines()[0])
+
+
 if __name__ == "__main__":
     unittest.main()
