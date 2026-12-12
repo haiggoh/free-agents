@@ -363,6 +363,16 @@ def standdown_text(src8: str, why: str, arm: str) -> str:
     return text
 
 
+HANDOVER_BASE = ("The user handed the driver role of this lineage to YOU (fa-takeover handover, "
+                 "run by {by8}). YOU are the driver now: continue the work autonomously from the "
+                 "handoff; keep your inbox watcher armed (re-arm if it ended: {arm}).")
+
+
+def handover_text(by8: str, arm: str) -> str:
+    """0.82.0: the inbox body a handover delivers to the new driver (delta kind "handover")."""
+    return HANDOVER_BASE.format(by8=by8, arm=arm)
+
+
 def fits(delta_tokens: int, window_tokens: int, successor_ctx_tokens: int,
          margin: float = 0.15) -> bool:
     """The fit test: the delta must fit the successor's window minus its current context,
@@ -406,9 +416,9 @@ def deliver(root, lineage_root: str, to_sid: str, kind: str, body: str) -> str:
     tokens = fa_capture.estimate_tokens(body)
     append(root, lineage_root, {"kind": "delta", "to": to_sid, "delta_id": delta_id,
                                 "path": str(p), "tokens": tokens, "what": kind})
-    # a stand-down needs no no-ack fallback: the journal already moved the driver, and a
-    # force-launch here would start a second driver beside the recovered source
-    if kind != "standdown" and os.environ.get("FA_HOLD_SPAWN") != "0":  # test seam as for hold
+    # a stand-down or handover needs no no-ack fallback: the journal already moved the
+    # driver, and a force-launch here would start a second driver beside it (0.82.0)
+    if kind not in ("standdown", "handover") and os.environ.get("FA_HOLD_SPAWN") != "0":  # test seam
         import subprocess
         log = open(Path(root) / "hold.log", "a", encoding="utf-8")
         try:

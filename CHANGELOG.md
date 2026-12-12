@@ -1,17 +1,23 @@
 # Changelog
 
-## [0.81.2] — 2026-12-13 — lane_mark fallback in the emoji_constants except block
+## [0.82.0] — 2026-12-13 — fa-takeover handover: hand the driver role back to a successor
 
-### Fixed
+### Added
 
-- **`hooks/cloud-agent-intercept.py`: the `_lane_mark` fallback now lives in the `except` of the
-  `emoji_constants` import it covers.** It previously sat in the `fa_paid_grant` import's `except`,
-  so a partial deploy (no `emoji_constants.py`, but `fa_paid_grant.py` present) left `_lane_mark`
-  unbound — every deny path crashed with `NameError` (hook exit 1, no JSON verdict) — and a missing
-  `fa_paid_grant.py` shadowed the real `lane_mark` with the literal. Pinned by two `PartialDeploy`
-  subprocess tests (temp plugin root, real `bin/` minus one module); both RED on the old placement
-  and on each of two mutations, green after the fix (waypoint `free-agents-lane-mark`, found by the
-  0.81.1 QC dispatch).
+- **`fa-takeover handover <successor> [--from SID]`** — the user-run reverse of `takeback`
+  (waypoint `fa-takeover-handback`). Run by the current driver, it appends
+  `launch{route:"handover", by}` to the lineage journal — the one channel
+  `hooks/superseded-notice.py` reads — so the existing `driver()` fold moves the driver to the
+  named successor, and delivers an inbox role notice (`fa_lineage.handover_text`) to it.
+  `deliver()` skips the no-ack force-launch spawn for kind `"handover"` exactly like
+  `"standdown"` (the journal already moved the driver; a force-launch would start a second
+  driver). The hook prints a handed-over stand-down on `route=="handover"`, and the
+  true-recovery notice names the new command. Guards: caller must be the current driver
+  (exit 3), successor must resolve to a unique lineage member by prefix (exit 4), `--from`
+  defaults to `$CLAUDE_CODE_SESSION_ID` (exit 2 when neither is set). Pinned by
+  `tests/test_fa_takeover_handover.py` (9 tests, seen RED first; mutations M-a..M-d each RED
+  then restored byte-identical); independent validator dispatch (gemini-3.8-flash,
+  avoid_family=mistral): SHIP, no findings.
 
 ## [0.81.1] — 2026-12-12 — grant cap message names the grant once; lane_mark fallback typed
 

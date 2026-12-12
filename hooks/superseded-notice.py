@@ -291,6 +291,8 @@ def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime,
             except Exception:
                 pass  # fail-open: the journal already moved the driver; the hook text still fires
             text += f" Its successor {succ[:8]} was asked to stand down."
+            text += (f" To hand the driver role straight back to {succ[:8]}, run: "
+                     f"fa-takeover handover {succ[:8]}")
     _mark(root, ".revival-classified", sid, key)
     return text
 
@@ -326,6 +328,11 @@ def journal_standdown(root: Path, sid: str, now: datetime, transcript_path=None)
                "manual": "manual take-back"}.get(ev.get("why") or "", ev.get("why") or "recovered")
         text = "⚠️ free-agents: " + fa_lineage.standdown_text(
             str(ev.get("sid") or "")[:8], why, fa_lineage.arm_command(sid))
+    elif ev.get("route") == "handover":
+        text = (f"⚠️ free-agents: the user handed the driver role to "
+                f"{str(ev.get('successor') or '')[:8]} (fa-takeover handover) — this session "
+                f"({sid[:8]}) is stood down. Keep your inbox watcher armed: "
+                f"{fa_lineage.arm_command(sid)}")
     else:
         text = (f"⚠️ free-agents: this session ({sid[:8]}) is SUPERSEDED — a newer successor "
                 f"{str(ev.get('successor') or '')[:8]} is driving now. Before acting, check "
