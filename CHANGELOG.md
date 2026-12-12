@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.81.2] — 2026-12-13 — lane_mark fallback in the emoji_constants except block
+
+### Fixed
+
+- **`hooks/cloud-agent-intercept.py`: the `_lane_mark` fallback now lives in the `except` of the
+  `emoji_constants` import it covers.** It previously sat in the `fa_paid_grant` import's `except`,
+  so a partial deploy (no `emoji_constants.py`, but `fa_paid_grant.py` present) left `_lane_mark`
+  unbound — every deny path crashed with `NameError` (hook exit 1, no JSON verdict) — and a missing
+  `fa_paid_grant.py` shadowed the real `lane_mark` with the literal. Pinned by two `PartialDeploy`
+  subprocess tests (temp plugin root, real `bin/` minus one module); both RED on the old placement
+  and on each of two mutations, green after the fix (waypoint `free-agents-lane-mark`, found by the
+  0.81.1 QC dispatch).
+
 ## [0.81.1] — 2026-12-12 — grant cap message names the grant once; lane_mark fallback typed
 
 ### Fixed
