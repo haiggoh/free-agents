@@ -52,7 +52,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "98187c8b4e48df76f1070531e4a207c0109dc2391f30420166f76eeb0974e2fc",
+    ".claude-plugin/plugin.json": "f9bdaf499cbdf679f5e4cb550f3d4e447c8dfa04960369040a6035785e45f9f4",
     "hooks/cloud-agent-intercept.py": "eebe1a88d19143a949a863ac9ad5734613ecc3955816b3e4c68a38ca455dc292",
     "hooks/guard-own-endpoint.py": "16e6f7219b5e0e955185ba1d29ba52885a9ed32424416a6a64f4d83b390dc92c",
     "hooks/guard-tool-owned-state.py": "5f63e99b938b3d3b7c46e0270b0f6d2f3a85f3202350c19754b3e03bd6c489ac",
@@ -65,7 +65,7 @@
     "hooks/read-pages-guard.py": "b83026eba0f623c87ca2cd0ff844f159629f5be4424414c2ce66459861ddd267",
     "hooks/release-run-holders.py": "1c81b639aafc39ce7e2eda3ba84a6efb28792869177da86bf83d2c08e7089813",
     "hooks/session-title-prefix.py": "6cc1c79242391db3e09d8910c6b6461dcdc0973f978a9e306c7a90938a4506f6",
-    "hooks/superseded-notice.py": "40443ac79d38e2e05fcd9f8d874c5f270cb40ee4b4b797830be91efa62522c18",
+    "hooks/superseded-notice.py": "09550052d751e7338f143f84a2206ecaae646f6358ed304186ac2a42fa81b73b",
     "hooks/transcript-identity.py": "2ce181688f6408debb8fd82c5c08eb17d56ea8403b4ebdacb15e38e53dad99f6",
     "skills/brief-the-delegate/SKILL.md": "55713dbd554e39ba70307e99e639d7580fefa76e2cd8f178081130a13d6156ae",
     "skills/compose-the-payload/SKILL.md": "7767fb462df602e709594d79b2c0b9a401cbd659b3e5dd20be810e2006f4ffc0",
@@ -78,7 +78,7 @@
     "skills/verify-delegated-work/SKILL.md": "84a75f05b51f8979639232afc153108a210470d2b2f8f6fdd687e7b8c031970e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "dee9374e68ba07db15c640b6b5e72d6859a7ec2d",
+  "source_commit": "b92b0bc7a2425ba1f74cc05de0e514ab19696a00",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "1"
 }
