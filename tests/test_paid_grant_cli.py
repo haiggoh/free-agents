@@ -88,7 +88,8 @@ class Cli(unittest.TestCase):
         self.transcript("cur", Q)
         for args in (["--model", "gpt"], ["--calls", "3"], ["--model", "sonnet", "--calls", "0"],
                      ["--model", "sonnet", "--calls", "2", "--calls-exact", "2"],
-                     ["--idle-hours", "0"], ["--model", "opus", "--calls", "1", "--calls", "2"]):
+                     ["--idle-hours", "0"], ["--idle-hours", "0.0001"],
+                     ["--model", "opus", "--calls", "1", "--calls", "2"]):
             r = self.run_cli("--quote", Q, *args)
             self.assertEqual(r.returncode, 2, args)
         self.assertIsNone(self.grant())
@@ -221,6 +222,20 @@ class Cli(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertIn("sonnet", r.stdout)
         self.assertIn("cap 7", r.stdout)
+
+    def test_rearm_cannot_raise_or_remove_cap(self):
+        # a re-arm continues the checkpoint; the stored bounds stand (the cap values are
+        # model-passed, so they must not be raisable by re-arming)
+        self.transcript("cur", Q)
+        self.run_cli("--quote", Q, "--model", "sonnet", "--calls-exact", "2")
+        r = self.run_cli("--quote", Q, "--model", "sonnet", "--calls-exact", "5000")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.grant()["models"], {"sonnet": 2})
+        r = self.run_cli("--quote", Q)          # capped -> uncapped removes the bound
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.grant()["models"], {"sonnet": 2})
+        r = self.run_cli("--quote", Q, "--model", "sonnet", "--calls-exact", "2")
+        self.assertEqual(r.returncode, 0, r.stderr)   # same bounds: allowed, logged as rearm
 
 
 if __name__ == "__main__":

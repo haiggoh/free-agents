@@ -74,11 +74,25 @@ Exact module split (grant logic may live in `fa_fallback_mark.py` or a sibling),
 
 ## Rev 4 — QC dispatch findings (2026-12-12, out-of-family validator, stepfun)
 Clarifications the implementation now pins (each with a mutation-proven test):
-- §2 "never `tool_result`" means MODEL-AUTHORED tool output. An AskUserQuestion ANSWER
-  (`toolUseResult.answers` on a record that also has `questions`) is the user's own typed
-  words and DOES count; `queue-operation` content counts.
 - Negation is checked on the quote AND on the containing user message, so a negated sentence
-  ("don't use sonnet agents …") cannot donate a non-negated substring quote.
+  ("don't use sonnet agents …") cannot donate a non-negated substring quote. Deliberately
+  conservative (whole message, not sentence-scoped): a mixed message like "don't use the free
+  lanes — use sonnet agents" is refused too; the user arms with a clean standalone sentence.
 - Env: `FA_TRANSCRIPTS_DIR` is an INPUT — set-but-missing aborts with exit 2.
   `FA_FALLBACK_MARK_DIR` is the plugin's OWN state dir (same as the fallback mark's) and is
   created on demand.
+
+## Rev 5 — whole-branch review findings (2026-12-12, stepfun), all fixed and mutation-proven
+- §2 provenance is TYPED text only. AskUserQuestion answers (`toolUseResult.answers`) do NOT
+  count — their option labels are model-authored, so a clicked answer is not the user's words.
+  Any hook-injected `<tag>…</tag>` span is stripped (not just `<system-reminder>`), and
+  `isMeta` is checked at record AND message level (verified record-level in a real transcript).
+- Keyword check: a bare model name only counts next to an agent-ish word — "sonnet agents"
+  counts, "a sonnet about autumn" does not.
+- Re-arm: the first arm records `armed` (the original bounds) in the grant file. A re-arm may
+  reset a SPENT cap (checkpoint, not wall) but can never raise or remove it — cap values are
+  model-passed CLI arguments, not user-verified, so the armed bounds stand.
+- `--idle-hours` is validated after conversion: `idle_s = int(hours*3600)` must be >= 1
+  (0.0001 h truncated to a dead grant before).
+- The CLI→hook session-id seam is pinned end to end through both real subprocess entry points
+  (CLI arms `CLAUDE_CODE_SESSION_ID`'s grant; the hook spends `payload["session_id"]`).

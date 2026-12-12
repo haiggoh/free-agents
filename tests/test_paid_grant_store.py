@@ -168,6 +168,13 @@ class Store(unittest.TestCase):
         self.assertEqual(pg.buffered_cap(1000), 2000)
         self.assertEqual(pg.buffered_cap(10**6), 2 * 10**6)
 
+    def test_workflow_unbounded_under_cap_is_pinned(self):
+        # documented shortcut: a capped grant does not bound Workflow fan-out — pin the behaviour
+        self.grant(models={"sonnet": 1})
+        for t in range(1, 21):
+            self.assertEqual(pg.use_grant("s1", "Workflow", None, now=t)[0], "allow")
+        self.assertEqual(pg.read_grant("s1", now=21)["models"], {"sonnet": 1})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,9 +13,14 @@
   `<system-reminder>` spans and `isMeta` records never count, and the containing message is
   negation-checked too, so "don't use sonnet agents" cannot donate "use sonnet agents"
   (`test_quote_only_in_assistant_text_refused`, `test_quote_only_in_tool_result_refused`,
-  `test_quote_only_in_system_reminder_or_meta_refused`, `test_negation_refused`,
+  `test_quote_only_in_askuserquestion_answer_refused`,
+  `test_quote_in_any_tag_wrapped_injection_refused`,
+  `test_quote_only_in_system_reminder_or_meta_refused`, `test_quote_only_in_nested_meta_refused`,
+  `test_bare_model_name_without_agent_word_refused`, `test_negation_refused`,
   `test_negated_message_cannot_donate_a_plain_substring`, `test_other_sessions_transcript_not_used`,
   `test_quote_must_be_in_own_session_transcript`, `test_plan_route_forged_quote_refused`).
+  The CLI→hook session-id seam is pinned end to end through both real entry points
+  (`test_cli_to_hook_end_to_end_same_session_key`).
 - Grant semantics: 0o600 file beside the fallback mark, claimed under `fcntl.flock` so parallel
   calls cannot overspend (`test_parallel_last_call_one_winner`); sliding idle window (default 4 h,
   only granted calls refresh it — `test_idle_expiry_without_use`,
@@ -25,8 +30,11 @@
   `test_chat_grant_written_with_buffer`, `test_calls_exact_unbuffered_and_per_model`,
   `test_per_model_buffered_caps_pair_in_order`, `test_per_model_cap_decrements`); corrupt or
   foreign-session grants are absent, never permission (`test_corrupt_or_foreign_grant_is_absent`);
-  re-arming after a cap with the same verified quote is allowed and logged
-  (`test_rearm_after_cap_resets_with_same_quote`); the verbatim quote is stored in the grant file
+  re-arming after a cap with the same verified quote is allowed and logged, but can never raise
+  or remove the bounds the first arm set (`armed` is recorded in the grant file;
+  `test_rearm_after_cap_resets_with_same_quote`, `test_rearm_cannot_raise_or_remove_cap`);
+  `--idle-hours` is validated after conversion so no dead grant is written; the verbatim quote
+  is stored in the grant file
   (`test_quote_stored_verbatim`, `test_grant_file_stores_quote_verbatim`); `--show`/`--revoke`;
   `--help` runs no side effect and unknown flags exit 2 before any write
   (`test_help_exits_0_no_side_effect`, `test_unknown_flag_exit_2_no_grant`,
@@ -54,7 +62,10 @@
 ### Known limitation (shortcut)
 - A capped grant does not bound Workflow fan-out: the guard cannot see the models a workflow's
   script starts, so a Workflow consumes no call count (it is still logged) —
-  `test_workflow_allowed_under_filtered_grant_no_decrement`. Upgrade if caps must bind workflows.
+  `test_workflow_allowed_under_filtered_grant_no_decrement`,
+  `test_workflow_unbounded_under_cap_is_pinned`. Upgrade if caps must bind workflows.
+- The containing-message negation check is whole-message, not sentence-scoped: a message that
+  mentions both a negation and the quote is refused; arm with a clean standalone sentence.
 
 ## [0.80.0] — 2026-12-11 — obs 0162/0199/0218/0226/0229/0234/0242: derived default lanes, plan-route containers, stream-closed result envelope, handover skill rules
 

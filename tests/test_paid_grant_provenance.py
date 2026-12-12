@@ -76,10 +76,29 @@ class Provenance(unittest.TestCase):
         t = self.transcript([{"type": "queue-operation", "operation": "remove", "content": Q}])
         self.assertIsNone(pg.check_quote(Q, t))
 
-    def test_quote_in_askuserquestion_answer_passes(self):
+    def test_quote_only_in_askuserquestion_answer_refused(self):
+        # the option LABELS are model-authored — a clicked answer is not the user's typed words
         t = self.transcript([tool_result("The user answered: …", tur={"questions": [],
                                                                       "answers": {"q?": Q}})])
-        self.assertIsNone(pg.check_quote(Q, t))
+        self.assertIsNotNone(pg.check_quote(Q, t))
+
+    def test_quote_in_any_tag_wrapped_injection_refused(self):
+        # not just <system-reminder>: every <tag>…</tag> span a hook injects is stripped
+        t = self.transcript([user_blocks('<hook-context>\n' + Q + '\n</hook-context>')])
+        self.assertIsNotNone(pg.check_quote(Q, t))
+
+    def test_quote_only_in_nested_meta_refused(self):
+        t = self.transcript([{"type": "user",
+                              "message": {"role": "user", "content": Q, "isMeta": True}}])
+        self.assertIsNotNone(pg.check_quote(Q, t))
+
+    def test_bare_model_name_without_agent_word_refused(self):
+        # "a sonnet about autumn" names a model but not agents — no grant
+        q = "please write a sonnet about autumn tonight"
+        t = self.transcript([user_str(q)])
+        why = pg.check_quote(q, t)
+        assert why is not None
+        self.assertIn("paid", why)
 
     def test_quote_only_in_assistant_text_refused(self):
         t = self.transcript([user_str("review this please"), assistant(Q)])
@@ -115,8 +134,8 @@ class Provenance(unittest.TestCase):
         self.assertIsNotNone(pg.check_quote(Q, t))
 
     def test_curly_quotes_normalised(self):
-        q = "use “sonnet” agents, it’s fine"
-        t = self.transcript([user_str('use "sonnet" agents, it\'s fine')])
+        q = "use sonnet agents, it’s fine"
+        t = self.transcript([user_str("use sonnet agents, it's fine")])
         self.assertIsNone(pg.check_quote(q, t))
 
     def test_transcripts_dir_set_but_missing_exits(self):

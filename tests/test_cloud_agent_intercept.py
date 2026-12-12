@@ -440,6 +440,24 @@ class GrantRouting(unittest.TestCase):
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertIn("free-agent-tool.py", out["hookSpecificOutput"]["permissionDecisionReason"])
 
+    def test_cli_to_hook_end_to_end_same_session_key(self):
+        # the plan's false-success guard: the CLI arms CLAUDE_CODE_SESSION_ID's grant and the hook
+        # spends payload["session_id"] — pin the seam through BOTH real entry points (subprocesses)
+        import subprocess
+        tdir = Path(self.tmp.name) / "proj" / "-p"
+        tdir.mkdir(parents=True)
+        q = "go ahead and use sonnet agents for the review"
+        (tdir / "sess-e2e.jsonl").write_text(json.dumps(
+            {"type": "user", "message": {"role": "user", "content": q}}) + "\n")
+        env = {**os.environ, "CLAUDE_CODE_SESSION_ID": "sess-e2e",
+               "FA_FALLBACK_MARK_DIR": str(self.marks), "FA_TRANSCRIPTS_DIR": str(tdir.parent),
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        r = subprocess.run([sys.executable, str(ROOT / "bin" / "fa_paid_grant.py"),
+                            "--quote", q], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNone(self.call(sid="sess-e2e"), "the hook must spend the grant the CLI wrote")
+        self.assertIn("sess-e2e", (self.marks / "grants.log").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

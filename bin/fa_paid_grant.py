@@ -36,13 +36,16 @@ def buffered_cap(estimate: int) -> int:
 
 
 def write_grant(session_id: str, *, source: str, quote: str, models: dict | None,
-                estimate: dict | None, idle_s: int = IDLE_S, now: float | None = None) -> Path:
-    """Write (or re-arm, overwriting) this session's grant; models None = any model, uncapped."""
+                estimate: dict | None, idle_s: int = IDLE_S, now: float | None = None,
+                armed: dict | None = None) -> Path:
+    """Write (or re-arm, overwriting) this session's grant; models None = any model, uncapped.
+    `armed` records the bounds the FIRST arm set — a re-arm may reset spent caps but never raise them."""
     p = grant_path(session_id)
     p.parent.mkdir(parents=True, exist_ok=True)
     now = time.time() if now is None else now
     body = json.dumps({"session_id": session_id, "source": source, "quote": quote,
-                       "models": models, "estimate": estimate, "idle_s": idle_s,
+                       "models": models, "armed": armed if armed is not None else models,
+                       "estimate": estimate, "idle_s": idle_s,
                        "granted_at": now, "last_used_at": now}, indent=1) + "\n"
     fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -130,11 +133,13 @@ def revoke(session_id: str) -> bool:
 import re  # noqa: E402
 
 MIN_QUOTE = 12
-PAID_RE = re.compile(r"\b(sonnet|opus|haiku|fable|paid (sub)?agents?|native agents?"
-                     r"|claude subagents?)\b")
+# bare model names only count next to an agent-ish word ("sonnet agents", never "a sonnet about autumn")
+PAID_RE = re.compile(r"\b(paid (sub)?agents?|native agents?|claude subagents?"
+                     r"|(sonnet|opus|haiku|fable)\s+(agents?|subagents?|models?))\b")
 # shortcut: keyword + negation regex, not intent parsing — upgrade if it misfires on real quotes.
 NEGATION_RE = re.compile(r"\b(no|not|don't|dont|never|without|avoid)\b")
-REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+# ANY hook/plugin-injected <tag>…</tag> span is stripped, not just <system-reminder>
+INJECTED_RE = re.compile(r"<[a-zA-Z][^>]*>.*?</[a-zA-Z][^>]*>", re.S)
 PLAN_ROW_RE = re.compile(
     r"paid-subagents:\s*allowed(?P<opts>.*?)\s*[—–-]+\s*source-session:\s*(?P<sid>[\w-]+)"
     r"\s*[—–-]+\s*[\"“](?P<q>[^\"”]+)[\"”]")
@@ -162,9 +167,9 @@ def find_transcript(session_id: str) -> Path | None:
 
 
 def user_texts(transcript: Path):
-    """Yield the USER's own text: typed prompts (minus hook-injected <system-reminder> spans),
-    mid-turn queued messages, and AskUserQuestion answers. Never assistant text, tool output or
-    isMeta records (skill bodies)."""
+    """Yield the USER's own typed text: prompt records (minus hook-injected <tag> spans) and
+    mid-turn queued messages. Never assistant text, tool output, AskUserQuestion answers
+    (their option labels are model-authored), or isMeta records (skill bodies)."""
     with open(transcript, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             try:
@@ -177,21 +182,17 @@ def user_texts(transcript: Path):
                 if isinstance(r.get("content"), str):
                     yield r["content"]
                 continue
-            if r.get("type") != "user" or r.get("isMeta"):
-                continue
-            tur = r.get("toolUseResult")
-            if isinstance(tur, dict) and isinstance(tur.get("answers"), dict) \
-                    and isinstance(tur.get("questions"), list):
-                yield from (a for a in tur["answers"].values() if isinstance(a, str))
-                continue
             msg = r.get("message")
+            if r.get("type") != "user" or r.get("isMeta") \
+                    or (isinstance(msg, dict) and msg.get("isMeta")):
+                continue
             content = msg.get("content") if isinstance(msg, dict) else None
             if isinstance(content, str):
-                yield REMINDER_RE.sub("", content)
+                yield INJECTED_RE.sub("", content)
             elif isinstance(content, list):
                 for b in content:
                     if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
-                        yield REMINDER_RE.sub("", b["text"])
+                        yield INJECTED_RE.sub("", b["text"])
 
 
 def check_quote(quote: str, transcript: Path) -> str | None:
@@ -311,8 +312,8 @@ def main(argv=None) -> int:
         return 0
     if not (a.quote or a.plan):
         ap.error("one of --quote, --plan, --show, --revoke is required")
-    if a.idle_hours <= 0:
-        ap.error("--idle-hours must be > 0")
+    if int(a.idle_hours * 3600) < 1:
+        ap.error("--idle-hours too small (idle_s must be >= 1)")
     try:
         if a.plan:
             try:
@@ -346,9 +347,19 @@ def main(argv=None) -> int:
     if why:
         print(f"fa_paid_grant: refused — {why}", file=sys.stderr)
         return 1
+    old = read_grant(sid)
+    armed = old.get("armed") if old is not None else None
+    if armed is not None:
+        # a re-arm may reset a SPENT cap (checkpoint, not wall) but never raise or remove the
+        # bounds the first arm set — those numbers are model-passed, not user-verified
+        if models is None or any(m not in armed
+                                 or (armed[m] is not None and (c is None or c > armed[m]))
+                                 for m, c in models.items()):
+            ap.error("re-arm cannot raise or remove the armed cap — keep the same bounds or "
+                     "revoke first")
     rearm = grant_path(sid).exists()
     write_grant(sid, source=source, quote=quote, models=models, estimate=estimate,
-                idle_s=int(a.idle_hours * 3600))
+                idle_s=int(a.idle_hours * 3600), armed=armed)
     g = read_grant(sid)
     if g and rearm:
         _log(g, "-", None, time.time(), event="rearm")
