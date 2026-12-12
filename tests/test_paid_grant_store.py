@@ -131,6 +131,43 @@ class Store(unittest.TestCase):
         p = self.grant(sid="../evil/x")
         self.assertEqual(p.parent, Path(self.tmp.name))
 
+    def test_workflow_use_is_logged(self):
+        # QC gap 1: every granted call is logged — including Workflow, whose cap it does not spend
+        self.grant(models={"sonnet": 1})
+        self.assertEqual(pg.use_grant("s1", "Workflow", None, now=1)[0], "allow")
+        lines = (Path(self.tmp.name) / "grants.log").read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("tool=Workflow", lines[0])
+        self.assertIn("session=s1", lines[0])
+        self.assertIn("source=chat", lines[0])
+
+    def test_log_line_fields_exact(self):
+        self.grant()
+        pg.use_grant("s1", "Agent", "sonnet", now=1)
+        line = (Path(self.tmp.name) / "grants.log").read_text().strip()
+        ts, event, fields = line.split(" ", 2)
+        self.assertRegex(ts, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
+        self.assertEqual(event, "use")
+        self.assertEqual(dict(kv.split("=", 1) for kv in fields.split(" ")),
+                         {"session": "s1", "tool": "Agent", "model": "sonnet", "source": "chat"})
+
+    def test_denied_call_does_not_slide_window(self):
+        # QC gap 2: only a GRANTED call refreshes last_used_at; a deny must not
+        self.grant(models={"sonnet": None}, idle_s=100)
+        self.assertEqual(pg.use_grant("s1", "Agent", "opus", now=50)[0], "deny")
+        self.assertIsNone(pg.use_grant("s1", "Agent", "sonnet", now=101),
+                          "last_used_at stayed 0 (deny at 50 must not slide): 101-0 > 100")
+
+    def test_quote_stored_verbatim(self):
+        # QC gap 7: the grant file carries the user's exact words — never a paraphrase
+        self.grant()
+        self.assertEqual(pg.read_grant("s1", now=1)["quote"], "use sonnet agents please")
+
+    def test_buffered_cap_has_no_hard_maximum(self):
+        # QC gap 10: "no hard maximums" — big estimates are buffered, not clamped or refused
+        self.assertEqual(pg.buffered_cap(1000), 2000)
+        self.assertEqual(pg.buffered_cap(10**6), 2 * 10**6)
+
 
 if __name__ == "__main__":
     unittest.main()

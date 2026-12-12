@@ -204,7 +204,13 @@ def check_quote(quote: str, transcript: Path) -> str | None:
     if NEGATION_RE.search(q):
         return "quote contains a negation (no/not/don't/never/without/avoid) — not a request"
     for text in user_texts(transcript):
-        if q in _norm(text):
+        nt = _norm(text)
+        if q in nt:
+            # a negated sentence must not donate a non-negated substring ("don't use sonnet
+            # agents" must not prove "use sonnet agents") — check the containing message too
+            if NEGATION_RE.search(nt):
+                return ("the user's message containing the quote contains a negation "
+                        "(no/not/don't/never/without/avoid) — not a request")
             return None
     return f"quote not found in the user's own messages of {transcript.name}"
 

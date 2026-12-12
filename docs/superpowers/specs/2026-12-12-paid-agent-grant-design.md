@@ -71,3 +71,14 @@ in chat, or for a multi-agent setup in an airtight plan — only THAT session ma
 
 ## Left to the builder
 Exact module split (grant logic may live in `fa_fallback_mark.py` or a sibling), message wording.
+
+## Rev 4 — QC dispatch findings (2026-12-12, out-of-family validator, stepfun)
+Clarifications the implementation now pins (each with a mutation-proven test):
+- §2 "never `tool_result`" means MODEL-AUTHORED tool output. An AskUserQuestion ANSWER
+  (`toolUseResult.answers` on a record that also has `questions`) is the user's own typed
+  words and DOES count; `queue-operation` content counts.
+- Negation is checked on the quote AND on the containing user message, so a negated sentence
+  ("don't use sonnet agents …") cannot donate a non-negated substring quote.
+- Env: `FA_TRANSCRIPTS_DIR` is an INPUT — set-but-missing aborts with exit 2.
+  `FA_FALLBACK_MARK_DIR` is the plugin's OWN state dir (same as the fallback mark's) and is
+  created on demand.

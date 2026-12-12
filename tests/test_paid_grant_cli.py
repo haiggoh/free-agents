@@ -156,6 +156,72 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.grant()["models"], {"sonnet": 1})
         self.assertIn("rearm", (self.marks / "grants.log").read_text())
 
+    def test_quote_must_be_in_own_session_transcript(self):
+        # QC gap 8: the chat route proves the quote in CLAUDE_CODE_SESSION_ID's OWN transcript only
+        self.transcript("other", Q)          # the quote exists in another session's jsonl only
+        r = self.run_cli("--quote", Q, sid="cur")
+        self.assertEqual(r.returncode, 1)
+        self.assertIsNone(self.grant())
+
+    def test_per_model_buffered_caps_pair_in_order(self):
+        # QC gap 9: --calls values pair with --model values in order, each buffered on its own
+        self.transcript("cur", Q)
+        r = self.run_cli("--quote", Q, "--model", "sonnet", "--calls", "3",
+                         "--model", "opus", "--calls", "1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        g = self.grant()
+        self.assertEqual(g["models"], {"sonnet": 7, "opus": 5})
+        self.assertEqual(g["estimate"], {"sonnet": 3, "opus": 1})
+
+    def test_no_hard_cap_maximum(self):
+        # QC gap 10: no ceiling — an estimate of 1000 stores 2000
+        self.transcript("cur", Q)
+        r = self.run_cli("--quote", Q, "--model", "sonnet", "--calls", "1000")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.grant()["models"], {"sonnet": 2000})
+
+    def test_plan_row_unknown_model_exit_2(self):
+        # QC gap 11: a plan row naming an unknown model aborts; no grant is written
+        self.transcript("writer", Q)
+        p = self.plan(f'| Paid | paid-subagents: allowed model: gpt-5 — source-session: writer — "{Q}" |')
+        r = self.run_cli("--plan", str(p), sid="runner")
+        self.assertEqual(r.returncode, 2)
+        self.assertIsNone(self.grant("runner"))
+
+    def test_plan_row_calls_without_model_exit_2(self):
+        # QC gap 11: calls: with no model: aborts; it must not silently write an UNCAPPED grant
+        self.transcript("writer", Q)
+        p = self.plan(f'| Paid | paid-subagents: allowed calls: 3 — source-session: writer — "{Q}" |')
+        r = self.run_cli("--plan", str(p), sid="runner")
+        self.assertEqual(r.returncode, 2)
+        self.assertIsNone(self.grant("runner"))
+
+    def test_session_env_required_for_show_and_revoke(self):
+        # QC gap 12: CLAUDE_CODE_SESSION_ID is required for EVERY action, --show/--revoke included
+        for flag in ("--show", "--revoke"):
+            self.assertEqual(self.run_cli(flag, sid=None).returncode, 2, flag)
+
+    def test_quote_and_plan_are_mutually_exclusive(self):
+        # QC gap 14: --quote and --plan are two distinct arming routes; both at once is a usage error
+        self.transcript("cur", Q)
+        p = self.plan(f'| Paid | paid-subagents: allowed — source-session: cur — "{Q}" |')
+        r = self.run_cli("--quote", Q, "--plan", str(p))
+        self.assertEqual(r.returncode, 2)
+        self.assertIsNone(self.grant())
+
+    def test_grant_file_stores_quote_verbatim(self):
+        self.transcript("cur", Q)
+        self.run_cli("--quote", Q)
+        self.assertEqual(self.grant()["quote"], Q)
+
+    def test_show_describes_the_grant(self):
+        self.transcript("cur", Q)
+        self.run_cli("--quote", Q, "--model", "sonnet", "--calls", "3")
+        r = self.run_cli("--show")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("sonnet", r.stdout)
+        self.assertIn("cap 7", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

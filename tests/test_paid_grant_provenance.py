@@ -137,6 +137,30 @@ class Provenance(unittest.TestCase):
         self.assertIsNone(pg.parse_plan_row("paid-subagents: allowed — source-session: s9"))
         self.assertIsNone(pg.parse_plan_row("nothing to see"))
 
+    def test_negated_message_cannot_donate_a_plain_substring(self):
+        # QC residual: "don't use sonnet agents for the review" must NOT prove the quote
+        # "use sonnet agents for the review" — the containing message is negation-checked too
+        for sent in ("don't use sonnet agents for the review",
+                     "don’t use sonnet agents for the review"):
+            t = self.transcript([user_str(sent)])
+            why = pg.check_quote("use sonnet agents for the review", t)
+            assert why is not None, sent
+            self.assertIn("negat", why, sent)
+
+    def test_default_transcripts_root(self):
+        # QC gap 13: with FA_TRANSCRIPTS_DIR unset the root is ~/.claude/projects
+        os.environ.pop("FA_TRANSCRIPTS_DIR", None)
+        old_home = os.environ.get("HOME")
+        os.environ["HOME"] = self.tmp.name
+        try:
+            self.assertEqual(pg.transcripts_root(), Path(self.tmp.name) / ".claude" / "projects")
+        finally:
+            if old_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = old_home
+            os.environ["FA_TRANSCRIPTS_DIR"] = str(self.root)
+
 
 if __name__ == "__main__":
     unittest.main()

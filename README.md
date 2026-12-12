@@ -437,6 +437,14 @@ that hangs times out after `LA_SUBAGENT_POOL_TIMEOUT` (120 s) and is retried on 
 - **Free only**: every `Agent` call is denied and the hook never falls back to paid.
 - **Paid**: the hook stays out; the native Agent runs as usual.
 
+**Per-session paid-agent grant (0.81.0):** when you explicitly ask for paid agents in one
+session, that session can arm a grant — `bin/fa_paid_grant.py --quote '<your exact words>'`
+(optionally `--model sonnet`, `--calls N`) — instead of flipping the global
+`set route agent paid`. The quote is verified against your own messages in this session's
+transcript, the grant applies to this session only, every paid call is logged to
+`grants.log`, and every other session stays guarded. Airtight plans can arm it via a
+`paid-subagents:` authority row (`--plan <plan>`).
+
 Change the mode in `csl` → Cloud Session Configuration → `x`, or with
 `bin/cloud_session_env.py set route agent free-first|free-only|paid`. Undecided users get the
 redirect (no prompt). Free sessions are never touched by the hook; a corrupt settings layer never

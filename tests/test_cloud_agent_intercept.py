@@ -379,6 +379,67 @@ class GrantRouting(unittest.TestCase):
         (self.marks / "sess-g1.grant.json").write_text("{nope")
         self.assertEqual(self.call()["permissionDecision"], "deny")
 
+    def test_grant_deny_keeps_the_full_redirect_text(self):
+        # QC gap 3: a grant denial is PREPENDED to the normal deny — the free-lane redirect survives
+        self.arm(models={"sonnet": 2})
+        out = self.call(model="opus")
+        self.assertEqual(out["permissionDecision"], "deny")
+        reason = out["permissionDecisionReason"]
+        self.assertIn("pass model: sonnet", reason)
+        self.assertIn("free-agent-tool.py", reason)
+        self.assertIn("fa_paid_grant.py", reason)
+
+    def test_free_only_deny_text_also_names_grant_cli(self):
+        # QC gap 4: the grant CLI line appears in BOTH modes, free-only included
+        self.write_settings({cse_key(): "free-only"})
+        out = self.call(sid="sess-none")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("never", out["permissionDecisionReason"].lower())
+        self.assertIn("fa_paid_grant.py", out["permissionDecisionReason"])
+
+    def test_hook_call_consumes_the_cap(self):
+        # QC gap 6: a hook-mediated call actually SPENDS the grant (decrement + slide), not just reads it
+        import fa_paid_grant as pg
+        self.arm(models={"sonnet": 1})
+        self.assertIsNone(self.call(model="sonnet"))
+        old = os.environ.get("FA_FALLBACK_MARK_DIR")
+        os.environ["FA_FALLBACK_MARK_DIR"] = str(self.marks)
+        try:
+            self.assertEqual(pg.read_grant("sess-g1")["models"], {"sonnet": 0})
+        finally:
+            if old is None:
+                os.environ.pop("FA_FALLBACK_MARK_DIR", None)
+            else:
+                os.environ["FA_FALLBACK_MARK_DIR"] = old
+        out = self.call(model="sonnet")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("cap reached", out["permissionDecisionReason"])
+
+    def test_grant_path_error_fails_open_to_normal_deny(self):
+        # QC gap 5: if the grant path raises, the hook still returns the NORMAL deny (never blocks,
+        # never passes) — exercised in-process so use_grant can be made to raise
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("cai_under_test", HOOK)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        real = mod.pg.use_grant
+
+        def boom(*a, **k):
+            raise RuntimeError("grant path exploded")
+        mod.pg.use_grant = boom
+        try:
+            out = mod.decide({"tool_name": "Agent", "tool_input": {"prompt": "p"},
+                              "session_id": "sess-g1"},
+                             {"ANTHROPIC_BASE_URL": "https://gw.example", "FA_ROUTE_AGENT": "free-first",
+                              "CLAUDE_CONFIG_DIR": str(self.cfg),
+                              "FA_FALLBACK_MARK_DIR": str(self.marks),
+                              "CLAUDE_PLUGIN_ROOT": str(self.root)})
+        finally:
+            mod.pg.use_grant = real
+        self.assertIsNotNone(out)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("free-agent-tool.py", out["hookSpecificOutput"]["permissionDecisionReason"])
+
 
 if __name__ == "__main__":
     unittest.main()

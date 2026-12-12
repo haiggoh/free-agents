@@ -67,7 +67,8 @@ Notes outside the pinned routing block: `free:session` lives only as long as THI
 run that must outlive it (long, overnight, budget pressure) is a `free:handover`; and a
 headless `-p` session has no inbox (SendMessage is refused), so every instruction goes in the
 brief and progress is watched with `watch-until --session-progress <sid> --stall 30` (obs
-0207).
+0207). Free session, paid agents wanted? (0.81.0) `bin/fa_paid_grant.py --quote '<user's exact
+words>'` arms paid calls for that ONE session — no global `set route agent paid`.
 
 ## Reporting background offloads — two visible reports, never thinking-only
 
