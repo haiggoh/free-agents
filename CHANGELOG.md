@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.82.0] — 2026-12-13 — fa-takeover handover: hand the driver role back to a successor
+
+### Added
+
+- **`fa-takeover handover <successor> [--from SID]`** — the user-run reverse of `takeback`
+  (waypoint `fa-takeover-handback`). Run by the current driver, it appends
+  `launch{route:"handover", by}` to the lineage journal — the one channel
+  `hooks/superseded-notice.py` reads — so the existing `driver()` fold moves the driver to the
+  named successor, and delivers an inbox role notice (`fa_lineage.handover_text`) to it.
+  `deliver()` skips the no-ack force-launch spawn for kind `"handover"` exactly like
+  `"standdown"` (the journal already moved the driver; a force-launch would start a second
+  driver). The hook prints a handed-over stand-down on `route=="handover"`, and the
+  true-recovery notice names the new command. Guards: caller must be the current driver
+  (exit 3), successor must resolve to a unique lineage member by prefix (exit 4), `--from`
+  defaults to `$CLAUDE_CODE_SESSION_ID` (exit 2 when neither is set). Pinned by
+  `tests/test_fa_takeover_handover.py` (9 tests, seen RED first; mutations M-a..M-d each RED
+  then restored byte-identical); independent validator dispatch (gemini-3.8-flash,
+  avoid_family=mistral): SHIP, no findings.
+
 ## [0.81.1] — 2026-12-12 — grant cap message names the grant once; lane_mark fallback typed
 
 ### Fixed
