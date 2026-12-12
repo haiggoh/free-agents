@@ -123,3 +123,97 @@ def revoke(session_id: str) -> bool:
         return True
     except OSError:
         return False
+
+
+# --- provenance: the quote must be the USER's own words in a transcript ------------------------
+
+import re  # noqa: E402
+
+MIN_QUOTE = 12
+PAID_RE = re.compile(r"\b(sonnet|opus|haiku|fable|paid (sub)?agents?|native agents?"
+                     r"|claude subagents?)\b")
+# shortcut: keyword + negation regex, not intent parsing — upgrade if it misfires on real quotes.
+NEGATION_RE = re.compile(r"\b(no|not|don't|dont|never|without|avoid)\b")
+REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+PLAN_ROW_RE = re.compile(
+    r"paid-subagents:\s*allowed(?P<opts>.*?)\s*[—–-]+\s*source-session:\s*(?P<sid>[\w-]+)"
+    r"\s*[—–-]+\s*[\"“](?P<q>[^\"”]+)[\"”]")
+
+
+def _norm(s: str) -> str:
+    s = s.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'}))
+    return " ".join(s.lower().split())
+
+
+def transcripts_root() -> Path:
+    env = os.environ.get("FA_TRANSCRIPTS_DIR")
+    if env:
+        if not Path(env).is_dir():
+            raise SystemExit(f"fa_paid_grant: FA_TRANSCRIPTS_DIR={env} is not a directory")
+        return Path(env)
+    return Path.home() / ".claude" / "projects"
+
+
+def find_transcript(session_id: str) -> Path | None:
+    if not session_id or "/" in session_id or session_id.startswith("."):
+        return None
+    hits = sorted(transcripts_root().glob(f"*/{session_id}.jsonl"))
+    return hits[0] if hits else None
+
+
+def user_texts(transcript: Path):
+    """Yield the USER's own text: typed prompts (minus hook-injected <system-reminder> spans),
+    mid-turn queued messages, and AskUserQuestion answers. Never assistant text, tool output or
+    isMeta records (skill bodies)."""
+    with open(transcript, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(r, dict):
+                continue
+            if r.get("type") == "queue-operation":
+                if isinstance(r.get("content"), str):
+                    yield r["content"]
+                continue
+            if r.get("type") != "user" or r.get("isMeta"):
+                continue
+            tur = r.get("toolUseResult")
+            if isinstance(tur, dict) and isinstance(tur.get("answers"), dict) \
+                    and isinstance(tur.get("questions"), list):
+                yield from (a for a in tur["answers"].values() if isinstance(a, str))
+                continue
+            msg = r.get("message")
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if isinstance(content, str):
+                yield REMINDER_RE.sub("", content)
+            elif isinstance(content, list):
+                for b in content:
+                    if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
+                        yield REMINDER_RE.sub("", b["text"])
+
+
+def check_quote(quote: str, transcript: Path) -> str | None:
+    """None when the quote is proven to be the user's request for paid agents; else the refusal."""
+    q = _norm(quote or "")
+    if len(q) < MIN_QUOTE:
+        return f"quote too short (< {MIN_QUOTE} chars) — pass the user's exact sentence"
+    if not PAID_RE.search(q):
+        return "quote does not ask for paid agents (sonnet/opus/haiku/fable/paid agents)"
+    if NEGATION_RE.search(q):
+        return "quote contains a negation (no/not/don't/never/without/avoid) — not a request"
+    for text in user_texts(transcript):
+        if q in _norm(text):
+            return None
+    return f"quote not found in the user's own messages of {transcript.name}"
+
+
+def parse_plan_row(text: str) -> dict | None:
+    m = PLAN_ROW_RE.search(text or "")
+    if not m:
+        return None
+    models = re.findall(r"model:\s*([a-z]+)", m.group("opts")) or None
+    calls = re.search(r"calls:\s*(\d+)", m.group("opts"))
+    return {"models": models, "calls": int(calls.group(1)) if calls else None,
+            "source_session": m.group("sid"), "quote": m.group("q").strip()}

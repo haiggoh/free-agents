@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""bin/fa_paid_grant.py provenance (plan 2026-12-12 Task 2): a quote counts only when it is the
+USER's own text in the named session's transcript — never assistant text, tool output, a hook-injected
+<system-reminder> or an isMeta (skill body) record. Fixture transcripts live in temp dirs."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "bin"))
+import fa_paid_grant as pg  # noqa: E402
+
+Q = "please use sonnet agents for the review"
+
+
+def user_str(text, **kw):
+    return {"type": "user", "message": {"role": "user", "content": text}, **kw}
+
+
+def user_blocks(*texts, **kw):
+    return {"type": "user", "message": {"role": "user",
+                                        "content": [{"type": "text", "text": t} for t in texts]}, **kw}
+
+
+def assistant(text):
+    return {"type": "assistant", "message": {"role": "assistant",
+                                             "content": [{"type": "text", "text": text}]}}
+
+
+def tool_result(text, tool_use_id="t1", tur=None):
+    r = {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": tool_use_id, "content": text}]}}
+    if tur is not None:
+        r["toolUseResult"] = tur
+    return r
+
+
+class Provenance(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "projects"
+        (self.root / "-proj").mkdir(parents=True)
+        self._old = os.environ.get("FA_TRANSCRIPTS_DIR")
+        os.environ["FA_TRANSCRIPTS_DIR"] = str(self.root)
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        if self._old is None:
+            os.environ.pop("FA_TRANSCRIPTS_DIR", None)
+        else:
+            os.environ["FA_TRANSCRIPTS_DIR"] = self._old
+
+    def transcript(self, records, sid="s1"):
+        p = self.root / "-proj" / f"{sid}.jsonl"
+        p.write_text("".join(json.dumps(r) + "\n" for r in records))
+        return p
+
+    def test_find_transcript(self):
+        p = self.transcript([user_str(Q)])
+        self.assertEqual(pg.find_transcript("s1"), p)
+        self.assertIsNone(pg.find_transcript("nope"))
+
+    def test_quote_in_user_record_passes(self):
+        t = self.transcript([user_str("Hi.  Please   use Sonnet agents for the review, thanks")])
+        self.assertIsNone(pg.check_quote(Q, t))
+
+    def test_quote_in_text_block_beside_reminder_passes(self):
+        t = self.transcript([user_blocks("<system-reminder>\nnoise\n</system-reminder>\n\n", Q)])
+        self.assertIsNone(pg.check_quote(Q, t))
+
+    def test_quote_in_queued_message_passes(self):
+        t = self.transcript([{"type": "queue-operation", "operation": "remove", "content": Q}])
+        self.assertIsNone(pg.check_quote(Q, t))
+
+    def test_quote_in_askuserquestion_answer_passes(self):
+        t = self.transcript([tool_result("The user answered: …", tur={"questions": [],
+                                                                      "answers": {"q?": Q}})])
+        self.assertIsNone(pg.check_quote(Q, t))
+
+    def test_quote_only_in_assistant_text_refused(self):
+        t = self.transcript([user_str("review this please"), assistant(Q)])
+        self.assertIsNotNone(pg.check_quote(Q, t))
+
+    def test_quote_only_in_tool_result_refused(self):
+        t = self.transcript([tool_result(f"echo output: {Q}", tur={"stdout": Q})])
+        self.assertIsNotNone(pg.check_quote(Q, t))
+
+    def test_quote_only_in_system_reminder_or_meta_refused(self):
+        t = self.transcript([user_blocks(f"<system-reminder>\n{Q}\n</system-reminder>"),
+                             user_blocks(Q, isMeta=True)])
+        self.assertIsNotNone(pg.check_quote(Q, t))
+
+    def test_negation_refused(self):
+        for q in ("don't use sonnet agents here", "don’t use sonnet agents here",
+                  "never use paid agents again", "do it without sonnet agents"):
+            t = self.transcript([user_str(q)])
+            self.assertIn("negat", pg.check_quote(q, t), q)
+
+    def test_no_paid_keyword_refused(self):
+        q = "use some agents for the review"
+        t = self.transcript([user_str(q)])
+        self.assertIn("paid", pg.check_quote(q, t))
+
+    def test_short_quote_refused(self):
+        t = self.transcript([user_str("sonnet")])
+        self.assertIn("short", pg.check_quote("sonnet", t))
+
+    def test_other_sessions_transcript_not_used(self):
+        self.transcript([user_str(Q)], sid="other")
+        t = self.transcript([user_str("hello there")], sid="s1")
+        self.assertIsNotNone(pg.check_quote(Q, t))
+
+    def test_curly_quotes_normalised(self):
+        q = "use “sonnet” agents, it’s fine"
+        t = self.transcript([user_str('use "sonnet" agents, it\'s fine')])
+        self.assertIsNone(pg.check_quote(q, t))
+
+    def test_transcripts_dir_set_but_missing_exits(self):
+        os.environ["FA_TRANSCRIPTS_DIR"] = str(Path(self.tmp.name) / "missing")
+        with self.assertRaises(SystemExit):
+            pg.transcripts_root()
+
+    def test_plan_row_parses_variants(self):
+        row = pg.parse_plan_row('| Paid | paid-subagents: allowed model: sonnet calls: 3 — '
+                                'source-session: abc-123 — "use sonnet agents for QC" |')
+        self.assertEqual(row, {"models": ["sonnet"], "calls": 3, "source_session": "abc-123",
+                               "quote": "use sonnet agents for QC"})
+        row = pg.parse_plan_row("paid-subagents: allowed - source-session: s9 - “use paid agents now”")
+        self.assertEqual(row, {"models": None, "calls": None, "source_session": "s9",
+                               "quote": "use paid agents now"})
+
+    def test_plan_row_missing_quote_is_none(self):
+        self.assertIsNone(pg.parse_plan_row("paid-subagents: allowed — source-session: s9"))
+        self.assertIsNone(pg.parse_plan_row("nothing to see"))
+
+
+if __name__ == "__main__":
+    unittest.main()
