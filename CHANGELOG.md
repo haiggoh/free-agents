@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.82.1] — 2026-12-13 — lane_mark fallback in the emoji_constants except block (partial-deploy NameError fix)
+
+### Fixed
+
+- **`hooks/cloud-agent-intercept.py`: the `_lane_mark` fallback now lives in the `except` of the
+  `emoji_constants` import it covers.** It previously sat in the `fa_paid_grant` import's `except`,
+  so a partial deploy (no `emoji_constants.py`, but `fa_paid_grant.py` present) left `_lane_mark`
+  unbound — every deny path crashed with `NameError` (hook exit 1, no JSON verdict) — and a missing
+  `fa_paid_grant.py` shadowed the real `lane_mark` with the literal. Pinned by two `PartialDeploy`
+  subprocess tests (temp plugin root, real `bin/` minus one module); both RED on the old placement
+  and on each of two mutations, green after the fix (waypoint `free-agents-lane-mark`, found by the
+  0.81.1 QC dispatch; independent validator dispatch gemini-3.8-flash: SHIP, no findings).
+
 ## [0.82.0] — 2026-12-13 — fa-takeover handover: hand the driver role back to a successor
 
 ### Added
