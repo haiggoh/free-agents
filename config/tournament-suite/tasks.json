@@ -484,10 +484,12 @@
     "shipping_fee": 350.0,
     "tax_rate": 0.0,
     "tracking_number": null,
-    "quantity": 55,
-    "unit_price": 410.0
+    "item": {
+     "quantity": 55,
+     "unit_price": 410.0
+    }
    },
-   "ungraded_keys_note": "free-text fields with several defensible answers are not graded"
+   "ungraded_keys_note": "free-text fields (po_number, item.description) are not graded; nested objects match as a subset"
   }
  },
  {

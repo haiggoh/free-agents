@@ -40,6 +40,13 @@ def _json(text):
     return None
 
 
+def _subset(exp, got):
+    """Expected dicts match as a subset (ungraded free-text siblings are ignored); else equality."""
+    if isinstance(exp, dict):
+        return isinstance(got, dict) and all(k in got and _subset(v, got[k]) for k, v in exp.items())
+    return exp == got
+
+
 def _norm(s):
     return str(s).strip().strip(".").strip().lower()
 
@@ -83,7 +90,7 @@ def grade(task, text, calls=None):
         got, exp = _json(text), g["expected"]
         if not isinstance(got, dict):
             return 0.0, "parse-error"
-        score = sum(1 for k in exp if k in got and got[k] == exp[k]) / max(len(exp), 1)
+        score = sum(1 for k in exp if k in got and _subset(exp[k], got[k])) / max(len(exp), 1)
         return score, "ok" if score == 1.0 else "wrong"
     if kind == "exact":
         m = re.findall(r"ANSWER:\s*(.+)", text)
@@ -200,16 +207,28 @@ def _rss_gb(pid):
         return 0.0
 
 
+def _wired_gb():
+    """System-wide wired memory (vm_stat) — where MLX/Metal keeps weights and KV cache."""
+    try:
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+        page = int((re.search(r"page size of (\d+)", out) or [0, 16384])[1])
+        return int(re.search(r"Pages wired down:\s+(\d+)", out).group(1)) * page / 1e9
+    except (AttributeError, ValueError, subprocess.SubprocessError):
+        return 0.0
+
+
 def perf_probe(port, model_id, server_pid, sizes=(4096, 16384, 32768), out_tokens=256, timeout_s=600):
     """TTFT + decode rate per prompt size; stops at the first size that fails. peak_mem_gb is the
-    server pid's RSS peak — known to UNDER-report on MLX (wired/Metal memory is not RSS)."""
+    server pid's RSS peak — UNDER-reports on MLX (measured 2026-12-13: a flat 8.0 GB for a 20 GB model
+    at 4K-32K); peak_wired_sys_gb is system-wide wired memory, where MLX weights + KV cache live."""
     rows = []
     for n in sizes:
-        peak, stop = [0.0], threading.Event()
+        peak, wired, stop = [0.0], [0.0], threading.Event()
 
         def sample():
             while not stop.is_set():
                 peak[0] = max(peak[0], _rss_gb(server_pid))
+                wired[0] = max(wired[0], _wired_gb())
                 stop.wait(0.5)
         th = threading.Thread(target=sample, daemon=True); th.start()
         prompt = build_longctx_prompt({"ctx_tokens": n, "needles": [], "question": "Summarise it in one line."})
@@ -238,6 +257,7 @@ def perf_probe(port, model_id, server_pid, sizes=(4096, 16384, 32768), out_token
             row["status"] = f"error: {type(e).__name__}: {e}"[:300]
         stop.set(); th.join()
         row["peak_mem_gb"] = round(max(peak[0], _rss_gb(server_pid)), 2)
+        row["peak_wired_sys_gb"] = round(max(wired[0], _wired_gb()), 2)  # whole machine, not only this server
         rows.append(row)
         if row["status"] != "ok":
             break

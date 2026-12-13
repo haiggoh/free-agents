@@ -35,6 +35,12 @@ def test_grade_accepts_fenced_and_bare():
     assert ts.grade(t, 'Here it is: {"a": 1, "b": null}') == (1.0, "ok")
     assert ts.grade(t, '{"a": 2, "b": null}') == (0.5, "wrong")
     assert ts.grade(t, "no json here") == (0.0, "parse-error")
+    # nested expected objects match as a SUBSET: ungraded free-text siblings (item.description) are ignored
+    n = {"id": "n", "category": "extract", "grader": {"type": "json_exact",
+         "expected": {"item": {"quantity": 55, "unit_price": 410.0}, "fee": 350.0}}}
+    assert ts.grade(n, '{"item": {"description": "racks", "quantity": 55, "unit_price": 410}, "fee": 350}') == (1.0, "ok")
+    assert ts.grade(n, '{"quantity": 55, "unit_price": 410.0, "fee": 350.0}') == (0.5, "wrong")  # flattened = wrong
+    assert ts.grade(n, '{"item": {"quantity": 50, "unit_price": 410.0}, "fee": 350.0}') == (0.5, "wrong")
     assert ts.grade(CODE_TASK, f"```python\n{GOOD}```")[0] == 1.0
     assert ts.grade(CODE_TASK, GOOD)[0] == 1.0
 
@@ -139,4 +145,5 @@ def test_perf_probe_stops_at_first_failing_size(server):
     rows = ts.perf_probe(server, "m", os.getpid(), sizes=(4096, 16384, 32768))
     assert [r["ctx"] for r in rows] == [4096, 16384]
     assert rows[0]["status"] == "ok" and rows[0]["ttft_s"] is not None and rows[0]["peak_mem_gb"] > 0
+    assert rows[0]["peak_wired_sys_gb"] > 0  # MLX weights live in wired memory, which RSS does not show
     assert rows[1]["status"].startswith("error")
