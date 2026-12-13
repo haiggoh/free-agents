@@ -57,10 +57,14 @@ Launchers translate their own fences: `FA_NOTIFY_SINK` (free-agents) and `LCS_TE
 `pretrust.py DIR [--config PATH] [--dry-run] [--json]` — writes only `projects[<realpath DIR>].hasTrustDialogAccepted = true` in `$CLAUDE_CONFIG_DIR/.claude.json` (default `~/.claude.json`), then re-reads to verify. Exit 0 trusted (already or now, verified) · 2 usage · 3 not possible (home folder, not a directory) · 4 write failed or did not hold. `--dry-run` writes nothing (a test asserts the file bytes are unchanged). Body = the union of the guards in free-agents `bin/fa_pre_trust.py` and run-to-completion `bin/claude_pre_trust.py` (the two copies have already drifted).
 
 ## 3. `lib/spawn/labels.json`
-Shared UI wording, read by csl, NiceGUI csl and motion-pipeline (never re-typed):
+Shared UI wording, read by csl, NiceGUI csl and motion-pipeline (never re-typed). `{key}` is the
+consumer's own shortcut (csl's free letters differ per screen, 2026-12-13); `surface_line` is the
+info-only form used until the broker exists:
 ```json
-{"surface_toggle": "Opens in: {current}  ·  t = switch Terminal/Herdr ⇄ Claude Desktop",
- "needs_broker": "Claude Desktop needs the free-agents broker entry (plan v2 Increment 2) — not set up yet"}
+{"surface_line": "Opens in: {current}",
+ "surface_toggle": "Opens in: {current}  ·  {key} = switch Terminal/Herdr ⇄ Claude Desktop",
+ "needs_broker": "Claude Desktop needs the free-agents broker entry (plan v2 Increment 2) — not set up yet",
+ "model_names_toggle": "Model names: {current}  ·  {key} = switch real ⇄ spoofed (Claude-compatible)"}
 ```
 
 ## 4. `lib/tls/tls_trust.py`
