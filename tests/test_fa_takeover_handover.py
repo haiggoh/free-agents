@@ -116,6 +116,20 @@ def test_hook_handed_over_text_to_old_driver(tmp_path, monkeypatch):
     assert "handed" in text and SUCC[:8] in text and SRC[:8] in text
 
 
+def test_source_turns_after_handover_do_not_retake(tmp_path, monkeypatch):
+    """No ping-pong: once the source's new-key recovery is classified and the user hands the
+    role over, the source's later turns must not record a second recovery (the per-wall
+    .revival-classified marker). Mutating that marker check turns this red."""
+    root = _plant(tmp_path, monkeypatch, recovered=False)
+    _session_file(tmp_path, os.getpid())
+    assert run_as(tmp_path, SRC, token=OTHER_TOKEN).returncode == 0   # new key -> recovered
+    assert fl.driver(fl.read(root, SRC)) == SRC
+    assert ft.main(["handover", SUCC[:8], "--from", SRC]) == 0
+    for _ in range(3):
+        assert run_as(tmp_path, SRC, token=OTHER_TOKEN).returncode == 0
+    assert fl.driver(fl.read(root, SRC)) == SUCC
+
+
 def test_true_recovery_notice_names_handover(tmp_path):
     root = tmp_path / "takeovers"
     jwall(root, SRC, SRC, hint="AAAA")
