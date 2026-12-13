@@ -22,6 +22,26 @@ but nothing here requires it.
 
 This is power-user tooling, not a one-click app.
 
+## Automatic free-session takeovers
+
+Automatic takeovers keep your work going when a paid session hits the budget wall: a free
+model picks up where the paid one stopped, without you starting anything.
+
+- **Key rotation runs first**: When a paid key runs out, key rotation (`joyia-keyswitch`)
+  is tried first. Only when every key is spent does a free successor take over
+  automatically, with the work context handed over.
+- **Native launch surface**: The successor opens native to the parent session. A Terminal
+  parent gets a Terminal window, and a Herdr tab parent gets a Herdr tab. Claude Desktop
+  takeovers are "coming with the broker" (plan v2 Increment 2); today a Desktop parent
+  gets an announced Terminal window instead.
+- **Single active driver**: Lineage tracking ensures exactly one session drives at a time,
+  and a superseded session is told so. After a budget reset, the previous session can
+  take the work back (`fa-takeover takeback <sid>`).
+
+The master on/off switch is the existing auto-takeover setting in csl; csl's settings
+screen also holds the takeover settings (mode, return behaviour, launch surface). See the detailed sections
+[Budget-wall takeover](#budget-wall-takeover-0600-auto-launch-0640) and [Automatic handover (📡)](#automatic-handover-) below for the mechanics.
+
 ## Project documentation
 
 - [Changelog](CHANGELOG.md): every release in full
