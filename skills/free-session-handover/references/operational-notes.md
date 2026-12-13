@@ -188,3 +188,15 @@ NOT_STARTED, say whether it was waiting at a key picker; the caller's key spend 
 cost-tracker's gateway_spend.py. For Mistral Large / GLM sessions, put "Do NOT invoke any Skill"
 in the default session brief (both stall on Skill loads without it, finish real TDD tasks with
 it, measured 2026-12-10).
+
+## Verify by a session id you chose (obs 0157, 0.82.2)
+
+Steps 2-3 used to verify "HTTP 200 on a NEW port" (which needs a hand-built snapshot of the
+band) and `handover-verify.sh --pid <pid>` (the pid came from "the newest registry file",
+which picked a remember-summarizer helper, or a 3-hour-old peer because the new session had
+not registered yet). Across transcripts since 2026-10-27 the `--pid` route returned
+22 NOT_VERIFIED vs 17 VERIFIED; `--session-id` 4 VERIFIED vs 1 NOT_VERIFIED. So the caller
+picks the id: `sid=$(uuidgen | tr '[:upper:]' '[:lower:]')`, appends `-- --session-id $sid`
+(args after `--` reach `claude` unchanged, pinned in tests/test_remote_session.py), verifies
+the window with `grep -rlF $sid ~/.claude/sessions`, then `handover-verify.sh --session-id $sid`.
+Use `--pid` only for a launch you did not start yourself.
