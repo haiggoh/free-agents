@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.82.2] — 2026-12-13 — dispatch attachments: unreadable files abort, truncation stamped; handover verifies by a chosen session id
+## [0.82.2] — 2026-12-13 — dispatch attachments: unreadable files abort, truncation stamped; handover verifies by a chosen session id; handover pre-flight builder check (obs 0134)
 
 ### Fixed
 
@@ -22,6 +22,16 @@
   2026-10-27 the `--pid` route returned 22 NOT_VERIFIED vs 17 VERIFIED (obs 0157, decision D14:
   recurring, last 2026-12-07). New seam assertion: a `-- --session-id` reaches the real `claude`
   argv through `remote-session.sh` (red when the passthrough append is removed).
+
+### Added
+
+- **Builder check on the executor's model (obs 0134, recommended, not required)**: when the
+  successor runs a different model than the handover's author, run ONE questions-only dispatch on
+  the successor's own model before launch — budget-capped, fail-open, answers folded into the
+  handoff doc (`skills/free-session-handover/SKILL.md`, recipe in `references/operational-notes.md`
+  §Builder check). Pinned by `tests/test_skill_builder_check_0134.sh`. The preferred launch command
+  now also carries `-- --session-id $sid` (0.82.2 QC: the sudo-in-terminal fallback had it, the
+  preferred `launch-remote-window.sh` line omitted it), pinned in `tests/test_launch_remote_window.sh`.
 
 ## [0.82.1] — 2026-12-13 — lane_mark fallback in the emoji_constants except block (partial-deploy NameError fix)
 

@@ -37,6 +37,10 @@ read. The handoff doc holds:
 4. **Standing rules**: numbered, blunt, written for a reader with zero context (template below).
 5. **Next action**: one concrete step ("Phase 1 of `docs/plans/<plan>.md`", never "continue").
 
+Successor model ≠ the author's → builder check once before launch (recommended, obs 0134): one
+questions-only dispatch on the successor's own model, budget-capped, fail-open; fold answers into
+the doc (recipe: `references/operational-notes.md` §Builder check).
+
 The ending session amends the doc with its own progress and commits it before it stops. Log
 progress at every RECEIPT or gate, not per batch: append one progress line at each receipt and
 commit it with the next commit — a kill mid-batch then loses at most one receipt's worth of state
@@ -59,8 +63,8 @@ for the whole session, then continue autonomously from its Next action."*
    `sid=$(uuidgen | tr '[:upper:]' '[:lower:]')`**, launch with `-- --session-id $sid`, verify
    by it (references/operational-notes.md). Mechanics:
    - **prefer `bin/launch-remote-window.sh <alias> --effort <level> --prompt "Read <handoff.md>
-     first and follow it exactly…"`** (0.50.8): needs a TTY and execs `csl remote` — refuses
-     headless from an agent Bash tool;
+     first and follow it exactly…" -- --session-id $sid`** (0.50.8): needs a TTY and execs
+     `csl remote` — refuses headless from an agent Bash tool;
    - when the agent shell has no TTY, drive a REAL window via
      `~/.claude/scripts/sudo-in-terminal.sh --command "launch-remote-window.sh <alias>
      --prompt 'Read <handoff.md> first…' --effort <level> -- --session-id $sid" --verify "grep -rlF $sid ~/.claude/sessions" --label '<t>'`
@@ -81,7 +85,7 @@ for the whole session, then continue autonomously from its Next action."*
    the QC-before-claiming-done rules in `references/operational-notes.md`); never a
    foreground sleep or a polling loop.
 4. **Then** stop the old session, by its own pid or port only. Never `remote-session.sh --stop`,
-   never a blanket stop: other proxies in the band serve sessions you cannot see.
+   never a blanket stop.
 
 A proxy's "Connection refused" is usually an upstream overload, not a network fault — never
 "fix" it by restarting the proxy your own session runs on (details: `references/operational-notes.md`).
@@ -99,15 +103,14 @@ provider default — never let a handover silently drop to medium when the store
 
 A dispatch returns and ends; a spawned session is an independent agent with its own goal loop.
 **A free session never starts another remote session** — the one exception is a user-ordered
-handover: a single successor, linear (A→B), launched before its predecessor stops, reaching the
-successor as its INITIAL PROMPT, never typed into an existing session's terminal. Rationale and the
-measured failure: `references/operational-notes.md`.
+handover: a single successor, launched before its predecessor stops, reached as its INITIAL PROMPT,
+never typed into an existing session's terminal (`references/operational-notes.md`).
 
 ## Messaging a live peer session
 
-A running successor can be messaged directly: `ToolSearch select:SendMessage` → `ListAgents {}` →
-`SendMessage {"to": "<name> [short-id]", …}` (lands as a `<cross-session-message>` turn; delivered
-≠ read). See `references/operational-notes.md` §Cross-session messaging, §Peer splits, §New key (0218 0242).
+A running successor can be messaged directly: ToolSearch → `ListAgents` → `SendMessage` (lands as a
+`<cross-session-message>` turn; delivered ≠ read). Recipe: `references/operational-notes.md`
+§Cross-session messaging, §Peer splits, §New key (0218 0242).
 
 ## Standing rules template (paste into the handoff)
 
@@ -142,9 +145,8 @@ A running successor can be messaged directly: `ToolSearch select:SendMessage` �
 on another model, same port (refuses a healthy session unless `--force`; press Enter in the idle
 session afterwards to resume). Full procedure: `references/operational-notes.md`.
 
-Stalled (2026-12-05): silence is not a stall — threshold **at least 30 minutes**;
-AskUserQuestion waits are idle by design; swap only on proxy-log evidence; never swap unasked.
-Watch via `watch-until --session-progress <sid> --stall 30` (obs 0237); recipe:
+Stalled: silence is not a stall (**≥30 min**); never swap unasked. Watch via
+`watch-until --session-progress <sid> --stall 30` (obs 0237); recipe:
 `references/operational-notes.md`.
 
 ## While a long sub-task runs
