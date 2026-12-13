@@ -55,13 +55,19 @@ for the whole session, then continue autonomously from its Next action."*
    (measured twice, 2026-10-25): pass the handoff as the initial prompt — in the LINK form,
    `--prompt "Read <handoff.md> first and follow it exactly…"` — handoff ABSOLUTE, never
    retyped (obs 0222; references/operational-notes.md). (0.50.8; the prompt TEXT names the
-   path, so the path lands in the successor's transcript — step 3). Mechanics:
+   path, so the path lands in the successor's transcript — step 3). **Pick the successor's
+   session id BEFORE launch** — `sid=$(uuidgen | tr '[:upper:]' '[:lower:]')` — and append
+   `-- --session-id $sid` to the launch (args after `--` reach `claude` unchanged); steps 2
+   and 3 then verify by that id, never by a port snapshot or a "newest pid" guess (obs 0157:
+   the pid route gave 22 NOT_VERIFIED vs 17 VERIFIED, two of them on handovers that worked).
+   Mechanics:
    - **prefer `bin/launch-remote-window.sh <alias> --effort <level> --prompt "Read <handoff.md>
      first and follow it exactly…"`** (0.50.8): it hard-requires a TTY and execs `csl remote` —
      refuses headless from an agent Bash tool;
    - when the agent shell has no TTY, drive a REAL window via
      `~/.claude/scripts/sudo-in-terminal.sh --command "launch-remote-window.sh <alias>
-     --prompt 'Read <handoff.md> first…' --effort <level>" --verify "curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:<port>/health/liveliness" --label '<t>'` (verify = HTTP 200 on a NEW port in the proxy band, default 4141-4190; never a listener listing);
+     --prompt 'Read <handoff.md> first…' --effort <level> -- --session-id $sid" --verify "grep -rlF $sid ~/.claude/sessions" --label '<t>'`
+     (verify = the new session registered under the id you chose; never a listener listing);
    - omitting `--effort` uses the saved lane default — never an unset default when the
      saved one is higher;
    - **invoking this skill IS the launch authorization** — name concerns (blind-trust, branch
@@ -69,8 +75,8 @@ for the whole session, then continue autonomously from its Next action."*
    - if `--prompt` is unavailable, make "paste this first prompt" the top-line action to the
      user — never type into an existing session's terminal.
 3. Confirm it STARTED WORK, not that its port listens: `bin/handover-verify.sh --expect '<a
-   string only INSIDE the handoff doc — its H1 title, never the handoff PATH>' --pid <pid>
-   --timeout 120` — VERIFIED only when the transcript contains that text (transcript by
+   string only INSIDE the handoff doc — its H1 title, never the handoff PATH>' --session-id
+   $sid --timeout 120` (`--pid` only for a launch you did not start yourself) — VERIFIED only when the transcript contains that text (transcript by
    globbing). A PATH match proves prompt DELIVERY alone, not that the doc was read — see
    `references/operational-notes.md`.
    Never print process argv, which can contain keys.

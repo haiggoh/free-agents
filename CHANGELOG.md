@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.82.2] — 2026-12-13 — dispatch attachments: unreadable files abort, truncation stamped
+## [0.82.2] — 2026-12-13 — dispatch attachments: unreadable files abort, truncation stamped; handover verifies by a chosen session id
 
 ### Fixed
 
@@ -15,6 +15,13 @@
   loads whole. Measured cause: two validator dispatches (a 115 KB and a 145 KB file) reported
   phantom defects at the cut. Five new tests; two mutations (no abort, never-truncated) turn
   them red.
+- **`free-session-handover`: steps 2 and 3 verify by a session id the caller picks BEFORE
+  launch** (`sid=$(uuidgen …)`, launch with `-- --session-id $sid`, window `--verify "grep -rlF
+  $sid ~/.claude/sessions"`, then `handover-verify.sh --session-id $sid`). The old recipe needed
+  a hand-built "NEW port" snapshot and a "newest pid" guess; across transcripts since
+  2026-10-27 the `--pid` route returned 22 NOT_VERIFIED vs 17 VERIFIED (obs 0157, decision D14:
+  recurring, last 2026-12-07). New seam assertion: a `-- --session-id` reaches the real `claude`
+  argv through `remote-session.sh` (red when the passthrough append is removed).
 
 ## [0.82.1] — 2026-12-13 — lane_mark fallback in the emoji_constants except block (partial-deploy NameError fix)
 

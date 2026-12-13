@@ -1558,6 +1558,12 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         self.assertIn('--permission-mode', argv)
         self.assertEqual(argv[argv.index('--permission-mode') + 1], 'bypassPermissions',
 'blind-trust must use bypassPermissions (0 classifier calls, measured)')
+        # obs 0157: the handover recipe picks the session id BEFORE launch and verifies by it
+        # (handover-verify.sh --session-id) — the id must reach the real claude argv intact.
+        sid = '0157aaaa-bbbb-4ccc-8ddd-eeeeffff0000'
+        argv = launched_argv('gemini-flash', '--', '--session-id', sid)
+        self.assertEqual(argv[argv.index('--session-id') + 1], sid,
+                         'a caller-chosen --session-id after -- must reach claude unchanged')
         # 0.56.12: --trust-workspace is passed ONLY when the installed CLI lists it. 0.56.8 passed
         # it unconditionally; Claude Code 2.1.322 rejects it and every launch died at startup.
         self.assertNotIn('--trust-workspace', argv,
