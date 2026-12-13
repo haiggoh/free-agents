@@ -50,6 +50,10 @@ and the result JSON reports it ("thinking", "thinking_overridden", "thinking_not
 This is a STATELESS dispatch: one request, text in, text out. The model cannot read files or run
 commands, so pass what it needs in the prompt or as "files" (their contents are attached). Work
 that must drive tools belongs in a free SESSION (remote-session.sh / csl), not here.
+An unreadable "files" path aborts with exit 2 before any attempt. Each file is capped at
+100,000 characters; the result JSON's "attachments" lists {file, truncated, bytes_sent,
+file_bytes} per file, a cut file's FILE header says TRUNCATED, and stderr names it — attach
+line ranges or a diff instead of a file over the cap.
 
 --out FILE persists the result: the file holds the full envelope (content, model_used, route,
 attempts, …), not bare `content` — always persist results with `--out` so the model and attempt
@@ -905,15 +909,48 @@ def dispatch_entry(entry, prompt: str, env, thinking_effort=_UNRESOLVED,
     return text
 
 
-def attach_files(prompt: str, files) -> str:
-    parts = [prompt]
+def attach_files(prompt: str, files) -> tuple[str, list[str], list[dict]]:
+    """Attach file contents to the prompt -> (text, unreadable_paths, attachments).
+
+    An unreadable file is REPORTED, never replaced by a placeholder: the caller aborts
+    (port of 5a9026b, 0.57.1, which never reached main). A file over MAX_FILE_CHARS is
+    stamped twice (obs 0125, D12): in its FILE header for the model, and in `attachments`
+    ({file, truncated, bytes_sent, file_bytes}) for the caller's result envelope."""
+    parts, missing, attachments = [prompt], [], []
     for f in files or []:
+        path = Path(f).expanduser()
         try:
-            body = Path(f).expanduser().read_text(errors="replace")[:MAX_FILE_CHARS]
+            file_bytes = path.stat().st_size
+            # cap the READ itself, never load a huge file and slice it
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                raw = fh.read(MAX_FILE_CHARS + 1)
         except OSError as err:
-            body = f"(could not read: {err})"
-        parts.append(f"\n--- FILE: {f} ---\n{body}")
-    return "\n".join(parts)
+            missing.append(f"{f} ({err})")
+            continue
+        truncated = len(raw) > MAX_FILE_CHARS
+        body = raw[:MAX_FILE_CHARS]
+        bytes_sent = len(body.encode("utf-8", "replace"))
+        attachments.append({"file": str(f), "truncated": truncated,
+                            "bytes_sent": bytes_sent, "file_bytes": file_bytes})
+        header = (f"{f} (TRUNCATED: sent {bytes_sent} of {file_bytes} bytes; the tail is "
+                  "missing, so report nothing about code past the cut)") if truncated else f
+        parts.append(f"\n--- FILE: {header} ---\n{body}")
+    return "\n".join(parts), missing, attachments
+
+
+def attachment_problems(missing, attachments) -> bool:
+    """Print the refusal (unreadable) or the truncation notes; True means abort with exit 2."""
+    if missing:
+        print(json.dumps({"error": "attached files not readable: " + "; ".join(missing)
+                          + " — refusing to dispatch with an incomplete attachment"}),
+              file=sys.stderr)
+        return True
+    for a in attachments:
+        if a["truncated"]:
+            print(f"free-agents: attachment {a['file']} TRUNCATED (sent {a['bytes_sent']} of "
+                  f"{a['file_bytes']} bytes); attach line ranges or a diff for the rest",
+                  file=sys.stderr)
+    return False
 
 
 # Honest-exhaustion policy (cloud-screen plan Task 4): only sent-and-failed requests count;
@@ -1240,8 +1277,10 @@ def run(input_data, env, out_path=None) -> int:
         return 1
     env = {**env, "FA_DISPATCH_SERVER": lifetime}
     description = input_data.get("description", "")
-    full_prompt = attach_files(f"{description}\n\n{prompt}" if description else prompt,
-                               input_data.get("files"))
+    full_prompt, missing, attachments = attach_files(
+        f"{description}\n\n{prompt}" if description else prompt, input_data.get("files"))
+    if attachment_problems(missing, attachments):
+        return 2
     prefs = load_preferences(env)
     try:
         role = request_role(input_data)
@@ -1322,7 +1361,7 @@ def run(input_data, env, out_path=None) -> int:
     plan = build_plan(order, env)
     status, result, attempts, _remaining = execute_plan(
         plan, full_prompt, env, policy, role=role,
-        result_extra={"role": role,
+        result_extra={"role": role, "attachments": attachments,
                       "role_matched": role_matched if role else None,
                       "family_avoided": family_avoided if avoid else None},
         shown_role=shown_role, shown_avoid=shown_avoid,
@@ -1636,6 +1675,7 @@ def run_background(input_data, env, run_dir, resume=False, extend=None):
         if resume:
             doc = json.loads(plan_path.read_text(encoding="utf-8"))
             plan, full_prompt = doc["plan"], doc["prompt"]
+            attachments = doc.get("attachments") or []
             policy, input_data, role = doc["policy"], doc.get("input") or {}, None
             done = []
             if events_path.exists():
@@ -1658,8 +1698,11 @@ def run_background(input_data, env, run_dir, resume=False, extend=None):
             prefs = load_preferences(env)
             policy = resolve_policy(env, prefs)
             description = (input_data or {}).get("description", "")
-            full_prompt = attach_files(f"{description}\n\n{prompt}" if description else prompt,
-                                       (input_data or {}).get("files"))
+            full_prompt, missing, attachments = attach_files(
+                f"{description}\n\n{prompt}" if description else prompt,
+                (input_data or {}).get("files"))
+            if attachment_problems(missing, attachments):
+                return 2
             try:
                 role = request_role(input_data or {})
             except UnknownRole as exc:
@@ -1681,7 +1724,8 @@ def run_background(input_data, env, run_dir, resume=False, extend=None):
             rd.mkdir(parents=True, exist_ok=True)
             write_envelope(str(plan_path),
                            json.dumps({"plan": plan, "prompt": full_prompt, "policy": policy,
-                                       "input": input_data, "created": time.time()}))
+                                       "input": input_data, "created": time.time(),
+                                       "attachments": attachments}))
             start_index, prior = 0, []
             elapsed_base, wall_cap_s = 0.0, None
     except (OSError, ValueError, KeyError) as err:
@@ -1706,6 +1750,7 @@ def run_background(input_data, env, run_dir, resume=False, extend=None):
     else:
         result = {"error": "every dispatch preference failed", "status": "failed",
                   "attempts": attempts}
+    result["attachments"] = attachments
     allowed = exhausted(attempts, plan, policy)
     result["paid_fallback_allowed"] = allowed
     if allowed:

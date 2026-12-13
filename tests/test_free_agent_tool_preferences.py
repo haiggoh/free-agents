@@ -842,3 +842,39 @@ class ThinkingPolicyTests(Base):
 
 def cmd_effort(cmd):
     return cmd[cmd.index("--reasoning-effort") + 1] if "--reasoning-effort" in cmd else None
+
+
+class AttachmentCompletenessTests(FailoverTests):
+    """obs 0125 / D12 (2026-12-11): an unreadable attachment aborts before any attempt, and a
+    truncated one is stamped in the FILE header AND in the result envelope (truncated,
+    bytes_sent, file_bytes) so a validator never reviews a partial copy as the whole file."""
+
+    def test_unreadable_attachment_aborts_before_any_dispatch(self):
+        code, tried, out, err = self.run_main(
+            {"prompt": "review", "files": [str(Path(self.tmp.name) / "nope.py")]},
+            {"r1": (True, "ok")})
+        self.assertEqual(code, 2)
+        self.assertEqual(tried, [], "no attempt may run with an unreadable attachment")
+        self.assertIn("nope.py", err)
+        self.assertIn("incomplete attachment", err)
+
+    def test_truncation_is_stamped_in_header_and_envelope(self):
+        f = Path(self.tmp.name) / "big.txt"
+        f.write_text("x" * (fat.MAX_FILE_CHARS + 5000))
+        code, tried, out, err = self.run_main({"prompt": "r", "files": [str(f)]}, {"r1": (True, "ok")})
+        self.assertEqual(code, 0)
+        self.assertIn(f"TRUNCATED: sent {fat.MAX_FILE_CHARS} of {fat.MAX_FILE_CHARS + 5000} bytes",
+                      self.prompts[0])
+        self.assertEqual(json.loads(out)["attachments"],
+                         [{"file": str(f), "truncated": True, "bytes_sent": fat.MAX_FILE_CHARS,
+                           "file_bytes": fat.MAX_FILE_CHARS + 5000}])
+        self.assertIn("TRUNCATED", err, "the caller is told on stderr too")
+
+    def test_whole_file_is_stamped_complete(self):
+        f = Path(self.tmp.name) / "small.txt"
+        f.write_text("hello\n")
+        code, tried, out, err = self.run_main({"prompt": "r", "files": [str(f)]}, {"r1": (True, "ok")})
+        self.assertEqual(code, 0)
+        self.assertNotIn("TRUNCATED", self.prompts[0])
+        self.assertEqual(json.loads(out)["attachments"],
+                         [{"file": str(f), "truncated": False, "bytes_sent": 6, "file_bytes": 6}])

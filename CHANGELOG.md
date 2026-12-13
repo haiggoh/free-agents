@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.82.2] — 2026-12-13 — dispatch attachments: unreadable files abort, truncation stamped
+
+### Fixed
+
+- **`bin/free-agent-tool.py`: an unreadable `"files"` path now aborts the dispatch (exit 2,
+  every path named) before any attempt**, in both `run()` and `--background`. It used to embed a
+  `(could not read: …)` placeholder and dispatch anyway. Ported by extraction from `5a9026b`
+  (0.57.1), which sat on `feat/desktop-portable` and never reached main (obs 0125, decision D12).
+- **A file over the 100,000-character cap is no longer cut silently.** Its FILE header says
+  `TRUNCATED: sent N of M bytes`, stderr names it, and the result JSON (and `--background`'s
+  `result.json`, which survives `--resume`) carries `attachments: [{file, truncated, bytes_sent,
+  file_bytes}]` for every attached file. The read itself is capped, so a huge file no longer
+  loads whole. Measured cause: two validator dispatches (a 115 KB and a 145 KB file) reported
+  phantom defects at the cut. Five new tests; two mutations (no abort, never-truncated) turn
+  them red.
+
 ## [0.82.1] — 2026-12-13 — lane_mark fallback in the emoji_constants except block (partial-deploy NameError fix)
 
 ### Fixed
