@@ -218,7 +218,7 @@ pinned real ambiguities). Run it as ONE stateless dispatch, cheap and fail-open:
 
 Bound it: one attempt, no retry — a failed probe yields no questions, so fail-open and launch
 anyway — and fold the answers into the doc before launch. Skip the probe when the successor runs
-the author's own model (a fresh subagent on the planner's model already covers that). Making the
+the author's own model (a fresh subagent on the planner's model already covers that). Skip the probe on an empty doc too (zero-byte handoff = noise questions, not signal). Making the
 check a ROUTINE step is a later decision, once the dispatch has proven cheap (user 2026-12-11:
 recommended, not required — the check must not make the handover expensive enough to risk a budget
 kill before it). Note the format matters: open-ended bug-hunt dispatches from weak models return

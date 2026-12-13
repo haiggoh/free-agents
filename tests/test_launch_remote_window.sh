@@ -129,6 +129,7 @@ PY
 assert_grep 'EXIT=0' "$pty_out" 'passthrough launch exits 0 under pty'
 assert_grep -- '--session-id' "$(cat "$ARGVLOG")" 'trailing --session-id reached the csl argv'
 assert_grep 'TESTSID-0134' "$(cat "$ARGVLOG")" 'the chosen session-id value reached the csl argv'
+awk '/^--$/{dd=NR} /--session-id/{sid=NR} /TESTSID-0134/{ts=NR} END{exit !(dd>0 && sid>dd && ts>sid)}' "$ARGVLOG"; check $? 'bare -- token survives and post--- ordering intact (-- then --session-id then value)'
 
 echo "== 6. SKILL.md uses the prompt-LINK form and names the launcher =="
 assert_grep 'launch-remote-window.sh <alias>' "$(cat "$SKILL")" 'SKILL.md launch step names launch-remote-window.sh'

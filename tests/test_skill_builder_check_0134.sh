@@ -22,7 +22,12 @@ grep -q 'free-agent-tool.py' "$OPS"; check $? "0134: recipe uses the stateless d
 grep -q "successor's own model" "$OPS"; check $? "0134: recipe aims the probe at the successor's model"
 
 # 0.82.2 QC finding 1: the PREFERRED launch command carries the chosen session id
-grep -qF -- '-- --session-id $sid`** (0.50.8)' "$HAND"; check $? "QC: preferred launch command ends with -- --session-id \$sid"
+# (line-scoped so a version-note rewording stays green — addendum QC item 6)
+grep -qF -- 'exactly…" -- --session-id $sid`' < <(tr '\n' ' ' < "$HAND"); check $? "QC: the preferred launch command carries -- --session-id \$sid (wrap-proof, version-note-independent)"
+# addendum QC items 1/3/4: the recipe's bound and skips are pinned, not prose-only
+grep -q 'one attempt, no retry' "$OPS"; check $? "0134: budget bound pinned (one attempt, no retry)"
+grep -q 'Skip the probe when the successor runs' "$OPS"; check $? "0134: same-model skip pinned"
+grep -q 'Skip the probe on an empty doc' "$OPS"; check $? "0134: empty-doc skip pinned"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
