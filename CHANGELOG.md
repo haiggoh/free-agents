@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.83.0] — 2026-12-13 — native-surface kits: csl Home surface line, vendored watch kit with an import-safe shim, session-scoped key probe in the takeover notice
+
+### Added
+- **Vendored spawn/tls/watch kits (K5a/K9c).** `lib/spawn`, `lib/tls`, `lib/watch` are vendored from run-to-completion 1.17.0 with door-kit and are never edited here; the ship gate's door-kit loop now covers `spawn tls watch` (`door-kit check --kit … --against "$RTC_ROOT"`: hand-edit exit 1, stale exit 3, missing source exit 4). `bin/watch-until` is now a shim over `lib/watch/watch-until`, so every existing caller and documented path keeps working while one implementation remains. Drift receipts proven on the real files: hand-edit → exit 1, newer rtc kit → exit 3.
+- **K6 — csl's Home shows where a launch opens** ("Opens in: Terminal/Herdr") as an info line, until the Desktop broker makes the real toggle possible.
+
+### Fixed
+- **`bin/watch-until` shim refuses to be imported** (raises `ImportError` naming the kit): since K9c the shim called `os.execv` at import, which replaced any importer's process — in this repo's own suite that killed all 59 workers of `test_dispatch_status_lines.py` with exit 5 ("no tests collected"). The test now loads the kit itself; a new test pins the refusal.
+- **The takeover notice reads the session-scoped key.** A Desktop 3P process keeps the credential it was spawned with, so right after an on-the-fly keyswitch the applied config named the NEW key while the running app still spent the OLD one — read as a false "new key" recovery that cancelled open takeover holds and stood down the live successor while the app was still walled. `hooks/superseded-notice.py` now calls cost-tracker's `live_key_for_session` (cost-tracker 0.33.5) with the payload's session id, forwarding the sessions registry dir; older cost-tracker falls back to the exact legacy probe.
+- **The test sandbox copies `lib/` too**: the vendored kits are runtime code `bin/` loads by path, so sandboxed launches failed once the kits landed; fixed once in the shared helper.
+
 ## [0.82.2] — 2026-12-13 — dispatch attachments: unreadable files abort, truncation stamped; handover verifies by a chosen session id; handover pre-flight builder check (obs 0134)
 
 ### Fixed
