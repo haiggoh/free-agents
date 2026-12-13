@@ -59,6 +59,10 @@ HEADROOM_GB = 10.0  # required free RAM above a model's on-disk size before we l
 # --- Model registry (dir, parsers, thinking, role hypothesis). serve: "vllm" | "mlx_lm" -------
 # tool_parser / reasoning_parser choices come from Part 3's parser research; they are TEST
 # CANDIDATES to confirm against raw output, not settled facts.
+# The launcher's own MTP registration for Qwen3.8 (config.example.sh), so its tok/s is comparable
+QWEN38_MTP = {"method": "mtp", "model": f"{HOME}/.models/Qwen3.8-27B-MTP-4bit", "num_speculative_tokens": 3,
+              "disable_auto_k": False, "continuous_batching": False, "allow_dynamic_membership": False}
+
 MODELS = [
     dict(alias="qwen-3.6-operator", dir="Qwen3.6-27B-UD-MLX-4bit", serve="vllm",
          tool_parser="qwen", reasoning_parser=None, thinking="false", role="operator (incumbent)"),
@@ -85,18 +89,54 @@ MODELS = [
          role="same weights on Rapid-MLX — the oQ4e quant is oMLX-flavoured, so whether rapid "
               "loads it at all is an OPEN question; a failed load is a finding (runtime "
               "doctrine: rapid-first for MLX unless proven incompatible)"),
-    dict(alias="qwen-3.6-operator-rapid", dir="Qwen3.6-27B-UD-MLX-4bit", serve="rapid",
+    dict(alias="qwen-3.6-operator-rapid", dir="Qwen3.6-27B-UD-MLX-4bit", serve="rapid", field="qwen",
          tool_parser=None, rapid_parser="qwen3_coder_xml", reasoning_parser=None,
          thinking="false",
          role="the incumbent operator's weights on the Rapid-MLX backend — the vllm-vs-rapid "
               "backend A/B (rapid is the primary session backend); rapid_parser is a TEST "
               "CANDIDATE, not a settled fact"),
-    dict(alias="qwen4-35b-a3b-ad4", dir="Qwen4-35B-A3B-MLX-AD-4bit", serve="rapid",
+    dict(alias="qwen4-35b-a3b-ad4", dir="Qwen4-35B-A3B-MLX-AD-4bit", serve="rapid", field="qwen",
          tool_parser=None, rapid_parser="qwen3_coder_xml", reasoning_parser=None,
          thinking="false",
          role="Qwen4 MoE challenger (35B / 3B active, 35.6G mixed-precision AD-4bit, vision "
-              "tower) — qwen4_moe is a NEW architecture: whether rapid loads it at all is "
-              "OPEN (upstream ran it only on CUDA mlx-vlm); rapid_parser is a TEST CANDIDATE"),
+              "tower off under --no-mllm) — loads on rapid and passed Stage A 2026-12-11 "
+              "(structured tool call via qwen3_coder_xml)"),
+    # --- Qwen-family tournament field (2026-12, plan docs/superpowers/plans/2026-12-11-qwen-
+    # family-tournament.md). Every model runs NON-thinking once; registered/likely reasoners
+    # also run thinking. rapid_parser qwen3_coder_xml is a TEST CANDIDATE for all of them.
+    *[dict(serve="rapid", field="qwen", tool_parser=None, reasoning_parser=None,
+           rapid_parser="qwen3_coder_xml", **e) for e in (
+        dict(alias="qwen-3.6-27b-think", dir="Qwen3.6-27B-UD-MLX-4bit", thinking="true",
+             role="Qwen3.6 27B dense, thinking mode (registered as qwen-3.6-thinking)"),
+        dict(alias="qwen36-35b-a3b", dir="Qwen3.6-35B-A3B-4bit", thinking="false",
+             role="Qwen3.6 35B-A3B MoE (3B active) — direct predecessor of Qwen4-35B-A3B"),
+        dict(alias="qwen36-35b-a3b-text", dir="qwen36-35b-a3b-mlx4-text", thinking="false",
+             role="Qwen3.6 35B-A3B text-only tower extraction — control vs the full checkpoint"),
+        dict(alias="qwen38-27b", dir="Qwen3.8-27B-4bit", thinking="false", rapid_spec=QWEN38_MTP,
+             role="Qwen3.8 27B dense + MTP draft — current operator (qwen-3.8-operator)"),
+        dict(alias="qwen38-27b-think", dir="Qwen3.8-27B-4bit", thinking="true", rapid_spec=QWEN38_MTP,
+             role="Qwen3.8 27B dense + MTP, thinking — current reasoner (qwen-3.8-thinking)"),
+        dict(alias="qwen4-35b-a3b-ad4-think", dir="Qwen4-35B-A3B-MLX-AD-4bit", thinking="true",
+             role="Qwen4 35B-A3B, thinking mode — reasoner challenger"),
+        dict(alias="qwen-agentworld", dir="qwen-agentworld-4bit", thinking="false",
+             role="Qwen AgentWorld 35B-A3B fine-tune (agentic/world-model)"),
+        dict(alias="kat-coder-rapid", dir="KAT-Coder-V2.5-Dev-OptiQ-4bit", thinking="false",
+             role="KAT-Coder V2.5 OptiQ-4bit (Qwen3.5-MoE coding fine-tune) — preferred session model"),
+        dict(alias="kat-6bit-xl", dir="kat-v2.5-6bit-xl", thinking="false",
+             role="KAT-Coder V2.5 6-bit XL — precision rung above the OptiQ-4bit"),
+        dict(alias="ornith-1.5", dir="Ornith-1.5-35B-A3B-MLX-4bit", thinking="false",
+             role="Ornith 1.5 35B-A3B (Qwen3.5-MoE fine-tune)"),
+        dict(alias="agents-a1-kimi", dir="agents-a1-kimi-bf16", thinking="false",
+             role="agents-a1 ~8B dense bf16 (Qwen3.5-text fine-tune) — small/fast control"),
+        dict(alias="ternary-bonsai-27b", dir="Ternary-Bonsai-27B-mlx-2bit", thinking="false",
+             role="Ternary Bonsai 27B 2-bit (Qwen3.5 dense) — extreme-quant control; a load "
+                  "failure on rapid is a finding"),
+        dict(alias="qwen3-coder-next", dir="Qwen3-Coder-Next-4bit", thinking="false", large=True,
+             rapid_mem_gb=72, role="Qwen3-Coder-Next 80B-A3B (2026-02) coding-agent specialist"),
+        dict(alias="qwen3-next-80b-think", dir="Qwen3-Next-80B-A3B-Thinking-4bit", thinking="true",
+             large=True, rapid_mem_gb=72,
+             role="Qwen3-Next 80B-A3B Thinking (2025-09) — the large, older reasoner"),
+    )],
 ]
 
 def now(): return time.monotonic()
@@ -238,9 +278,13 @@ def launch_rapid(m, port):
             "--cache-memory-mb", "16384",
             "--hybrid-cache-entries", "8",
             "--idle-cache-clear-seconds", "0", "--response-cache-entries", "0",
-            "--resident-memory-limit-gb", "48",
-            "--no-mllm", "--no-spec-decode", "--pflash", "off",
+            # per-entry overrides: an 80B (44.9G weights) does not fit a 48G resident budget,
+            # and an MTP-drafted model must be timed WITH its draft, as the launcher serves it
+            "--resident-memory-limit-gb", str(m.get("rapid_mem_gb", 48)),
+            "--no-mllm", "--pflash", "off",
             "--pin-system-prompt", "--relocate-mid-conversation-system"]
+    args += (["--speculative-config", json.dumps(m["rapid_spec"])] if m.get("rapid_spec")
+             else ["--no-spec-decode"])
     if m.get("rapid_parser"):
         args += ["--enable-auto-tool-choice", "--tool-call-parser", m["rapid_parser"]]
     if m.get("thinking") != "true":
@@ -439,6 +483,7 @@ def verdict(res):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", help="alias to run alone")
+    ap.add_argument("--field", help="run only entries tagged with this field (e.g. qwen)")
     ap.add_argument("--include-large", action="store_true", help="also run >%.0fG models (supervised)" % LARGE_GB)
     ap.add_argument("--operator-port", type=int, default=8000)
     ap.add_argument("--scratch-port", type=int, default=8001)
@@ -457,6 +502,8 @@ def main():
     outdir = f"{HOME}/.claude/logs/tournament-{utcstamp()}"
     os.makedirs(outdir, exist_ok=True)
     sel = [m for m in MODELS if (not a.only or m["alias"] == a.only)]
+    if a.field:
+        sel = [m for m in sel if m.get("field") == a.field]
     if not a.include_large:
         sel = [m for m in sel if not m.get("large")]
 
