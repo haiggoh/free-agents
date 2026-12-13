@@ -32,7 +32,8 @@ def env_for(tmp_path, **extra):
            if k not in ("FA_TAKEOVER_DIR", "XDG_STATE_HOME",
                         "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")}  # never leak the real key
     env.update(HOME=str(tmp_path / "home"), FA_TAKEOVER_DIR=str(tmp_path / "takeovers"),
-               FA_HOLD_SPAWN="0")  # M3 F5: the hook may deliver() — never spawn a real watcher
+               FA_HOLD_SPAWN="0",  # M3 F5: the hook may deliver() — never spawn a real watcher
+               FA_KEY_IDENTITY="0")  # never probe this machine's real key (Desktop/keyswitch)
     env.update(extra)
     return env
 
@@ -711,3 +712,33 @@ def test_portable_has_no_lineage_stop():
     neither in the pinned COPY_FILES list nor in HOST_ONLY_HOOK_MARKERS."""
     text = (REPO / "scripts" / "build-portable.py").read_text()
     assert "lineage-stop" not in text
+
+
+FAKE_KI = """
+def probe_claude_cli(env):
+    return {"app": "claude-code", "host": "gw", "hint": env.get("FAKE_HINT", "")} if env.get("FAKE_HINT") else None
+"""
+
+
+def test_helper_key_is_read_through_cost_tracker_probe(tmp_path):
+    """Desktop 3P / keyswitch: token env empty, cost-tracker's probe names the key -> no
+    'could not be read', and the same key keeps the short-revival class."""
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    _session_file(tmp_path, os.getpid())
+    ki = tmp_path / "key_identity.py"
+    ki.write_text(FAKE_KI)
+    text = notice(run_as(tmp_path, SRC, token=None, FA_KEY_IDENTITY=str(ki), FAKE_HINT="AAAA"))
+    assert "could not be read" not in text
+    assert fl.read(root, SRC)[-1]["class"] == "short"
+
+
+def test_missing_key_identity_override_is_named(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    _session_file(tmp_path, os.getpid())
+    r = run_as(tmp_path, SRC, token=None, FA_KEY_IDENTITY=str(tmp_path / "nope.py"))
+    assert "FA_KEY_IDENTITY" in r.stderr
+    assert "could not be read" in notice(r)

@@ -23,6 +23,10 @@ Fail-open: every error path exits 0 and prints nothing.
 
 Usage: superseded-notice.py [--help]   (hook payload JSON on stdin)
 Env:   FA_TAKEOVER_DIR (takeover root override; invalid => silent), XDG_STATE_HOME, HOME
+       FA_KEY_IDENTITY  how this session's key is found when the token env is empty (Desktop 3P,
+                        keyswitch helper): unset = cost-tracker's key_identity.py when installed
+                        beside this plugin (soft dependency); a path = that key_identity.py;
+                        0 = never probe. A set path that does not exist is named on stderr.
        (session liveness is read from $HOME/.claude/sessions/*.json)
 """
 import json
@@ -234,6 +238,52 @@ def _open_holds(events) -> list:
             if e.get("kind") == "held" and e.get("tk") and e["tk"] not in closed]
 
 
+def _key_identity_path():
+    """cost-tracker's key_identity.py, or None. Soft dependency: without it only the key hint
+    degrades (the notice then says the key could not be read)."""
+    o = os.environ.get("FA_KEY_IDENTITY")
+    if o == "0":
+        return None
+    if o:
+        if Path(o).is_file():
+            return Path(o)
+        print(f"superseded-notice: FA_KEY_IDENTITY={o!r} does not exist; key probe skipped",
+              file=sys.stderr)
+        return None
+    here = Path(__file__).resolve().parents[1]
+    checkout = here.parent / "cost-tracker" / "bin" / "key_identity.py"   # sibling dev checkout
+    if checkout.is_file():
+        return checkout
+    vers = []   # plugin cache: <cache>/<owner>/cost-tracker/<x.y.z>/bin — newest numeric wins
+    for f in (here.parent.parent / "cost-tracker").glob("*/bin/key_identity.py"):
+        try:
+            vers.append((tuple(int(x) for x in f.parents[1].name.split(".")), f))
+        except ValueError:
+            continue   # not a version dir (e.g. a checkout's portable/)
+    return max(vers)[1] if vers else None
+
+
+def _own_key_hint() -> str:
+    """This session's key hint (last 4). Token env first; a Desktop 3P or keyswitch-helper
+    session has none, so ask cost-tracker's probe (same one its statusline uses)."""
+    own = fa_lineage.key_hint(os.environ.get("ANTHROPIC_AUTH_TOKEN")
+                              or os.environ.get("ANTHROPIC_API_KEY") or "")
+    if own:
+        return own
+    path = _key_identity_path()
+    if path is None:
+        return ""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("free_agents_ct_key_identity", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        hint = (mod.probe_claude_cli(dict(os.environ)) or {}).get("hint") or ""
+    except Exception:
+        return ""   # fail open: an unreadable key is reported, never a broken prompt
+    return hint[-4:] if isinstance(hint, str) else ""
+
+
 def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime,
                   transcript_path=None):
     """0.75.0 Task 4 source side: classify THIS session's revival once per wall; return the
@@ -250,8 +300,7 @@ def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime,
             return None                  # once per wall
     except OSError:
         pass
-    own = fa_lineage.key_hint(os.environ.get("ANTHROPIC_AUTH_TOKEN")
-                              or os.environ.get("ANTHROPIC_API_KEY") or "")
+    own = _own_key_hint()
     wall_ts = fa_lineage.parse_ts(wall.get("ts")) or now
     cls = fa_lineage.classify_revival(own, wall.get("key_hint") or "", wall_ts, now)
     if cls == "short_revival":
