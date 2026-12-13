@@ -27,6 +27,8 @@ Usage: launch-claude-agent.sh <alias> [effort-override]
        launch-claude-agent.sh --enable-mcp <alias> [effort-override]
        launch-claude-agent.sh --temperature VALUE <alias> [effort-override]
        launch-claude-agent.sh --priority <alias> [effort-override]
+       launch-claude-agent.sh <alias> [effort-override] -- <claude args...>
+                         (headless: -- -p "<prompt>" --output-format json)
 
   <alias>           Model alias from config (e.g., qwen-3.8-operator, qwen-3.8-thinking)
                     Role names also accepted: operator, reasoner, validator, utility
@@ -135,6 +137,11 @@ la_load_config || exit 1
 
 MODEL_ALIAS="${1:-}"
 EFFORT_OVERRIDE="${2:-}"
+# Everything after `--` goes to claude verbatim (headless trials: `-- -p "<prompt>" --output-format json`).
+CLAUDE_PASSTHRU=()
+[ "$EFFORT_OVERRIDE" = "--" ] && EFFORT_OVERRIDE=""
+while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done
+[ $# -gt 0 ] && shift && CLAUDE_PASSTHRU=("$@")
 
 # No alias provided -> show usage with registered aliases, do NOT redirect to csl.
 # csl is the interactive front-end; this script is the direct launcher.
@@ -533,6 +540,7 @@ if [ "${DRY_RUN:-0}" = "1" ]; then
         echo "  MCPs (blind)  : DISABLED (set LA_ENABLE_MCP=1 with blind-trust Option B to enable)"
     fi
     echo "  Port range    : $LA_PORT_START - $LA_PORT_MAX"
+    echo "  Claude passthru: $([ ${#CLAUDE_PASSTHRU[@]} -gt 0 ] && echo "${CLAUDE_PASSTHRU[*]}" || echo "(none)")"
     echo "  Endpoint      : http://localhost:<port> (NO /v1 — Claude Code appends /v1/messages)"
     echo "  Auth token    : local (backend ignores)"
     echo "  Max output    : $LA_MAX_OUTPUT_TOKENS tokens"
@@ -1047,4 +1055,4 @@ for _layer in ${LA_SETTINGS_LAYERS[@]+"${LA_SETTINGS_LAYERS[@]}"}; do
 done
 [ -n "$LA_SETTINGS_FINAL" ] && CLAUDE_EXTRA_ARGS+=(--settings "$LA_SETTINGS_FINAL")
 
-la_memguard_claude "$BACKEND" "$VLLM_PORT" "$MODEL_ALIAS" -- --model "$MODEL_SPOOF" $EFFORT_FLAG $STRICT_FLAG $DENY_FLAG --permission-mode "$_PERM_MODE" --append-system-prompt "$AGENT_PROMPT" "${CLAUDE_EXTRA_ARGS[@]}"
+la_memguard_claude "$BACKEND" "$VLLM_PORT" "$MODEL_ALIAS" -- --model "$MODEL_SPOOF" $EFFORT_FLAG $STRICT_FLAG $DENY_FLAG --permission-mode "$_PERM_MODE" --append-system-prompt "$AGENT_PROMPT" "${CLAUDE_EXTRA_ARGS[@]}" ${CLAUDE_PASSTHRU[@]+"${CLAUDE_PASSTHRU[@]}"}
