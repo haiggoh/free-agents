@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "bin" / "free-agent-tool.py"
-WATCH = ROOT / "bin" / "watch-until"
+WATCH = ROOT / "lib" / "watch" / "watch-until"   # the vendored watch kit (bin/ is an exec shim)
 
 
 def _load(path, name):

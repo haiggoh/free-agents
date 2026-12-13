@@ -7,4 +7,7 @@ import os
 import sys
 
 KIT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "watch", "watch-until")
+if __name__ != "__main__":
+    # Imported (e.g. a test's SourceFileLoader): execv would replace the importer's process.
+    raise ImportError(f"bin/watch-until is a shim; import the kit instead: {os.path.realpath(KIT)}")
 os.execv(sys.executable, [sys.executable, KIT, *sys.argv[1:]])

@@ -25,3 +25,14 @@ def test_shim_self_test_passes_through_the_kit():
 
 def test_kit_is_vendored_not_hand_edited():
     assert (ROOT / "lib" / "watch" / "door-kit.json").is_file()
+
+
+def test_importing_the_shim_fails_loudly_instead_of_exec():
+    """A SourceFileLoader import of the shim must raise, never execv over the importer."""
+    import importlib.machinery
+    import importlib.util
+    import pytest
+    loader = importlib.machinery.SourceFileLoader("wu_shim_import", str(SHIM))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    with pytest.raises(ImportError, match="lib/watch/watch-until"):
+        loader.exec_module(mod)
