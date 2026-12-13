@@ -39,6 +39,14 @@ la_test_sandbox() {
       -o -type f -print | while IFS= read -r f; do
         mkdir -p "$dest/bin/$(dirname "$f")" && cp -p "$f" "$dest/bin/$f"
       done) || return 1
+  # Whole lib/ too (K5a+): the door-kit-vendored kits (spawn, tls, watch) are runtime code that
+  # bin/ loads by path — a sandbox without them breaks every caller that reaches a kit.
+  if [ -d "$LA_TEST_SANDBOX_REPO/lib" ]; then
+    (cd "$LA_TEST_SANDBOX_REPO/lib" && find . -path '*/__pycache__' -prune -o -type f -print \
+        | while IFS= read -r f; do
+          mkdir -p "$dest/lib/$(dirname "$f")" && cp -p "$f" "$dest/lib/$f"
+        done) || return 1
+  fi
   local f
   for f in "${LA_TEST_SANDBOX_CONFIG_LIBS[@]}" "$@"; do
     case "$f" in *.local.*) echo "la_test_sandbox: refusing private overlay $f" >&2; return 1 ;; esac
