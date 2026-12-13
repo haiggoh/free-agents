@@ -4,7 +4,8 @@
 Subcommands: capture SESSION_ID|TRANSCRIPT --route ALIAS [--cwd DIR] [--allow-findings]
 [--dry-run] [--json] [--scan] · launch TAKEOVER_ID [--effort LEVEL] · auto TAKEOVER_ID
 [--effort LEVEL] (deterministic auto successor) · verify TAKEOVER_ID
-[--timeout SECS] · list · show TAKEOVER_ID
+[--timeout SECS] · list · show TAKEOVER_ID · takeback SESSION · handover SUCCESSOR [--from SID]
+(hand the driver role to a successor session, journal-recorded, 0.82.0)
 
 Exit codes: 0 ok · 2 usage · 3 refused (CaptureRefused) · 4 not found · 5 not
 delivered/not read · 6 needs a TTY · 7 takeover held (a premature-wall hold is running).
@@ -1075,6 +1076,43 @@ def cmd_takeback(args) -> int:
     return EXIT_OK
 
 
+def cmd_handover(args) -> int:
+    """0.82.0: manual hand-over — append launch{route:"handover"} so the driver moves to the named
+    successor (the fold already moves on any launch); the successor gets an inbox role notice."""
+    root = _root()
+    from_sid = getattr(args, "from") or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+    if not from_sid:
+        print("fa-takeover: no --from and CLAUDE_CODE_SESSION_ID is unset — pass the handing-over "
+              "session explicitly: fa-takeover handover <successor> --from <session>", file=sys.stderr)
+        return EXIT_USAGE
+    lineage = fa_lineage.lineage_root_for(root, from_sid)
+    events = fa_lineage.read(root, lineage)
+    if not events:
+        print(f"fa-takeover: no lineage journal for {from_sid[:8]} under {root}", file=sys.stderr)
+        return EXIT_NOT_FOUND
+    drv = fa_lineage.driver(events)
+    if drv != from_sid:
+        print(f"fa-takeover: lineage {lineage[:8]} is driven by {(drv or 'nobody')[:8]} — only the "
+              f"driver can hand the role away (take it back first: fa-takeover takeback {from_sid[:8]})",
+              file=sys.stderr)
+        return EXIT_REFUSED
+    members = fa_lineage.members(events)
+    matches = [m for m in members if m.startswith(args.successor)]
+    if len(matches) != 1 or matches[0] == from_sid:
+        print(f"fa-takeover: successor {args.successor!r} matches "
+              f"{[m[:8] for m in matches] or 'no member'} of lineage {lineage[:8]} "
+              f"(members: {[m[:8] for m in members]})", file=sys.stderr)
+        return EXIT_NOT_FOUND
+    succ = matches[0]
+    fa_lineage.append(root, lineage, {"kind": "launch", "successor": succ, "route": "handover",
+                                      "by": from_sid, "tk": fa_lineage.newest_tk(events) or ""})
+    fa_lineage.deliver(root, lineage, succ, "handover",
+                       fa_lineage.handover_text(from_sid[:8], fa_lineage.arm_command(succ)))
+    print(f"fa-takeover: driver handed over {from_sid[:8]} -> {succ[:8]}; handover notice "
+          f"delivered to its inbox (fa_lineage show {lineage[:8]})")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="fa-takeover",
@@ -1144,6 +1182,13 @@ def build_parser() -> argparse.ArgumentParser:
                                           "the driver back to this session (0.75.0)")
     tb.add_argument("session", help="session id or a unique prefix of one")
     tb.set_defaults(func=cmd_takeback)
+
+    h = sub.add_parser("handover", help="hand the driver role to a successor session — records it "
+                                       "in the lineage journal, the channel the hook reads (0.82.0)")
+    h.add_argument("successor", help="successor session id or a unique prefix of one")
+    h.add_argument("--from", default=None,
+                   help="the handing-over session (default: $CLAUDE_CODE_SESSION_ID)")
+    h.set_defaults(func=cmd_handover)
     return p
 
 

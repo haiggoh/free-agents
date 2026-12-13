@@ -1,5 +1,81 @@
 # Changelog
 
+## [0.82.2] — 2026-12-13 — dispatch attachments: unreadable files abort, truncation stamped; handover verifies by a chosen session id; handover pre-flight builder check (obs 0134)
+
+### Fixed
+
+- **`bin/free-agent-tool.py`: an unreadable `"files"` path now aborts the dispatch (exit 2,
+  every path named) before any attempt**, in both `run()` and `--background`. It used to embed a
+  `(could not read: …)` placeholder and dispatch anyway. Ported by extraction from `5a9026b`
+  (0.57.1), which sat on `feat/desktop-portable` and never reached main (obs 0125, decision D12).
+- **A file over the 100,000-character cap is no longer cut silently.** Its FILE header says
+  `TRUNCATED: sent N of M bytes`, stderr names it, and the result JSON (and `--background`'s
+  `result.json`, which survives `--resume`) carries `attachments: [{file, truncated, bytes_sent,
+  file_bytes}]` for every attached file. The read itself is capped, so a huge file no longer
+  loads whole. Measured cause: two validator dispatches (a 115 KB and a 145 KB file) reported
+  phantom defects at the cut. Five new tests; two mutations (no abort, never-truncated) turn
+  them red.
+- **`free-session-handover`: steps 2 and 3 verify by a session id the caller picks BEFORE
+  launch** (`sid=$(uuidgen …)`, launch with `-- --session-id $sid`, window `--verify "grep -rlF
+  $sid ~/.claude/sessions"`, then `handover-verify.sh --session-id $sid`). The old recipe needed
+  a hand-built "NEW port" snapshot and a "newest pid" guess; across transcripts since
+  2026-10-27 the `--pid` route returned 22 NOT_VERIFIED vs 17 VERIFIED (obs 0157, decision D14:
+  recurring, last 2026-12-07). New seam assertion: a `-- --session-id` reaches the real `claude`
+  argv through `remote-session.sh` (red when the passthrough append is removed).
+
+### Added
+
+- **Builder check on the executor's model (obs 0134, recommended, not required)**: when the
+  successor runs a different model than the handover's author, run ONE questions-only dispatch on
+  the successor's own model before launch — budget-capped, fail-open, answers folded into the
+  handoff doc (`skills/free-session-handover/SKILL.md`, recipe in `references/operational-notes.md`
+  §Builder check). Pinned by `tests/test_skill_builder_check_0134.sh`. The preferred launch command
+  now also carries `-- --session-id $sid` (0.82.2 QC: the sudo-in-terminal fallback had it, the
+  preferred `launch-remote-window.sh` line omitted it), pinned in `tests/test_launch_remote_window.sh`.
+
+## [0.82.1] — 2026-12-13 — lane_mark fallback in the emoji_constants except block (partial-deploy NameError fix)
+
+### Fixed
+
+- **`hooks/cloud-agent-intercept.py`: the `_lane_mark` fallback now lives in the `except` of the
+  `emoji_constants` import it covers.** It previously sat in the `fa_paid_grant` import's `except`,
+  so a partial deploy (no `emoji_constants.py`, but `fa_paid_grant.py` present) left `_lane_mark`
+  unbound — every deny path crashed with `NameError` (hook exit 1, no JSON verdict) — and a missing
+  `fa_paid_grant.py` shadowed the real `lane_mark` with the literal. Pinned by two `PartialDeploy`
+  subprocess tests (temp plugin root, real `bin/` minus one module); both RED on the old placement
+  and on each of two mutations, green after the fix (waypoint `free-agents-lane-mark`, found by the
+  0.81.1 QC dispatch; independent validator dispatch gemini-3.8-flash: SHIP, no findings).
+
+## [0.82.0] — 2026-12-13 — fa-takeover handover: hand the driver role back to a successor
+
+### Added
+
+- **`fa-takeover handover <successor> [--from SID]`** — the user-run reverse of `takeback`
+  (waypoint `fa-takeover-handback`). Run by the current driver, it appends
+  `launch{route:"handover", by}` to the lineage journal — the one channel
+  `hooks/superseded-notice.py` reads — so the existing `driver()` fold moves the driver to the
+  named successor, and delivers an inbox role notice (`fa_lineage.handover_text`) to it.
+  `deliver()` skips the no-ack force-launch spawn for kind `"handover"` exactly like
+  `"standdown"` (the journal already moved the driver; a force-launch would start a second
+  driver). The hook prints a handed-over stand-down on `route=="handover"`, and the
+  true-recovery notice names the new command. Guards: caller must be the current driver
+  (exit 3), successor must resolve to a unique lineage member by prefix (exit 4), `--from`
+  defaults to `$CLAUDE_CODE_SESSION_ID` (exit 2 when neither is set). Pinned by
+  `tests/test_fa_takeover_handover.py` (9 tests, seen RED first; mutations M-a..M-d each RED
+  then restored byte-identical); independent validator dispatch (gemini-3.8-flash,
+  avoid_family=mistral): SHIP, no findings.
+
+## [0.81.1] — 2026-12-12 — grant cap message names the grant once; lane_mark fallback typed
+
+### Fixed
+
+- **Paid-agent grant: the cap-reached deny names the grant once.** The live 0.81.0 dogfood showed
+  `⚠ paid-agent grant: paid-agent grant: haiku cap reached …` — the hook adds the prefix, so
+  `fa_paid_grant.use_grant` no longer repeats it. Pinned by
+  `GrantRouting::test_cap_reached_message_names_the_grant_once` (seen RED on 0.81.0).
+- **`hooks/cloud-agent-intercept.py`: the `_lane_mark` ImportError fallback is annotated `-> str`**,
+  matching the imported helper (Pyright `reportAssignmentType`; no behaviour change).
+
 ## [0.81.0] — 2026-12-12 — per-session paid-agent grant: one session, the user's own verified words, no global switch
 
 ### Added

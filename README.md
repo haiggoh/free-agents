@@ -346,6 +346,10 @@ lineage — source plus every successor — explicit and keeps exactly ONE drive
   reset → short revival (driver unchanged, the notice names `fa-takeover takeback <sid>`); new key
   or UTC reset → true recovery (driver moves back, held packages cancelled, a live successor is
   asked — as a request — to stand down). `fa-takeover takeback <sid>` is the manual take-back.
+- `fa-takeover handover <sid> [--from SID]` (0.82.0) is the reverse: run by the current driver,
+  it records the hand-over in the lineage journal (`launch{route:"handover"}` — the channel the
+  hook reads), delivers a role notice to the successor's inbox, and the stood-down session is
+  told on its next hook turn.
 - With a live driver, a plain `auto` delivers the source's post-wall records as a delta
   (`<root>/inbox/<sid>/<delta_id>.md`) when it fits the driver's window; otherwise it supersedes
   and force-launches S2. Delivery is proven by the successor's own `ack`, delivered to a busy
