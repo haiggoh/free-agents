@@ -14,6 +14,17 @@
 
 **Routing:** local model runs are $0 compute on this machine; drafting the task set (Task 3) and the public-benchmark extraction (Task 8) go `free:dispatch`; the rest is small exact edits or needs this window's approvals.
 
+## RESUME STATE (2026-12-13 02:40 CET — paused for a reboot at the user's request)
+
+User 2026-12-13: "please don't run the actual tournament model runs from this session. I'd like to pick that work up after a reboot." No model run has produced results yet; the one end-to-end `--suite` attempt (agents-a1-kimi) was stopped before its server loaded.
+
+- Branch `feat/qwen4-35b-a3b-catalog` in worktree `~/ClaudeWorkspace/.wt/fa-qwen4`, rebased on origin/main 2026-12-13, NOT pushed (user: don't ship yet).
+- DONE: Task 0 (preflight; route for Task 7 = `bin/launch-claude-agent.sh <alias> [effort] -- -p "<prompt>" --output-format json`, added + tested this session), Task 1 deletion (mistral-small4-q4q5, user yes, room-making only — waypoint `re-download-large-models`), Qwen3-Coder-Next download (complete), Tasks 2-5 code (commits f030e331..8c62a701), suite FROZEN (sha below).
+- INTERRUPTED: Qwen3-Next-80B-A3B-Thinking download (~27 of 42 GiB at pause). Resume: `cd ~/ClaudeWorkspace/.wt/fa-qwen4 && ./install/download-models.sh --select qwen3-next-80b-thinking-4bit --headroom-gb 30` — require `Validation PASSED`.
+- PENDING: Milestone QC M1 (Task 5). Dispatch was in flight at pause; if `~/.claude/logs/tournament-qwen-2026-12/qc-m1-review.md` is absent, re-dispatch: `python3 bin/free-agent-tool.py < ~/.claude/logs/tournament-qwen-2026-12/qc-m1-dispatch-task.json` (its `files` list names `/tmp/fq4-qc/plan-tasks-2-5.md` — repoint that entry to `~/.claude/logs/tournament-qwen-2026-12/plan-tasks-2-5.md`). Apply every proposed mutation (must go RED) before Task 6.
+- THEN: one end-to-end smoke `./bin/tournament-dispatch.py --only agents-a1-kimi --suite --scratch-port 8021` (proves the suite against real Rapid), then Task 6 `--field qwen --suite --include-large --scratch-port 8021`.
+- Artifacts (durable): `~/.claude/logs/tournament-qwen-2026-12/` — suite draft brief, raw dispatch, verified draft, reference solutions, QC payload.
+
 ## Global Constraints
 
 - Field (13): Qwen3.6-27B-UD-MLX-4bit, Qwen3.6-35B-A3B-4bit, qwen36-35b-a3b-mlx4-text, Qwen3.8-27B-4bit (+MTP), qwen-agentworld-4bit, Qwen4-35B-A3B-MLX-AD-4bit, KAT-Coder-V2.5-Dev-OptiQ-4bit, kat-v2.5-6bit-xl, Ornith-1.5-35B-A3B-MLX-4bit, agents-a1-kimi-bf16, Ternary-Bonsai-27B-mlx-2bit, Qwen3-Coder-Next-4bit, Qwen3-Next-80B-A3B-Thinking-4bit.
