@@ -125,7 +125,8 @@ class TakeoverWindowOpensWithoutTheIdentity(_Sandbox):
     cold-started Terminal.app is not seeded with this session's environment."""
 
     def test_osascript_never_receives_the_session_identity(self):
-        self.stub("osascript", RECORDER)
+        # K5a: the spawn kit treats an empty osascript reply as FAILED (CONTRACT: a window id)
+        self.stub("osascript", RECORDER[:-len("exit 0\n")] + 'echo "tab 1 of window id 4242"\nexit 0\n')
         loader = importlib.machinery.SourceFileLoader("fa_takeover_idscrub", str(BIN / "fa-takeover"))
         spec = importlib.util.spec_from_loader(loader.name, loader)
         mod = importlib.util.module_from_spec(spec)

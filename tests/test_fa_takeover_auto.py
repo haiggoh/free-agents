@@ -85,7 +85,10 @@ def auto_env(tmp_path, monkeypatch, sink, *, auto: "str | None" = "1", config_di
 def window_records(sink: Path):
     if not sink.exists():
         return []
-    return [json.loads(ln) for ln in sink.read_text().splitlines() if ln.strip()]
+    # K5a: the same sink also receives spawn-kit lines ({"surface": ...}); those are not
+    # fa-takeover's own window records
+    recs = [json.loads(ln) for ln in sink.read_text().splitlines() if ln.strip()]
+    return [r for r in recs if not ("surface" in r and "kind" not in r)]
 
 
 def win_argv(sink: Path):
@@ -970,22 +973,35 @@ def test_manual_prompt_arms_watcher(tmp_path, monkeypatch, capsys):
 
 
 def test_arm_command_survives_window_quoting(tmp_path, monkeypatch):
-    """The real window path: shlex.join + AppleScript escaping must round-trip the prompt,
-    including a handoff path with a space and a double quote."""
+    """K5a: the real window path goes through the vendored spawn kit. The prompt must survive
+    the kit's AppleScript quoting end to end — read it back from the kit's own sink record
+    (the exact string it would hand to osascript), with a handoff path holding a space and a
+    double quote."""
     import shlex
     import fa_lineage as fl
+    sink = tmp_path / "sink.jsonl"
+    (tmp_path / "cfg").mkdir()
+    monkeypatch.setenv("FA_NOTIFY_SINK", str(sink))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
+    monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
+    monkeypatch.delenv("SPAWN_HC_BIN", raising=False)
     handoff = tmp_path / 'odd "dir" x' / "handoff.md"
     prompt = ft._auto_prompt("t", handoff, "proj", "br", arm=fl.arm_command(SID_FIXED))
     argv = ["/bin/launcher", "route", "--prompt", prompt, "--", "--session-id", SID_FIXED]
-    calls = []
-    monkeypatch.delenv("FA_NOTIFY_SINK", raising=False)
-    monkeypatch.setattr(ft.subprocess, "run", lambda a, **k: calls.append(a))
     ft._open_terminal_window(argv)
-    script = calls[0][2]
-    prefix, suffix = 'tell application "Terminal" to do script "', '"'
-    assert script.startswith(prefix) and script.endswith(suffix)
-    body = re.sub(r'\\(.)', r'\1', script[len(prefix):-len(suffix)])
-    assert shlex.split(body) == argv
+    recs = [json.loads(ln) for ln in sink.read_text().splitlines() if ln.strip()]
+    (kit,) = [r for r in recs if "surface" in r]
+    (win,) = [r for r in recs if r.get("kind") == "window"]
+    assert win["argv"] == argv
+    assert kit["surface"] == "terminal"
+    cmd = kit["command"]
+    marker = 'do script "'
+    i = cmd.index(marker) + len(marker)
+    body = cmd[i:cmd.index('"\n', i)]
+    body = re.sub(r'\\(.)', r'\1', body)      # undo the kit's AppleScript escaping
+    inner = body.split(" && ", 1)[1]          # strip the kit's `cd <cwd> && ` prefix
+    assert shlex.split(inner) == argv
 
 
 SID_FIXED = "dddddddd-1111-2222-3333-444444444444"

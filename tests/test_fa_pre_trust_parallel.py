@@ -27,6 +27,7 @@ import importlib.util, os, sys, time
 spec = importlib.util.spec_from_file_location("fapt", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
+m = m.vendored  # K5a: logic lives in the vendored kit
 m.VERIFY_DELAY_S = 0.0
 m.time.strftime = lambda *a, **k: os.environ.get("WRITER_STAMP", "20261127T220000Z")
 mode = sys.argv[3]
@@ -96,6 +97,7 @@ def test_same_second_parallel_writers_both_succeed(tmp_path, monkeypatch):
     assert spec is not None and spec.loader is not None
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
+    m = m.vendored  # K5a: logic lives in the vendored kit
     setattr(m, "VERIFY_DELAY_S", 0.0)
     r_b = m.pre_trust(str(b), config_path=str(cfg))
     out = p.communicate(timeout=30)[0].strip()

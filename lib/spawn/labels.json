@@ -1,0 +1,5 @@
+{
+  "surface_toggle": "Opens in: {current}  ·  t = switch Terminal/Herdr ⇄ Claude Desktop",
+  "needs_broker": "Claude Desktop needs the free-agents broker entry (plan v2 Increment 2) — not set up yet",
+  "model_names_toggle": "Model names: {current}  ·  m = switch real ⇄ spoofed (Claude-compatible)"
+}

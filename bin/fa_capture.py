@@ -383,6 +383,24 @@ def herdr_space(terminal, ppid):
     return space
 
 
+SPAWN_SH = Path(__file__).resolve().parent.parent / "lib" / "spawn" / "spawn.sh"
+_SURFACES = ("desktop", "herdr", "terminal", "none")
+
+
+def detect_surface() -> str:
+    """K5a: the native surface this process runs under, per the vendored spawn kit
+    (`lib/spawn/spawn.sh detect`, CONTRACT §1). Recorded in the manifest at capture so the
+    launch knows where the walled session lived. Fail-open to "none" when the kit cannot run."""
+    try:
+        r = subprocess.run([str(SPAWN_SH), "detect"], capture_output=True, text=True, timeout=10)
+        word = r.stdout.strip()
+        if r.returncode == 0 and word in _SURFACES:
+            return word
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "none"
+
+
 def build_package(transcript_path: str, *, cwd=None, dest_route: str,
                   dest_window_tokens: int, base_overhead_tokens: int, reason: str,
                   scanner=None, allow_findings: bool = False, now=None,
@@ -476,6 +494,8 @@ def build_package(transcript_path: str, *, cwd=None, dest_route: str,
         "nonce_sha256": hashlib.sha256(nonce.encode()).hexdigest(),
         "created_at": now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         "reason": reason,
+        # K5a: the surface the walled session ran under (spawn.sh detect at capture time)
+        "surface": detect_surface(),
         # 0.75.0: the lineage this package belongs to (a successor inherits its source's root)
         "lineage_root": _lineage_root(root, sid),
         "source": {

@@ -281,48 +281,47 @@ if [ "$MODE" = "--open" ]; then
     _off_y="${LA_WATCH_OFFSET_Y:-60}"
     _place=1
     [ "${LA_WATCH_NO_PLACE:-0}" = "1" ] && _place=0
-    # 0.55.8 Task 0 (R14): under FA_NOTIFY_SINK (tests) the window placement is RECORDED.
-    if [ -n "${FA_NOTIFY_SINK:-}" ]; then
-      here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-      python3 "$here/fa_notify.py" window "watcher window placement + attach: ${_cmd:0:90}" --caller "$0" >/dev/null 2>&1 || true
-      _n=$((_n+1))
-      echo "✓ (FA_NOTIFY_SINK set) watcher window recorded instead of opened for '$_alias'"
-      continue
+    # K5a: the watcher window opens through the vendored spawn kit (lib/spawn/spawn.sh open —
+    # surface auto, cwd realpath'd, pre-trust first). Under FA_NOTIFY_SINK (tests) the kit's
+    # SPAWN_SINK fence records one line instead of opening anything.
+    _fenced=0
+    if [ -n "${FA_NOTIFY_SINK:-}" ]; then _fenced=1; export SPAWN_SINK="$FA_NOTIFY_SINK"; fi
+    _cwd="$(cd -P "$PWD" && pwd)"
+    _prev=""; _pb=""
+    if [ "$_fenced" = 0 ] && [ "$_place" = 1 ]; then
+      # Remember the SESSION window (front) before the watcher opens: the offset below is
+      # computed from its bounds, and it is put back in front afterwards.
+      _prev="$(osascript -e 'tell application "Terminal" to id of front window' 2>/dev/null || true)"
+      _pb="$(osascript -e 'tell application "Terminal" to bounds of front window' 2>/dev/null || true)"
     fi
-    osascript >/dev/null 2>&1 <<OSA
+    "$BIN_DIR/../lib/spawn/spawn.sh" open --surface auto --cwd "$_cwd" \
+      --title "watcher: $_alias (pid $_pid, port $_port)" -- /bin/sh -c "$_cmd"
+    if [ "$_fenced" = 0 ] && [ "$_place" = 1 ] && [ -n "$_pb" ]; then
+      # Move the watcher off the session (offset from the previous window's bounds, so the
+      # two stay visibly separate on any screen) and put the session back in front.
+      # `index` is what actually reorders; `frontmost` activates.
+      osascript >/dev/null 2>&1 <<OSA
 tell application "Terminal"
-  set _prev to missing value
-  set _pb to missing value
   try
-    set _prev to id of front window
-    set _pb to bounds of front window
+    set _b to {$_pb}
+    set _w to front window
+    set bounds of _w to {(item 1 of _b) + $_off_x, (item 2 of _b) + $_off_y, (item 3 of _b) + $_off_x, (item 4 of _b) + $_off_y}
   end try
-  set _new to do script "$(printf '%s' "$_cmd" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-  -- Move the watcher off the session. Offsetting from the PREVIOUS window's bounds keeps the
-  -- two visibly separate on any screen size or display arrangement.
-  if $_place is 1 and _pb is not missing value then
-    try
-      set _w to window of _new
-      set _l to (item 1 of _pb) + $_off_x
-      set _t to (item 2 of _pb) + $_off_y
-      set _r to (item 3 of _pb) + $_off_x
-      set _b to (item 4 of _pb) + $_off_y
-      set bounds of _w to {_l, _t, _r, _b}
-    end try
-  end if
-  -- Put the SESSION back in front. `index` is what actually reorders; `frontmost` activates.
-  if _prev is not missing value then
-    try
-      set index of window id _prev to 1
-    end try
-    try
-      set frontmost of window id _prev to true
-    end try
-  end if
+  try
+    set index of window id $_prev to 1
+  end try
+  try
+    set frontmost of window id $_prev to true
+  end try
 end tell
 OSA
+    fi
     _n=$((_n+1))
-    echo "✓ Opened a watcher window for '$_alias' (pid $_pid, port $_port)"
+    if [ "$_fenced" = 1 ]; then
+      echo "✓ (FA_NOTIFY_SINK set) watcher window recorded instead of opened for '$_alias'"
+    else
+      echo "✓ Opened a watcher window for '$_alias' (pid $_pid, port $_port)"
+    fi
     if [ -n "$_tr" ]; then
       echo "    transcript: $_tr"
     else

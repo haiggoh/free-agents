@@ -19,17 +19,13 @@ if [ "$(uname -s)" != "Darwin" ]; then
   echo "This helper uses macOS Terminal.app. On Linux, run '$LAUNCHER $*' in your terminal emulator."; exit 1
 fi
 ARGS="$*"
-# Launch in a fresh Terminal window. do script runs in its own shell, independent of this process.
-# 0.55.8 Task 0 (R14): under FA_NOTIFY_SINK (tests) the window open is RECORDED, not opened.
-OSA='tell application "Terminal"
-  activate
-  do script "'$LAUNCHER' $ARGS"
-end tell'
-if [ -n "${FA_NOTIFY_SINK:-}" ]; then
-  here="$(cd -P "$(dirname "$0")" && pwd)"
-  python3 "$here/fa_notify.py" window "${OSA:0:120}" --caller "$0" >/dev/null 2>&1 || true
-else
-  osascript >/dev/null 2>&1 <<<"$OSA"
-fi
+# Launch in a fresh window through the vendored spawn kit (K5a: lib/spawn/spawn.sh open —
+# surface auto, cwd realpath'd, pre-trust first). FA_NOTIFY_SINK (tests) is translated to the
+# kit's SPAWN_SINK fence: the open is RECORDED, never performed.
+KIT="$DIR/../lib/spawn/spawn.sh"
+[ -n "${FA_NOTIFY_SINK:-}" ] && export SPAWN_SINK="$FA_NOTIFY_SINK"
+_cwd="$(cd -P "$PWD" && pwd)"
+# shellcheck disable=SC2086  # ARGS is meant to split into alias + effort
+"$KIT" open --surface auto --cwd "$_cwd" --title "new local session: $ARGS" -- "$LAUNCHER" $ARGS
 echo "✓ Opened an independent Terminal window running: launch-claude-agent.sh $ARGS"
 echo "  (it survives closing this terminal / restarting a Claude Code session)"

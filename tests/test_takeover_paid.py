@@ -9,6 +9,7 @@ Every window goes through FA_NOTIFY_SINK; nothing opens, nothing touches live st
 
 Run: pytest tests/test_takeover_paid.py -q
 """
+import shlex
 import json
 import os
 import shutil
@@ -58,7 +59,7 @@ def test_switch_resume_argv_has_fork_session(tmp_path, monkeypatch):
     argv = w["argv"]
     assert argv[:6] == ["joyia", "agent", "claude", "--resume", sid, "--fork-session"]
     assert argv[6] == "--session-id" and uuid.UUID(argv[7]) and len(argv) == 8
-    assert w["cwd"] == "/tmp"                       # the gateway CLI resolves the folder's key link
+    assert w["cwd"] == os.path.realpath("/tmp")     # K5a: the cwd is realpath'd on the kit route; the gateway CLI resolves the folder's key link from it
     launch = [e for e in fl.read(root, lineage) if e["kind"] == "launch"][-1]
     assert launch["route"] == "paid:Joyia-Code3" and launch["successor"] == argv[7]
     rec = json.loads((root / pkg.takeover_id / "launch.json").read_text())
@@ -178,12 +179,33 @@ def _with_herdr(root, pkg, space="spTEST1"):
     mpath.write_text(json.dumps(m))
 
 
-def _hc_stub(tmp_path, monkeypatch):
+def _hc_stub(tmp_path, monkeypatch, *, herdr_env=False, run_fails=False):
+    """K5a: the kit verifies the Herdr id via `hc get <id> --json` and opens the tab via
+    `hc run …`; the stub answers `get` with a live space (and fails `run` on demand)."""
+    body = ('#!/bin/sh\nif [ "$1" = "get" ]; then\n'
+            '  printf \'%s\\n\' \'{"state":"live","labels":{"herdr.space":"spTEST1"}}\'\n'
+            '  exit 0\nfi\n')
+    body += "exit 1\n" if run_fails else "echo tb123\nexit 0\n"
     stub = tmp_path / "hc"
-    stub.write_text("#!/bin/sh\nexit 0\n")
+    stub.write_text(body)
     stub.chmod(0o755)
     monkeypatch.setenv("FA_HC_BIN", str(stub))
+    if herdr_env:
+        monkeypatch.setenv("SPAWN_HC_BIN", str(stub))
+        monkeypatch.setenv("HC_TERMINAL_ID", "t1")
+        monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
+    else:
+        monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
+        monkeypatch.delenv("SPAWN_HC_BIN", raising=False)
+        monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
     return str(stub)
+
+
+def _kit_lines(sink):
+    if not Path(sink).exists():
+        return []
+    return [json.loads(ln) for ln in Path(sink).read_text().splitlines()
+            if ln.strip() and '"surface"' in ln]
 
 
 @pytest.mark.parametrize("verdict", ["switch", "handover"])
@@ -191,58 +213,64 @@ def test_herdr_source_opens_a_herdr_tab(tmp_path, monkeypatch, verdict):
     pkg, root, sid, lineage, sink = _paid_pkg(tmp_path, monkeypatch, verdict=verdict,
                                               key="Joyia-Code3" if verdict == "switch" else None)
     _with_herdr(root, pkg)
-    hc = _hc_stub(tmp_path, monkeypatch)
+    _hc_stub(tmp_path, monkeypatch, herdr_env=True)
     assert ft.main(["auto", pkg.takeover_id]) == 0
+    (k,) = _kit_lines(sink)                       # K5a: one spawn-kit sink line, surface herdr
+    assert k["surface"] == "herdr"
+    cmd = k["command"]
+    toks = shlex.split(cmd)                       # the kit shell-quotes label values
+    assert "run" in toks and "herdr.space=spTEST1" in toks and any(x.startswith("herdr.tab=tb") for x in toks)
+    assert "/bin/zsh -lic" in cmd
     (w,) = _windows(sink)
-    h = w["herdr"]
-    assert h["space"] == "spTEST1"
-    a = h["argv"]
-    assert a[:5] == [hc, "run", "--bg", "--keep", "--no-parent"]
-    assert "herdr.space=spTEST1" in a and any(x.startswith("herdr.tab=tb") for x in a)
-    assert a[a.index("--") + 1:a.index("--") + 3] == ["/bin/zsh", "-lic"]
-    assert w["argv"][0] in a[-1]              # the successor command runs inside the tab
+    assert w["argv"][0] in cmd                    # the successor command runs inside the tab
 
 
 def test_no_herdr_keeps_terminal_window(tmp_path, monkeypatch):
     pkg, root, sid, lineage, sink = _paid_pkg(tmp_path, monkeypatch)
-    _hc_stub(tmp_path, monkeypatch)
+    _hc_stub(tmp_path, monkeypatch)               # no live Herdr id in the env
     assert ft.main(["auto", pkg.takeover_id]) == 0
+    (k,) = _kit_lines(sink)
+    assert k["surface"] == "terminal"
     assert "herdr" not in _windows(sink)[0]
 
 
 def test_hc_failure_falls_back_to_terminal(tmp_path, monkeypatch, capsys):
-    calls = []
-
-    class R:
-        def __init__(self, rc):
-            self.returncode, self.stdout, self.stderr = rc, "", "boom"
-
-    def fake_run(argv, **kw):
-        calls.append(argv)
-        return R(1 if argv[0].endswith("hc") else 0)
+    """K5a: the kit itself falls back herdr -> terminal (FELL_BACK herdr terminal hc-run-failed)
+    and fa-takeover surfaces that line. Under a sink the kit runs no `hc`, so this test runs
+    the REAL route with a failing stub `hc` and a recording stub `osascript` on PATH."""
+    hc = _hc_stub(tmp_path, monkeypatch, herdr_env=True, run_fails=True)
+    drivers = tmp_path / "drivers"
+    drivers.mkdir()
+    rec = tmp_path / "osascript.log"
+    osa = drivers / "osascript"
+    osa.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "' + str(rec) + '"\necho "tab 1 of window id 4242"\n')
+    osa.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{drivers}:{os.environ['PATH']}")
     monkeypatch.delenv("FA_NOTIFY_SINK", raising=False)
-    monkeypatch.setattr(ft.subprocess, "run", fake_run)   # nothing real is executed
+    monkeypatch.delenv("SPAWN_SINK", raising=False)
+    (tmp_path / "cfg").mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
     ft._open_terminal_window(["joyia", "agent", "claude"], window_title="t", cwd="/tmp",
-                             herdr_space="spTEST1", hc_bin="/x/hc")
-    assert calls[0][0] == "/x/hc" and calls[1][0] == "osascript"
-    assert "Herdr tab failed" in capsys.readouterr().err
+                             herdr_space="spTEST1", hc_bin=hc)
+    assert "FELL_BACK herdr terminal" in capsys.readouterr().err
+    assert rec.exists() and "do script" in rec.read_text()     # the Terminal route ran (stubbed)
 
 
 # --- M2/M3 QC (GLM 5.3, 2026-12-10)
 
-def test_hc_success_opens_no_terminal_window(monkeypatch):
+def test_hc_success_opens_no_terminal_window(tmp_path, monkeypatch):
     """Row 20: a Herdr tab that opened must be the ONLY window (two windows = two drivers)."""
-    calls = []
-
-    class R:
-        returncode, stdout, stderr = 0, "", ""
-
-    monkeypatch.delenv("FA_NOTIFY_SINK", raising=False)
-    monkeypatch.setattr(ft.subprocess, "run", lambda argv, **kw: calls.append(argv) or R())
+    sink = tmp_path / "sink.jsonl"
+    hc = _hc_stub(tmp_path, monkeypatch, herdr_env=True)
+    monkeypatch.setenv("FA_NOTIFY_SINK", str(sink))
+    (tmp_path / "cfg").mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
     ft._open_terminal_window(["joyia", "agent", "claude"], window_title="t", cwd="/tmp",
-                             herdr_space="spTEST1", hc_bin="/x/hc")
-    assert [c[0] for c in calls] == ["/x/hc"]
-    assert calls[0][-1] == "cd /tmp && joyia agent claude"   # the exact tab command
+                             herdr_space="spTEST1", hc_bin=hc)
+    kit = _kit_lines(sink)
+    assert len(kit) == 1 and kit[0]["surface"] == "herdr"   # exactly one open, in the tab
+    assert "herdr.space=spTEST1" in shlex.split(kit[0]["command"])
+    assert os.path.realpath("/tmp") in kit[0]["command"] and "joyia" in kit[0]["command"]
 
 
 @pytest.mark.parametrize("ctx,fresh", [(100, False), (101, True)])

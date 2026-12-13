@@ -61,6 +61,10 @@ class RemoteSessionTests(unittest.TestCase):
                     # session_menu_state.config_dir() — the fixture root must carry it.
                     'bin/session_menu_state.py'):
             shutil.copy2(ROOT / rel, self.root / rel)
+        # K5a: fa_pre_trust.py / fa_tls.py load the vendored kits from lib/
+        for rel in ('lib/spawn/pretrust.py', 'lib/tls/tls_trust.py'):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, self.root / rel)
         source = (self.root / 'bin/remote-session.sh').read_text()
         (self.root / 'bin/library.sh').write_text(source.split('# ---- argument parsing')[0])
         for provider in ('gemini', 'groq', 'nvidia', 'openrouter', 'cerebras', 'cloudflare',

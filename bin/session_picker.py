@@ -3490,10 +3490,20 @@ def _inject_os_truststore():
     CERTIFICATE_VERIFY_FAILED because certifi's bundle lacks the corporate CA while the macOS
     Keychain has it. The picker venv now ships truststore — inject the OS trust store so the HF
     warm-up (parameter sizes in the row names) actually works there. Old venv without
-    truststore -> skip silently (fail-open, pre-0.53.1 behavior)."""
+    truststore -> skip silently (fail-open, pre-0.53.1 behavior).
+    K5a: the injection lives in the vendored tls kit (lib/tls/tls_trust.py), loaded by path
+    once per process under free_agents_vendored_tls."""
     try:
-        import truststore
-        truststore.inject_into_ssl()
+        import importlib.util
+        name = "free_agents_vendored_tls"
+        mod = sys.modules.get(name)
+        if mod is None:
+            path = Path(__file__).resolve().parent.parent / "lib" / "tls" / "tls_trust.py"
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+        mod.inject()
     except Exception:
         pass
 
