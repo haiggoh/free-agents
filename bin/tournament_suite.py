@@ -1,0 +1,244 @@
+"""tournament_suite.py — Stage B of tournament-dispatch.py: a FROZEN, deterministically graded task
+set plus perf probes, run against an already-served OpenAI-compatible endpoint.
+
+Imported by tournament-dispatch.py (--suite); not a CLI of its own. Task file:
+config/tournament-suite/tasks.json (its sha256 is the suite identity carried by every result —
+change a task and every model must re-run). Graders: pytest | json_exact | exact | contains |
+tool_chain. Thinking output (<think>…</think>, or a bare leading …</think>) is stripped first.
+"""
+import hashlib, json, os, random, re, subprocess, sys, tempfile, threading, time
+import urllib.error, urllib.request
+
+THINK_RE = re.compile(r"<think>.*?</think>", re.S)
+
+
+def suite_sha(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def strip_think(text):
+    text = THINK_RE.sub("", text or "")
+    if "</think>" in text:  # template opened <think> in the prompt; only the close is in the output
+        text = text.rsplit("</think>", 1)[1]
+    return text.strip()
+
+
+def _code(text):
+    blocks = re.findall(r"```(?:python|py)?\s*\n(.*?)```", text, re.S)
+    return blocks[-1] if blocks else text
+
+
+def _json(text):
+    for cand in re.findall(r"```(?:json)?\s*\n(.*?)```", text, re.S) + [text]:
+        start = cand.find("{")
+        while start != -1:
+            try:
+                return json.JSONDecoder().raw_decode(cand[start:])[0]
+            except ValueError:
+                start = cand.find("{", start + 1)
+    return None
+
+
+def _norm(s):
+    return str(s).strip().strip(".").strip().lower()
+
+
+def _canon(args):
+    return json.dumps(args, sort_keys=True)
+
+
+def _grade_pytest(g, text):
+    src = _code(text)
+    try:
+        compile(src, "solution.py", "exec")
+    except SyntaxError:  # unparseable output — scored apart from a module that runs but is wrong
+        return 0.0, "parse-error"
+    with tempfile.TemporaryDirectory(prefix="tsuite-") as d:
+        with open(os.path.join(d, g.get("entry", "solution.py")), "w") as f:
+            f.write(src)
+        with open(os.path.join(d, "test_hidden.py"), "w") as f:
+            f.write(g["tests"])
+        try:
+            r = subprocess.run([sys.executable, "-m", "pytest", "-q", "--tb=no", "-p", "no:cacheprovider",
+                                "test_hidden.py"], cwd=d, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            return 0.0, "timeout"
+    out = r.stdout + r.stderr
+    passed = int((re.search(r"(\d+) passed", out) or [0, 0])[1])
+    failed = int((re.search(r"(\d+) failed", out) or [0, 0])[1])
+    if passed + failed == 0:  # no test ran: unparseable output vs a module that lacks the API
+        return 0.0, "wrong"
+    score = passed / (passed + failed)
+    return score, "ok" if failed == 0 else "wrong"
+
+
+def grade(task, text, calls=None):
+    """-> (score 0..1, status ok|wrong|parse-error|timeout)."""
+    g, text = task["grader"], strip_think(text)
+    kind = g["type"]
+    if kind == "pytest":
+        return _grade_pytest(g, text)
+    if kind == "json_exact":
+        got, exp = _json(text), g["expected"]
+        if not isinstance(got, dict):
+            return 0.0, "parse-error"
+        score = sum(1 for k in exp if k in got and got[k] == exp[k]) / max(len(exp), 1)
+        return score, "ok" if score == 1.0 else "wrong"
+    if kind == "exact":
+        m = re.findall(r"ANSWER:\s*(.+)", text)
+        if not m:
+            return 0.0, "parse-error"
+        return (1.0, "ok") if _norm(m[-1]) == _norm(g["expected"]) else (0.0, "wrong")
+    if kind == "contains":
+        ok = all(_norm(e) in text.lower() for e in g["expected"])
+        return (1.0, "ok") if ok else (0.0, "wrong")
+    if kind == "tool_chain":
+        want = [(c["name"], _canon(c["args"])) for c in g["expected_calls"]]
+        got = [(c["name"], _canon(c["args"])) for c in (calls or [])]
+        if g.get("order") == "sequential":
+            it = iter(got)
+            calls_ok = all(w in it for w in want)  # in-order subsequence
+        else:
+            calls_ok = all(w in got for w in want)
+        final_ok = all(_norm(s) in text.lower() for s in g.get("final_answer_contains", []))
+        score = 0.5 * calls_ok + 0.5 * final_ok
+        return score, "ok" if score == 1.0 else "wrong"
+    raise ValueError(f"unknown grader type {kind!r} in task {task.get('id')}")
+
+
+_WORDS = ("archive ledger harbor signal meadow copper lantern orbit pigment quarry ribbon summit "
+          "tundra velvet willow yonder zephyr basalt cinder delta ember fjord granite hollow").split()
+
+
+def build_longctx_prompt(spec):
+    """Deterministic filler of ~ctx_tokens tokens (4 chars/token estimate) with the needles placed
+    at fixed fractions of the text, then the question."""
+    rnd = random.Random(spec.get("seed", 1234))
+    target = spec["ctx_tokens"] * 4 - 200
+    sents = []
+    while sum(len(s) + 1 for s in sents) < target:
+        sents.append(" ".join(rnd.choice(_WORDS) for _ in range(rnd.randint(8, 16))).capitalize() + ".")
+    needles = spec["needles"]
+    for i, n in enumerate(needles):
+        sents.insert(int(len(sents) * (i + 1) / (len(needles) + 1)), n)
+    return ("Read the document below, then answer the question.\n\n" + " ".join(sents)
+            + f"\n\nQuestion: {spec['question']}")
+
+
+def _post(port, payload, timeout_s):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
+                                 data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout_s) as r:
+        return json.loads(r.read())
+
+
+def _lookup(task, name, args):
+    for tr in task.get("tool_results", []):
+        if tr["name"] == name and _canon(tr["args"]) == _canon(args):
+            return tr["result"]
+    return {"error": "unknown arguments"}
+
+
+def _run_task(port, model_id, task, timeout_s, max_tokens):
+    prompt = build_longctx_prompt(task["generate"]) if task.get("generate") else task["prompt"]
+    msgs, calls, out_tokens = [{"role": "user", "content": prompt}], [], 0
+    for _ in range(10 if task.get("tools") else 1):
+        payload = {"model": model_id, "messages": msgs, "temperature": 0, "max_tokens": max_tokens}
+        if task.get("tools"):
+            payload["tools"] = task["tools"]
+        resp = _post(port, payload, timeout_s)
+        out_tokens += (resp.get("usage") or {}).get("completion_tokens") or 0
+        msg = resp["choices"][0]["message"]
+        tcs = msg.get("tool_calls") or []
+        if not tcs:
+            return msg.get("content") or "", calls, out_tokens
+        msgs.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": tcs})
+        for tc in tcs:
+            fn = tc["function"]
+            try:
+                args = json.loads(fn.get("arguments") or "{}")
+            except ValueError:
+                args = {"_unparseable": fn.get("arguments")}
+            calls.append({"name": fn["name"], "args": args})
+            msgs.append({"role": "tool", "tool_call_id": tc.get("id", ""),
+                         "content": json.dumps(_lookup(task, fn["name"], args))})
+    return "", calls, out_tokens  # never stopped calling tools
+
+
+def run_suite(port, model_id, tasks_path, timeout_s=300, max_tokens=4096):
+    with open(tasks_path) as f:
+        tasks = json.load(f)
+    rows = []
+    for t in tasks:
+        t0, raw, calls, toks = time.monotonic(), "", [], 0
+        try:
+            raw, calls, toks = _run_task(port, model_id, t, timeout_s, max_tokens)
+            score, status = grade(t, raw, calls=calls)
+        except (TimeoutError, OSError) as e:  # socket timeout surfaces as TimeoutError or URLError
+            reason = getattr(e, "reason", e)
+            status = "timeout" if isinstance(reason, TimeoutError) or "timed out" in str(e) else "runtime-error"
+            score, raw = 0.0, f"{type(e).__name__}: {e}"
+        except (KeyError, IndexError, ValueError) as e:
+            score, status, raw = 0.0, "runtime-error", f"{type(e).__name__}: {e}"
+        rows.append({"id": t["id"], "category": t["category"], "score": score, "status": status,
+                     "latency_s": round(time.monotonic() - t0, 2), "out_tokens": toks,
+                     "calls": calls, "raw": raw[-4000:]})
+    cats = {}
+    for r in rows:
+        cats.setdefault(r["category"], []).append(r["score"])
+    return {"suite_sha": suite_sha(tasks_path), "tasks": rows,
+            "by_category": {c: round(sum(v) / len(v), 4) for c, v in cats.items()}}
+
+
+def _rss_gb(pid):
+    try:
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+        return int(out.stdout.strip() or 0) / 1e6
+    except (ValueError, subprocess.SubprocessError):
+        return 0.0
+
+
+def perf_probe(port, model_id, server_pid, sizes=(4096, 16384, 32768), out_tokens=256, timeout_s=600):
+    """TTFT + decode rate per prompt size; stops at the first size that fails. peak_mem_gb is the
+    server pid's RSS peak — known to UNDER-report on MLX (wired/Metal memory is not RSS)."""
+    rows = []
+    for n in sizes:
+        peak, stop = [0.0], threading.Event()
+
+        def sample():
+            while not stop.is_set():
+                peak[0] = max(peak[0], _rss_gb(server_pid))
+                stop.wait(0.5)
+        th = threading.Thread(target=sample, daemon=True); th.start()
+        prompt = build_longctx_prompt({"ctx_tokens": n, "needles": [], "question": "Summarise it in one line."})
+        payload = {"model": model_id, "messages": [{"role": "user", "content": prompt}], "temperature": 0,
+                   "max_tokens": out_tokens, "stream": True}
+        row = {"ctx": n, "ttft_s": None, "decode_tok_s": None, "peak_mem_gb": None, "status": "ok"}
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
+                                         data=json.dumps(payload).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            t0, first, chunks = time.monotonic(), None, 0
+            with urllib.request.urlopen(req, timeout=timeout_s) as r:
+                for line in r:
+                    line = line.strip()
+                    if not line.startswith(b"data:") or line == b"data: [DONE]":
+                        continue
+                    d = (json.loads(line[5:])["choices"] or [{}])[0].get("delta", {})
+                    if d.get("content") or d.get("reasoning_content") or d.get("reasoning"):
+                        first = first or time.monotonic()
+                        chunks += 1
+            end = time.monotonic()
+            row["ttft_s"] = round(first - t0, 3) if first else None
+            if first and chunks > 1 and end > first:
+                row["decode_tok_s"] = round((chunks - 1) / (end - first), 2)
+        except (OSError, ValueError, KeyError) as e:
+            row["status"] = f"error: {type(e).__name__}: {e}"[:300]
+        stop.set(); th.join()
+        row["peak_mem_gb"] = round(max(peak[0], _rss_gb(server_pid)), 2)
+        rows.append(row)
+        if row["status"] != "ok":
+            break
+    return rows

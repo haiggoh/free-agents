@@ -63,7 +63,8 @@
 
 - [ ] Dispatch (free) a draft of 20 tasks in 5 categories, 4 each: `code` (write a function; grader runs hidden pytest in a temp dir, score = passed/total), `tools` (sequential dependent calls, parallel independent calls, malformed-call recovery, state carried across tool results — mock tool executor in the suite, score = correct final answer AND correct call sequence), `extract` (JSON against a schema, exact field match), `longctx` (needle at 4K/16K/32K + one multi-hop), `reason` (exact numeric/logic answers). Review every task by running its grader against a known-good and a known-bad answer.
 - [ ] Failing tests: `test_grade_strips_think_tags`, `test_grade_accepts_fenced_and_bare`, `test_code_grader_counts_hidden_tests` (good=1.0, one-bug=partial, syntax error=0 `parse-error`), `test_timeout_recorded_and_next_task_runs` (fake server that hangs on task 1), `test_suite_sha_is_file_sha256`.
-- [ ] Implement; green. Commit the task set — this is the FREEZE; write its sha256 into this plan.
+- [x] Implement; green. Commit the task set — this is the FREEZE; write its sha256 into this plan.
+  **FROZEN 2026-12-13: `config/tournament-suite/tasks.json` sha256 `54cfef9393f23f9422e95e61e6db94eb97cb8969c192ac234990bf59b42d3ac3`.** Drafted by Gemini 3.8 Flash (free dispatch, kwaipilot avoided); verified by me: 4 code tasks vs independent reference solutions, all 20 graders two-sided (correct=1.0, wrong=0). Corrected 2 wrong drafted keys (reason-02 34→36, reason-04 20→19), un-graded 3 free-text extract fields, made tools-03 not penalise a correct first call.
 
 ### Task 4: Perf probe — `cloud:spec (small, exact)`
 
