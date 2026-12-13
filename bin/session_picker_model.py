@@ -1491,6 +1491,13 @@ class AboutScreen(Screen):
         return [Action("b", f"{ec.EMOJI_HOME_STR} Back to home", lambda: Nav("home", HOME_OWNED), section="nav")]
 
 
+def _spawn_label(key: str) -> str:
+    """Shared UI wording from the vendored spawn kit (lib/spawn/labels.json): csl and the
+    NiceGUI app read the same constant, never a retyped copy."""
+    path = Path(__file__).resolve().parents[1] / "lib" / "spawn" / "labels.json"
+    return json.loads(path.read_text(encoding="utf-8"))[key]
+
+
 class HomeScreen(Screen):
     # The plugin's identity, not "home": both lanes' icons (user, 2026-10-04).
     # Remote (antenna) first, then local (robot arm) — user, 2026-10-28.
@@ -1514,6 +1521,9 @@ class HomeScreen(Screen):
         if os.environ.get("LA_FALLBACK_CONFIG") == "1":
             line += (f"\n{ec.EMOJI_WARNING_STR}  Using public fallback defaults. Private models "
                      "are not present in this installed copy.")
+        # K6: where a launch opens. Info only in Phase K — the toggle (and its key) arrives with
+        # the broker in Phase K2 (user 2026-12-13: no free Home letter, no dead key shipped).
+        line += "\n" + _spawn_label("surface_line").format(current="Terminal/Herdr")
         return line
 
     def __init__(self, settings: Settings, local_count: int | None = None, remote_count: int | None = None,
@@ -1525,7 +1535,6 @@ class HomeScreen(Screen):
         # roster count this label showed before was stale fiction — it never matched what
         # the provider groups actually list. None = not known yet ("?").
         self.catalog_total = catalog_total
-
     def _format_count(self, count: int | None, fallback: str) -> str:
         return str(count) if count is not None else fallback
 
