@@ -742,3 +742,63 @@ def test_missing_key_identity_override_is_named(tmp_path):
     r = run_as(tmp_path, SRC, token=None, FA_KEY_IDENTITY=str(tmp_path / "nope.py"))
     assert "FA_KEY_IDENTITY" in r.stderr
     assert "could not be read" in notice(r)
+
+
+# --- 2026-12-13 (K10 guard): a long-lived desktop process bills its SPAWN-TIME key -------------
+# The probe must be asked PER SESSION: a keyswitch applied while the app kept running names a
+# new key in the applied config, and reading it uncorrected fakes a "new key" recovery — which
+# cancels the takeover hold and stands the live successor down while the app is still walled.
+
+FAKE_KI_SESSION = """
+import os
+def probe_claude_cli(env):
+    return {"app": "claude-code", "host": "gw", "hint": env.get("FAKE_HINT", "")} if env.get("FAKE_HINT") else None
+
+def live_key_for_session(env, session_id, config_dir=None):
+    if os.environ.get("FAKE_KI_RECORD"):
+        with open(os.environ["FAKE_KI_RECORD"], "w") as f:
+            f.write((session_id or "") + chr(10) + str(env.get("COST_TRACKER_SESSIONS_DIR") or ""))
+    return {"app": "claude-code", "host": "gw",
+            "hint": env.get("FAKE_HINT", "") or "AAAA", "basis": "keyswitch-state+session"}
+"""
+
+
+def test_hook_passes_the_session_id_to_the_session_scoped_probe(tmp_path):
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    _session_file(tmp_path, os.getpid())
+    rec = tmp_path / "recorded-sid.txt"
+    ki = tmp_path / "key_identity.py"
+    ki.write_text(FAKE_KI_SESSION)
+    text = notice(run_as(tmp_path, SRC, token=None, FA_KEY_IDENTITY=str(ki),
+                         FAKE_KI_RECORD=str(rec)))
+    lines = rec.read_text().splitlines() if rec.exists() else []
+    assert lines[:1] == [SRC]                      # the probe was asked ABOUT THIS SESSION
+    assert lines[1:] == [str(tmp_path / "home" / ".claude" / "sessions")]  # QC: same registry dir
+    assert "could not be read" not in text
+
+
+FAKE_KI_GUARD = """
+def probe_claude_cli(env):
+    return {"app": "claude-code", "host": "gw", "hint": "BBBB", "basis": "keyswitch-state"}
+
+def live_key_for_session(env, session_id, config_dir=None):
+    return {"app": "claude-code", "host": "gw", "hint": "AAAA", "basis": "keyswitch-state+session"}
+"""
+
+
+def test_session_scoped_probe_prevents_a_false_new_key_recovery(tmp_path):
+    """probe_claude_cli alone names the post-switch state key (BBBB != wall AAAA) — with the
+    session-scoped correction the spawn-time key (AAAA) wins and the revival stays short."""
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    _session_file(tmp_path, os.getpid())
+    ki = tmp_path / "key_identity.py"
+    ki.write_text(FAKE_KI_GUARD)
+    text = notice(run_as(tmp_path, SRC, token=None, FA_KEY_IDENTITY=str(ki)))
+    assert "working again" not in text               # no false "new key" recovery
+    events = fl.read(root, SRC)
+    assert events[-1]["class"] == "short"            # the spawn-time key is still the wall's key
+    assert not any(e.get("kind") == "recovered" for e in events)

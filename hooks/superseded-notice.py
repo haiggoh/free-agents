@@ -263,9 +263,12 @@ def _key_identity_path():
     return max(vers)[1] if vers else None
 
 
-def _own_key_hint() -> str:
+def _own_key_hint(session_id=None, sessions_dir=None) -> str:
     """This session's key hint (last 4). Token env first; a Desktop 3P or keyswitch-helper
-    session has none, so ask cost-tracker's probe (same one its statusline uses)."""
+    session has none, so ask cost-tracker's probe (same one its statusline uses). With a
+    session id on a new enough key_identity the probe is SESSION-SCOPED (live_key_for_session):
+    a long-lived desktop process bills the key its process started with, so a keyswitch applied
+    while the app kept running must not read as a new key (K10 guard, 2026-12-13)."""
     own = fa_lineage.key_hint(os.environ.get("ANTHROPIC_AUTH_TOKEN")
                               or os.environ.get("ANTHROPIC_API_KEY") or "")
     if own:
@@ -278,7 +281,14 @@ def _own_key_hint() -> str:
         spec = importlib.util.spec_from_file_location("free_agents_ct_key_identity", path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        hint = (mod.probe_claude_cli(dict(os.environ)) or {}).get("hint") or ""
+        env = dict(os.environ)
+        if sessions_dir is not None:   # QC 2026-12-13: the probe's registry must be the SAME dir
+            env.setdefault("COST_TRACKER_SESSIONS_DIR", str(sessions_dir))
+        if session_id and hasattr(mod, "live_key_for_session"):   # cost-tracker with the guard
+            out = mod.live_key_for_session(env, session_id) or {}
+            hint = out.get("hint") or ""
+        else:   # older cost-tracker: the uncorrected probe (exact legacy behaviour)
+            hint = (mod.probe_claude_cli(env) or {}).get("hint") or ""
     except Exception:
         return ""   # fail open: an unreadable key is reported, never a broken prompt
     return hint[-4:] if isinstance(hint, str) else ""
@@ -300,7 +310,7 @@ def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime,
             return None                  # once per wall
     except OSError:
         pass
-    own = _own_key_hint()
+    own = _own_key_hint(sid, sessions_dir)
     wall_ts = fa_lineage.parse_ts(wall.get("ts")) or now
     cls = fa_lineage.classify_revival(own, wall.get("key_hint") or "", wall_ts, now)
     if cls == "short_revival":
