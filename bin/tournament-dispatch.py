@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fa_tls  # 0.54.0: one TLS choke point for every remote caller
+import tournament_suite  # Stage B (--suite): frozen graded tasks + perf probe
 
 HOME = os.path.expanduser("~")
 VENV = f"{HOME}/.local-llm/bin"
@@ -416,7 +417,11 @@ def probe_model(alias, port, model_id, is_reasoner=False):
         r["turn2"] = {"error": d}
     return r
 
-def run_one(m, operator_port, scratch_port):
+SUITE_TASKS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "config",
+                           "tournament-suite", "tasks.json")
+
+
+def run_one(m, operator_port, scratch_port, suite=False):
     res = {"alias": m["alias"], "dir": m["dir"], "role": m["role"],
            "tool_parser": m["tool_parser"], "reasoning_parser": m.get("reasoning_parser")}
     mdir = f"{MODELS_DIR}/{m['dir']}"
@@ -464,6 +469,11 @@ def run_one(m, operator_port, scratch_port):
         model_id = expect_id if expect_id in ids else ids[0]
         res.update(probe_model(m["alias"], scratch_port, model_id,
                                is_reasoner=bool(m.get("reasoning_parser"))))
+        if suite:  # Stage B while the server is still up; a thinking run needs room to finish thinking
+            res["suite"] = tournament_suite.run_suite(
+                scratch_port, model_id, SUITE_TASKS,
+                max_tokens=16384 if m.get("thinking") == "true" else 4096)
+            res["perf"] = tournament_suite.perf_probe(scratch_port, model_id, p.pid)
     finally:
         kill_port(scratch_port); time.sleep(2)
     return res
@@ -478,7 +488,14 @@ def verdict(res):
     hv = res.get("hello", {})
     hl = f'{hv.get("latency_s","?")}s/{hv.get("out_tokens","?")}tok' if "latency_s" in hv else "hello:err"
     sv = "stream:OK" if res.get("streaming", {}).get("ok") else "stream:?"
-    return f'{tv}  {hl}  {sv}  load {res.get("load_time_s","reuse")}s'
+    line = f'{tv}  {hl}  {sv}  load {res.get("load_time_s","reuse")}s'
+    if "suite" in res:
+        cats = res["suite"]["by_category"]
+        line += "  suite:" + " ".join(f"{c}={v:.2f}" for c, v in cats.items())
+        ok = [r for r in res.get("perf", []) if r.get("decode_tok_s")]
+        if ok:
+            line += f"  {ok[0]['decode_tok_s']}tok/s@{ok[0]['ctx'] // 1024}K"
+    return line
 
 def main():
     ap = argparse.ArgumentParser()
@@ -487,6 +504,8 @@ def main():
     ap.add_argument("--include-large", action="store_true", help="also run >%.0fG models (supervised)" % LARGE_GB)
     ap.add_argument("--operator-port", type=int, default=8000)
     ap.add_argument("--scratch-port", type=int, default=8001)
+    ap.add_argument("--suite", action="store_true",
+                    help="also run Stage B: the frozen graded task set + perf probe (results dir gets -suite)")
     a = ap.parse_args()
 
     # R3.6: the tournament holds the scratch port for its whole run (`run`); a SIGKILLed
@@ -499,7 +518,7 @@ def main():
     _hold = _sh.add(a.scratch_port, "run", os.getpid())
     _atexit.register(_sh.release, a.scratch_port, _hold)
 
-    outdir = f"{HOME}/.claude/logs/tournament-{utcstamp()}"
+    outdir = f"{HOME}/.claude/logs/tournament-{utcstamp()}" + ("-suite" if a.suite else "")
     os.makedirs(outdir, exist_ok=True)
     sel = [m for m in MODELS if (not a.only or m["alias"] == a.only)]
     if a.field:
@@ -513,7 +532,7 @@ def main():
     results = []
     for m in sel:
         print(f"\n--- {m['alias']} ({m['role']}) ---", flush=True)
-        r = run_one(m, a.operator_port, a.scratch_port)
+        r = run_one(m, a.operator_port, a.scratch_port, suite=a.suite)
         r["verdict"] = verdict(r)
         print(f"  => {r['verdict']}", flush=True)
         results.append(r)

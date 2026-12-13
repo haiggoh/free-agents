@@ -59,3 +59,47 @@ def test_rapid_entry_overrides_memory_and_spec(captured):
     assert "--no-spec-decode" not in a
     assert td.json.loads(_arg(a, "--speculative-config")) == spec
     assert "--no-thinking" not in a
+
+
+@pytest.mark.parametrize("thinking,max_tokens", [("false", 4096), ("true", 16384)])
+def test_run_one_with_suite_runs_suite_and_perf_then_kills(monkeypatch, tmp_path, thinking, max_tokens):
+    calls, killed = {}, []
+    (tmp_path / "m").mkdir()
+    monkeypatch.setattr(td, "MODELS_DIR", str(tmp_path))
+    monkeypatch.setattr(td, "models_up", lambda port: [])
+    monkeypatch.setattr(td, "dir_size_gb", lambda p: 1.0)
+    monkeypatch.setattr(td, "free_ram_gb", lambda: 100.0)
+    monkeypatch.setattr(td, "kill_port", lambda port: killed.append(port))
+    monkeypatch.setattr(td.time, "sleep", lambda s: None)
+    monkeypatch.setattr(td, "write_server_meta", lambda *a: None)
+    class P: pid = 4242
+    monkeypatch.setattr(td, "launch_rapid", lambda m, port: (P(), str(tmp_path / "log")))
+    monkeypatch.setattr(td, "wait_ready", lambda *a: ["al"])
+    monkeypatch.setattr(td, "probe_model", lambda *a, **k: {"hello": {}})
+    def fake_suite(port, model_id, tasks_path, max_tokens):
+        calls["suite"] = (port, model_id, os.path.basename(tasks_path), max_tokens)
+        assert not killed[1:], "suite must run while the server is still up"
+        return {"suite_sha": "s", "tasks": [], "by_category": {"code": 1.0}}
+    monkeypatch.setattr(td.tournament_suite, "run_suite", fake_suite)
+    monkeypatch.setattr(td.tournament_suite, "perf_probe", lambda port, mid, pid: calls.setdefault("perf", (port, mid, pid)) and [])
+    m = dict(alias="al", dir="m", serve="rapid", tool_parser=None, role="r", thinking=thinking)
+    res = td.run_one(m, 8000, 8021, suite=True)
+    assert calls["suite"] == (8021, "al", "tasks.json", max_tokens)
+    assert calls["perf"] == (8021, "al", 4242)
+    assert res["suite"]["suite_sha"] == "s" and "perf" in res
+    assert killed[-1] == 8021
+
+
+def test_run_one_without_suite_skips_it(monkeypatch, tmp_path):
+    (tmp_path / "m").mkdir()
+    monkeypatch.setattr(td, "MODELS_DIR", str(tmp_path))
+    for name, fn in [("models_up", lambda port: []), ("dir_size_gb", lambda p: 1.0), ("free_ram_gb", lambda: 100.0),
+                     ("kill_port", lambda port: None), ("write_server_meta", lambda *a: None),
+                     ("wait_ready", lambda *a: ["al"]), ("probe_model", lambda *a, **k: {})]:
+        monkeypatch.setattr(td, name, fn)
+    monkeypatch.setattr(td.time, "sleep", lambda s: None)
+    class P: pid = 1
+    monkeypatch.setattr(td, "launch_rapid", lambda m, port: (P(), "x"))
+    monkeypatch.setattr(td.tournament_suite, "run_suite", lambda *a, **k: pytest.fail("suite ran without --suite"))
+    res = td.run_one(dict(alias="al", dir="m", serve="rapid", tool_parser=None, role="r", thinking="false"), 8000, 8021)
+    assert "suite" not in res
