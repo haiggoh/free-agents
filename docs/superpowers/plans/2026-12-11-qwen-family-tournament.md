@@ -10,6 +10,8 @@
 
 **Spec:** this conversation (user, 2026-12-11) + `~/.claude/plans/Addendum — Expanded Tournament Candidates, Dual Deployment Lanes, and Reversible SSD Space Reclamation (2026-08-20).md`.
 
+**Playbook:** `_PLAYBOOKS/Playbook-milestone-qc-offload-test-proof.md` (milestone QC, Task 5 + Task 9) — found by `ls ~/.claude/plans/_PLAYBOOKS/ | grep -i -e tournament -e model -e bench -e qc -e disk -e download`; no tournament/model-eval playbook exists.
+
 **Routing:** local model runs are $0 compute on this machine; drafting the task set (Task 3) and the public-benchmark extraction (Task 8) go `free:dispatch`; the rest is small exact edits or needs this window's approvals.
 
 ## Global Constraints
