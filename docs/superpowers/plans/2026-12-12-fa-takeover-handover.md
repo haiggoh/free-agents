@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: use superpowers:executing-plans (native execution by standing user decision 2026-11-05 — this session drives every task, plus one final whole-change review; never offer subagent-driven).
 
-**Status:** in-progress
+**Status:** completed
 
 > **Lasting Plans:** when every task below is done, set the Status line to `completed` by running `lasting-plans complete "<this file>"` as the closing step.
 
