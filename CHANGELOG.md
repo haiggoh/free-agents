@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.83.1] — 2026-12-14 — re-vendor watch kit from run-to-completion 1.17.3 (--stall with --file-regex)
+
+### Changed
+- **`lib/watch/watch-until` re-vendored from run-to-completion 1.17.3** via `door-kit vendor --kit watch .` (sha pinned in `lib/watch/door-kit.json`, gate-checked by `.rtc/pre-flight.sh`): `--stall MIN` now also works with `--file-regex PATH REGEX` — a file unchanged for MIN minutes fires as STALL (exit 4); a regex match still wins as DETECTED. The ≥30m refusal stays on `--session-progress` only. This closes the vendored-copy drift recorded 2026-12-13 (the copy was five commits behind; the new kit carries the DETECTED-FAILED/DONE split and the import-safe shim guard from rtc 1.17.1/1.17.3).
+- rtc 1.17.3 also switched the ship skill's silence watcher to `--file-regex "$L" '^EXIT:' --stall 10` — free-agents gets that behaviour through this re-vendor.
+
+### Tests
+- `tests/test_watch_until_shim.py` (shim reaches the kit, `--help`/`--self-test` intact) passes against the new kit; the kit's own `--self-test` now includes the file-regex stall positive + controls (run in rtc's gate and here via the shim test).
+
 ## [0.83.0] — 2026-12-13 — native-surface kits: csl Home surface line, vendored watch kit with an import-safe shim, session-scoped key probe in the takeover notice
 
 ### Added
