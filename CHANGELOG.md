@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.84.0] — 2026-12-14 — model-names mode: real|spoofed ids at launch and in csl (K6b)
+
+### Added — `--model-names real|spoofed` at launch, with a csl row (plan 2026-12-12-native-surface-spawning, K6b)
+
+- `remote-session.sh`/csl gain `--model-names real|spoofed` (default **real**): the
+  proxy's first entry carries the provider's real model id, so CC 2.1.346 keeps the
+  1M context window and 128k output cap that the spoofed compatibility label forfeits.
+  `spoofed` stays byte-identical to the old behaviour (golden test pins it against
+  unmodified main). Real mode also exports `CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000` on
+  routes lacking it (probe 0.2b: every id reports a 1M window on CC 2.1.346, but the
+  output cap follows the name unless the env var is set).
+- The stored setting lives in the existing session-menu state
+  (`~/.claude/free-agents/session-menu/session-menu.local.json`, key `auto_takeover`
+  family) via `bin/session_menu_state.py`, and csl's menu shows a row to toggle it.
+- **`--swap-model` in real mode keeps the running session's real id**: the swap reads
+  the live session's id from its config (same place it already reads effort/temperature)
+  and rewrites the proxy with a quoted real-id entry first, so the next request does
+  not fail (found by the independent Gemini review, fixed test-first; the spoofed path
+  is unchanged).
+
+### Verification
+
+- New tests red-first then green (`tests/test_model_name_mode.py` + golden fixtures):
+  spoofed mode byte-identical to main (golden test re-run on unmodified main, 4/4),
+  mutation proofs RED and restored cmp-identical, full gate 3266 passed / 1 failed —
+  the single failure (`test_rtc_hooks.sh`) fails identically on unmodified main
+  (stale vendored `lib/watch`, since re-vendored in 0.83.3).
+
 ## [0.83.4] — 2026-12-14 — free-lane prompts: a correction is a new claim - probe the replacement
 
 ### Added
