@@ -3027,11 +3027,14 @@ trap _teardown EXIT INT TERM HUP
 # bug was invisible: the session launched correctly while emitting an error line.
 
 # By default, remote free-API sessions disable MCPs (--mcp-config '{"mcpServers":{}}')
-# to save cost on paid gateway. For free API sessions, allow enabling MCPs via
-# LA_REMOTE_ENABLE_MCP=1. Blind-trust mode (AUTO_MODE_STATE=0) still disables them
-# by default since the sandbox allowlist doesn't include MCP tools.
-if [[ "${LA_REMOTE_ENABLE_MCP:-0}" -eq 1 && "${AUTO_MODE_STATE:-0}" -ne 0 ]]; then
-    # MCPs enabled for free-API non-blind-trust sessions
+# to save prompt cost (measured: tool defs dominate prefill). LA_REMOTE_ENABLE_MCP=1
+# opts in for EVERY auto-mode state — in blind-trust it also routes --enable-mcp to
+# blind-trust-settings.py above, which keeps the user's mcp__* allow rules, so this
+# gate and the dry-run banner agree. 0.83.1 fix: blind-trust used to strip the
+# servers anyway, so /mcp showed "No MCP servers loaded" while the banner said
+# ENABLED (incident 2026-12-13/14).
+if [[ "${LA_REMOTE_ENABLE_MCP:-0}" -eq 1 ]]; then
+    # MCPs enabled for free-API sessions (any auto-mode state)
     claude_cmd=(claude --model "$SPOOF_PRIMARY" --append-system-prompt "$AGENT_PROMPT")
 else
     # Default: disable MCPs (original behavior for cost savings)

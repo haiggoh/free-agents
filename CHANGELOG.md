@@ -1,5 +1,62 @@
 # Changelog
 
+## [0.83.4] — 2026-12-14 — free-lane prompts: a correction is a new claim - probe the replacement
+
+### Added
+- **Both free-lane system prompts** (local and remote) now carry, inside the verify-rule
+  paragraph: "A correction is a new claim: when you disprove a path or command, probe the
+  replacement just like the claim it replaces before writing it down (Glob/Read for a path,
+  `command -v` for a command)." Measured need 2026-12-14: a free model disproved
+  `bin/rtc-ship.sh` with `ls`, then wrote a replacement `rtc-ship` CLI that did not exist either —
+  the correction got less checking than the claim it refuted. Pinned by a test on the full
+  sentence inside the verify-rule paragraph of both prompts (mutation-checked: deleting the
+  parenthetical or moving the operative half out of the paragraph both go red).
+
+## [0.83.3] — 2026-12-14 — plugin-state guard softened: reads are never blocked, only owned-plugin edits are denied (third-party and housekeeping nudge), the deny names its target and the source checkout
+
+Replaying all 95 real denials from past transcripts through the 0.83.0 guard showed 64 still denied and **none of them a write**: every one was a read (`audit-scan.py` run from the cache, `json.load` of `installed_plugins.json`).
+
+### Changed
+- **`lib/watch` re-vendored from run-to-completion 1.17.4** (`door-kit vendor --kit watch .`): the ship gate's door-kit check had gone stale (exit 3) because rtc released 1.17.3 and 1.17.4 after 0.83.1 vendored the kit. No hand edit; `spawn`, `tls` and `watch` all check clean (rc 0).
+
+### Fixed
+- **Inline code is judged by its write calls, not by co-occurrence.** `python3 -c`, heredoc bodies and `-e` code deny only when a write API (`open(.., 'w')`, `Path.write_text`, `os.remove/rename/..`, `shutil.rmtree/move/copy*` destination) has the protected path in its OWN argument (balanced-paren scan, so `open(os.path.expanduser(..), 'w')` is now caught too). `print(k, '->', v)` and a `json.dump` to `/tmp` next to a registry mention are reads (34 + 29 measured false positives).
+- **`bash -c` / `sh -c` / `zsh -c` scripts and shell-fed heredocs are parsed as shell** (their write targets), instead of being scanned as text where a `2>/dev/null` was enough to deny.
+- **The untokenisable fallback denies only clear writes** (a protected redirect target, or `rm/mv/tee/chmod/..` naming protected state); a bare co-occurrence is a nudge (the measured Mistral case).
+
+- **Independent review (google family) hardened seven more shapes**: heredoc piped to a shell (`cat <<EOF | bash`), `Path.replace/rename(dst)`, `open(.., 'r+')`, `shutil.copytree(.., dirs_exist_ok=True)` and nested-comma destinations, `python3 -uc` bundled flags, `eval "rm .."`, `cp -tDIR` / `--target-directory=DIR`, and `cp`/`sed -i` in the untokenisable fallback. Known trade-off: `p = '<registry>'; open(p, 'w')` is a nudge, not a block (static analysis cannot follow the variable).
+- **A second review (stepfun family) closed the holes the ownership split opened**: `..` laundering (`cache/../installed_plugins.json`, `__pycache__/..` — paths are now collapsed textually, and an unresolved `..` denies), housekeeping judged on the argument's own basename (never a substring, never brace expansion), `Path(..).open('w')`, `shutil.copy(dst=..)`, `sed --in-place`, `tar -x -C` / `unzip -d` / `patch` / `dd of=` / `find -delete` as writers, a quoted tail on an untokenisable `cp`, an unresolvable file path (embedded NUL) is now a deny instead of a silent fail-open, and a `ConfigError` raised after the preflight aborts loudly (exit 2) instead of being swallowed by the fail-open handler.
+
+### Added
+- **Owned vs third-party cache split (user decision 2026-12-14).** Inside `plugins/cache/<marketplace>/<plugin>/<version>/` a content write (Write/Edit, `sed -i`, `cp`, redirect, `tee`, inline python) is **denied only for a plugin the user owns**; edits to third-party cached plugins and housekeeping (`rm` of `__pycache__`/`*.pyc`/`.DS_Store`, `chmod`) are a **nudge** (allowed, with a note that a cached copy is overwritten by the next `claude plugin update`). Always denied whoever owns them: `installed_plugins.json`, `known_marketplaces.json`, `plugins/marketplaces/**`, and `rm`/`mv` of a whole version dir (or the plugin/marketplace/cache dir). A glob or variable standing in for the marketplace counts as owned.
+- **Ownership is either of two signals**: the marketplace is in `LA_STATE_GUARD_OWNED_MARKETPLACES` (comma list, default `haiggoh`, so every haiggoh plugin stays covered with no local clone) **or** a source checkout `<root>/<plugin>/.claude-plugin/plugin.json` exists under `LA_STATE_GUARD_SOURCE_ROOTS` (colon list, default `~/ClaudeWorkspace`). A set-but-invalid value (empty list, bad name, non-directory root) aborts the hook with exit 2 naming the variable instead of falling back to the default. The deny names the source checkout when one is found.
+- **Nudge level.** An allowed-but-ambiguous command now carries a PreToolUse `additionalContext` note instead of a refusal.
+- **The deny names the matched target** and says that only writes are blocked, that a read-only block is a false positive to report, and never to split/concatenate the path. The old message said only "this command's target", which taught sessions to evade by splitting the path.
+- **Primer rewritten**: reading/running the cache is fine, writing is blocked, report a block on a read.
+
+## [0.83.2] — 2026-12-14 — MCP toggle honored in blind-trust auto-mode (servers actually load)
+
+### Fixed
+- **`bin/remote-session.sh`: `LA_REMOTE_ENABLE_MCP=1` now binds in blind-trust auto-mode
+  (state 0).** The launch gate required `AUTO_MODE_STATE != 0` on top of the toggle, so the
+  default lane stripped every MCP server with `--strict-mcp-config --mcp-config
+  '{"mcpServers":{}}'` while the `--dry-run` banner printed "ENABLED (blind-trust mode —
+  mcp__* allowlisted in generated settings)" and the generated blind-trust settings did
+  carry the `mcp__*` rules — banner and launch disagreed, and `/mcp` showed "No MCP servers
+  loaded" in every blind-trust session (incident 2026-12-13/14, graphify MCP setup). The
+  toggle is an explicit env/picker opt-in; without it the stripped default is unchanged in
+  every auto-mode state (measured: tool definitions dominate prefill). Seven seam tests pin
+  the captured claude argv and the dry-run banner: toggle in blind-trust (red before the
+  fix) and classifier mode, default-off in both modes plus an explicit `=0`, the exact empty
+  server list, and banner/launch consistency both ways — test-adequacy gaps hardened after
+  an out-of-family QC pass (Gemini 3.8 Flash).
+- **Test env hygiene (gate unblocker):** `tests/test_session_identity_scrub.py` now strips
+  the runner's surface markers (`HC_TERMINAL_ID`, `CLAUDE_CODE_ENTRYPOINT`,
+  `SPAWN_HC_BIN`) from its planted env, per the spawn-seam primer. Previously a gate run
+  from a Herdr tab took the herdr route and failed
+  `test_osascript_never_receives_the_session_identity` on pristine main (red on main
+  2026-12-14, verified against 4a871eb7).
+
 ## [0.83.1] — 2026-12-14 — re-vendor watch kit from run-to-completion 1.17.3 (--stall with --file-regex)
 
 ### Changed
