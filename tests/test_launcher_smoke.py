@@ -72,6 +72,7 @@ class LauncherSmokeTests(unittest.TestCase):
             'bin/lowkey',
             'bin/omlx-progress.sh',
             'bin/omlx-auto-prewarm-gate.sh',
+            'bin/session_menu_state.py',
             'config/remote-agents.sh',
             'config/remote-agent-system-prompt.txt',
             'config/shared-agent-shipping-rules.txt',
@@ -150,7 +151,7 @@ exit 99
         self._stub('python3', '''#!/bin/sh
 if [ "${1:-}" = --help ]; then echo "Offline python"; exit 0; fi
 case "${1:-}" in
-    -c|*/blind-trust-settings.py) exec "%s" "$@" ;;
+    -c|*/blind-trust-settings.py|*/session_menu_state.py) exec "%s" "$@" ;;
 esac
 # Check if it's the rapid-mlx launcher
 for arg in "$@"; do

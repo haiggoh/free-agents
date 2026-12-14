@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""K6b: --model-names real|spoofed — real model ids as a mode ON TOP of spoofing.
+
+Golden fixtures (tests/fixtures/model_names_golden_*) were captured on main 0.83.1 BEFORE
+this change: the --dry-run stdout and the written proxy config. spoofed mode (the default,
+and the explicit --model-names spoofed) must stay BYTE-IDENTICAL to them — the spoofing
+machinery is never touched, real mode only adds on top.
+
+Harness: reuses tests/test_remote_session.py's sandboxed fixture (never the real ~/.claude
+or keys); FREE_AGENTS_CONFIG_DIR points the menu store at a fixture dir.
+
+Run: pytest tests/test_model_name_mode.py -v
+"""
+import json
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / 'tests'))
+sys.path.insert(0, str(REPO / 'bin'))
+import test_remote_session as trs  # noqa: E402
+import session_menu_state as sms   # noqa: E402
+
+GOLDEN_DRY = (REPO / 'tests/fixtures/model_names_golden_dry_run.txt').read_text()
+GOLDEN_CFG = (REPO / 'tests/fixtures/model_names_golden_proxy.yaml').read_text()
+
+
+def _normalize(text, root):
+    text = re.sub(r'\S*claude-blind-trust-settings-remote-\d+\.json', '<BLIND-TRUST-SETTINGS-FILE>', text)
+    return text.replace(str(root), '<ROOT>')
+
+
+class ModelNameModeTests(trs.RemoteSessionTests):
+    def setUp(self):
+        super().setUp()
+        self.store = self.root / 'menu-store'
+        self.store.mkdir()
+        self.env['FREE_AGENTS_CONFIG_DIR'] = str(self.store)
+
+    def _row(self):
+        return self.roster()[0]          # nvidia-mistral-large4 (pinned row 1)
+
+    def _dry(self, *extra, csl=False):
+        args = (('remote',) if csl else ()) + (self._row()[0], *extra, '--dry-run')
+        return self.run_cli(*args, csl=csl)
+
+    def _write_config(self, mode_env):
+        cfg = self.root / 'proxy-model-names.yaml'
+        cfg.unlink(missing_ok=True)
+        env = dict(self.env)
+        if mode_env:
+            env['LA_MODEL_NAMES'] = mode_env
+        prov, model = self._row()[1], self._row()[2]
+        r = subprocess.run(['bash', '-c', 'source "$1"; write_proxy_config "$2" "$3" "$4" "$5"',
+                            'config', str(self.root / 'bin/library.sh'), str(cfg), prov, model, 'true'],
+                           env=env, text=True, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return cfg.read_text()
+
+    def _model_name_lines(self, cfg):
+        return [line for line in cfg.splitlines() if line.startswith('  - model_name:')]
+
+    # ---- GOLDEN: spoofed mode byte-identical to main ---------------------------
+
+    def test_golden_spoofed_no_flag_and_explicit_flag(self):
+        for extra in ((), ('--model-names', 'spoofed')):
+            with self.subTest(extra=extra):
+                r = self._dry(*extra)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(_normalize(r.stdout, self.root), GOLDEN_DRY)
+        for mode in (None, 'spoofed'):
+            with self.subTest(cfg_mode=mode):
+                self.assertEqual(self._write_config(mode), GOLDEN_CFG)
+
+    # ---- real mode --------------------------------------------------------------
+
+    def test_real_mode_dry_run_and_proxy_config(self):
+        model = self._row()[2]
+        r = self._dry('--model-names', 'real')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f'model names    : real ({model})', r.stdout)
+        cfg = self._write_config('real')
+        lines = self._model_name_lines(cfg)
+        self.assertEqual(lines[0], f'  - model_name: "{model}"', 'real id must be FIRST in model_list')
+        for spoof in self._get_spoof_ids():
+            self.assertIn(f'  - model_name: {spoof}', lines)
+        self.assertIn('  - model_name: "claude-*"', lines)
+        golden_lines = self._model_name_lines(GOLDEN_CFG)
+        self.assertEqual(len(lines), len(golden_lines) + 1, 'real mode adds exactly one entry')
+        self.assertEqual(lines[1:], golden_lines, 'every other entry is unchanged')
+
+    def test_real_mode_launch_argv_config_and_max_output(self):
+        self._stub_full_launch()
+        self.env['LAUNCH_ENV_DUMP'] = str(self.root / 'launch-env.json')
+        self.stub('claude', '''#!/usr/bin/env python3
+import json, os, sys
+if '--help' in sys.argv: print('Fixture Claude'); sys.exit(0)
+if '--version' in sys.argv: print('2.1.286'); sys.exit(0)
+with open(os.environ['CLAUDE_ARGV'], 'a') as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+with open(os.environ['LAUNCH_ENV_DUMP'], 'w') as f:
+    json.dump({'model': sys.argv[sys.argv.index('--model') + 1],
+               'max_out': os.environ.get('CLAUDE_CODE_MAX_OUTPUT_TOKENS')}, f)
+''')
+        model = self._row()[2]
+        r = self.run_launch(self._row()[0], '--model-names', 'real', '--prompt', 'x', cwd=self._target())
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        argv = json.loads((self.root / 'claude-argv').read_text().strip().splitlines()[-1])
+        self.assertEqual(argv[argv.index('--model') + 1], model, 'claude --model must be the REAL id')
+        dump = json.loads((self.root / 'launch-env.json').read_text())
+        self.assertEqual(dump['max_out'], '128000', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS still exported (unknown ids otherwise get 32k)')
+        cfgs = sorted((self.root / 'local-agents-remote').glob('proxy-*.yaml'))
+        self.assertTrue(cfgs, 'no proxy config written')
+        lines = self._model_name_lines(cfgs[0].read_text())
+        self.assertEqual(lines[0], f'  - model_name: "{model}"')
+
+    # ---- invalid values abort naming them, exit 2 --------------------------------
+
+    def test_invalid_model_names_arg_aborts_naming_it(self):
+        r = self._dry('--model-names', 'bogus')
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('bogus', r.stderr)
+        self.assertIn('model-names', r.stderr)
+
+    # ---- setting: round-trip, validation, precedence -----------------------------
+
+    def test_setting_roundtrip_and_validation(self):
+        self.assertEqual(sms.load(self.store).model_names, 'spoofed')  # default when absent
+        self.assertIsNone(sms.save_model_names(self.store, 'real'))
+        self.assertEqual(sms.load(self.store).model_names, 'real')
+        doc = json.loads((self.store / sms.PREFS_NAME).read_text())
+        self.assertEqual(doc['schema_version'], sms.SCHEMA_VERSION)
+        self.assertEqual(doc['model_names'], 'real')
+        with self.assertRaises(ValueError, msg='model_names'):
+            sms.save_model_names(self.store, 'bogus')
+        p = self.store / sms.PREFS_NAME
+        p.write_text(json.dumps({'schema_version': sms.SCHEMA_VERSION, 'model_names': 'bogus'}))
+        with self.assertRaises(ValueError, msg='model_names'):
+            sms._parse(p.read_bytes())
+        with self.assertRaises(ValueError, msg='model_names'):
+            sms.stored_model_names(self.store)
+        p.write_text(json.dumps({'schema_version': 12, 'model_names': 'real'}))
+        with self.assertRaises(ValueError, msg='schema_version 13'):
+            sms._parse(p.read_bytes())
+
+    def test_precedence_arg_over_setting_over_default(self):
+        model = self._row()[2]
+        # no setting, no arg -> default spoofed -> golden
+        r = self._dry()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(_normalize(r.stdout, self.root), GOLDEN_DRY)
+        # stored real, no arg -> real
+        sms.save_model_names(self.store, 'real')
+        r = self._dry()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f'model names    : real ({model})', r.stdout)
+        # explicit spoofed beats stored real -> golden
+        r = self._dry('--model-names', 'spoofed')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(_normalize(r.stdout, self.root), GOLDEN_DRY)
+        # stored invalid value -> abort exit 2 naming it
+        (self.store / sms.PREFS_NAME).write_text(
+            json.dumps({'schema_version': sms.SCHEMA_VERSION, 'model_names': 'bogus'}))
+        r = self._dry()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('bogus', r.stderr)
+
+    # ---- csl passes the flag through ---------------------------------------------
+
+    def test_csl_passes_model_names_through(self):
+        r = self._dry('--model-names', 'real', csl=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f'model names    : real ({self._row()[2]})', r.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()

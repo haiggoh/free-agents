@@ -58,6 +58,9 @@
 #   LA_THINKING_OVERRIDE=true|false  session thinking toggle (picker `j`); unset = thinking follows
 #                                 the alias suffix (-thinking = on). A model constraint may
 #                                 override the choice; the banner says so when it does.
+#   LA_MODEL_NAMES=real|spoofed   K6b: set from --model-names / the stored setting; real adds the
+#                                 real provider id as the proxy's first entry and launches claude
+#                                 with it; spoofed (default) = the claude-* spoof ids only
 #   LA_SUBAGENT_ROUTING=same|hybrid, LA_SUBAGENT_POOL=prov:model,…  subagent routing (see README)
 #   FA_PRE_TRUST=0              skip pre-accepting folder trust for handover launches
 #                               (default 1: a launch with a first prompt pre-trusts its folder)
@@ -230,6 +233,7 @@ usage() {
     echo "  --enable-mcp          Enable MCPs for this free-API session (sets LA_REMOTE_ENABLE_MCP=1)"
     echo "  --priority            Register this session in the limiter's priority lane (evals bin/rl-lane-env.sh --priority; sets LA_LIMITER_PRIORITY=1 — queue-jump, share-capped under contention)"
     echo "  --print-spoof         Print the spoofed model id claude will be launched with, then exit"
+    echo "  --model-names MODE    real: launch + route under the REAL model id; spoofed (default): the claude-* spoof ids"
 }
 
 _valid_model() {
@@ -1470,11 +1474,18 @@ write_proxy_config() { # write_proxy_config <cfgpath> <provider> <model> <thinki
     local spoof
     IFS=',' read -r -a _spoofs <<< "$LA_REMOTE_SPOOF_IDS"
     SUBAGENT_POOL_PROVIDERS=""
+    # K6b real mode: the REAL provider id gets its own FIRST entry (quoted — ids contain "/"),
+    # with the same litellm_params as the spoof entries, so the proxy answers the real id too.
+    # Spoofed mode: no change.
+    local _real_entry=()
+    if [[ "${LA_MODEL_NAMES:-spoofed}" == "real" ]]; then
+        _real_entry=("\"$model\"")
+    fi
     _write_classifier_entry "$cfg" "$prov" "$key_env" || return 1
     # The exact spoof ids first, then the "claude-*" catch-all for subagent ids (same params). A
     # dedicated classifier owns claude-sonnet-5*, so the session group must not ALSO claim it:
     # two groups under one name are load-balanced by LiteLLM, not prioritised.
-    for spoof in "${_spoofs[@]}" '"claude-*"'; do
+    for spoof in ${_real_entry+"${_real_entry[@]}"} "${_spoofs[@]}" '"claude-*"'; do
         [[ "$CLASSIFIER_DEDICATED" == 1 && "$spoof" == claude-sonnet-5* ]] && continue
         {
             echo "  - model_name: $spoof"
@@ -1989,6 +2000,7 @@ SELECTED_EFFORT=""
 EFFORT_CHOICE=""
 PERMISSION_MODE="auto"   # resolved from AUTO_MODE_STATE below
 STOP_ARGS=()
+MODEL_NAMES=""   # K6b: real|spoofed; resolved after the arg loop (arg > stored setting > spoofed)
 # C0: the launch's first prompt. Deliberately NOT initialised — the ${VAR+set} sentinel
 # in the validation below distinguishes "flag seen" from "flag empty", which a
 # pre-initialised empty string would erase.
@@ -1996,6 +2008,11 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help)        usage; exit 0 ;;
         --print-spoof)    printf '%s\n' "$(_select_spoof_primary)"; exit 0 ;;
+        --model-names)    [[ $# -ge 2 ]] || { echo 'remote-session: --model-names needs real|spoofed' >&2; exit 2; }
+                          case "$2" in
+                              real|spoofed) MODEL_NAMES="$2" ;;
+                              *) echo "remote-session: --model-names must be real|spoofed, got '$2'" >&2; exit 2 ;;
+                          esac; shift 2 ;;
         --list)           MODE="list"; shift ;;
         --stop)           MODE="stop"; shift
                           while [[ $# -gt 0 && ( "$1" == --force || "$1" =~ ^[0-9]+$ ) ]]; do
@@ -2115,6 +2132,25 @@ case "$MODE" in
         echo
         exit $rc ;;
 esac
+
+# K6b: model-names mode. Precedence: explicit --model-names > the stored setting
+# (session_menu_state.py get-model-names) > the default "spoofed" (unchanged behaviour).
+# An invalid value — arg or stored — aborts naming it (exit 2). Only the modes that write
+# a proxy config or launch claude resolve it.
+if [[ "$MODE" == "launch" || "$MODE" == "swap-model" ]]; then
+    if [[ -z "$MODEL_NAMES" ]]; then
+        _mn_out="$(python3 "$SCRIPT_DIR/session_menu_state.py" get-model-names 2>&1)"; _mn_rc=$?
+        if [[ $_mn_rc -ne 0 ]]; then
+            echo "remote-session: stored model_names is invalid: $_mn_out" >&2
+            exit 2
+        fi
+        case "$_mn_out" in
+            real|spoofed) MODEL_NAMES="$_mn_out" ;;
+            *) echo "remote-session: stored model_names '$_mn_out' must be real|spoofed" >&2; exit 2 ;;
+        esac
+    fi
+    export LA_MODEL_NAMES="$MODEL_NAMES"
+fi
 
 # ---- launch ----------------------------------------------------------------
 # No alias: open the shared session picker at the Remote screen as a DIRECT ROOT (Quit, no
@@ -2604,11 +2640,19 @@ case "$TIER" in
        fi ;;
 esac
 SPOOF_PRIMARY="$(_select_spoof_primary)"
+# K6b: in real mode the session speaks the REAL provider id everywhere the spoof id was
+# used (claude --model, LA_SPOOF_MODEL_ID, __LA_REMOTE_SPOOF__, the dry-run line) — one
+# assignment here; every later use picks it up. Spoofed mode: untouched.
+[[ "${MODEL_NAMES:-spoofed}" == "real" ]] && SPOOF_PRIMARY="$MODEL"
 if [[ $DRY_RUN -eq 1 ]]; then
     echo "   DRY RUN  : would start a LiteLLM proxy and exec claude against it."
     echo "              nothing started, no network call made."
     echo "     model          : $MODEL"
-    echo "     spoof          : $SPOOF_PRIMARY"
+    if [[ "${MODEL_NAMES:-spoofed}" == "real" ]]; then
+        echo "     model names    : real ($SPOOF_PRIMARY)"
+    else
+        echo "     spoof          : $SPOOF_PRIMARY"
+    fi
     echo "     provider       : $PROV"
     echo "     cost note      : $COST_NOTE"
     # C0: name the prompt SOURCE, never its content — the handoff path is operational
