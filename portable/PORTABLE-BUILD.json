@@ -49,24 +49,55 @@
         "code": true,
         "cowork": true
       }
+    },
+    {
+      "adaptation_class": "mechanical",
+      "evidence_level": "source-inspected",
+      "kind": "script",
+      "notes": "the generic POSIX floor door (host bin/fa-door); kept hooks/ entries route through it via hooks.json, rewritten to door/fa-door (no top-level bin/ in portable) with lib/door/ vendored alongside",
+      "path": "door/fa-door",
+      "surfaces": {
+        "chat": false,
+        "code": true,
+        "cowork": true
+      }
+    },
+    {
+      "adaptation_class": "native-unchanged",
+      "evidence_level": "source-inspected",
+      "kind": "data",
+      "notes": "vendored run-to-completion door kit (door-kit.json sha256 manifest)",
+      "path": "lib/door/",
+      "surfaces": {
+        "chat": false,
+        "code": true,
+        "cowork": true
+      }
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "2513e9abcf75f2c8c129f214296a669166c7e70df9c752f9bf70e35d8d6fcac0",
+    ".claude-plugin/plugin.json": "25b7765b25f60a99da05ac2b30ad04943a62ee77e339ad23821c4d03e04dd0c6",
+    "door/fa-door": "0010cfb6aee43678b276163034f8558692eab83ed8c9b8377e6a5cad8cdd8daa",
     "hooks/cloud-agent-intercept.py": "dcbbfdb15d840c5578b9cf7d7c386a895c1e5b4d2bfb8fac26ac7ce9c72c025f",
+    "hooks/ensure-path-wrappers.sh": "596c9bd8dd44d57e337eb36ec819c009aab736339d1d09343c152cac6fe771cf",
     "hooks/guard-own-endpoint.py": "16e6f7219b5e0e955185ba1d29ba52885a9ed32424416a6a64f4d83b390dc92c",
     "hooks/guard-tool-owned-state.py": "c0b58f48a89dd252701cbe1e34da5f64d191f08a44ccbb12ec3dd899d0b2abbd",
-    "hooks/hooks.json": "649750177fad78bdacd40108146bb68c2be0c121a655f416d06ff6a314ba51be",
+    "hooks/hooks.json": "35a2b3102b299a125073638cd7a290de4a455cdca5cd128a1f389ab72028441a",
     "hooks/inbox-notice.py": "1aebf51e909345d2f074730005501213db613ca3e5eeb38bec3d4071361ce393",
     "hooks/knowledge-primer.py": "d0a787b447601144a781a663393fe7bc868163a84ae05e223da535bd00d06dec",
     "hooks/midstream-nudge.py": "33b040ed2347bd8a43e9172dcd1dbba767a6c011c6131def4f88d8400b90edf1",
     "hooks/offload-nudge.py": "5fa582082deb3fe71f0072600282975f0bb8763e054eeb984a9e64fb52203928",
     "hooks/plan-route-guard.py": "0daf12ef55acf11e23a89e415dc0598bfd71e8513d3ff29a7c3e64a52e07e4e7",
     "hooks/read-pages-guard.py": "b83026eba0f623c87ca2cd0ff844f159629f5be4424414c2ce66459861ddd267",
+    "hooks/reap-holders.sh": "5bd1c9eeb240fed21898517e62e9a243fbcc2869d18ace2bf69fe545de540542",
     "hooks/release-run-holders.py": "1c81b639aafc39ce7e2eda3ba84a6efb28792869177da86bf83d2c08e7089813",
     "hooks/session-title-prefix.py": "6cc1c79242391db3e09d8910c6b6461dcdc0973f978a9e306c7a90938a4506f6",
     "hooks/superseded-notice.py": "b6057de762121155bf5d239202726ee1a73cec0d57d3095a3f4b7663045b5876",
     "hooks/transcript-identity.py": "2ce181688f6408debb8fd82c5c08eb17d56ea8403b4ebdacb15e38e53dad99f6",
+    "lib/door/door-kit.json": "266f898ac5ab17f18fe0bda91b6043ca1dcbebc2c47694b3defb27432b0b022f",
+    "lib/door/door-uv.sh": "39f650fd9615b1312ce767b657d6d80596d89dca4919b109967918e47551eeb9",
+    "lib/door/door.sh": "201756023b6f6f489c66aada975f29ab7f9c244fd1d2e8fdaee66285ad076aaf",
+    "lib/door/needs": "474ff562ee1a34a3563f1cc8020903cf79dce4ee19dfd9d6974de531b4cbfafa",
     "skills/brief-the-delegate/SKILL.md": "55713dbd554e39ba70307e99e639d7580fefa76e2cd8f178081130a13d6156ae",
     "skills/compose-the-payload/SKILL.md": "7767fb462df602e709594d79b2c0b9a401cbd659b3e5dd20be810e2006f4ffc0",
     "skills/continue-on-fallback/SKILL.md": "70f2d8abb8ca004f6b36fbbad07f7ee9f1c80dd172782cada6b8b717efe7d64c",
@@ -78,7 +109,7 @@
     "skills/verify-delegated-work/SKILL.md": "84a75f05b51f8979639232afc153108a210470d2b2f8f6fdd687e7b8c031970e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "97dcafd54e4986115b6b1511650c475aa38be953",
+  "source_commit": "ba6cc24ba7fc21c6e6c76e6c5c764ce27b25bb96",
   "source_repo": "haiggoh/free-agents",
-  "transform_version": "1"
+  "transform_version": "2"
 }

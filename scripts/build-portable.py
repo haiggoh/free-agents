@@ -45,7 +45,7 @@ import tempfile
 import zipfile
 
 SCHEMA = "haiggoh-portable-build/1"
-TRANSFORM_VERSION = "1"
+TRANSFORM_VERSION = "2"
 BUILDER = "scripts/build-portable.py"
 BUILDER_VERSION = "1.0.0"
 FALLBACK_SOURCE_REPO = "haiggoh/free-agents"   # pinned: never derive from the clone's dir name
@@ -80,23 +80,49 @@ COPY_FILES = [
     "hooks/midstream-nudge.py",
     "hooks/superseded-notice.py",
     "hooks/inbox-notice.py",
+    "hooks/ensure-path-wrappers.sh",
+    "hooks/reap-holders.sh",
+    # the floor door + the vendored door kit (lib/door) ship with the portable package so
+    # the kept hooks/ entries route through it exactly like the host (0.84.0 floor rollout);
+    # the door lives at door/fa-door because a top-level bin/ blocks Chat/Cowork installs
+    "door/fa-door",
+    "lib/door/door.sh",
+    "lib/door/door-uv.sh",
+    "lib/door/needs",
+    "lib/door/door-kit.json",
 ]
-HOST_TO_PORTABLE = {}
+HOST_TO_PORTABLE = {"door/fa-door": "bin/fa-door"}
 
 
 HOST_ONLY_HOOK_MARKERS = ("budget-wall", "superseded-notice", "inbox-notice")  # takeover feature
 
 
 def _drop_host_bin_hooks(hooks_doc):
-    """Portable guidance package: drop hook entries whose command calls into bin/
-    (host machinery: catalog overlay, memguard registry, queue stop) OR that belong to
-    the host-only takeover feature (HOST_ONLY_HOOK_MARKERS: budget-wall-* and 0.74.5's
-    superseded-notice import bin/fa_capture.py, host-only — the portable package has no bin/)."""
+    """Portable guidance package: filter PER HOOK (0.84.0 floor rollout). A hook whose
+    door entry is a bin/ script (catalog overlay, memguard registry, queue stop, …) is
+    host machinery and dropped; a hook whose entry stays under hooks/ is kept and its door
+    path rewritten bin/fa-door -> door/fa-door (the portable package has no top-level bin/,
+    which would block Chat/Cowork installs, but ships door/fa-door + lib/door). Hooks in
+    HOST_ONLY_HOOK_MARKERS (budget-wall-*, superseded-notice, inbox-notice — the host-only
+    takeover feature) stay dropped."""
     for _event, block in list(hooks_doc.get("hooks", {}).items()):
-        kept = [h for h in block
-                if not any("/bin/" in json.dumps(hh.get("command", ""))
-                           or any(m in json.dumps(hh.get("command", "")) for m in HOST_ONLY_HOOK_MARKERS)
-                           for hh in h.get("hooks", []))]
+        kept = []
+        for h in block:
+            hooks = []
+            for hh in h.get("hooks", []):
+                cmd = hh.get("command", "")
+                m = re.search(r'fa-door" --hook "([^"]+)"', cmd)
+                entry = m.group(1) if m else ""
+                if "/bin/" in entry:
+                    continue                       # host machinery: the door entry is bin/*
+                if any(mk in cmd for mk in HOST_ONLY_HOOK_MARKERS):
+                    continue                       # host-only takeover feature
+                if m:
+                    hh["command"] = cmd.replace("/bin/fa-door", "/door/fa-door")
+                hooks.append(hh)
+            if hooks:
+                h["hooks"] = hooks
+                kept.append(h)
         if kept:
             hooks_doc["hooks"][_event] = kept
         else:
@@ -127,6 +153,16 @@ COMPONENTS = [
      "adaptation_class": "native-unchanged", "evidence_level": "source-inspected",
      "surfaces": {"chat": False, "cowork": True, "code": True},
      "notes": "8 guard/detect/nudge scripts, stdlib, no api_keys (grep-verified)"},
+    {"path": "door/fa-door", "kind": "script",
+     "adaptation_class": "mechanical", "evidence_level": "source-inspected",
+     "surfaces": {"chat": False, "cowork": True, "code": True},
+     "notes": "the generic POSIX floor door (host bin/fa-door); kept hooks/ entries route "
+              "through it via hooks.json, rewritten to door/fa-door (no top-level bin/ in "
+              "portable) with lib/door/ vendored alongside"},
+    {"path": "lib/door/", "kind": "data",
+     "adaptation_class": "native-unchanged", "evidence_level": "source-inspected",
+     "surfaces": {"chat": False, "cowork": True, "code": True},
+     "notes": "vendored run-to-completion door kit (door-kit.json sha256 manifest)"},
 ]
 
 
