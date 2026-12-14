@@ -16,6 +16,12 @@
   fix) and classifier mode, default-off in both modes plus an explicit `=0`, the exact empty
   server list, and banner/launch consistency both ways — test-adequacy gaps hardened after
   an out-of-family QC pass (Gemini 3.8 Flash).
+- **Test env hygiene (gate unblocker):** `tests/test_session_identity_scrub.py` now strips
+  the runner's surface markers (`HC_TERMINAL_ID`, `CLAUDE_CODE_ENTRYPOINT`,
+  `SPAWN_HC_BIN`) from its planted env, per the spawn-seam primer. Previously a gate run
+  from a Herdr tab took the herdr route and failed
+  `test_osascript_never_receives_the_session_identity` on pristine main (red on main
+  2026-12-14, verified against 4a871eb7).
 
 ## [0.83.1] — 2026-12-14 — re-vendor watch kit from run-to-completion 1.17.3 (--stall with --file-regex)
 

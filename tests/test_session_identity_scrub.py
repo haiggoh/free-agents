@@ -67,6 +67,15 @@ class _Sandbox(unittest.TestCase):
     def env(self, **extra):
         e = {**os.environ, **PLANTED, "PATH": f"{self.t / 'stubs'}:{os.environ['PATH']}",
              "ENV_NAMES_LOG": str(self.names_log), **extra}
+        # test-the-spawn-seam primer: the runner's Herdr markers are INPUTS of the spawn
+        # kit's auto detection — a gate run from a Herdr tab (HC_TERMINAL_ID set) silently
+        # takes the herdr branch and never calls the osascript stub (measured 2026-12-14:
+        # test_osascript_never_receives_the_session_identity red on pristine main for
+        # exactly this reason). CLAUDE_CODE_ENTRYPOINT stays planted: it is itself an
+        # IDENTITY var the headless-child tests assert is kept, and the kit's desktop
+        # route falls back to terminal anyway.
+        for k in ("HC_TERMINAL_ID", "SPAWN_HC_BIN"):
+            e.pop(k, None)
         return e
 
 
