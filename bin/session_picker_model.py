@@ -129,6 +129,10 @@ class Action:
     head: str | None = None
     value_prefix: object | None = None
     value_suffix: object | None = None
+    # 2026-12-15: the row's READ accessor (setting() fills it). The knob's ON state must
+    # come from this, never from parsing the label text: a suffix like "(agent: loaded)"
+    # contains ": " and the last-colon split would misread the value chip.
+    value: Callable[[], object] | None = None
 
 
 # The collapsed group rows in the lane pickers (user 2026-10-29/30): while folded, the
@@ -157,7 +161,8 @@ def setting(key: str, label: str, choices, get: Callable[[], object], put: Calla
         put(list(choices)[(i + d) % len(choices)])
     return Action(key, label, lambda: step(1), enabled=enabled, section=section, step=step,
                   choices=tuple(choices), labels=tuple(labels) if labels is not None else (),
-                  head=head, value_prefix=value_prefix, value_suffix=value_suffix)
+                  head=head, value_prefix=value_prefix, value_suffix=value_suffix,
+                  value=get)
 
 
 def check_action_table(actions) -> None:

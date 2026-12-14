@@ -2204,8 +2204,7 @@ class Picker(PointerShapeMixin, App):
                 # then a sliding knob, no ❮ ❯ (a click anywhere on the row toggles it)
                 head, val = cycle_vals[id(a)]
                 val_plain = val.plain if isinstance(val, Text) else str(val)
-                words = val_plain.split()
-                on = bool(words) and words[0].upper() in ec.KNOB_ON_WORDS
+                on = self._binary_on(a, val)
                 if isinstance(head, Text):
                     prompt += head
                 else:
@@ -2456,6 +2455,29 @@ class Picker(PointerShapeMixin, App):
             return
         action.step(direction)
         self._rerender_keep_action(action_index)
+
+    @staticmethod
+    def _binary_on(a, val) -> bool:
+        """ON state of a binary toggle row — the row's OWN value first (Action.value +
+        choices + labels, filled by setting()); the label text only as a fallback. A
+        suffix like "(agent: loaded)" contains ": " and the last-colon value split would
+        otherwise misread the chip and park the knob in the wrong state (2026-12-15
+        auto-launch row: label ON, knob OFF)."""
+        v_fn = getattr(a, "value", None)
+        if v_fn is not None and getattr(a, "choices", ()) and getattr(a, "labels", ()):
+            try:
+                v = v_fn()
+            except Exception:
+                v = None
+            if v is not None:
+                try:
+                    lab = a.labels[list(a.choices).index(v)]
+                except ValueError:
+                    lab = str(v)
+                return str(lab).upper() in ec.KNOB_ON_WORDS
+        plain = val.plain if isinstance(val, Text) else str(val)
+        words = plain.split()
+        return bool(words) and words[0].upper() in ec.KNOB_ON_WORDS
 
     def _knob_frame(self, kkey, on: bool) -> tuple:
         """(pos, filled, size, colour) for a binary row's knob on THIS render — the arguments of
