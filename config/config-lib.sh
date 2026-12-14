@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: bash>=4 (door: bin/fa-door) — launcher-store internals: run through the door, which re-execs under a modern bash or prints one reason
 # config-lib.sh — the OVERLAY loader for local-agents.
 #
 # Design (the "additive overlay" principle): your machine-specific values and model

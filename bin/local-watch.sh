@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: bash>=4 (door: bin/fa-door) — launcher-store internals: run through the door, which re-execs under a modern bash or prints one reason
 # local-watch.sh — discover running LOCAL sessions and emit ready-to-run monitor commands.
 #
 # Direct routing has NO reasoning tee (the old proxy that fed qwen-reasoning.log is retired), so a

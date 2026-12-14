@@ -64,6 +64,31 @@ screen also holds the takeover settings (mode, return behaviour, launch surface)
 Local inference is **optional**. If you only want remote sessions or remote dispatch, skip every
 backend and model-download step below.
 
+## Requirements and floor
+
+Base floor = an untouched Mac: `/bin/sh`, `/bin/bash` 3.2, **no** Command Line Tools
+(`/usr/bin/python3` is then only Apple's installer shim, which the door never executes), no
+Homebrew. Every user-facing entry point is a *door* routed through the POSIX sh wrapper
+`bin/fa-door` (vendored `lib/door/`, drift-gated by `bin/door-kit check`): at the floor a door
+either works, or prints ONE reason naming the dependency and its root-free route (it never
+exits 0 with no output, and a non-interactive door never downloads).
+
+| door | needs | on the floor | root-free route |
+|---|---|---|---|
+| every `hooks/hooks.json` command (`sh "…/bin/fa-door" --hook <entry>`) | Python ≥ 3.9 for `.py` entries, POSIX sh | no Python: ONE reason once per session on stdout, exit 0 (the session never breaks, curl is never invoked); a no-op entry prints an all-clear line once per session | `xcode-select --install`, or run the same command on a terminal — it fetches a private Python via pinned, checksum-verified uv (~20 MB, no admin rights) |
+| Python CLI doors (`sh "…/bin/fa-door" bin/<entry>.py …`) | Python ≥ 3.9, POSIX sh | no Python, no TTY: ONE reason on stderr, exit 1; on a TTY: offers the private-uv fetch once per session; with Python: the real CLI (it owns its own `--help`) | same as above |
+| bash-4 launchers (`sh "…/bin/fa-door" bin/council-router.sh …`, `bin/local-watch.sh`, `bin/lowkey`) | bash ≥ 4 (the config store uses associative arrays, declared by their `# requires:` header) | the door re-execs the entry under a modern bash when one is present; with only bash 3.2: ONE reason on stderr (hook: stdout, exit 0) — never the raw `config-lib:` crash | `brew install bash` (root-free at `/opt/homebrew/bin/bash` on Apple Silicon) |
+| launcher-store internals — `config/config-lib.sh`, `config/config.example.sh`, `install/download-models.sh`, `bin/csl`, `bin/la-disk-inventory.sh`, `bin/la-ram-preflight.sh`, `bin/local-capable-filter.sh`, `bin/la-memguard-run.sh` | bash ≥ 4 | reached only through a door, so they carry `# requires: bash>=4 (door: bin/fa-door)` instead of a 3.2 rewrite | same as above |
+| undocumented-entry findings — `bin/takeover_watch.py`, `bin/fa-eligibility-probe.py`, `bin/la-catalogue-generate.py`, `bin/la-memguard-run.sh` | Python ≥ 3.9 / bash ≥ 4 | marked internal with a `requires:` header naming `bin/fa-door` (the door-first marker), not promoted to standalone doors | same as above |
+
+Full compatibility at the floor: **partial** — every door WORKS or prints ONE reason (the floor
+contract holds), but the bash-4 launcher family genuinely needs a modern bash: under `/bin/bash`
+3.2 it explains instead of running. `rtc-ship.json` declares `python_floor: "3.9"` and
+`shell_floor: "3.2"`, enforced at ship time by `tests/test_doors.sh` (one floor probe per
+hooks.json command plus the CLI/bash-4/installed-route probes — WORKS or REASON, never CRASH or
+SILENT) and `tests/test_doors.py` (routing pin, reason path, once-per-session, never-downloads,
+via-symlink / broken-install / bare-relative-link).
+
 ## Install
 
 Pick **one** of these. They are listed in order of preference.

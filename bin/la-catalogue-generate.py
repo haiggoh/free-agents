@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# requires: python>=3.9 (door: bin/fa-door) — internal entry reached through the door wrapper or its launcher, not a standalone floor door
 """
 la-catalogue-generate.py — Generate derived PSV catalogue from YAML source.
 

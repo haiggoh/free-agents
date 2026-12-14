@@ -1,0 +1,267 @@
+#!/bin/sh
+# fa-door — the generic door wrapper for free-agents' doors (lib/door kit; README
+# "Requirements and floor" lists them). The real entries stay where they are; this wrapper
+# puts the floor check in front of them: /bin/sh + bash 3.2 safe, and never executes
+# python3 without the Command Line Tools (/usr/bin/python3 is then only Apple's installer
+# shim — running it opens a dialog), and never runs a bash-4 entry under bash 3.2.
+#
+# Usage:  fa-door [--hook] <entry> [args...]
+#   --hook    non-interactive caller (hooks.json): a missing dependency -> ONE reason once
+#             per session on STDOUT, exit 0, so the session never breaks; never downloads.
+#             A hook entry that legitimately no-ops still prints an all-clear line once per
+#             session (exit 0 + empty stdout classifies SILENT, never WORKS).
+#   default   interactive CLI: on a TTY it offers the root-free uv fetch ONCE per session;
+#             otherwise ONE reason on stderr, exit 1.
+#   <entry>   the real entry, relative to the repo root or absolute (.py -> Python need,
+#             other -> its `# requires:` header decides, default: run via its shebang)
+#   args      forwarded UNPARSED to the entry (shim contract): the entry owns the parser,
+#             so its --help prints its own usage and a bad flag exits 2 from it.
+#
+# Env knobs: DOOR_PYTHON (explicit interpreter override; set-but-invalid exits 2),
+#   DOOR_BASH_CANDIDATES (colon list REPLACING the default modern-bash scan; a listed
+#   non-executable exits 2 naming it), DOOR_SESSION, DOOR_ASSUME_TTY, DOOR_ALLOW_INSTALL
+#   (test/interactive only), DOOR_HOME, DOOR_UV_URL_BASE (kit).
+# shellcheck shell=sh
+set -u
+
+usage() {
+  cat <<'EOF'
+Usage: fa-door [--hook] <entry> [args...]
+
+Generic floor door for free-agents (lib/door kit).
+  --hook        non-interactive (hooks.json): ONE reason once per session on stdout,
+                exit 0; a no-op entry still prints an all-clear line; never downloads
+  <entry>       real entry, repo-relative or absolute (.py -> needs Python >= 3.9,
+                shell -> its `requires:` header, default: shebang)
+  [args...]     forwarded unparsed to the entry (it owns the parser)
+EOF
+}
+
+# ROOT resolution, floor-safe: chase symlinks with readlink when on PATH, else a
+# pure-builtin parse of `ls -l` (ls lives in /bin, readlink may not — joyia-keyswitch 0.5.2
+# measured the CRASH when the chase silently skipped). Hop-capped against cycles.
+SELF=$0
+_hops=0
+while [ -L "$SELF" ] && [ "$_hops" -lt 10 ]; do
+  _hops=$((_hops+1))
+  case $SELF in */*) _dir=${SELF%/*} ;; *) _dir=. ;; esac
+  if command -v readlink >/dev/null 2>&1; then
+    LINK=$(readlink "$SELF")
+  else
+    _lsout=$(ls -l "$SELF" 2>/dev/null) || break
+    case $_lsout in
+      *" -> "*) LINK=${_lsout##* -> } ;;
+      *) break ;;
+    esac
+  fi
+  case $LINK in
+    /*) SELF=$LINK ;;
+    *)  SELF=$_dir/$LINK ;;   # bare or relative target: join the LINK's directory
+  esac
+done
+case $SELF in
+  */*) SELF_DIR=${SELF%/*} ;;
+  *)   SELF_DIR=. ;;
+esac
+ROOT=$(cd "$SELF_DIR/.." && pwd)
+# The kit must exist once ROOT is right; if not, ONE reason naming the install route and
+# exit 1 — never the raw source crash (the floor classifier reads that as CRASH). Guarded
+# on BOTH kit files so a partial vendor can never source a half-kit.
+if [ ! -f "$ROOT/lib/door/door.sh" ] || [ ! -f "$ROOT/lib/door/door-uv.sh" ]; then
+  printf 'fa-door: needs door-kit: %s/lib/door is missing or incomplete (install or symlink broken); reinstall the free-agents plugin (get-haiggoh apply) or run from the repo checkout\n' "$ROOT" >&2
+  exit 1
+fi
+# shellcheck disable=SC1091
+. "$ROOT/lib/door/door.sh"
+# shellcheck disable=SC1091
+. "$ROOT/lib/door/door-uv.sh"
+
+# shellcheck disable=SC2034  # read by the sourced kit
+DOOR_PROG=fa-door
+# shellcheck disable=SC2034
+DOOR_INTERACTIVE="any free-agents command on a terminal (it fetches a private Python via pinned uv once)"
+
+MODE=cli
+case ${1:-} in
+  --hook) MODE=hook; shift ;;
+  -h|--help) usage; exit 0 ;;
+  --*) usage >&2; exit 2 ;;
+esac
+ENTRY=${1:-}
+if [ -z "$ENTRY" ]; then usage >&2; exit 2; fi
+shift
+case $ENTRY in /*) ;; *) ENTRY=$ROOT/$ENTRY ;; esac
+if [ ! -f "$ENTRY" ]; then
+  printf 'fa-door: entry not found: %s\n' "$ENTRY" >&2
+  exit 2
+fi
+
+# ---- the entry's own `requires:` header (first 5 lines) decides its floor need --------
+REQ=
+_i=0
+while [ "$_i" -lt 5 ] && IFS= read -r _line; do
+  case $_line in
+    '# requires: '*) REQ=$_line ;;
+  esac
+  _i=$((_i+1))
+done < "$ENTRY"
+SPEC=${REQ#'# requires: '}
+SPEC=${SPEC%% *}          # first token: python>=X.Y | bash>=X.Y
+case $ENTRY in
+  *.py) [ -n "$SPEC" ] || SPEC='python>=3.9' ;;
+esac
+
+_once() { # _once <key> <stdout-message> — print once per session key, on STDOUT
+  _k=$1 _m=$2
+  _dir=${TMPDIR:-/tmp}/door-once-${DOOR_SESSION:-$PPID}
+  [ -e "$_dir/$_k" ] && return 0
+  printf '%s\n' "$_m"
+  mkdir -p "$_dir" 2>/dev/null
+  : > "$_dir/$_k" 2>/dev/null
+  return 0
+}
+
+_emit_missing() { # _emit_missing <reason-on-stdout-for-hook> — hook: stdout exit 0; cli: stderr exit 1
+  _r=$1
+  if [ "$MODE" = hook ]; then
+    _once "miss-$(printf '%s' "$ENTRY" | tr / -)" "$_r"
+    exit 0
+  fi
+  printf '%s\n' "$_r" >&2
+  exit 1
+}
+
+# ---- bash>=N entries (the launchers whose config needs associative arrays) -----------
+_bash_major() { # _bash_major <bash-candidate> — print its major version, empty when unrunnable
+  # shellcheck disable=SC2016  # the expansion belongs to the CHILD bash, not to this shell
+  "$1" -c 'printf "%s" "${BASH_VERSION%%.*}"' 2>/dev/null
+}
+
+_need_bash() { # _need_bash — $1=N, then the entry args (caller prepends N with set --)
+  _n=$1
+  shift
+  if [ -n "${DOOR_BASH_CANDIDATES+x}" ]; then
+    _cands=$DOOR_BASH_CANDIDATES
+    _saved=$IFS; IFS=:
+    for _c in $_cands; do
+      [ -n "$_c" ] || continue
+      if [ ! -x "$_c" ]; then
+        printf 'fa-door: DOOR_BASH_CANDIDATES is set to %s but it is not executable — unset it or point it at real bash binaries\n' "$_c" >&2
+        IFS=$_saved
+        exit 2
+      fi
+    done
+    IFS=$_saved
+  else
+    _cands=""
+    _saved=$IFS; IFS=:
+    for _d in $PATH; do
+      [ -n "$_d" ] || continue
+      [ -x "$_d/bash" ] && _cands="$_cands $_d/bash"
+    done
+    IFS=$_saved
+    for _k in /opt/homebrew/bin/bash /usr/local/bin/bash; do
+      [ -x "$_k" ] && _cands="$_cands $_k"
+    done
+  fi
+  _best=; _bestmaj=0
+  for _c in $_cands; do
+    _m=$(_bash_major "$_c")
+    case $_m in ''|*[!0-9]*) continue ;; esac
+    if [ "$_m" -ge "$_n" ] && [ "$_m" -gt "$_bestmaj" ]; then _best=$_c; _bestmaj=$_m; fi
+  done
+  if [ -n "$_best" ]; then
+    exec "$_best" "$ENTRY" "$@"
+  fi
+  _emit_missing "fa-door: needs bash >= $_n — install without admin rights: brew install bash (then $_n+ lives at /opt/homebrew/bin/bash), or run $DOOR_INTERACTIVE"
+}
+
+# ---- python entries --------------------------------------------------------------------
+_need_python() { # _need_python — $1=MIN, then the entry args (caller prepends MIN with set --)
+  _min=$1
+  shift
+  out=$(door_need_python "$_min" 2>&1); rc=$?
+  case $rc in
+    0) py=$out ;;
+    2) printf '%s\n' "$out" >&2; exit 2 ;;   # DOOR_PYTHON set-but-invalid: fail loudly
+    *) reason=$out ;;
+  esac
+  # a private uv-fetched Python from an earlier interactive run is reused without asking
+  if [ -z "${py:-}" ]; then
+    _uv=${DOOR_HOME:-${HOME:-}/.local/share/door-kit}/uv-$DOOR_UV_VERSION/uv
+    if [ -x "$_uv" ] && _pp=$("$_uv" python find "$_min" 2>/dev/null); then
+      py=$_pp
+    fi
+  fi
+  # interactive CLI on a real TTY: offer the pinned private-uv fetch ONCE per session
+  if [ -z "${py:-}" ] && [ "$MODE" = cli ] && door_is_tty; then
+    _mark=${TMPDIR:-/tmp}/door-once-${DOOR_SESSION:-$PPID}/uv-offer
+    if [ ! -e "$_mark" ]; then
+      printf '%s\n' "fa-door: needs Python >= $_min. Fetch a private Python via pinned uv (~20 MB, no admin rights)? [y/N]" >&2
+      read -r ans || ans=
+      mkdir -p "$(dirname "$_mark")" 2>/dev/null
+      : > "$_mark" 2>/dev/null
+      case $ans in
+        [yY]|[yY][eE][sS])
+          if uv=$(DOOR_ALLOW_INSTALL=1 door_need_uv); then
+            "$uv" python install "$_min" >/dev/null 2>&1 || true
+            if p2=$("$uv" python find "$_min" 2>/dev/null); then
+              py=$p2
+            else
+              printf '%s\n' "fa-door: uv is installed but 'uv python find $_min' found no Python $_min — run 'uv python install $_min' once on a terminal" >&2
+              exit 1
+            fi
+          fi ;;
+      esac
+    fi
+  fi
+  if [ -z "${py:-}" ]; then
+    _emit_missing "$reason"
+  fi
+  if [ "$MODE" = hook ]; then
+    # $(...) captures stdout while stderr passes straight through; a no-op hook still
+    # gets its all-clear line below
+    out=$(PATH="$(dirname "$py"):$PATH" "$py" "$ENTRY" "$@"); rc=$?
+    [ -n "$out" ] && printf '%s\n' "$out"
+    if [ "$rc" -eq 0 ] && [ -z "$out" ]; then
+      _once "clear-$(printf '%s' "$ENTRY" | tr / -)" \
+        "fa-door: $(basename "$ENTRY") all clear (nothing to do this session)"
+    fi
+    exit "$rc"
+  fi
+  door_exec "$(dirname "$py")" "$py" "$ENTRY" "$@"
+}
+
+_kind=${SPEC%%>=*}
+_ver=${SPEC#*>=}
+# plain shell entries run under bash (the old hooks.json invoked them as `bash <entry>`;
+# some hook files are not +x, so exec-on-the-file would fail with 126). zsh entries keep
+# their shebang.
+_run_shell() { # _run_shell <args...> — hook mode captures stdout; cli mode execs
+  case $ENTRY in
+    *.zsh) _sh=zsh ;;
+    *) _sh=$(command -v bash 2>/dev/null || echo /bin/bash) ;;
+  esac
+  if [ "$MODE" = hook ]; then
+    out=$("$_sh" "$ENTRY" "$@"); rc=$?
+    [ -n "$out" ] && printf '%s\n' "$out"
+    if [ "$rc" -eq 0 ] && [ -z "$out" ]; then
+      _once "clear-$(printf '%s' "$ENTRY" | tr / -)" \
+        "fa-door: $(basename "$ENTRY") all clear (nothing to do this session)"
+    fi
+    exit "$rc"
+  fi
+  exec "$_sh" "$ENTRY" "$@"
+}
+case $_kind in
+  bash)
+    _need_bash "$_ver" "$@" ;;
+  python)
+    _need_python "$_ver" "$@" ;;
+  *)
+    if [ -n "$SPEC" ]; then
+      printf 'fa-door: unknown requires spec in %s: %s\n' "$ENTRY" "$SPEC" >&2
+      exit 2
+    fi
+    _run_shell "$@" ;;
+esac
