@@ -31,6 +31,10 @@ Protected (under $CLAUDE_CONFIG_DIR or ~/.claude):
     resolved against any `cd` earlier in the same command. Merely NAMING the cache - running a
     cached script, reading or copying out of it - is allowed (0.19.7; 0.19.5-0.19.6 denied any
     command containing a protected path and a write verb anywhere, which blocked harmless work).
+  * Inline code (python -c, heredoc bodies) is denied only when a write call's OWN argument names
+    protected state; `bash -c`/`eval`/shell-fed heredocs are parsed as shell. Code that mentions the
+    registry beside a write it cannot be tied to (`p = '<registry>'; open(p, 'w')`) is ALLOWED WITH A
+    NUDGE (additionalContext) - a documented trade-off of static analysis, not a hole to rely on.
   * Reads stay allowed (cat, grep, ls, json.load). A command that is ENTIRELY
     `claude plugin ...` or a get-haiggoh invocation is allowed - those are the owners.
 
@@ -44,7 +48,7 @@ Environment:
 """
 
 # SessionStart primer (injected by hooks/offload-nudge.py's guards_section): one line, <= 140 chars.
-PRIMER = "Never hand-edit installed_plugins.json / the plugin cache — edit the source repo, bump its version, then claude plugin update."
+PRIMER = "Plugin cache: reading/running it is fine, WRITING is blocked (edit source repo, bump, claude plugin update). Blocked on a read? Report it."
 
 import json
 import os
@@ -104,13 +108,23 @@ HARMLESS_REDIRECT = re.compile(r"\d*>>?\s*(&\d+|/dev/null)")
 REDIRECT_TOKEN = re.compile(r"&?\d*>>?\s*([^\s;&|]+)")
 
 REASON = (
-    "{mark} free-agents: BLOCKED — {what} is Claude Code's tool-owned plugin "
+    "{mark} free-agents: BLOCKED — {what}{detail} is Claude Code's tool-owned plugin "
     "state and is written only by `claude plugin ...` (or get-haiggoh). Never hand-edit it: a "
     "rewrite from a partial view silently drops entries (incident 2026-09-25). If an update did "
     "not land, the usual cause is a MISSING VERSION BUMP - bump it in the source repo, commit, "
     "push/merge/tag, then run `get-haiggoh apply` or `claude plugin update <name>` and confirm "
     "the recorded version moved. A sandbox refusal here is a sign the approach is wrong, not an "
-    "obstacle to route around. If the registry is genuinely corrupt, stop and ask the user."
+    "obstacle to route around. If the registry is genuinely corrupt, stop and ask the user. "
+    "Only WRITES are blocked: reading, listing or running a cached script is fine. If you were "
+    "only reading, this is a false positive - report it to the user and do NOT disguise the path "
+    "(never split or concatenate it to get past the guard)."
+)
+NUDGE = (
+    "{mark} free-agents NOTE: this command mentions plugin-cache/registry state alongside a "
+    "write-shaped token, but no write TARGET could be shown to be protected state, so it was "
+    "ALLOWED. Do not write into plugins/cache or installed_plugins.json (edit the source repo, "
+    "bump its version, `claude plugin update`). If a later call is blocked while you are only "
+    "reading, that is a false positive: report it, never split or hide the path."
 )
 
 
@@ -143,6 +157,14 @@ INPLACE_VERBS = {"sed", "perl", "ruby"}          # only with -i
 INLINE_INTERPRETERS = {"python", "python3", "perl", "ruby", "node", "sh", "bash", "zsh"}
 PREFIX_WORDS = {"!", "sudo", "command", "builtin", "exec", "nohup", "time", "env"}
 OPERATORS = {";", "&&", "||", "|", "&", "\n", "(", ")", "|&"}
+SHELLS = {"sh", "bash", "zsh"}
+# A call that WRITES is judged by its OWN arguments naming protected state, not by co-occurrence.
+CALL_OPEN = re.compile(r"\bopen\(")
+CALL_PATH_WRITE = re.compile(r"\.(write_text|write_bytes|unlink|rmdir|touch|mkdir|rename|replace|symlink_to|hardlink_to)\(")
+DEST_IN_ARGS = {"rename", "replace", "symlink_to", "hardlink_to"}   # the ARGUMENT is the destination
+CALL_MODIFY = re.compile(r"\b(os\.(remove|unlink|rename|replace|rmdir|removedirs|truncate|chmod|mkdir|makedirs)"
+                         r"|shutil\.(rmtree|move|copyfile|copy2|copy|copytree))\(")
+WRITE_MODE = re.compile(r"""['"]([wax][b+t]*|r[bt]?\+[bt]*)['"]|mode\s*=\s*['"]([wax]|r[bt]?\+)""")
 INLINE_WRITE = re.compile(
     r"open\([^)]*['\"][wax+]|\.write_text\(|\.write\(|json\.dump\(|shutil\.|os\.(remove|unlink|rename|replace)"
     r"|>|\bcp\b|\bmv\b|\brm\b|\btee\b|-i\b"
@@ -155,6 +177,66 @@ def _protected(tok, cwd=""):
         return True
     if cwd and tok and not tok.startswith(("/", "~", "$")):
         return bool(PROTECTED_IN_CMD.search(cwd.rstrip("/") + "/" + tok))
+    return False
+
+
+def _call_args(code, start):
+    """Text of a call's argument list: from just after its '(' (at start) to the matching ')'."""
+    depth, quote = 1, ""
+    for i in range(start, len(code)):
+        c = code[i]
+        if quote:
+            if c == quote and code[i - 1] != "\\":
+                quote = ""
+        elif c in "'\"":
+            quote = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return code[start:i]
+    return code[start:]
+
+
+def _top_args(args):
+    """Split an argument list on its top-level commas (quotes and nesting respected)."""
+    parts, depth, quote, cur = [], 0, "", ""
+    for c in args:
+        if quote:
+            quote = "" if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+            continue
+        cur += c
+    return parts + [cur]
+
+
+def _inline_writes_protected(code):
+    """True if inline (non-shell) code calls a write API whose OWN argument names protected state.
+    Mentioning the registry next to an unrelated write (print('->'), json.dump to /tmp) is a read."""
+    for m in CALL_OPEN.finditer(code):
+        args = _call_args(code, m.end())
+        if WRITE_MODE.search(args) and _protected(args):
+            return True
+    for m in CALL_MODIFY.finditer(code):
+        args = _call_args(code, m.end())
+        if m.group(0).startswith("shutil.copy"):      # copying FROM the cache is a read: only the
+            pos = [a for a in _top_args(args) if not re.match(r"\s*\w+\s*=[^=]", a)]   # destination counts
+            args = pos[-1] if pos else ""
+        if _protected(args):
+            return True
+    for m in CALL_PATH_WRITE.finditer(code):          # Path('x').write_text(...): receiver is before
+        line = code[max(0, m.start() - 300):m.start()].rsplit("\n", 1)[-1]
+        if _protected(line) or (m.group(1) in DEST_IN_ARGS and _protected(_call_args(code, m.end()))):
+            return True
     return False
 
 
@@ -221,6 +303,10 @@ def _segment_writes(seg, cwd):
         return any(_protected(a, cwd) for a in cands)
 
     if verb in DEST_VERBS:
+        glued = [a.split("=", 1)[1] if a.startswith("--target-directory=") else a[2:]
+                 for a in args if a.startswith("--target-directory=") or re.match(r"-t.", a)]
+        if glued:
+            return hits(glued), cwd
         if "-t" in args and args.index("-t") + 1 < len(args):
             return hits([args[args.index("-t") + 1]]), cwd
         return (hits(paths[-1:]) if len(paths) >= 2 else False), cwd
@@ -230,9 +316,16 @@ def _segment_writes(seg, cwd):
         return hits(paths), cwd
     if verb == "git" and any(a in ("checkout", "restore", "reset", "clean", "rm", "mv") for a in args):
         return hits(args), cwd
-    if verb in INLINE_INTERPRETERS and any(a in ("-c", "-e") for a in args):
-        code = " ".join(args)
-        return bool(_protected(code) and INLINE_WRITE.search(code)), cwd
+    if verb == "eval":                                # eval's words ARE a shell script
+        return bash_verdict(" ".join(args))[0] == "deny", cwd
+    if verb in INLINE_INTERPRETERS:
+        flag = [i for i, a in enumerate(args)
+                if re.fullmatch(r"-\w*c" if verb in SHELLS else r"-\w*[ce]", a)]
+        if flag:
+            code = " ".join(args[flag[0] + 1:])
+            if verb in SHELLS:                        # a -c script IS shell: judge its write targets
+                return bash_verdict(code)[0] == "deny", cwd
+            return _inline_writes_protected(code), cwd
     return False, cwd
 
 
@@ -266,7 +359,7 @@ def _split_heredocs(cmd):
                 body.append(lines[i])
                 i += 1
             i += 1                                     # skip the terminator line
-            bodies.append("\n".join(body))
+            bodies.append(("\n".join(body), line))
     return "\n".join(shell), bodies
 
 
@@ -282,29 +375,66 @@ def _strip_unprotected_redirects(text):
     return REDIRECT_TOKEN.sub(repl, text)
 
 
-def bash_writes_state(cmd):
+FALLBACK_DENY = re.compile(
+    r"\b(rm|rmdir|unlink|mv|truncate|chmod|chown|touch|mkdir|tee)\b[^;&|\n]*"
+    r"plugins/(installed_plugins\.json|known_marketplaces\.json|cache\b|marketplaces\b)"
+)
+FALLBACK_DEST_DENY = re.compile(
+    r"\b(cp|install|rsync|ln|ditto)\b[^;&|\n]*\s\S*"
+    r"plugins/(installed_plugins\.json|known_marketplaces\.json|cache\b|marketplaces\b)\S*\s*(?=[;&|\n#]|$)"
+    r"|\b(sed|perl)\s+-\w*i\b[^;&|\n]*"
+    r"plugins/(installed_plugins\.json|known_marketplaces\.json|cache\b|marketplaces\b)"
+)
+INLINE_CALL = re.compile(r"\b(python3?|perl|ruby|node|ba?sh|zsh|sh)\s+(-\w+\s+)*-\w*[ce]\b")
+
+
+def bash_verdict(cmd):
+    """"deny" | "nudge" | None. deny = a write TARGET is protected state; nudge = the command
+    mentions protected state next to a write-shaped token but no target could be shown."""
     if not MENTIONS_STATE.search(cmd):
-        return False
+        return None, ""
     shell, bodies = _split_heredocs(cmd)
-    # A heredoc body is typically code fed to an interpreter: judge it like `python -c`, but
-    # only after stripping redirects that write somewhere UNprotected — a body that merely
-    # mentions a cache path and redirects to /tmp is a read, not a write.
-    for body in bodies:
-        if _protected(body) and INLINE_WRITE.search(_strip_unprotected_redirects(body)):
-            return True
+    # A heredoc body fed to a shell is shell; fed to anything else it is inline code, judged by
+    # its write calls' own arguments (never by a `->` or a /tmp dump sitting next to a mention).
+    for body, header in bodies:
+        if re.search(r"(?<![\w./-])(ba|z|da)?sh(?![\w.-])", header):
+            if bash_verdict(body)[0] == "deny":
+                return "deny", ""
+        elif _inline_writes_protected(body):
+            return "deny", ""
     segs = _segments(shell)
     if segs is None:
-        # Still untokenisable (an unbalanced quote in the shell text itself). Stay conservative,
-        # but only about PROTECTED paths: a write-shaped command that merely mentions `.claude`
-        # (a notes file, a source repo's .claude-plugin/) is not plugin state.
+        # Untokenisable (an unbalanced quote in the shell text itself). Deny only what is clearly
+        # a write to protected state; a mere co-occurrence is a nudge, not a block.
         text = HARMLESS_REDIRECT.sub(" ", shell)
-        return bool(PROTECTED_IN_CMD.search(text) and WRITE_SHAPED.search(text))
+        if any(_protected(t) for t in REDIRECT_TOKEN.findall(text)) or FALLBACK_DENY.search(text) \
+                or FALLBACK_DEST_DENY.search(text):
+            return "deny", ""
+        if PROTECTED_IN_CMD.search(text) and WRITE_SHAPED.search(text):
+            return "nudge", ""
+        return None, ""
     cwd = ""
     for seg in segs:
         writes, cwd = _segment_writes(seg, cwd)
         if writes:
-            return True
-    return False
+            return "deny", ""
+    # Not provably a write. A protected mention beside a write-shaped token inside inline code or a
+    # heredoc is worth a reminder, not a refusal.
+    if (bodies or INLINE_CALL.search(shell)) and PROTECTED_IN_CMD.search(cmd):
+        text = _strip_unprotected_redirects(HARMLESS_REDIRECT.sub(" ", cmd))
+        if INLINE_WRITE.search(text):
+            return "nudge", ""
+    return None, ""
+
+
+def bash_writes_state(cmd):
+    return bash_verdict(cmd)[0] == "deny"
+
+
+def _matched(cmd):
+    """The first token naming protected state, for the deny message ('' when only reachable via cd)."""
+    m = re.search(r"\S*" + PROTECTED_IN_CMD.pattern + r"\S*", cmd)
+    return m.group(0).strip("'\"`;&|") if m else ""
 
 
 def decide(payload):
@@ -314,12 +444,17 @@ def decide(payload):
     if tool in FILE_TOOLS:
         path = ti.get("file_path") or ti.get("notebook_path") or ""
         if protected_file(path):
-            return False, REASON.format(what=path, mark=lane_mark())
+            return False, REASON.format(what=path, mark=lane_mark(), detail="")
         return True, ""
     if tool == "Bash":
         cmd = ti.get("command") or ""
-        if bash_writes_state(cmd):
-            return False, REASON.format(what="this command's target", mark=lane_mark())
+        level, _ = bash_verdict(cmd)
+        if level == "deny":
+            tok = _matched(cmd)
+            return False, REASON.format(what="this command's target", mark=lane_mark(),
+                                        detail=f" ({tok})" if tok else "")
+        if level == "nudge":
+            return True, NUDGE.format(mark=lane_mark())
         return True, ""
     return True, ""
 
@@ -428,6 +563,9 @@ def main(argv):
         # Fail OPEN: never wedge a session because the guard itself broke.
         return 0
     if allow:
+        if reason:                                   # a nudge: allowed, with a note in context
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                     "additionalContext": reason}}))
         return 0
     print(json.dumps({
         "hookSpecificOutput": {

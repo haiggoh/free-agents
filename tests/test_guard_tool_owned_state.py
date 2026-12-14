@@ -38,7 +38,7 @@ def run(tool, tool_input, extra_env=None, raw=None):
 
 
 def denied(parsed):
-    return bool(parsed) and parsed["hookSpecificOutput"]["permissionDecision"] == "deny"
+    return bool(parsed) and parsed["hookSpecificOutput"].get("permissionDecision") == "deny"
 
 
 class GuardToolOwnedState(unittest.TestCase):
@@ -181,6 +181,99 @@ class GuardToolOwnedState(unittest.TestCase):
         for cmd in blocked:
             _, out = run("Bash", {"command": cmd})
             self.assertTrue(denied(out), f"not denied a write: {cmd!r}")
+
+
+CACHE = os.path.expanduser("~/.claude/plugins/cache/o/p/1.0")
+REGISTRY = os.path.expanduser("~/.claude/plugins/installed_plugins.json")
+
+
+def nudged(parsed):
+    return bool(parsed) and parsed["hookSpecificOutput"].get("additionalContext")
+
+
+class GuardSoftening(unittest.TestCase):
+    """0.83.1: the 64-of-95 false positives measured by replaying past denials. Every one was a
+    READ (audit-scan from the cache, json.load of the registry) caught by a co-occurrence test."""
+
+    def test_reads_in_inline_code_are_allowed(self):
+        for cmd in (
+            # heredoc: `->` and json.dump to /tmp are not writes to the registry
+            f"python3 - <<'PY'\nimport json\nd=json.load(open('{REGISTRY}'))\n"
+            "for k,v in d['plugins'].items(): print(k, '->', v)\nPY",
+            f"python3 - <<'PY'\nimport json\nd=json.load(open('{REGISTRY}'))\n"
+            "json.dump(d, open('/tmp/x.json','w'))\nPY",
+            f"python3 -c \"import json; d=json.load(open('{REGISTRY}')); "
+            "open('/tmp/o.txt','w').write(str(d))\"",
+            f"bash -c '{CACHE}/scripts/audit-scan.py > /tmp/log.txt 2>/dev/null'",
+            f"sh -c 'python3 {CACHE}/s.py 2>/dev/null | head'",
+        ):
+            _, out = run("Bash", {"command": cmd})
+            self.assertFalse(denied(out), f"false positive: {cmd!r}")
+
+    def test_writes_in_inline_code_stay_denied(self):
+        for cmd in (
+            f"python3 - <<'PY'\nopen('{REGISTRY}','w').write('{{}}')\nPY",
+            f"python3 -c \"import os; os.remove('{CACHE}/a.py')\"",
+            f"python3 -c \"import shutil; shutil.rmtree('{CACHE}')\"",
+            f"python3 -c \"import shutil; shutil.copy('/tmp/a', '{CACHE}/a.py')\"",
+            f"python3 -c \"from pathlib import Path; Path('{CACHE}/a.py').write_text('x')\"",
+            f"python3 -c \"import os; open(os.path.expanduser('{REGISTRY}'), 'w')\"",
+            f"bash -c 'rm -rf {CACHE}'",
+            f"bash -c 'echo x > {REGISTRY}'",
+            f"bash <<'EOF'\nrm -rf {CACHE}\nEOF",
+        ):
+            _, out = run("Bash", {"command": cmd})
+            self.assertTrue(denied(out), f"not denied: {cmd!r}")
+
+    def test_review_findings_stay_denied(self):
+        # independent review (gemini-3.8-flash, 2026-12-14), each checked against the real code
+        for cmd in (
+            f"cp /tmp/x {REGISTRY} # it's broken",                       # untokenisable cp
+            f"cat <<'EOF' | bash\nrm -rf {CACHE}\nEOF",                    # heredoc piped to a shell
+            f"python3 -c \"from pathlib import Path; Path('/tmp/e').replace('{REGISTRY}')\"",
+            f"python3 -c \"open('{REGISTRY}', 'r+').write('{{}}')\"",
+            f"python3 -c \"import shutil; shutil.copytree('/tmp/e', '{CACHE}/p', dirs_exist_ok=True)\"",
+            f"python3 -c \"import shutil,os; shutil.copy('/tmp/e', os.path.join('{CACHE}', 'a'))\"",
+            f"python3 -uc \"open('{REGISTRY}', 'w')\"",                    # bundled -uc flag
+            f"eval \"rm -rf {CACHE}\"",
+            f"cp --target-directory={CACHE} /tmp/e.py",
+            f"cp -t{CACHE} /tmp/e.py",
+        ):
+            _, out = run("Bash", {"command": cmd})
+            self.assertTrue(denied(out), f"not denied: {cmd!r}")
+
+    def test_copy_out_of_cache_in_python_is_allowed(self):
+        _, out = run("Bash", {"command": f"python3 -c \"import shutil; shutil.copy('{CACHE}/a.py', '/tmp/a.py')\""})
+        self.assertFalse(denied(out))
+
+    def test_ambiguous_mention_is_a_nudge_not_a_block(self):
+        # untokenisable (stray quote) + cache path + a redirect elsewhere: Mistral's measured case
+        cmd = f"python3 {CACHE}/audit-scan.py \"x > /tmp/audit-scan.log"
+        rc, out = run("Bash", {"command": cmd})
+        self.assertEqual(rc, 0)
+        self.assertFalse(denied(out))
+        self.assertTrue(nudged(out), out)
+        self.assertIn("false positive", out["hookSpecificOutput"]["additionalContext"])
+
+    def test_untokenisable_but_clearly_a_write_is_still_denied(self):
+        for cmd in (f"echo it's > {REGISTRY}", f"rm -rf {CACHE} \"", f"tee {REGISTRY} <<< it's",
+                    f"cp /tmp/x {REGISTRY} && echo \"unterminated",
+                    f"sed -i '' s/a/b/ {CACHE}/f.py && echo \"x"):
+            _, out = run("Bash", {"command": cmd})
+            self.assertTrue(denied(out), f"not denied: {cmd!r}")
+
+    def test_deny_reason_names_the_matched_target_and_says_reads_are_fine(self):
+        _, out = run("Bash", {"command": f"cp /tmp/a {CACHE}/a.py"})
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn(f"{CACHE}/a.py", reason)
+        self.assertIn("false positive", reason)
+        self.assertIn("never split", reason.lower())
+
+    def test_primer_says_reading_is_fine(self):
+        text = GUARD.read_text()
+        primer = [ln for ln in text.splitlines() if ln.startswith("PRIMER =")][0]
+        self.assertIn("read", primer.lower())
+        self.assertLessEqual(len(eval(primer.split("=", 1)[1])), 140)
 
 
 if __name__ == "__main__":

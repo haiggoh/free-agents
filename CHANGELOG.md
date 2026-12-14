@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.83.1] — 2026-12-14 — plugin-state guard softened: reads are never blocked, ambiguous mentions nudge, the deny names its target
+
+Replaying all 95 real denials from past transcripts through the 0.83.0 guard showed 64 still denied and **none of them a write**: every one was a read (`audit-scan.py` run from the cache, `json.load` of `installed_plugins.json`).
+
+### Fixed
+- **Inline code is judged by its write calls, not by co-occurrence.** `python3 -c`, heredoc bodies and `-e` code deny only when a write API (`open(.., 'w')`, `Path.write_text`, `os.remove/rename/..`, `shutil.rmtree/move/copy*` destination) has the protected path in its OWN argument (balanced-paren scan, so `open(os.path.expanduser(..), 'w')` is now caught too). `print(k, '->', v)` and a `json.dump` to `/tmp` next to a registry mention are reads (34 + 29 measured false positives).
+- **`bash -c` / `sh -c` / `zsh -c` scripts and shell-fed heredocs are parsed as shell** (their write targets), instead of being scanned as text where a `2>/dev/null` was enough to deny.
+- **The untokenisable fallback denies only clear writes** (a protected redirect target, or `rm/mv/tee/chmod/..` naming protected state); a bare co-occurrence is a nudge (the measured Mistral case).
+
+- **Independent review (google family) hardened seven more shapes**: heredoc piped to a shell (`cat <<EOF | bash`), `Path.replace/rename(dst)`, `open(.., 'r+')`, `shutil.copytree(.., dirs_exist_ok=True)` and nested-comma destinations, `python3 -uc` bundled flags, `eval "rm .."`, `cp -tDIR` / `--target-directory=DIR`, and `cp`/`sed -i` in the untokenisable fallback. Known trade-off: `p = '<registry>'; open(p, 'w')` is a nudge, not a block (static analysis cannot follow the variable).
+
+### Added
+- **Nudge level.** An allowed-but-ambiguous command now carries a PreToolUse `additionalContext` note instead of a refusal.
+- **The deny names the matched target** and says that only writes are blocked, that a read-only block is a false positive to report, and never to split/concatenate the path. The old message said only "this command's target", which taught sessions to evade by splitting the path.
+- **Primer rewritten**: reading/running the cache is fine, writing is blocked, report a block on a read.
+
 ## [0.83.0] — 2026-12-13 — native-surface kits: csl Home surface line, vendored watch kit with an import-safe shim, session-scoped key probe in the takeover notice
 
 ### Added
