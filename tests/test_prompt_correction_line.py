@@ -9,15 +9,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PROMPTS = [ROOT / "config" / "local-agent-system-prompt.txt",
            ROOT / "config" / "remote-agent-system-prompt.txt"]
-LINE = "A correction is a new claim"
+# The FULL sentence is pinned (QC M2, 2026-12-14): a prefix pin stayed green with the
+# operative half deleted or moved out of the verify rule.
+LINE = ("A correction is a new claim: when you disprove a path or command, probe the "
+        "replacement just like the claim it replaces before writing it down (Glob/Read for a "
+        "path, `command -v` for a command).")
 
 
 class PromptCorrectionLineTests(unittest.TestCase):
     def test_both_prompts_carry_the_line(self):
         for p in PROMPTS:
-            text = p.read_text(encoding="utf-8")
-            self.assertIn(LINE, text, p.name)
-            self.assertIn("probe it like the claim it replaces", text, p.name)
+            self.assertIn(LINE, p.read_text(encoding="utf-8"), p.name)
 
     def test_line_sits_in_the_verify_rule(self):
         for p, anchor in ((PROMPTS[0], "Verify paths and schemas"),
