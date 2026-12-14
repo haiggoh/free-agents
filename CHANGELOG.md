@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.83.4] — 2026-12-14 — free-lane prompts: a correction is a new claim - probe the replacement
+
+### Added
+- **Both free-lane system prompts** (local and remote) now carry, inside the verify-rule
+  paragraph: "A correction is a new claim: when you disprove a path or command, probe the
+  replacement just like the claim it replaces before writing it down (Glob/Read for a path,
+  `command -v` for a command)." Measured need 2026-12-14: a free model disproved
+  `bin/rtc-ship.sh` with `ls`, then wrote a replacement `rtc-ship` CLI that did not exist either —
+  the correction got less checking than the claim it refuted. Pinned by a test on the full
+  sentence inside the verify-rule paragraph of both prompts (mutation-checked: deleting the
+  parenthetical or moving the operative half out of the paragraph both go red).
+
 ## [0.83.3] — 2026-12-14 — plugin-state guard softened: reads are never blocked, only owned-plugin edits are denied (third-party and housekeeping nudge), the deny names its target and the source checkout
 
 Replaying all 95 real denials from past transcripts through the 0.83.0 guard showed 64 still denied and **none of them a write**: every one was a read (`audit-scan.py` run from the cache, `json.load` of `installed_plugins.json`).
