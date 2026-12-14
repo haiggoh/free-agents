@@ -180,7 +180,9 @@ def make_file_regex_probe(path, pattern, stall_s=None):
         if stall_s is not None:
             if state["last"] is None:
                 state["last"] = sig
-                # a file whose mtime is already old has been idle since that mtime
+                # A wall-clock probe (tests, --self-test) uses mtime for prior idleness; the
+                # engine's clock is monotonic (uptime), so it clamps to the first poll — a
+                # pre-stale file still needs one stall-window of watcher uptime to fire there.
                 state["change_time"] = min(now, st.st_mtime)
             elif sig != state["last"]:
                 state["last"] = sig
@@ -413,7 +415,8 @@ def self_test():
         cpr(t0)
         cf.write_text("v2\n")
         os.utime(cf, (t0 + 120, t0 + 120))
-        p = cpr(t0 + 30)
+        # t0+120 is PAST the stall window: a missed sig-change reset would fire here
+        p = cpr(t0 + 120)
         check("file-regex stall control: a changed file is not stalled",
               not p.detected and not p.stall, repr(p))
 

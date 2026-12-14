@@ -4,6 +4,9 @@
 
 Replaying all 95 real denials from past transcripts through the 0.83.0 guard showed 64 still denied and **none of them a write**: every one was a read (`audit-scan.py` run from the cache, `json.load` of `installed_plugins.json`).
 
+### Changed
+- **`lib/watch` re-vendored from run-to-completion 1.17.4** (`door-kit vendor --kit watch .`): the ship gate's door-kit check had gone stale (exit 3) because rtc released 1.17.3 and 1.17.4 after 0.83.1 vendored the kit. No hand edit; `spawn`, `tls` and `watch` all check clean (rc 0).
+
 ### Fixed
 - **Inline code is judged by its write calls, not by co-occurrence.** `python3 -c`, heredoc bodies and `-e` code deny only when a write API (`open(.., 'w')`, `Path.write_text`, `os.remove/rename/..`, `shutil.rmtree/move/copy*` destination) has the protected path in its OWN argument (balanced-paren scan, so `open(os.path.expanduser(..), 'w')` is now caught too). `print(k, '->', v)` and a `json.dump` to `/tmp` next to a registry mention are reads (34 + 29 measured false positives).
 - **`bash -c` / `sh -c` / `zsh -c` scripts and shell-fed heredocs are parsed as shell** (their write targets), instead of being scanned as text where a `2>/dev/null` was enough to deny.
