@@ -165,11 +165,15 @@ _need_bash() { # _need_bash — $1=N, then the entry args (caller prepends N wit
     done
   fi
   _best=; _bestmaj=0
+  # _cands is colon-separated when DOOR_BASH_CANDIDATES was used — split on IFS=: for the
+  # selection loop too (restoring IFS early made multi-candidate lists one word)
+  _saved2=$IFS; IFS=:
   for _c in $_cands; do
     _m=$(_bash_major "$_c")
     case $_m in ''|*[!0-9]*) continue ;; esac
     if [ "$_m" -ge "$_n" ] && [ "$_m" -gt "$_bestmaj" ]; then _best=$_c; _bestmaj=$_m; fi
   done
+  IFS=$_saved2
   if [ -n "$_best" ]; then
     exec "$_best" "$ENTRY" "$@"
   fi

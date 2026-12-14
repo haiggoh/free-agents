@@ -78,8 +78,9 @@ size = len(text.encode("utf-8"))
 # evidence-free self-imposed bump, NOT a model constraint (verified 2026-10-30). 0.47.7
 # sets it to 3072 at explicit user request so clarity is not sacrificed for an artificial
 # limit; the local prompt is 2469 bytes. Keep a guard against uncontrolled growth, but
-# raise it deliberately when a real addition lands.
-if size > 3072:
+# raise it deliberately when a real addition lands. 0.83.4 deliberately raises it to 3328:
+# the correction-is-a-new-claim sentence added 195 bytes (local prompt now 3174 bytes).
+if size > 3328:
     raise SystemExit(f"prompt unexpectedly large: {size} bytes")
 
 required_phrases = (

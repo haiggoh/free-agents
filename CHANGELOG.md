@@ -18,6 +18,17 @@ Plan 2026-12-09-floor-rollout Task 7 (free-agents, the biggest instance: 125 aud
 ### Fixed
 - **Dispatch ladder (waypoint `free-agent-dispatch-ladder`): a pinned `--background` dispatch is no longer silently served by an unvetted local.** `run_background()` ignored `lanes` entirely and always appended the unvetted local pool, so a pinned-but-exhausted validator dispatch fell back to an unvetted local (RED-verified against HEAD: plan `['A','B','local-…']`, rc 0). Now the pin is honoured (shared `_lanes_error()` validation), the unvetted pool needs `FA_DISPATCH_ALLOW_UNVETTED=1`, exhaustion ends `FA_STATUS: FAILED pool-boundary`, and the background envelope carries `requested`/`served_by`/`pool`/`substituted`.
 - **Portable closure respected**: shipped skill docs keep referencing paths that exist in the portable tree (a `${CLAUDE_PLUGIN_ROOT}/bin/…` reference would break `test_portable_closure_complete_and_no_escapes`).
+## [0.83.4] — 2026-12-14 — free-lane prompts: a correction is a new claim - probe the replacement
+
+### Added
+- **Both free-lane system prompts** (local and remote) now carry, inside the verify-rule
+  paragraph: "A correction is a new claim: when you disprove a path or command, probe the
+  replacement just like the claim it replaces before writing it down (Glob/Read for a path,
+  `command -v` for a command)." Measured need 2026-12-14: a free model disproved
+  `bin/rtc-ship.sh` with `ls`, then wrote a replacement `rtc-ship` CLI that did not exist either —
+  the correction got less checking than the claim it refuted. Pinned by a test on the full
+  sentence inside the verify-rule paragraph of both prompts (mutation-checked: deleting the
+  parenthetical or moving the operative half out of the paragraph both go red).
 
 ## [0.83.3] — 2026-12-14 — plugin-state guard softened: reads are never blocked, only owned-plugin edits are denied (third-party and housekeeping nudge), the deny names its target and the source checkout
 
