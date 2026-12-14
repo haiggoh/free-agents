@@ -1434,6 +1434,14 @@ _write_fallbacks() { # _write_fallbacks <cfg> <provider> <model> <thinking> [eff
     return 0
 }
 
+# K6b: the REAL model id a RUNNING session asks the proxy for, read from its live config; empty =
+# a spoofed session. Real entries are quoted and are neither a claude-* spoof/classifier name nor a
+# la-fallback-* entry. --swap-model uses it: the claude process keeps asking for ITS id.
+_cfg_real_model_id() { # _cfg_real_model_id <cfgpath>
+    sed -n 's/^  - model_name: "\(.*\)"$/\1/p' "$1" | grep -v -E '^(claude-|la-fallback-)' | head -1
+    return 0
+}
+
 write_proxy_config() { # write_proxy_config <cfgpath> <provider> <model> <thinking> [effort] [temperature]
     local cfg="$1" prov="$2" model="$3" thinking="$4" effort="${5:-}" temperature="${6:-}"
     _available "$prov" || return 2
@@ -1479,7 +1487,8 @@ write_proxy_config() { # write_proxy_config <cfgpath> <provider> <model> <thinki
     # Spoofed mode: no change.
     local _real_entry=()
     if [[ "${LA_MODEL_NAMES:-spoofed}" == "real" ]]; then
-        _real_entry=("\"$model\"")
+        # LA_REAL_MODEL_ID: a --swap-model keeps the id the running session already asks for
+        _real_entry=("\"${LA_REAL_MODEL_ID:-$model}\"")
     fi
     _write_classifier_entry "$cfg" "$prov" "$key_env" || return 1
     # The exact spoof ids first, then the "claude-*" catch-all for subagent ids (same params). A
@@ -1888,6 +1897,15 @@ swap_model() { # swap_model <port> <alias> [force]
     [[ -n "$RV_NOTICE" ]] && echo "remote-session: --swap-model: $RV_NOTICE" >&2
     effort="$(python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"^\s+reasoning_effort: (\S+)", t, re.M); print(m.group(1) if m else "")' "$cfg")"
     temperature="$(python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"^\s+temperature: (\S+)", t, re.M); print(m.group(1) if m else "")' "$cfg")"
+    # K6b: the model-names mode belongs to the RUNNING session, not to the stored setting or the
+    # target: a real-mode claude keeps asking for its old id, so the rewritten config must still
+    # answer it (routed to the new target). Spoofed sessions: nothing changes.
+    LA_REAL_MODEL_ID="$(_cfg_real_model_id "$cfg")"
+    if [[ -n "$LA_REAL_MODEL_ID" ]]; then
+        export LA_MODEL_NAMES=real LA_REAL_MODEL_ID
+    else
+        export LA_MODEL_NAMES=spoofed; unset LA_REAL_MODEL_ID
+    fi
 
     # --- PRE-FLIGHT: prove the TARGET alone on a scratch port; nothing live is touched -------
     # 0.62.0 C5: the scratch proxy KEEPS the limiter (it books the target's provider bucket
@@ -2150,6 +2168,7 @@ if [[ "$MODE" == "launch" || "$MODE" == "swap-model" ]]; then
         esac
     fi
     export LA_MODEL_NAMES="$MODEL_NAMES"
+    unset LA_REAL_MODEL_ID   # only --swap-model sets it, from the running config
 fi
 
 # ---- launch ----------------------------------------------------------------

@@ -175,6 +175,45 @@ with open(os.environ['LAUNCH_ENV_DUMP'], 'w') as f:
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f'model names    : real ({self._row()[2]})', r.stdout)
 
+    # ---- --swap-model rewrites a LIVE config: the session keeps asking for ITS id ----
+    # (independent review of b6ec9c3f, item 4: a swap must not re-derive the mode from the
+    # stored setting / the new target — the running claude still asks the proxy for the old id)
+
+    def _bash(self, snippet, *args):
+        r = subprocess.run(['bash', '-c', f'source "$1"; shift; {snippet}', 'x',
+                            str(self.root / 'bin/library.sh'), *args],
+                           env=self.env, text=True, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_cfg_real_model_id_reads_the_running_config(self):
+        real = self._write_config('real')
+        spoofed = self._write_config('spoofed')
+        for name, text, want in (('real', real, self._row()[2]), ('spoofed', spoofed, '')):
+            with self.subTest(mode=name):
+                cfg = self.root / f'running-{name}.yaml'
+                cfg.write_text(text)
+                self.assertEqual(self._bash('_cfg_real_model_id "$1"', str(cfg)).strip(), want)
+        # a dedicated classifier writes quoted claude-sonnet-5 entries FIRST: not a real id
+        cfg = self.root / 'running-classifier.yaml'
+        cfg.write_text('  - model_name: "claude-sonnet-5"\n    litellm_params:\n' + real)
+        self.assertEqual(self._bash('_cfg_real_model_id "$1"', str(cfg)).strip(), self._row()[2])
+
+    def test_swap_keeps_the_running_sessions_real_id(self):
+        old = self._row()[2]
+        cfg = self.root / 'swapped.yaml'
+        env = dict(self.env, LA_MODEL_NAMES='real', LA_REAL_MODEL_ID=old)
+        prov = self._row()[1]
+        r = subprocess.run(['bash', '-c', 'source "$1"; write_proxy_config "$2" "$3" "$4" "$5"',
+                            'config', str(self.root / 'bin/library.sh'), str(cfg), prov,
+                            'some-vendor/the-new-target', 'true'],
+                           env=env, text=True, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = self._model_name_lines(cfg.read_text())
+        self.assertEqual(lines[0], f'  - model_name: "{old}"', 'the OLD id still answers, now routed to the new target')
+        self.assertIn('some-vendor/the-new-target', cfg.read_text())
+        self.assertNotIn('  - model_name: "some-vendor/the-new-target"', cfg.read_text())
+
 
 if __name__ == '__main__':
     unittest.main()
