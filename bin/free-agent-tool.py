@@ -1265,6 +1265,29 @@ def execute_plan(plan, full_prompt, env, policy, *, role=None, start_index=0,
     return "failed", None, attempts, 0
 
 
+def _lanes_error(prefs, lanes):
+    """Validate a pinned "lanes" list against the roster: None when fine, else the error
+    message. A lane name that matches nothing would silently dispatch unpinned (the same
+    trap as avoid_family, 2026-10-29): refuse and name the known ids. Shared by run() and
+    run_background() — a pinned background dispatch must face the SAME pool boundary
+    (2026-12-14, waypoint free-agent-dispatch-ladder: --background used to ignore lanes
+    entirely and always appended the unvetted local pool, so a pinned-but-exhausted
+    validator dispatch was silently served by an unvetted local)."""
+    if not lanes:
+        return None
+    known = {e.get("id") for e in prefs.get("order", [])}
+    excluded = {x.get("id") for x in prefs.get("exclusions") or []}
+    bad_excluded = [lane for lane in lanes if lane in excluded]
+    if bad_excluded:
+        return (f"lanes {bad_excluded} are excluded from the dispatch ladder "
+                "(prefs.exclusions) — not pinnable")
+    unknown = [lane for lane in lanes if lane not in known]
+    if unknown:
+        return (f"lanes {unknown} match no curated dispatch entry "
+                f"(known: {', '.join(sorted(known)) or 'none'}) — run free-agent-tool.py --list")
+    return None
+
+
 def run(input_data, env, out_path=None) -> int:
     prompt = input_data.get("prompt", "")
     if not prompt:
@@ -1301,22 +1324,10 @@ def run(input_data, env, out_path=None) -> int:
               file=sys.stderr)
         return 1
     lanes = input_data.get("lanes")
-    if lanes:
-        known = {e.get("id") for e in prefs.get("order", [])}
-        excluded = {x.get("id") for x in prefs.get("exclusions") or []}
-        bad_excluded = [lane for lane in lanes if lane in excluded]
-        if bad_excluded:
-            print(json.dumps({"error": f"lanes {bad_excluded} are excluded from the dispatch "
-                                       "ladder (prefs.exclusions) — not pinnable"}), file=sys.stderr)
-            return 1
-        unknown = [lane for lane in lanes if lane not in known]
-        if unknown:
-            # a lane name that matches nothing would silently dispatch unpinned (the same
-            # trap as avoid_family, 2026-10-29): refuse and name the known ids
-            print(json.dumps({"error": f"lanes {unknown} match no curated dispatch entry "
-                                       f"(known: {', '.join(sorted(known)) or 'none'}) — run "
-                                       "free-agent-tool.py --list"}), file=sys.stderr)
-            return 1
+    lanes_err = _lanes_error(prefs, lanes)
+    if lanes_err:
+        print(json.dumps({"error": lanes_err}), file=sys.stderr)
+        return 1
     pinned = bool(lanes)
     allow_unvetted = env.get("FA_DISPATCH_ALLOW_UNVETTED") == "1"
     order, role_matched, family_avoided = degraded_candidates(
@@ -1709,12 +1720,21 @@ def run_background(input_data, env, run_dir, resume=False, extend=None):
                 print(json.dumps({"error": str(exc)}), file=sys.stderr)
                 return 2
             avoid = (input_data or {}).get("avoid_family")
+            lanes = (input_data or {}).get("lanes")
+            lanes_err = _lanes_error(prefs, lanes)
+            if lanes_err:
+                print(json.dumps({"error": lanes_err}), file=sys.stderr)
+                return 2
+            pinned = bool(lanes)
+            allow_unvetted = env.get("FA_DISPATCH_ALLOW_UNVETTED") == "1"
             order, _role_matched, _family_avoided = degraded_candidates(
                 prefs, env, role=role, avoid_family=avoid,
-                # the same ladder run() builds: the local fallback list rides here too
-                # (train-2 E3, 2026-11-29) — without it --background's plan silently lacks
-                # every csl-registered local model
-                local_fallback=True)
+                # the same ladder run() builds (free-agent-dispatch-ladder, 2026-12-14):
+                # unpinned background dispatches keep the local fallback list (train-2 E3,
+                # 2026-11-29), but a PINNED dispatch ends at the pool boundary instead of
+                # being silently served by an unvetted local, unless
+                # FA_DISPATCH_ALLOW_UNVETTED=1 explicitly opts in
+                local_fallback=(allow_unvetted or not pinned), lanes=lanes)
             if not order:
                 print(json.dumps({"error": "no dispatch model is available (no keys, no local "
                                            "weights) — run free-agent-tool.py --list"}),
@@ -1731,6 +1751,10 @@ def run_background(input_data, env, run_dir, resume=False, extend=None):
     except (OSError, ValueError, KeyError) as err:
         print(json.dumps({"error": f"background run cannot start: {err}"}), file=sys.stderr)
         return 2
+    # resume reloads input_data from the plan doc, so derive the pin AFTER the branch
+    lanes = (input_data or {}).get("lanes")
+    pinned = bool(lanes)
+    allow_unvetted = env.get("FA_DISPATCH_ALLOW_UNVETTED") == "1"
     events_fh = open(events_path, "a", encoding="utf-8")
 
     def on_event(rec):
@@ -1744,12 +1768,25 @@ def run_background(input_data, env, run_dir, resume=False, extend=None):
     events_fh.close()
     if status == "ok" and result is not None:
         result["status"] = "ok"
+        # the same substitution fields run() emits, so a silent pool crossing cannot hide
+        # in a background run either (free-agent-dispatch-ladder, 2026-12-14)
+        result["requested"] = lanes
+        result["served_by"] = result.get("model_used")
+        result.setdefault("pool", "curated")
+        result["substituted"] = (result["pool"] == "unvetted"
+                                 or bool(pinned and lanes and result.get("model_used") not in lanes))
     elif status == "decision_needed":
         result = {"status": "decision_needed", "remaining": remaining, "attempts": attempts,
                   "resume": f"free-agent-tool.py --resume {rd} --extend 30m"}
     else:
         result = {"error": "every dispatch preference failed", "status": "failed",
                   "attempts": attempts}
+        # free-agent-dispatch-ladder (2026-12-14): a pinned background dispatch that
+        # exhausts its lanes ends at the pool boundary and says so — never a silent
+        # unvetted fallback (the plan above already excludes the pool unless opted in)
+        if pinned and not allow_unvetted:
+            result["reason"] = "pool-boundary"
+            print("FA_STATUS: FAILED pool-boundary", file=sys.stderr)
     result["attachments"] = attachments
     allowed = exhausted(attempts, plan, policy)
     result["paid_fallback_allowed"] = allowed
