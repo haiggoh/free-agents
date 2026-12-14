@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.83.2] — 2026-12-14 — MCP toggle honored in blind-trust auto-mode (servers actually load)
+
+### Fixed
+- **`bin/remote-session.sh`: `LA_REMOTE_ENABLE_MCP=1` now binds in blind-trust auto-mode
+  (state 0).** The launch gate required `AUTO_MODE_STATE != 0` on top of the toggle, so the
+  default lane stripped every MCP server with `--strict-mcp-config --mcp-config
+  '{"mcpServers":{}}'` while the `--dry-run` banner printed "ENABLED (blind-trust mode —
+  mcp__* allowlisted in generated settings)" and the generated blind-trust settings did
+  carry the `mcp__*` rules — banner and launch disagreed, and `/mcp` showed "No MCP servers
+  loaded" in every blind-trust session (incident 2026-12-13/14, graphify MCP setup). The
+  toggle is an explicit env/picker opt-in; without it the stripped default is unchanged in
+  every auto-mode state (measured: tool definitions dominate prefill). Seven seam tests pin
+  the captured claude argv and the dry-run banner: toggle in blind-trust (red before the
+  fix) and classifier mode, default-off in both modes plus an explicit `=0`, the exact empty
+  server list, and banner/launch consistency both ways — test-adequacy gaps hardened after
+  an out-of-family QC pass (Gemini 3.8 Flash).
+
 ## [0.83.1] — 2026-12-14 — re-vendor watch kit from run-to-completion 1.17.3 (--stall with --file-regex)
 
 ### Changed
