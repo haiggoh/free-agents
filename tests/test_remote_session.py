@@ -331,6 +331,83 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
         self.assertEqual(os.path.realpath(state['fallback']['FA_PRE_TRUST_TARGET'] or ''),
                          os.path.realpath(str(target)))
 
+    # ---- 0.83.1 MCP launch gate: the toggle must survive blind-trust -----------------
+    # Incident 2026-12-13/14: the dry-run banner printed "ENABLED (blind-trust mode —
+    # mcp__* allowlisted in generated settings)" while the launch still passed
+    # --strict-mcp-config with an empty server list, so /mcp showed "No MCP servers
+    # loaded" in every blind-trust session no matter what the toggle said.
+
+    def _claude_argv(self):
+        return [json.loads(line) for line in (self.root / 'claude-argv').read_text().splitlines()]
+
+    def test_mcp_toggle_loads_servers_even_in_blind_trust(self):
+        self._stub_full_launch()
+        self.env['LA_REMOTE_ENABLE_MCP'] = '1'
+        result = self.run_launch('gemini-flash', '--prompt', 'hi', cwd=self._target())
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        argv = self._claude_argv()[0]
+        self.assertNotIn('--strict-mcp-config', argv,
+                         'the toggle must survive blind-trust: ' + str(argv))
+        self.assertNotIn('--mcp-config', argv, str(argv))
+
+    def test_mcp_toggle_loads_servers_in_classifier_mode(self):
+        self._stub_full_launch()
+        self.env['LA_REMOTE_ENABLE_MCP'] = '1'
+        result = self.run_launch('gemini-flash', '-a', '--prompt', 'hi', cwd=self._target())
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        argv = self._claude_argv()[0]
+        self.assertNotIn('--strict-mcp-config', argv, str(argv))
+        self.assertNotIn('--mcp-config', argv, str(argv))
+
+    def test_mcp_default_off_keeps_strict_config(self):
+        # The stripped default is deliberate (measured: tool defs dominate prefill);
+        # without the toggle the servers stay off in every auto-mode state.
+        self._stub_full_launch()
+        self.env.pop('LA_REMOTE_ENABLE_MCP', None)
+        result = self.run_launch('gemini-flash', '--prompt', 'hi', cwd=self._target())
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        argv = self._claude_argv()[0]
+        self.assertIn('--strict-mcp-config', argv, str(argv))
+        self.assertIn('--mcp-config', argv, str(argv))
+        self.assertEqual(argv[argv.index('--mcp-config') + 1], '{"mcpServers":{}}', str(argv))
+
+    def test_dry_run_banner_matches_launch_gate_in_blind_trust(self):
+        # The banner is the user-visible promise; it must agree with the argv behavior.
+        self.env['LA_REMOTE_ENABLE_MCP'] = '1'
+        result = self.run_cli('--dry-run', 'gemini-flash')
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertRegex(result.stdout, r'mcps\s+: ENABLED')
+
+    def test_mcp_explicit_zero_keeps_strict_config(self):
+        # The toggle is read as an integer: an explicit 0 must behave like unset
+        # (a truthiness mutation would load servers for anyone who exported =0).
+        self._stub_full_launch()
+        self.env['LA_REMOTE_ENABLE_MCP'] = '0'
+        result = self.run_launch('gemini-flash', '--prompt', 'hi', cwd=self._target())
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        argv = self._claude_argv()[0]
+        self.assertIn('--strict-mcp-config', argv, str(argv))
+        self.assertIn('--mcp-config', argv, str(argv))
+
+    def test_mcp_default_off_in_classifier_mode(self):
+        # Default-off must hold outside blind-trust too (QC finding 1: the
+        # `|| AUTO_MODE_STATE != 0` mutation previously stayed green).
+        self._stub_full_launch()
+        self.env.pop('LA_REMOTE_ENABLE_MCP', None)
+        result = self.run_launch('gemini-flash', '-a', '--prompt', 'hi', cwd=self._target())
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        argv = self._claude_argv()[0]
+        self.assertIn('--strict-mcp-config', argv, str(argv))
+        self.assertIn('--mcp-config', argv, str(argv))
+
+    def test_dry_run_banner_disabled_without_toggle(self):
+        # The other half of the banner contract: without the toggle the dry run
+        # must NOT promise ENABLED (QC finding 4).
+        self.env.pop('LA_REMOTE_ENABLE_MCP', None)
+        result = self.run_cli('--dry-run', 'gemini-flash')
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertRegex(result.stdout, r'mcps\s+: DISABLED')
+
     def test_dry_run_reports_pre_trust_and_writes_nothing(self):
         target = self._target()
         cfg_before = (self.cfgdir / '.claude.json').read_bytes()
