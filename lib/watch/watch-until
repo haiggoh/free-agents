@@ -15,7 +15,10 @@ Predicates (exactly one):
     --git-tag REPO TAG              plain `git ls-remote --tags origin refs/tags/TAG` (NO ^{deref},
                                     so lightweight AND annotated tags both match)
     --git-refs-change REPO          any ref of origin differs from the first snapshot
-    --file-regex PATH REGEX         file exists and matches
+    --file-regex PATH REGEX [--stall MIN]   file exists and matches; with --stall MIN the file
+                                    unchanged for MIN minutes fires as STALL (exit 4) — no 30m
+                                    floor here (obs 0237 was transcripts): a log's silence is a
+                                    wake-up signal, the kill lives in the ship watchdog
     --port-listen PORT              something LISTENs on 127.0.0.1:PORT
     --pid-exit PID [--proc-start EPOCH]   process gone (or pid reused: start epoch differs)
     --session-progress SESSION_ID (--regex R | --stall MIN) [--proxy-log PATH]
@@ -160,27 +163,42 @@ def make_git_refs_probe(repo):
     return probe
 
 
-def make_file_regex_probe(path, pattern):
+def make_file_regex_probe(path, pattern, stall_s=None):
     # MULTILINE: ^ and $ anchor at line boundaries, not only at file start/end — a log line
     # 'READY: x' anywhere in the file must match '^READY: ' (inline (?m) patterns unaffected)
     rx = re.compile(pattern, re.MULTILINE)
+    state = {"last": None, "change_time": None}
 
-    def probe(_now):
+    def probe(now):
         p = Path(path)
         try:
             text = p.read_text(errors="replace")
             st = p.stat()
         except OSError:
             return ProbeResult(False, False, None, f"{path} not readable yet", False)
+        sig = (st.st_size, st.st_mtime)
+        if stall_s is not None:
+            if state["last"] is None:
+                state["last"] = sig
+                # a file whose mtime is already old has been idle since that mtime
+                state["change_time"] = min(now, st.st_mtime)
+            elif sig != state["last"]:
+                state["last"] = sig
+                state["change_time"] = now
         m = rx.search(text)
         if m:
             ls = text.rfind("\n", 0, m.start()) + 1
             le = text.find("\n", m.start())
             matched = text[ls:] if le == -1 else text[ls:le]
             ev = f"{path} matches {pattern!r} — matched line: {matched!r}"
-        else:
-            ev = f"{path} present, {pattern!r} not yet matched"
-        return ProbeResult(bool(m), False, (st.st_size, st.st_mtime), ev, False)
+            return ProbeResult(True, False, sig, ev, False)
+        if stall_s is not None:
+            idle = now - state["change_time"]
+            if idle >= stall_s:
+                return ProbeResult(True, True, sig,
+                                   f"{path} unchanged for {idle:.0f}s (>= {stall_s:g}s)", False)
+        ev = f"{path} present, {pattern!r} not yet matched"
+        return ProbeResult(False, False, sig, ev, False)
     return probe
 
 
@@ -379,6 +397,26 @@ def self_test():
         check("file-regex control silent",
               not make_file_regex_probe(str(f), "absent")(time.time()).detected)
 
+        sf = tmp / "stall.log"
+        sf.write_text("progress\n")
+        old = time.time() - 3600
+        os.utime(sf, (old, old))
+        p = make_file_regex_probe(str(sf), "DONE", stall_s=60.0)(time.time())
+        check("file-regex stall fires as STALL on a silent file", p.detected and p.stall, repr(p))
+        check("file-regex stall evidence names the window", "unchanged for" in p.evidence, p.evidence)
+        p = make_file_regex_probe(str(sf), "progress", stall_s=60.0)(time.time())
+        check("file-regex match beats stall (DETECTED, not STALL)", p.detected and not p.stall, repr(p))
+        cf = tmp / "changing.log"
+        cf.write_text("v1\n")
+        cpr = make_file_regex_probe(str(cf), "DONE", stall_s=60.0)
+        t0 = time.time()
+        cpr(t0)
+        cf.write_text("v2\n")
+        os.utime(cf, (t0 + 120, t0 + 120))
+        p = cpr(t0 + 30)
+        check("file-regex stall control: a changed file is not stalled",
+              not p.detected and not p.stall, repr(p))
+
         s = socket.socket()
         s.bind(("127.0.0.1", 0))
         s.listen(1)
@@ -464,6 +502,9 @@ def build_parser():
                "  # fail-fast on a dispatch log, terminal states only: DETECTED-FAILED vs DETECTED-DONE\n"
                "  watch-until --file-regex /tmp/dispatch.log 'FA_STATUS: (FAILED|DONE)' --deadline 2h\n"
                "\n"
+               "  # wake on a silent ship log (a hang prints no marker), still ending on EXIT:\n"
+               "  watch-until --file-regex /tmp/ship.log '^EXIT:' --stall 10 --deadline 90m\n"
+               "\n"
                "  # always bounded: --deadline caps every run; the harness/run_in_background\n"
                "  # notification is the wake-up, never a per-poll loop",
         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -494,7 +535,8 @@ def build_parser():
                    help="with --pid-exit: expected start epoch; a differing one means pid reuse")
     p.add_argument("--regex", default=None, help="with --session-progress: detect this regex")
     p.add_argument("--stall", default=None,
-                   help="with --session-progress: MINUTES without transcript growth = STALL (exit 4)")
+                   help="with --session-progress (>=30m) or --file-regex: MINUTES without transcript "
+                        "growth / file change = STALL (exit 4)")
     p.add_argument("--proxy-log", default=None,
                    help="with --session-progress --stall: proxy log to diagnose the stall from")
     return p
@@ -521,16 +563,21 @@ def main(argv=None):
         parser.error("need 0 < min-interval <= max-interval and a positive deadline")
     if args.session_progress and bool(args.regex) == bool(args.stall):
         parser.error("--session-progress needs exactly one of --regex or --stall")
-    if args.stall is not None and stall_s < 30 * 60 and not os.environ.get("WATCH_UNTIL_ALLOW_SMALL_STALL"):
-        parser.error("--stall must be at least 30 (minutes) — the shipped stall threshold; "
-                     "smaller values bypass it (obs 0237). Use watch-until --session-progress.")
+    if args.stall is not None and not (args.session_progress or args.file_regex):
+        parser.error("--stall needs --session-progress or --file-regex")
+    if args.session_progress and args.stall is not None and stall_s < 30 * 60 \
+            and not os.environ.get("WATCH_UNTIL_ALLOW_SMALL_STALL"):
+        parser.error("--stall with --session-progress must be at least 30 (minutes) — the shipped "
+                     "stall threshold; smaller values bypass it (obs 0237)")
+    if args.file_regex and args.stall is not None and stall_s <= 0:
+        parser.error("--stall with --file-regex must be positive")
 
     if args.git_tag:
         probe = make_git_tag_probe(args.git_tag[0], args.git_tag[1])
     elif args.git_refs_change:
         probe = make_git_refs_probe(args.git_refs_change[0])
     elif args.file_regex:
-        probe = make_file_regex_probe(args.file_regex[0], args.file_regex[1])
+        probe = make_file_regex_probe(args.file_regex[0], args.file_regex[1], stall_s=stall_s)
     elif args.port_listen is not None:
         probe = make_port_probe(args.port_listen)
     elif args.pid_exit is not None:
