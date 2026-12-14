@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.83.5] — 2026-12-14 — every door meets the dependency floor: one generic POSIX door, REASON/WORKS at the base floor (Python 3.9 / bash 3.2 / no Command Line Tools)
+
+Plan 2026-12-09-floor-rollout Task 7 (free-agents, the biggest instance: 125 audited doors). Measured on the pre-fix tree at the base floor: every Python door CRASHed with `env: python3: No such file or directory` (or `bash: python3: command not found` under the hooks), the sh hooks exit-0'd with no output (SILENT), and the bash-4 launchers died on `config-lib: la_load_config requires bash 4+`.
+
+### Added
+- **`bin/fa-door` — the generic floor door** (`sh bin/fa-door [--hook] <entry> [args...]`), POSIX sh, bash 3.2 safe: symlink-safe ROOT chase (readlink → `ls -l` fallback, hop cap, bare-relative join), a kit guard naming the reinstall route, `requires:`-header routing (`python>=N` → `door_need_python` with a private-uv reuse and a TTY-only pinned-uv offer once per session; `bash>=N` → re-exec under a modern bash when present, else ONE reason naming `brew install bash`). Hook mode: ONE reason once per session on stdout, exit 0 (the session never breaks, curl is never invoked); a legit no-op prints an all-clear line once per session instead of exiting SILENT. `tests/test_doors.py` (11 tests) + `tests/test_doors.sh` (one floor probe per hooks.json command, CLI and bash-4 doors, via-symlink / broken-install / bare-relative-link, floor-story guard) pin it — RED first (0/11 tests, 35 FAIL probes on the old tree) and mutation-checked (unrouting a hook, stripping a `requires:` header).
+- **Vendored door kit** `lib/door/` from run-to-completion 1.17.4 (`door-kit vendor --kit door .`), drift-gated by `bin/door-kit check .` at ship time, plus the `bin/door-kit` shim.
+
+### Changed
+- **All 25 `hooks/hooks.json` commands route through the door** (`sh "…/bin/fa-door" --hook <entry>`), one documented exception: `budget-wall-spool.sh` stays a direct fork-free `bash` invocation (StopFailure's ~100 ms teardown window is measured and pinned) and is now its own door — pure builtins plus one all-clear per session.
+- **`requires:` headers** on the 12 bash-4 internals (config store, launchers, installer scripts) and the 4 unlisted-door findings, each naming `bin/fa-door` — the door-first marker, so no 3.2 rewrite.
+- **`rtc-ship.json` declares the floors**: `python_floor: "3.9"` and `shell_floor: "3.2"` with the DOOR tests as the floor commands; the main gate also runs `python3 tests/test_doors.py`.
+- **`scripts/build-portable.py`** (TRANSFORM_VERSION 2): per-hook filtering keeps the key-free `hooks/` entries (bin/ entries and the host-only takeover feature stay dropped) with the door rewritten to `door/fa-door`; portable now ships the door + `lib/door/`.
+- **README gains `## Requirements and floor`** — the door table (needs / on the floor / root-free route) and the one-line verdict: **partial** — every door WORKS or prints ONE reason, but the bash-4 launcher family genuinely needs a modern bash, which the base floor lacks.
+
+### Fixed
+- **Dispatch ladder (waypoint `free-agent-dispatch-ladder`): a pinned `--background` dispatch is no longer silently served by an unvetted local.** `run_background()` ignored `lanes` entirely and always appended the unvetted local pool, so a pinned-but-exhausted validator dispatch fell back to an unvetted local (RED-verified against HEAD: plan `['A','B','local-…']`, rc 0). Now the pin is honoured (shared `_lanes_error()` validation), the unvetted pool needs `FA_DISPATCH_ALLOW_UNVETTED=1`, exhaustion ends `FA_STATUS: FAILED pool-boundary`, and the background envelope carries `requested`/`served_by`/`pool`/`substituted`.
+- **Portable closure respected**: shipped skill docs keep referencing paths that exist in the portable tree (a `${CLAUDE_PLUGIN_ROOT}/bin/…` reference would break `test_portable_closure_complete_and_no_escapes`).
+
 ## [0.83.3] — 2026-12-14 — plugin-state guard softened: reads are never blocked, only owned-plugin edits are denied (third-party and housekeeping nudge), the deny names its target and the source checkout
 
 Replaying all 95 real denials from past transcripts through the 0.83.0 guard showed 64 still denied and **none of them a write**: every one was a read (`audit-scan.py` run from the cache, `json.load` of `installed_plugins.json`).
