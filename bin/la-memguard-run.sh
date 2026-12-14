@@ -1,3 +1,4 @@
+# requires: bash>=4 (door: bin/fa-door) — internal entry reached through the door wrapper or its launcher, not a standalone floor door
 # shellcheck shell=bash
 # la-memguard-run.sh — sourced by the local launchers (not executable on its own).
 #

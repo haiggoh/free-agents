@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# requires: python>=3.9 (door: bin/fa-door) — internal entry reached through the door wrapper or its launcher, not a standalone floor door
 """takeover_watch.py — launchd WatchPaths agent for budget-wall spools (R4 plan Task 4, D5).
 
 Installs com.haiggoh.free-agents.takeover-watch: launchd runs the runner shim whenever

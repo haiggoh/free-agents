@@ -81,4 +81,15 @@ f="$d/$$.json"
         printf '%s\n' "$line"
     done
 } > "$f"
+# Floor contract (plan 2026-12-09, Task 7): this hook is a pure-bash builtins job that works
+# at the base floor (no Python, no CLT), and it must never classify SILENT (exit 0 + empty
+# stdout). ONE line per session — `[ -e ]`, printf and `:` are builtins and the marker write
+# happens once, so the ~100 ms StopFailure teardown window keeps every fork out of the hot
+# path (measured 2026-11-19/20; the fork-free pin also keeps hooks.json invoking this script
+# DIRECTLY under bash — a sh door wrapper would add one fork, so the script IS its own door).
+_spool_mark=${TMPDIR:-/tmp}/fa-spool-clear-$PPID
+if [ ! -e "$_spool_mark" ]; then
+    printf 'free-agents: budget-wall-spool — spooled with bash builtins only (works at the base floor, no dependency)\n'
+    : > "$_spool_mark" 2>/dev/null
+fi
 exit 0

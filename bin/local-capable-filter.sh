@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: bash>=4 (door: bin/fa-door) — launcher-store internals: run through the door, which re-execs under a modern bash or prints one reason
 # local-capable-filter.sh — classify remote roster rows by whether they could reasonably run
 # locally on THIS device (unified RAM on macOS/Linux, VRAM on CUDA — derived by
 # estimate-model-footprint.py from sysctl/nvidia-smi, never a hardcoded machine size).

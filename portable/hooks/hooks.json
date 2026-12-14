@@ -5,7 +5,26 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/offload-nudge.py\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/offload-nudge.py\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/transcript-identity.py\"",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/ensure-path-wrappers.sh\"",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/reap-holders.sh\"",
             "timeout": 5
           }
         ]
@@ -16,7 +35,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/session-title-prefix.py\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/session-title-prefix.py\"",
             "timeout": 30
           }
         ]
@@ -28,7 +47,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-own-endpoint.py\""
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-own-endpoint.py\""
           }
         ]
       },
@@ -37,7 +56,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-tool-owned-state.py\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-tool-owned-state.py\"",
             "timeout": 5
           }
         ]
@@ -47,7 +66,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/plan-route-guard.py\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/plan-route-guard.py\"",
             "timeout": 5
           }
         ]
@@ -57,7 +76,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/cloud-agent-intercept.py\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/cloud-agent-intercept.py\"",
             "timeout": 5
           }
         ]
@@ -67,7 +86,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/read-pages-guard.py\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/read-pages-guard.py\"",
             "timeout": 5
           }
         ]
@@ -79,7 +98,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/cloud-agent-intercept.py\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/cloud-agent-intercept.py\"",
             "timeout": 5
           }
         ]
@@ -89,7 +108,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/plan-route-guard.py\" --post-bash",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/plan-route-guard.py\" --post-bash",
             "timeout": 5
           }
         ]
@@ -100,8 +119,19 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/midstream-nudge.py\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/midstream-nudge.py\"",
             "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/door/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/release-run-holders.py\"",
+            "timeout": 30
           }
         ]
       }
