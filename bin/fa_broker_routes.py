@@ -67,7 +67,12 @@ def load_routes(catalog: Mapping[str, Any]) -> list[Route]:
         seen[name] = alias
         provider = entry.get("provider")
         model = str(entry.get("model") or alias)
-        upstream = f"{provider}/{model}" if provider else model
+        # M-A finding 1: exclusions-style catalog rows already carry "provider/model";
+        # never double the prefix (la_proxy_hooks.py:241 strips, does not duplicate)
+        if provider and not model.startswith(f"{provider}/"):
+            upstream = f"{provider}/{model}"
+        else:
+            upstream = model
         routes.append(
             Route(
                 name=name,

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import hmac
 import importlib.util
 import inspect
 import sys
@@ -22,13 +21,22 @@ GOOD = {"Authorization": f"Bearer {BROKER_KEY}", "Host": "127.0.0.1:4170"}
 
 
 def test_missing_or_wrong_credential_is_401():
-    assert fa_broker_security.check_inbound({}, BROKER_KEY, 10, 1000)[0] == 401
-    assert fa_broker_security.check_inbound({"Authorization": "Bearer wrong"}, BROKER_KEY, 10, 1000)[0] == 401
-    assert fa_broker_security.check_inbound({"x-api-key": "wrong"}, BROKER_KEY, 10, 1000)[0] == 401
+    host = {"Host": "127.0.0.1:4170"}
+    assert fa_broker_security.check_inbound(dict(host), BROKER_KEY, 10, 1000)[0] == 401
+    assert fa_broker_security.check_inbound(dict(host, Authorization="Bearer wrong"), BROKER_KEY, 10, 1000)[0] == 401
+    assert fa_broker_security.check_inbound(dict(host, **{"x-api-key": "wrong"}), BROKER_KEY, 10, 1000)[0] == 401
     assert fa_broker_security.check_inbound(GOOD, BROKER_KEY, 10, 1000) is None
-    assert fa_broker_security.check_inbound({"x-api-key": BROKER_KEY, "Host": "127.0.0.1:4170"}, BROKER_KEY, 10, 1000) is None
+    assert fa_broker_security.check_inbound(dict(host, **{"x-api-key": BROKER_KEY}), BROKER_KEY, 10, 1000) is None
     # empty configured key must fail closed, not match an empty header
-    assert fa_broker_security.check_inbound({"Authorization": ""}, "", 10, 1000)[0] == 401
+    assert fa_broker_security.check_inbound(dict(host, Authorization=""), "", 10, 1000)[0] == 401
+
+
+def test_host_origin_body_checked_before_credentials():
+    # M-A finding 4: no credential at all must still get 421/403/413, never an
+    # auth-oracle 401 that reveals whether a guessed key is correct
+    assert fa_broker_security.check_inbound({}, BROKER_KEY, 10, 1000)[0] == 421
+    assert fa_broker_security.check_inbound({"Origin": "http://evil.example", "Host": "127.0.0.1:4170"}, BROKER_KEY, 10, 1000)[0] == 403
+    assert fa_broker_security.check_inbound({"Host": "127.0.0.1:4170"}, BROKER_KEY, 1001, 1000)[0] == 413
 
 
 def test_credential_compared_with_compare_digest():
@@ -77,6 +85,8 @@ def test_planted_key_never_reaches_upstream():
     assert "x-api-key" not in {k.lower() for k in scrubbed}
     assert "cookie" not in {k.lower() for k in scrubbed}
     assert not any(k.lower().startswith("x-forwarded-") for k in scrubbed)
-    assert scrubbed["Host"] == "127.0.0.1:4170"
+    # M-A finding 3: the inbound loopback Host must NOT be forwarded upstream
+    assert "host" not in {k.lower() for k in scrubbed}
     assert scrubbed["Anthropic-Version"] == "2023-06-01"
-    assert hmac.compare_digest(BROKER_KEY.encode(), BROKER_KEY.encode())
+    # M-A finding 8: the broker key itself must never survive scrubbing
+    assert BROKER_KEY not in str(scrubbed.values())

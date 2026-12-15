@@ -23,7 +23,7 @@ PAID_OPUS = Route(name="claude-opus-5-5", label="Opus", kind="paid", upstream="c
 ROUTES = {r.name: r for r in (FREE, FREE2, PAID_OPUS)}
 
 
-def binder(strict_free=False, aux=FREE):
+def binder(aux=FREE):
     # strict_free is a route_for() argument per the plan signature, not constructor state
     return fa_broker_binding.Binder(aux_free_route=aux)
 
@@ -51,26 +51,67 @@ def test_paid_model_without_binding_stays_paid():
 def test_session_less_aux_policy():
     body = {"messages": [], "max_tokens": 2248, "stream": False}
     # non-strict: the aux request follows its model's own route
-    d = binder(strict_free=False).route_for("claude-opus-5-5", None, body, ROUTES, False)
+    d = binder().route_for("claude-opus-5-5", None, body, ROUTES, False)
     assert d.route is PAID_OPUS and d.reason == "aux-default"
     # strict-free: aux goes to the free aux route, never paid (Review Focus 1)
-    d = binder(strict_free=True).route_for("claude-opus-5-5", None, body, ROUTES, True)
+    d = binder().route_for("claude-opus-5-5", None, body, ROUTES, True)
     assert d.route is FREE and d.reason == "aux-free"
 
 
 def test_non_aux_session_less_under_strict_free_refuses():
     body = {"messages": [], "max_tokens": 4096, "stream": True, "tools": []}
-    decision = binder(strict_free=True).route_for("claude-opus-5-5", None, body, ROUTES, True)
+    decision = binder().route_for("claude-opus-5-5", None, body, ROUTES, True)
     assert decision.route is None
     assert 400 <= decision.status < 500
 
 
 def test_unknown_session_rebinds_from_free_model_name():
     # broker restart: the binding table is empty, the session id is unknown, but the
-    # model name still routes to the free route (Review Focus 4)
+    # model name still routes to the free route AND re-binds the session (Review Focus 4)
     b = binder()
     decision = b.route_for(FREE.name, "unknown-session", {}, ROUTES, False)
     assert decision.route is FREE and decision.reason == "model"
+    followup = b.route_for("claude-opus-5-5", "unknown-session", {}, ROUTES, False)
+    assert followup.route is FREE and followup.reason == "bound"
+
+
+def test_strict_free_refuses_unbound_paid_session():
+    # M-A finding 5: an attributed (session-id) paid request that is NOT bound to a
+    # free route must be refused under strict-free, never sent to JoyIA
+    decision = binder().route_for("claude-opus-5-5", "sess-new", {}, ROUTES, True)
+    assert decision.route is None and decision.status == 403
+
+
+def test_bound_session_claude_subagent_names_follow_binding():
+    # M-A finding 6: any claude-* name from a bound session follows the bound route
+    b = binder()
+    b.route_for(FREE.name, "sess-1", {}, ROUTES, False)
+    decision = b.route_for("claude-3-5-haiku-20241022", "sess-1", {}, ROUTES, False)
+    assert decision.route is FREE and decision.reason == "bound"
+
+
+def test_binder_concurrent_bindings_are_isolated():
+    import threading
+
+    b = binder()
+    errors = []
+
+    def work(i):
+        try:
+            route = FREE if i % 2 == 0 else FREE2
+            for _ in range(50):
+                b.route_for(route.name, f"s{i}", {}, ROUTES, False)
+                decision = b.route_for("claude-opus-5-5", f"s{i}", {}, ROUTES, False)
+                assert decision.route is route, (i, decision)
+        except AssertionError as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors, errors
 
 
 def test_two_sessions_interleaved_keep_separate_bindings():
@@ -82,7 +123,7 @@ def test_two_sessions_interleaved_keep_separate_bindings():
 
 
 def test_strict_free_without_configured_aux_route_refuses():
-    decision = binder(strict_free=True, aux=None).route_for("claude-opus-5-5", None, {"max_tokens": 2248}, ROUTES, True)
+    decision = binder(aux=None).route_for("claude-opus-5-5", None, {"max_tokens": 2248}, ROUTES, True)
     assert decision.route is None and 400 <= decision.status < 500
 
 

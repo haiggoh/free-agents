@@ -115,3 +115,58 @@ def test_writes_nothing_live(tmp_path):
     assert proc.returncode != 0
     assert "configLibrary" in proc.stderr
     assert not live.exists()
+
+
+def test_cli_refuses_case_variant_configlibrary_path(tmp_path):
+    # M-A finding 7: APFS is case-insensitive — the guard must be too
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps(CATALOG))
+    keyfile = tmp_path / "key"
+    keyfile.write_text("BROKER-KEY-XYZ\n")
+    keyfile.chmod(0o600)
+    live = tmp_path / "Claude-3p" / "configlibrary" / "entry.json"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(REPO / "bin" / "fa_broker_entry.py"),
+            "--catalog", str(catalog),
+            "--default", str(REPO / "tests" / "fixtures" / "default_entry.sample.json"),
+            "--base-url", "http://127.0.0.1:4170",
+            "--key-file", str(keyfile),
+            "--cred-kind", "static",
+            "--out", str(live),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode != 0
+    assert not live.exists()
+
+
+def test_cli_output_file_is_mode_600(tmp_path):
+    # M-A finding 2: the rendered entry embeds the broker key — never world-readable
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps(CATALOG))
+    keyfile = tmp_path / "key"
+    keyfile.write_text("BROKER-KEY-XYZ\n")
+    keyfile.chmod(0o600)
+    out = tmp_path / "entry.json"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(REPO / "bin" / "fa_broker_entry.py"),
+            "--catalog", str(catalog),
+            "--default", str(REPO / "tests" / "fixtures" / "default_entry.sample.json"),
+            "--base-url", "http://127.0.0.1:4170",
+            "--key-file", str(keyfile),
+            "--cred-kind", "static",
+            "--out", str(out),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert out.exists()
+    assert out.stat().st_mode & 0o777 == 0o600

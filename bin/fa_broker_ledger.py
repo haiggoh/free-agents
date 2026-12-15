@@ -22,9 +22,11 @@ ALLOWED_KEYS = frozenset(
     {"ts", "session_id", "model", "route", "kind", "served_by", "in_tokens", "out_tokens", "status"}
 )
 
-# Credential shapes and anything that could smuggle prompt text or a second row.
-_FORBIDDEN_VALUE = re.compile(r"(?i)(sk-[A-Za-z0-9]|bearer\s|api[-_]?key|password)|[\n\r{}\"']")
-_MAX_VALUE_LEN = 512
+# Credential shapes, and an allow-list for string values: route/model/session
+# identifiers are [A-Za-z0-9_.:/@+-] only, so clean prompt prose (spaces,
+# punctuation) cannot be smuggled through any field either (M-A finding 9).
+_FORBIDDEN_VALUE = re.compile(r"(?i)(sk-[A-Za-z0-9]|bearer\s|api[-_]?key|password)")
+_ALLOWED_VALUE = re.compile(r"^[A-Za-z0-9_.:/@+-]{0,512}$")
 
 
 def _validate(row: dict) -> None:
@@ -34,7 +36,7 @@ def _validate(row: dict) -> None:
         if not isinstance(value, (str, int, float)) and value is not None:
             raise ValueError(f"ledger field {key} has non-scalar value")
         if isinstance(value, str):
-            if len(value) > _MAX_VALUE_LEN or _FORBIDDEN_VALUE.search(value):
+            if _FORBIDDEN_VALUE.search(value) or not _ALLOWED_VALUE.match(value):
                 raise ValueError(f"ledger field {key} looks like a credential or prompt text; refusing to write")
 
 
