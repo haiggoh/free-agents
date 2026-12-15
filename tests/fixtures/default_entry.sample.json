@@ -1,0 +1,47 @@
+{
+  "authentication": "REDACTED",
+  "inferenceGatewayBaseUrl": "https://redacted.example.invalid/llmgw.joyia",
+  "inferenceCredentialHelper": "REDACTED-helper",
+  "inferenceCredentialHelperArgs": [
+    "REDACTED-arg"
+  ],
+  "inferenceCredentialKind": "REDACTED-kind",
+  "inferenceProvider": "gateway",
+  "inferenceModelPricingEnabled": true,
+  "modelPrefer1mContext": true,
+  "defaultModelEffort": "medium",
+  "coworkEgressAllowedHosts": [
+    "*"
+  ],
+  "disableDeploymentModeChooser": true,
+  "disableEssentialTelemetry": false,
+  "disableNonessentialTelemetry": false,
+  "inferenceModels": [
+    {
+      "name": "claude-sonnet",
+      "supports1m": true,
+      "prefer1m": true,
+      "anthropicFamilyTier": "sonnet",
+      "isFamilyDefault": true,
+      "maxEffort": "max"
+    },
+    {
+      "name": "claude-haiku",
+      "supports1m": true,
+      "prefer1m": false,
+      "anthropicFamilyTier": "haiku",
+      "isFamilyDefault": true,
+      "maxEffort": "max"
+    },
+    {
+      "name": "claude-opus-5-5",
+      "supports1m": true,
+      "prefer1m": true,
+      "behavesAs": "claude-opus-5-5",
+      "maxEffort": "max",
+      "labelOverride": "Claude Opus 5.5",
+      "anthropicFamilyTier": "opus",
+      "isFamilyDefault": true
+    }
+  ]
+}
