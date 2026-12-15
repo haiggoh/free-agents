@@ -24,13 +24,20 @@ sys.path.insert(0, str(REPO / 'bin'))
 import test_remote_session as trs  # noqa: E402
 import session_menu_state as sms   # noqa: E402
 
-GOLDEN_DRY = (REPO / 'tests/fixtures/model_names_golden_dry_run.txt').read_text()
+def _band(text):
+    # The proxy scan band is harness env (RemoteSessionTests pins 24141-24150 since d073f72a, so
+    # stub proxies never squat the real 4141-4190 band), not model-name output: compare it as a
+    # placeholder on BOTH sides, like the root and settings-file path below.
+    return re.sub(r'(proxy band\s+: )\d+-\d+', r'\1<BAND>', text)
+
+
+GOLDEN_DRY = _band((REPO / 'tests/fixtures/model_names_golden_dry_run.txt').read_text())
 GOLDEN_CFG = (REPO / 'tests/fixtures/model_names_golden_proxy.yaml').read_text()
 
 
 def _normalize(text, root):
     text = re.sub(r'\S*claude-blind-trust-settings-remote-\d+\.json', '<BLIND-TRUST-SETTINGS-FILE>', text)
-    return text.replace(str(root), '<ROOT>')
+    return _band(text.replace(str(root), '<ROOT>'))
 
 
 class ModelNameModeTests(trs.RemoteSessionTests):

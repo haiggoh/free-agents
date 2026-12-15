@@ -26,7 +26,14 @@ def test_bare_no_tty_prints_usage_exits_2():
 def test_smoke_command_works():
     """smoke <version> works through the wrapper."""
     MODULE_PATH = Path(__file__).resolve().parent.parent / "install" / "manage-rapid-mlx.py"
-    result = subprocess.run([sys.executable, str(MODULE_PATH), "smoke", RapidMLXManager.DEFAULT_VERSION],
+    # smoke needs a REAL installed environment. Pinning DEFAULT_VERSION made this fail on any
+    # machine that had moved past it (2026-12-15: 1.0.0 gone, 1.1.2-1.1.8 installed), so
+    # smoke the newest COMPLETE install the manager itself reports; none at all = skip, named.
+    complete = [v for v, _, state in RapidMLXManager().installed_versions() if state == "complete"]
+    if not complete:
+        import pytest
+        pytest.skip("no complete rapid-mlx environment installed on this machine")
+    result = subprocess.run([sys.executable, str(MODULE_PATH), "smoke", complete[0]],
                           capture_output=True, text=True)
     assert result.returncode == 0, f"Expected exit code 0, got {result.returncode}: {result.stderr}"
     assert "smoke_pass" in result.stdout

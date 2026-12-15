@@ -5,7 +5,9 @@
 #
 # door_need_uv: print the path of the pinned private uv and return 0 — installing it on first
 # use, but ONLY from an interactive terminal AND with the caller's DOOR_ALLOW_INSTALL=1 — or
-# print ONE stderr reason and return 1.
+# print ONE stderr reason and return 1. EVERY reason line carries a `needs <token>:` prefix
+# (including the TTY-gated one): that token is what floor-sandbox's classifier matches, so a
+# refusal without it classifies CRASH, never REASON.
 #
 # Env knobs (plus door.sh's DOOR_PROG / DOOR_INTERACTIVE / DOOR_ASSUME_TTY):
 #   DOOR_HOME        where the private uv lives      (default: ~/.local/share/door-kit)
@@ -42,7 +44,7 @@ door_need_uv() {  # print the path of the private pinned uv; 0 = path on stdout,
                   # 1 = not available (ONE reason on stderr)
   _uv_prog=${DOOR_PROG:-door}
   _uv_interactive=${DOOR_INTERACTIVE:-the setup command}
-  _uv_home=${DOOR_HOME:-$HOME/.local/share/door-kit}
+  _uv_home=${DOOR_HOME:-${HOME:-}/.local/share/door-kit}
   _uv_final=$_uv_home/uv-$DOOR_UV_VERSION/uv
 
   if [ -x "$_uv_final" ]; then
@@ -54,7 +56,7 @@ door_need_uv() {  # print the path of the private pinned uv; 0 = path on stdout,
   # interactive hook must never fetch anything) AND with the caller's explicit opt-in.
   if ! door_is_tty || [ "${DOOR_ALLOW_INSTALL:-}" != "1" ]; then
     printf '%s\n' \
-      "$_uv_prog: needs uv (fetched once, ~20 MB, no admin rights) — run $_uv_interactive" >&2
+      "$_uv_prog: needs uv: fetched once, ~20 MB, no admin rights — run $_uv_interactive" >&2
     return 1
   fi
 
@@ -64,7 +66,7 @@ door_need_uv() {  # print the path of the private pinned uv; 0 = path on stdout,
     _uv_fetcher=wget
   else
     printf '%s\n' \
-      "$_uv_prog: needs curl or wget to fetch uv once (neither is on PATH) — install one and retry, or run $_uv_interactive" >&2
+      "$_uv_prog: needs curl or wget: neither is on PATH, so uv cannot be fetched — install one and retry, or run $_uv_interactive" >&2
     return 1
   fi
 
@@ -87,14 +89,14 @@ door_need_uv() {  # print the path of the private pinned uv; 0 = path on stdout,
       ;;
     *)
       printf '%s\n' \
-        "$_uv_prog: no pinned uv build for $_uv_s/$_uv_m — open an issue, or run $_uv_interactive" >&2
+        "$_uv_prog: needs uv: no pinned build for $_uv_s/$_uv_m — open an issue, or run $_uv_interactive" >&2
       return 1
       ;;
   esac
 
   _uv_sha=$(_door_uv_sha_for "$_uv_triple") || {
     printf '%s\n' \
-      "$_uv_prog: no checksum-pinned uv build for $_uv_triple — open an issue, or run $_uv_interactive" >&2
+      "$_uv_prog: needs uv: no checksum-pinned build for $_uv_triple — open an issue, or run $_uv_interactive" >&2
     return 1
   }
 
@@ -104,7 +106,7 @@ door_need_uv() {  # print the path of the private pinned uv; 0 = path on stdout,
     _uv_sumer=sha256sum
   else
     printf '%s\n' \
-      "$_uv_prog: needs shasum or sha256sum on PATH to verify the uv download — install one and retry, or run $_uv_interactive" >&2
+      "$_uv_prog: needs shasum or sha256sum: neither is on PATH, so a uv download cannot be verified — install one and retry, or run $_uv_interactive" >&2
     return 1
   fi
 
@@ -117,7 +119,7 @@ door_need_uv() {  # print the path of the private pinned uv; 0 = path on stdout,
   rm -rf "$_uv_tmp"
   if ! mkdir -p "$_uv_tmp"; then
     printf '%s\n' \
-      "$_uv_prog: cannot create the download dir $_uv_tmp — check TMPDIR space and retry, or run $_uv_interactive" >&2
+      "$_uv_prog: needs a writable TMPDIR: cannot create $_uv_tmp — check space and retry, or run $_uv_interactive" >&2
     return 1
   fi
 
@@ -125,12 +127,12 @@ door_need_uv() {  # print the path of the private pinned uv; 0 = path on stdout,
     trap 'rm -rf "$_uv_tmp"' EXIT
     if [ "$_uv_fetcher" = curl ]; then
       curl -fsSL -o "$_uv_tmp/uv.tar.gz" "$_uv_url" || {
-        printf '%s\n' "$_uv_prog: could not download $_uv_url — check the network and retry, or run $_uv_interactive" >&2
+        printf '%s\n' "$_uv_prog: needs network: could not download $_uv_url — check the connection and retry, or run $_uv_interactive" >&2
         exit 1
       }
     else
       wget -qO- "$_uv_url" > "$_uv_tmp/uv.tar.gz" || {
-        printf '%s\n' "$_uv_prog: could not download $_uv_url — check the network and retry, or run $_uv_interactive" >&2
+        printf '%s\n' "$_uv_prog: needs network: could not download $_uv_url — check the connection and retry, or run $_uv_interactive" >&2
         exit 1
       }
     fi
@@ -142,11 +144,11 @@ door_need_uv() {  # print the path of the private pinned uv; 0 = path on stdout,
     if [ "$_uv_got" != "$_uv_sha" ]; then
       # wrong checksum: delete the download (the trap), explain, leave NOTHING installed
       printf '%s\n' \
-        "$_uv_prog: uv checksum mismatch for uv-$_uv_triple.tar.gz (expected $_uv_sha, got $_uv_got) — download deleted, nothing installed" >&2
+        "$_uv_prog: needs a verified uv: checksum mismatch for uv-$_uv_triple.tar.gz (expected $_uv_sha, got $_uv_got) — download deleted, nothing installed" >&2
       exit 1
     fi
     tar -xzf "$_uv_tmp/uv.tar.gz" -C "$_uv_tmp" || {
-      printf '%s\n' "$_uv_prog: could not extract the uv release archive — retry, or run $_uv_interactive" >&2
+      printf '%s\n' "$_uv_prog: needs tar: could not extract the uv release archive — retry, or run $_uv_interactive" >&2
       exit 1
     }
     _uv_bin=
@@ -154,17 +156,17 @@ door_need_uv() {  # print the path of the private pinned uv; 0 = path on stdout,
       [ -f "$_uv_cand" ] && _uv_bin=$_uv_cand && break
     done
     if [ -z "$_uv_bin" ]; then
-      printf '%s\n' "$_uv_prog: no uv binary inside the release archive — retry, or run $_uv_interactive" >&2
+      printf '%s\n' "$_uv_prog: needs uv: no uv binary inside the release archive — retry, or run $_uv_interactive" >&2
       exit 1
     fi
     mkdir -p "$_uv_home/uv-$DOOR_UV_VERSION" || {
-      printf '%s\n' "$_uv_prog: cannot create $_uv_home/uv-$DOOR_UV_VERSION — check space and retry, or run $_uv_interactive" >&2
+      printf '%s\n' "$_uv_prog: needs a writable DOOR_HOME: cannot create $_uv_home/uv-$DOOR_UV_VERSION — check space and retry, or run $_uv_interactive" >&2
       exit 1
     }
     _uv_stage=$_uv_home/uv-$DOOR_UV_VERSION/.uv-stage.$$
     cp "$_uv_bin" "$_uv_stage" && chmod 755 "$_uv_stage" && mv -f "$_uv_stage" "$_uv_final" || {
       rm -f "$_uv_stage"
-      printf '%s\n' "$_uv_prog: could not install the uv binary into $_uv_final — check space and retry, or run $_uv_interactive" >&2
+      printf '%s\n' "$_uv_prog: needs a writable DOOR_HOME: could not install $_uv_final — check space and retry, or run $_uv_interactive" >&2
       exit 1
     }
     exit 0
