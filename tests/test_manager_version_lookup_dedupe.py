@@ -93,3 +93,17 @@ def test_version_key_rejects_garbage(manager_cls):
 @pytest.mark.parametrize("manager_cls", VK_MANAGERS)
 def test_managers_resolve_version_key_to_base(manager_cls):
     assert manager_cls.version_key is BackendManager.version_key
+
+
+# --- Group C: choose_python stub overrides (llama_cpp / omlx) ---------------------
+# Both carried the identical "not used, but required by base" stub; base never calls
+# self.choose_python internally, so deleting the stubs is zero-behavior-change.
+
+from managers.llama_cpp import LlamaCppManager  # noqa: E402
+
+CP_MANAGERS = (LlamaCppManager, OMLXManager)
+
+
+@pytest.mark.parametrize("manager_cls", CP_MANAGERS)
+def test_managers_resolve_choose_python_to_base(manager_cls):
+    assert manager_cls.choose_python is BackendManager.choose_python

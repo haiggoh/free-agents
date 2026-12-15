@@ -9,9 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
-import sys
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -197,18 +195,5 @@ class OMLXManager(BackendManager):
         )
 
     # Helper methods
-    def choose_python(self, explicit: str | None) -> Path:
-        # Not used for oMLX, but required by base class
-        candidates = [sys.executable, "/opt/homebrew/bin/python3.12", "python3.12", "python3"]
-        for candidate in candidates:
-            resolved = shutil.which(candidate) if "/" not in candidate else candidate
-            if not resolved:
-                continue
-            path = Path(resolved).expanduser().resolve()
-            if os.access(path, os.X_OK):
-                if subprocess.run([str(path), "-c", "import venv"], capture_output=True).returncode == 0:
-                    return path
-        raise ManagerError("no Python with the stdlib venv module was found; pass --python")
-
     def cache_root(self) -> Path:
         return self.home / ".cache" / "local-agents" / "omlx-manager"
