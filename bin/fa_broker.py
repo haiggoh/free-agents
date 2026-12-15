@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Broker CLI and LiteLLM callback wiring for the Increment 2 Desktop broker
+(plan 2026-12-15-increment-2-desktop-broker-PLAN, Task 1.7).
+
+Subcommands: start [--port N] [--strict-free], stop, status, render-entry --out FILE.
+
+Process control is ALWAYS by the recorded pid + procStart (ps lstart, the
+server_holders.py:63 recipe) — never by name or port band, because the
+4141-4190 band runs live sessions. State file: $FA_BROKER_STATE_DIR/state.json
+(default ~/.local/state/free-agents/broker). The broker binds 127.0.0.1 only
+and refuses any port in the forbidden band.
+
+Env vars: FA_BROKER_STATE_DIR, FA_BROKER_LITELLM_CMD (test stub), FA_BROKER_HOTSWAP
+(local-route preparation script), FA_BROKER_CATALOG, FA_BROKER_DEFAULT_ENTRY,
+FA_BROKER_PORT_MIN / FA_BROKER_PORT_MAX (forbidden band, default 4141/4190).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Mapping
+
+BIN = Path(__file__).resolve().parent
+if __package__ in (None, ""):
+    sys.path.insert(0, str(BIN))
+
+from fa_broker_admission import admit, count_tokens_reply  # noqa: E402
+from fa_broker_binding import Binder  # noqa: E402
+from fa_broker_ledger import record  # noqa: E402
+from fa_broker_routes import Route, load_routes  # noqa: E402
+from fa_broker_security import check_inbound, scrub_upstream_headers  # noqa: E402
+
+FORBIDDEN_MIN = int(os.environ.get("FA_BROKER_PORT_MIN", "4141"))
+FORBIDDEN_MAX = int(os.environ.get("FA_BROKER_PORT_MAX", "4190"))
+MAX_BODY = 64 * 1024 * 1024
+
+
+def state_dir() -> Path:
+    return Path(os.environ.get("FA_BROKER_STATE_DIR", str(Path.home() / ".local/state/free-agents/broker")))
+
+
+def proc_start(pid: int) -> str:
+    """ps lstart of a pid, locale-stable and whitespace-normalized (handover-verify.sh:107 recipe)."""
+    out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return re.sub(r"\s+", "_", out.strip())
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def free_port_outside_band() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    if FORBIDDEN_MIN <= port <= FORBIDDEN_MAX:
+        return free_port_outside_band()
+    return port
+
+
+def _prepare_local_routes(catalog: Mapping, routes: list[Route]) -> list[str]:
+    """Local (on-disk) catalog entries are landed via the hotswap script, which prints
+    SUCCESS_PORT=/DISPATCH_MODEL= without launching any claude engine. Returns warnings."""
+    warnings: list[str] = []
+    hotswap = os.environ.get("FA_BROKER_HOTSWAP")
+    for entry in catalog.get("order", []):
+        if not isinstance(entry, Mapping) or entry.get("kind") != "local":
+            continue
+        model = str(entry.get("model") or entry.get("id") or "")
+        if not hotswap or not model:
+            warnings.append(f"local entry {model!r} skipped (no FA_BROKER_HOTSWAP)")
+            continue
+        proc = subprocess.run([hotswap, model], capture_output=True, text=True, timeout=120)
+        m = re.search(r"SUCCESS_PORT=(\d+)", proc.stdout)
+        if not m:
+            warnings.append(f"local entry {model!r}: hotswap failed: {proc.stderr.strip()[:120]}")
+            continue
+        port = int(m.group(1))
+        routes.append(Route(
+            name=__import__("fa_broker_routes").route_name(str(entry.get("id") or model)),
+            label=str(entry.get("display") or entry.get("id") or model),
+            kind="free",
+            upstream=f"http://127.0.0.1:{port}",
+            window=entry.get("context_window"),
+        ))
+    return warnings
+
+
+def _write_config(state: Path, routes: list[Route], paid_base_url: str) -> Path:
+    cfg = state / "config.yaml"
+    lines = ["model_list:"]
+    for r in routes:
+        lines.append(f"  - model_name: {r.name}")
+        lines.append("    litellm_params:")
+        if r.kind == "free" and r.upstream.startswith("http"):
+            lines.append("      model: openai/stub-local")
+            lines.append(f"      api_base: {r.upstream}")
+        elif r.kind == "free":
+            lines.append(f"      model: {r.upstream}")
+            provider = r.upstream.split("/", 1)[0].upper()
+            lines.append(f"      api_key: os.environ/{provider}_API_KEY")
+        else:
+            lines.append(f"      model: anthropic/{r.name}")
+            lines.append(f"      api_base: {paid_base_url}")
+            lines.append("      api_key: os.environ/JOYIA_DESKTOP_KEY")
+    lines += [
+        "litellm_settings:",
+        "  drop_params: true",
+        "  callbacks: [fa_broker.BrokerHooks]",
+    ]
+    # LiteLLM loads callback modules relative to the config file
+    (state / "fa_broker.py").write_text((BIN / "fa_broker.py").read_text(), encoding="utf-8")
+    cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return cfg
+
+
+def _joyia_key_env() -> dict:
+    """Child env gets the JoyIA desktop key from the helper (value never printed/logged)."""
+    env = dict(os.environ)
+    helper = os.environ.get("FA_BROKER_HELPER", "joyia-keyswitch-helper")
+    proc = subprocess.run([helper, "desktop"], capture_output=True, text=True, timeout=60)
+    if proc.returncode == 0 and proc.stdout.strip():
+        env["JOYIA_DESKTOP_KEY"] = proc.stdout.strip()
+    for r_provider in ("NVIDIA", "GEMINI", "GROQ", "MISTRAL"):
+        keyfile = Path.home() / ".api_keys" / r_provider.lower()
+        if keyfile.exists():
+            env[f"{r_provider}_API_KEY"] = keyfile.read_text().strip()
+    return env
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    port = args.port or free_port_outside_band()
+    if FORBIDDEN_MIN <= port <= FORBIDDEN_MAX:
+        print(f"fa-broker: refusing port {port}: inside the live-session band {FORBIDDEN_MIN}-{FORBIDDEN_MAX}", file=sys.stderr)
+        return 2
+    catalog_path = Path(args.catalog or os.environ.get("FA_BROKER_CATALOG", str(BIN.parent / "config" / "dispatch-preferences.json")))
+    default_path = Path(args.default or os.environ.get("FA_BROKER_DEFAULT_ENTRY", ""))
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    default_entry = json.loads(default_path.read_text(encoding="utf-8")) if default_path and default_path.exists() else {}
+    routes = load_routes(catalog)
+    warnings = _prepare_local_routes(catalog, routes)
+    state = state_dir()
+    state.mkdir(parents=True, exist_ok=True)
+    key_file = state / "broker.key"
+    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.write(fd, (secrets.token_urlsafe(32) + "\n").encode())
+    os.close(fd)
+    paid_base = str(default_entry.get("inferenceGatewayBaseUrl", ""))
+    cfg = _write_config(state, routes, paid_base)
+    litellm_cmd = os.environ.get("FA_BROKER_LITELLM_CMD", "litellm")
+    argv = [litellm_cmd, "--config", str(cfg), "--port", str(port), "--host", "127.0.0.1"]
+    proc = subprocess.Popen(argv, env=_joyia_key_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    state_file = state / "state.json"
+    state_file.write_text(json.dumps({
+        "pid": proc.pid,
+        "port": port,
+        "proc_start": proc_start(proc.pid),
+        "key_file": str(key_file),
+        "started_at": time.time(),
+        "strict_free": bool(args.strict_free),
+        "warnings": warnings,
+    }, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"status": "started", "pid": proc.pid, "port": port, "strict_free": bool(args.strict_free)}))
+    return 0
+
+
+def cmd_stop(args: argparse.Namespace) -> int:
+    state_file = state_dir() / "state.json"
+    if not state_file.exists():
+        print(json.dumps({"status": "no-broker"}))
+        return 0
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    pid = int(state["pid"])
+    if not pid_alive(pid) or proc_start(pid) != state.get("proc_start"):
+        # stale state: signal NOTHING (pid may have been recycled)
+        state_file.unlink()
+        print(json.dumps({"status": "stale", "pid": pid, "signalled": False}))
+        return 0
+    os.kill(pid, signal.SIGTERM)
+    for _ in range(50):
+        if not pid_alive(pid):
+            break
+        time.sleep(0.1)
+    state_file.unlink()
+    print(json.dumps({"status": "stopped", "pid": pid, "signalled": True}))
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    state_file = state_dir() / "state.json"
+    if not state_file.exists():
+        print(json.dumps({"status": "no-broker"}))
+        return 0
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    pid = int(state["pid"])
+    running = pid_alive(pid) and proc_start(pid) == state.get("proc_start")
+    print(json.dumps({"status": "running" if running else "stale", "pid": pid, "port": state["port"]}))
+    return 0 if running else 1
+
+
+def cmd_render_entry(args: argparse.Namespace) -> int:
+    from fa_broker_entry import main as entry_main
+
+    key_file = Path(args.key_file) if args.key_file else state_dir() / "broker.key"
+    if not key_file.exists():
+        state = state_dir()
+        state.mkdir(parents=True, exist_ok=True)
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.write(fd, (secrets.token_urlsafe(32) + "\n").encode())
+        os.close(fd)
+    argv = [
+        "--catalog", args.catalog or os.environ.get("FA_BROKER_CATALOG", str(BIN.parent / "config" / "dispatch-preferences.json")),
+        "--default", args.default or os.environ.get("FA_BROKER_DEFAULT_ENTRY", ""),
+        "--base-url", args.base_url,
+        "--key-file", str(key_file),
+        "--cred-kind", args.cred_kind,
+        "--out", args.out,
+    ]
+    return entry_main(argv)
+
+
+def handle_request(headers: Mapping[str, str], body: Mapping, path: str, *, routes: dict, binder: Binder, strict_free: bool, broker_key: str, ledger_path: Path) -> dict:
+    """Compose the Phase-1 modules into one decision. Returns a JSON-able dict:
+    {"action": "forward"|"refuse"|"count_tokens", "status", "body"?, "headers"?, "route", "reason"}."""
+    raw_len = len(json.dumps(body))
+    verdict = check_inbound(headers, broker_key, raw_len, MAX_BODY)
+    if verdict is not None:
+        status, text = verdict
+        record(ledger_path, ts=time.time(), session_id=headers.get("x-claude-code-session-id"), model=str(body.get("model")), route="", kind="refused", served_by="", in_tokens=None, out_tokens=None, status=status)
+        return {"action": "refuse", "status": status, "body": {"error": {"message": text}}, "route": "", "reason": "inbound"}
+    session_id = headers.get("x-claude-code-session-id")
+    model = str(body.get("model", ""))
+    decision = binder.route_for(model, session_id, body, routes, strict_free)
+    if decision.route is None:
+        record(ledger_path, ts=time.time(), session_id=session_id, model=model, route="", kind="refused", served_by="", in_tokens=None, out_tokens=None, status=decision.status or 400)
+        return {"action": "refuse", "status": decision.status or 400, "body": {"error": {"message": f"refused: {decision.reason}"}}, "route": "", "reason": decision.reason}
+    if path.endswith("/count_tokens"):
+        reply = count_tokens_reply(body)
+        record(ledger_path, ts=time.time(), session_id=session_id, model=model, route=decision.route.name, kind=decision.route.kind, served_by=decision.route.upstream, in_tokens=reply["input_tokens"], out_tokens=None, status=200)
+        return {"action": "count_tokens", "status": 200, "body": reply, "route": decision.route.name, "reason": decision.reason}
+    fit = admit(decision.route, body, session_id)
+    if fit is not None:
+        status, text = fit
+        record(ledger_path, ts=time.time(), session_id=session_id, model=model, route=decision.route.name, kind=decision.route.kind, served_by="", in_tokens=None, out_tokens=None, status=status)
+        return {"action": "refuse", "status": status, "body": {"error": {"message": text}}, "route": decision.route.name, "reason": "admission"}
+    record(ledger_path, ts=time.time(), session_id=session_id, model=model, route=decision.route.name, kind=decision.route.kind, served_by=decision.route.upstream, in_tokens=None, out_tokens=None, status=200)
+    return {"action": "forward", "status": 200, "headers": scrub_upstream_headers(headers), "route": decision.route.name, "reason": decision.reason}
+
+
+try:  # litellm is only present inside the proxy venv; the CLI and tests run without it
+    from litellm.integrations.custom_logger import CustomLogger
+except Exception:  # pragma: no cover
+    CustomLogger = object  # type: ignore
+
+
+class BrokerHooks(CustomLogger):  # wired via callbacks: [fa_broker.BrokerHooks] in config.yaml
+    """LiteLLM callback: every request goes through handle_request()."""
+
+    async def async_pre_call_hook(self, user_api_key_dict, cache_response, data, call_type):  # pragma: no cover - needs litellm
+        headers = {str(k): str(v) for k, v in (data.get("headers") or {}).items()}
+        body = data.get("body") or {k: v for k, v in data.items() if k in ("model", "messages", "max_tokens", "stream", "tools")}
+        result = handle_request(headers, body, str(data.get("path", "")), routes={}, binder=Binder(), strict_free=False, broker_key="", ledger_path=state_dir() / "ledger.jsonl")
+        if result["action"] == "refuse":
+            raise Exception(json.dumps(result["body"]))
+        return data
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="fa-broker",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sub = ap.add_subparsers(dest="command", required=True)
+    p_start = sub.add_parser("start", help="start the broker on 127.0.0.1 (port outside 4141-4190)")
+    p_start.add_argument("--port", type=int, default=0, help="port; 0 = pick a free one outside the band")
+    p_start.add_argument("--strict-free", action="store_true", help="refuse unbound paid requests instead of sending them to JoyIA")
+    p_start.add_argument("--catalog", default=None)
+    p_start.add_argument("--default", default=None)
+    sub.add_parser("stop", help="stop the broker by its recorded pid + procStart only")
+    sub.add_parser("status", help="print broker state")
+    p_re = sub.add_parser("render-entry", help="render the configLibrary entry")
+    p_re.add_argument("--out", required=True)
+    p_re.add_argument("--base-url", default="http://127.0.0.1:4170")
+    p_re.add_argument("--cred-kind", default="static")
+    p_re.add_argument("--catalog", default=None)
+    p_re.add_argument("--default", default=None)
+    p_re.add_argument("--key-file", default=None)
+    args = ap.parse_args(argv)
+    if args.command == "start":
+        return cmd_start(args)
+    if args.command == "stop":
+        return cmd_stop(args)
+    if args.command == "status":
+        return cmd_status(args)
+    if args.command == "render-entry":
+        return cmd_render_entry(args)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
