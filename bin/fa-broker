@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# fa-broker — CLI for the Increment 2 Desktop broker (plan 2026-12-15-increment-2-desktop-broker-PLAN, Task 1.7).
+# Thin launcher: all logic (and --help) lives in fa_broker.py. bash 3.2 compatible.
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+exec python3 "$here/fa_broker.py" "$@"
