@@ -19,6 +19,7 @@ spawn.sh open --surface auto|terminal|herdr|desktop --cwd DIR --title TEXT
               [--desktop-action start_session|set_session_model] -- ARGV...
 ```
 - `auto` = the `detect` result; `none` behaves as `terminal`.
+- Terminal opens in the parent's OWN app (2026-12-14 addendum): `TERM_PROGRAM=Apple_Terminal` → Terminal.app via osascript `do script`; `iTerm.app` → iTerm2 via osascript `create window with default profile` + `write text`; `WezTerm`/`wezterm` → `wezterm cli spawn --cwd <realpath> -- /bin/zsh -lic <inner>` (pane id printed as the `SPAWNED terminal <id>`); any other `TERM_PROGRAM` (or none) → `FELL_BACK terminal Terminal.app TERM_PROGRAM-<x>-not-scriptable` line + notice, then the Terminal.app path. Final line keeps the `SPAWNED terminal <id>` shape either way.
 - `--cwd` is resolved to its real path first (`/tmp/x` → `/private/tmp/x`); a missing dir → `FAILED cwd-missing <dir>`.
 - Pre-trust: `pretrust.py <realpath>` runs before any open.
   - python3 cannot run it: `--unattended` → `FAILED pretrust python-unavailable`; attended → `FELL_BACK pretrust none python-unavailable`, then continue.

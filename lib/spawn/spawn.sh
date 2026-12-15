@@ -193,15 +193,54 @@ build_inner() {  # build_inner — "$@" = effective argv; prints `cd <realpath> 
   printf '%s' "$_inner"
 }
 
+term_app_for() {  # 2026-12-14: spawn in the parent's OWN terminal app — TERM_PROGRAM -> app
+  case "${TERM_PROGRAM:-}" in
+    Apple_Terminal)  printf 'Terminal\n' ;;
+    iTerm.app)       printf 'iTerm2\n' ;;
+    WezTerm|wezterm) printf 'wezterm\n' ;;
+    *)               printf '\n' ;;
+  esac
+}
+
 open_terminal() {
   _inner=$(build_inner "$@")
   _esc=$(printf '%s' "$_inner" | as_escape)
-  _script="tell application \"Terminal\"
+  _app=$(term_app_for)
+  if [ -z "$_app" ]; then
+    if [ -n "${TERM_PROGRAM:-}" ]; then
+      printf 'FELL_BACK terminal Terminal.app TERM_PROGRAM-%s-not-scriptable\n' "$TERM_PROGRAM"
+      notify "TERM_PROGRAM=$TERM_PROGRAM has no spawn script — opening Terminal.app instead"
+    fi
+    _app=Terminal
+  fi
+  if [ "$_app" = wezterm ]; then
+    _cmd="wezterm cli spawn --cwd $(sh_quote "$CWD_R") -- /bin/zsh -lic $(sh_quote "$_inner")"
+    if [ -n "${SPAWN_SINK:-}" ]; then
+      sink_line terminal "$_cmd" "$@" || { printf '%s\n' "FAILED sink-unwritable $SPAWN_SINK"; exit 1; }
+      printf '%s\n' "SPAWNED terminal sink"; exit 0
+    fi
+    _pane=$(sh -c "$_cmd" 2>/dev/null)
+    if [ -n "$_pane" ]; then printf '%s\n' "SPAWNED terminal $_pane"; exit 0; fi
+    printf '%s\n' "FAILED terminal wezterm-cli-failed"; exit 1
+  fi
+  if [ "$_app" = iTerm2 ]; then
+    _script="tell application \"iTerm2\"
+  activate
+  set w to (create window with default profile)
+  tell current session of w
+    write text \"$_esc\"
+  end tell
+  delay 0.3
+  return id of w
+end tell"
+  else
+    _script="tell application \"Terminal\"
   activate
   set t to do script \"$_esc\"
   delay 0.3
   return id of (first window whose tabs contains t)
 end tell"
+  fi
   if [ -n "${SPAWN_SINK:-}" ]; then
     sink_line terminal "$_script" "$@" || { printf '%s\n' "FAILED sink-unwritable $SPAWN_SINK"; exit 1; }
     printf '%s\n' "SPAWNED terminal sink"; exit 0
