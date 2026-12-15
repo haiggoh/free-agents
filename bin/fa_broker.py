@@ -27,6 +27,7 @@ import socket
 import subprocess
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import Mapping
 
@@ -37,7 +38,7 @@ if __package__ in (None, ""):
 from fa_broker_admission import admit, count_tokens_reply  # noqa: E402
 from fa_broker_binding import Binder  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
-from fa_broker_routes import Route, load_routes  # noqa: E402
+from fa_broker_routes import Route, load_routes, route_name  # noqa: E402
 from fa_broker_security import check_inbound, scrub_upstream_headers  # noqa: E402
 
 FORBIDDEN_MIN = int(os.environ.get("FA_BROKER_PORT_MIN", "4141"))
@@ -91,7 +92,7 @@ def _prepare_local_routes(catalog: Mapping, routes: list[Route]) -> list[str]:
             continue
         port = int(m.group(1))
         routes.append(Route(
-            name=__import__("fa_broker_routes").route_name(str(entry.get("id") or model)),
+            name=route_name(str(entry.get("id") or model)),
             label=str(entry.get("display") or entry.get("id") or model),
             kind="free",
             upstream=f"http://127.0.0.1:{port}",
@@ -107,8 +108,10 @@ def _write_config(state: Path, routes: list[Route], paid_base_url: str) -> Path:
         lines.append(f"  - model_name: {r.name}")
         lines.append("    litellm_params:")
         if r.kind == "free" and r.upstream.startswith("http"):
-            lines.append("      model: openai/stub-local")
+            # a hotswap-prepared local server: loopback Anthropic-Messages endpoint
+            lines.append("      model: anthropic/local")
             lines.append(f"      api_base: {r.upstream}")
+            lines.append("      api_key: local-no-key")
         elif r.kind == "free":
             lines.append(f"      model: {r.upstream}")
             provider = r.upstream.split("/", 1)[0].upper()
@@ -120,10 +123,16 @@ def _write_config(state: Path, routes: list[Route], paid_base_url: str) -> Path:
     lines += [
         "litellm_settings:",
         "  drop_params: true",
-        "  callbacks: [fa_broker.BrokerHooks]",
+        "  callbacks: [fa_broker.broker_hooks]",
+        "general_settings:",
+        "  master_key: os.environ/FA_BROKER_KEY",
     ]
-    # LiteLLM loads callback modules relative to the config file
-    (state / "fa_broker.py").write_text((BIN / "fa_broker.py").read_text(), encoding="utf-8")
+    # LiteLLM loads callback modules relative to the config file: link (never copy) this module,
+    # so its sibling imports resolve through the REAL bin/ (same recipe as remote-session.sh:1553)
+    link = state / "fa_broker.py"
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    link.symlink_to(BIN / "fa_broker.py")
     cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return cfg
 
@@ -135,8 +144,9 @@ def _joyia_key_env() -> dict:
     proc = subprocess.run([helper, "desktop"], capture_output=True, text=True, timeout=60)
     if proc.returncode == 0 and proc.stdout.strip():
         env["JOYIA_DESKTOP_KEY"] = proc.stdout.strip()
+    keys_dir = Path(os.environ.get("LA_API_KEYS_DIR") or Path.home() / ".api_keys")  # the repo-wide override
     for r_provider in ("NVIDIA", "GEMINI", "GROQ", "MISTRAL"):
-        keyfile = Path.home() / ".api_keys" / r_provider.lower()
+        keyfile = keys_dir / r_provider.lower()
         if keyfile.exists():
             env[f"{r_provider}_API_KEY"] = keyfile.read_text().strip()
     return env
@@ -156,14 +166,31 @@ def cmd_start(args: argparse.Namespace) -> int:
     state = state_dir()
     state.mkdir(parents=True, exist_ok=True)
     key_file = state / "broker.key"
+    broker_key = secrets.token_urlsafe(32)
     fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.write(fd, (secrets.token_urlsafe(32) + "\n").encode())
+    os.write(fd, (broker_key + "\n").encode())
     os.close(fd)
     paid_base = str(default_entry.get("inferenceGatewayBaseUrl", ""))
     cfg = _write_config(state, routes, paid_base)
+    free_routes = [r for r in routes if r.kind == "free"]
+    runtime = {
+        "routes": [asdict(r) for r in routes],
+        "strict_free": bool(args.strict_free),
+        "aux_free_route": free_routes[0].name if free_routes else None,
+        "key_file": str(key_file),
+        "ledger": str(state / "ledger.jsonl"),
+    }
+    runtime_path = state / "runtime.json"
+    fd = os.open(runtime_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.write(fd, (json.dumps(runtime, indent=2) + "\n").encode())
+    os.close(fd)
     litellm_cmd = os.environ.get("FA_BROKER_LITELLM_CMD", "litellm")
     argv = [litellm_cmd, "--config", str(cfg), "--port", str(port), "--host", "127.0.0.1"]
-    proc = subprocess.Popen(argv, env=_joyia_key_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    child_env = _joyia_key_env()
+    child_env["FA_BROKER_STATE_DIR"] = str(state)
+    child_env["FA_BROKER_KEY"] = broker_key  # LiteLLM master_key: its own auth layer in front of the hook
+    log = open(state / "litellm.log", "ab")  # noqa: SIM115 - handed to the child, which outlives this call
+    proc = subprocess.Popen(argv, env=child_env, stdout=log, stderr=log)
     state_file = state / "state.json"
     state_file.write_text(json.dumps({
         "pid": proc.pid,
@@ -233,11 +260,11 @@ def cmd_render_entry(args: argparse.Namespace) -> int:
     return entry_main(argv)
 
 
-def handle_request(headers: Mapping[str, str], body: Mapping, path: str, *, routes: dict, binder: Binder, strict_free: bool, broker_key: str, ledger_path: Path) -> dict:
+def handle_request(headers: Mapping[str, str], body: Mapping, path: str, *, routes: dict, binder: Binder, strict_free: bool, broker_key: str, ledger_path: Path, credential_verified: bool = False) -> dict:
     """Compose the Phase-1 modules into one decision. Returns a JSON-able dict:
     {"action": "forward"|"refuse"|"count_tokens", "status", "body"?, "headers"?, "route", "reason"}."""
     raw_len = len(json.dumps(body))
-    verdict = check_inbound(headers, broker_key, raw_len, MAX_BODY)
+    verdict = check_inbound(headers, broker_key, raw_len, MAX_BODY, credential_verified=credential_verified)
     if verdict is not None:
         status, text = verdict
         record(ledger_path, ts=time.time(), session_id=headers.get("x-claude-code-session-id"), model=str(body.get("model")), route="", kind="refused", served_by="", in_tokens=None, out_tokens=None, status=status)
@@ -248,7 +275,7 @@ def handle_request(headers: Mapping[str, str], body: Mapping, path: str, *, rout
     if decision.route is None:
         record(ledger_path, ts=time.time(), session_id=session_id, model=model, route="", kind="refused", served_by="", in_tokens=None, out_tokens=None, status=decision.status or 400)
         return {"action": "refuse", "status": decision.status or 400, "body": {"error": {"message": f"refused: {decision.reason}"}}, "route": "", "reason": decision.reason}
-    if path.endswith("/count_tokens"):
+    if path.split("?")[0].endswith("/count_tokens") and decision.route.kind == "free":
         reply = count_tokens_reply(body)
         record(ledger_path, ts=time.time(), session_id=session_id, model=model, route=decision.route.name, kind=decision.route.kind, served_by=decision.route.upstream, in_tokens=reply["input_tokens"], out_tokens=None, status=200)
         return {"action": "count_tokens", "status": 200, "body": reply, "route": decision.route.name, "reason": decision.reason}
@@ -267,16 +294,82 @@ except Exception:  # pragma: no cover
     CustomLogger = object  # type: ignore
 
 
-class BrokerHooks(CustomLogger):  # wired via callbacks: [fa_broker.BrokerHooks] in config.yaml
-    """LiteLLM callback: every request goes through handle_request()."""
+class BrokerHooks(CustomLogger):  # wired via callbacks: [fa_broker.broker_hooks] in config.yaml
+    """LiteLLM callback: every request goes through handle_request().
 
-    async def async_pre_call_hook(self, user_api_key_dict, cache_response, data, call_type):  # pragma: no cover - needs litellm
-        headers = {str(k): str(v) for k, v in (data.get("headers") or {}).items()}
-        body = data.get("body") or {k: v for k, v in data.items() if k in ("model", "messages", "max_tokens", "stream", "tools")}
-        result = handle_request(headers, body, str(data.get("path", "")), routes={}, binder=Binder(), strict_free=False, broker_key="", ledger_path=state_dir() / "ledger.jsonl")
+    The runtime (routes, strict-free, key, ledger) is read lazily from runtime.json in
+    $FA_BROKER_STATE_DIR, written by `fa-broker start`; ONE Binder lives for the process so
+    session bindings persist across requests."""
+
+    def __init__(self):
+        if CustomLogger is not object:
+            super().__init__()
+        self._rt = None
+        self._binder = Binder()
+
+    def _runtime(self):
+        if self._rt is None:
+            rt = json.loads((state_dir() / "runtime.json").read_text(encoding="utf-8"))
+            routes = {r["name"]: Route(**r) for r in rt["routes"]}
+            aux = routes.get(rt["aux_free_route"]) if rt.get("aux_free_route") else None
+            self._binder = Binder(aux_free_route=aux)
+            key = Path(rt["key_file"]).read_text(encoding="utf-8").strip()
+            self._rt = (routes, bool(rt["strict_free"]), key, Path(rt["ledger"]))
+        return self._rt
+
+    async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):  # signature: litellm/proxy/utils.py:3965
+        routes, strict_free, key, ledger = self._runtime()
+        request = data.get("proxy_server_request") or {}
+        headers = {str(k).lower(): str(v) for k, v in (request.get("headers") or {}).items()}
+        body = {k: data[k] for k in ("model", "messages", "max_tokens", "stream", "tools") if k in data}
+        # LiteLLM's master_key layer (FA_BROKER_KEY) authenticated this request before the hook runs
+        result = handle_request(headers, body, str(request.get("url", "")), routes=routes, binder=self._binder,
+                                strict_free=strict_free, broker_key=key, ledger_path=ledger, credential_verified=True)
         if result["action"] == "refuse":
-            raise Exception(json.dumps(result["body"]))
+            from fastapi import HTTPException
+
+            raise HTTPException(status_code=result["status"], detail=result["body"]["error"]["message"])
+        data["model"] = result["route"]  # a bound session's paid name is rewritten to its free route
         return data
+
+
+broker_hooks = BrokerHooks()
+
+
+def _install_count_tokens_front(hooks: BrokerHooks) -> None:  # pragma: no cover - needs the litellm proxy
+    """POST /v1/messages/count_tokens never runs LiteLLM's pre-call hooks (anthropic_endpoints/
+    endpoints.py: _count_tokens goes straight to count_request_tokens), so a callback cannot answer
+    it locally. Insert a route IN FRONT of LiteLLM's own: free routes are answered here from the
+    local estimator, every other request is delegated to LiteLLM's handler unchanged."""
+    from fastapi import Depends, HTTPException, Request, Response
+    from fastapi.routing import APIRoute
+    from litellm.proxy.anthropic_endpoints.endpoints import count_tokens as litellm_count_tokens
+    from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
+    from litellm.proxy.proxy_server import app
+
+    async def count_tokens_front(request: Request, fastapi_response: Response, user_api_key_dict=Depends(user_api_key_auth)):
+        routes, strict_free, key, ledger = hooks._runtime()
+        body = await request.json()  # Starlette caches the body, so the delegate can still read it
+        headers = {k.lower(): v for k, v in request.headers.items()}
+        result = handle_request(headers, body, request.url.path, routes=routes, binder=hooks._binder,
+                                strict_free=strict_free, broker_key=key, ledger_path=ledger, credential_verified=True)
+        if result["action"] == "refuse":
+            raise HTTPException(status_code=result["status"], detail=result["body"]["error"]["message"])
+        if result["action"] == "count_tokens":
+            return result["body"]
+        return await litellm_count_tokens(request, fastapi_response, user_api_key_dict)
+
+    # `from __future__ import annotations` made these strings that FastAPI cannot resolve from this
+    # function's local imports (it then reads them as query params): bind the real classes
+    count_tokens_front.__annotations__.update(request=Request, fastapi_response=Response)
+    app.router.routes.insert(0, APIRoute("/v1/messages/count_tokens", count_tokens_front, methods=["POST"]))
+
+
+if CustomLogger is not object and os.environ.get("FA_BROKER_STATE_DIR"):  # only inside the broker's proxy process
+    try:
+        _install_count_tokens_front(broker_hooks)
+    except Exception as exc:  # pragma: no cover
+        print(f"fa_broker: could not install the count_tokens front: {exc!r}", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
