@@ -57,3 +57,39 @@ def test_network_failure_raises_manager_error(manager_cls):
 def test_managers_resolve_to_the_base_lookup(manager_cls):
     """The dedupe: all three managers share the base's function — no local copies."""
     assert manager_cls._get_latest_package_version is BackendManager._get_latest_package_version
+
+
+# --- Group B: version_key (omlx / vllm_mlx shared the identical body) -----------
+
+from managers.omlx import OMLXManager  # noqa: E402
+from managers.vllm_mlx import VLLMMLXManager  # noqa: E402
+
+VK_MANAGERS = (OMLXManager, VLLMMLXManager)
+
+
+def test_base_defines_version_key_concretely():
+    meth = BackendManager.__dict__.get("version_key")
+    assert meth is not None, "BackendManager must define version_key itself"
+    assert not getattr(meth, "__isabstractmethod__", False)
+
+
+@pytest.mark.parametrize("manager_cls", VK_MANAGERS)
+@pytest.mark.parametrize("value,expected", [
+    ("1.2.3", (1, 2, 3, 1, "", 0)),
+    ("v1.2.3", (1, 2, 3, 1, "", 0)),
+    ("1.2.3-rc1", (1, 2, 3, 1, "", 0)),      # VERSION_RE suffix branch
+    ("1.2.3rc4", (1, 2, 3, 0, "rc", 4)),      # base-format fallback branch
+])
+def test_version_key_parsing(manager_cls, value, expected):
+    assert manager_cls().version_key(value) == expected
+
+
+@pytest.mark.parametrize("manager_cls", VK_MANAGERS)
+def test_version_key_rejects_garbage(manager_cls):
+    with pytest.raises(ValueError):
+        manager_cls().version_key("not-a-version")
+
+
+@pytest.mark.parametrize("manager_cls", VK_MANAGERS)
+def test_managers_resolve_version_key_to_base(manager_cls):
+    assert manager_cls.version_key is BackendManager.version_key

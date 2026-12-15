@@ -146,6 +146,28 @@ class BackendManager(
         """Home directory for this manager."""
         return self._home
 
+    def version_key(self, value: str) -> tuple[int, int, int, int, str, int]:
+        """Parse a version string into a sortable key.
+
+        Shared default for managers whose release tags match the plain semver pattern
+        (omlx/vllm-mlx carried this body verbatim until the 2026-12-15 code-insights
+        dedupe); backends with different tag formats keep their own override.
+        """
+        version_re = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-.].*)?$")
+        match = version_re.fullmatch(value.lstrip("v"))
+        if not match:
+            base_version_re = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:([a-zA-Z]+)(\d+))?$")
+            match = base_version_re.fullmatch(value)
+            if not match:
+                raise ValueError(value)
+            major, minor, patch, label, serial = match.groups()
+            return (
+                int(major), int(minor), int(patch),
+                1 if label is None else 0, label or "", int(serial or 0),
+            )
+        major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))
+        return (major, minor, patch, 1, "", 0)
+
     # ---- Abstract Methods ----
 
     @abstractmethod

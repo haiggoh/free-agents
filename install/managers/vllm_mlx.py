@@ -74,25 +74,6 @@ class VLLMMLXManager(BackendManager):
         return self.set_live_config_var("LA_VENV", home_relative_pin(bindir, self.home),
                                         purpose=f"promote-vllm-mlx-{version}", validate=validate, dry_run=dry_run)
 
-    def version_key(self, value: str) -> tuple[int, int, int, int, str, int]:
-        """Parse version into sortable key compatible with base class."""
-        # vllm-mlx uses simpler versioning (no prerelease labels in PyPI)
-        match = VERSION_RE.fullmatch(value.lstrip('v'))
-        if not match:
-            # Try base class format
-            base_version_re = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:([a-zA-Z]+)(\d+))?$")
-            match = base_version_re.fullmatch(value)
-            if not match:
-                raise ValueError(value)
-            major, minor, patch, label, serial = match.groups()
-            return (
-                int(major), int(minor), int(patch),
-                1 if label is None else 0, label or "", int(serial or 0),
-            )
-        major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))
-        # No prerelease label in vllm-mlx PyPI versions
-        return (major, minor, patch, 1, "", 0)
-
     def get_installed_versions(self) -> list[str]:
         root = self.venv_root
         entries: list[tuple[str, Path, str]] = []

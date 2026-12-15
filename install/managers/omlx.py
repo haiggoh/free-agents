@@ -32,24 +32,6 @@ class OMLXManager(BackendManager):
     PACKAGE_NAME = "omlx"
     PYPI_URL = ""  # Not on PyPI
 
-    def version_key(self, value: str) -> tuple[int, int, int, int, str, int]:
-        """Parse version into sortable key compatible with base class."""
-        match = VERSION_RE.fullmatch(value.lstrip('v'))
-        if not match:
-            # Try base class format
-            base_version_re = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:([a-zA-Z]+)(\d+))?$")
-            match = base_version_re.fullmatch(value)
-            if not match:
-                raise ValueError(value)
-            major, minor, patch, label, serial = match.groups()
-            return (
-                int(major), int(minor), int(patch),
-                1 if label is None else 0, label or "", int(serial or 0),
-            )
-        major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))
-        # No prerelease label in oMLX GitHub versions
-        return (major, minor, patch, 1, "", 0)
-
     def get_installed_versions(self) -> list[str]:
         versions = []
         # Check Homebrew installation
