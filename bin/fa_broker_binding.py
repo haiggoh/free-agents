@@ -16,6 +16,7 @@ model's route. Unattributable non-aux requests under strict-free are refused
 from __future__ import annotations
 
 import argparse
+import threading
 from dataclasses import dataclass
 from typing import Literal, Mapping, Optional
 
@@ -41,6 +42,7 @@ class Binder:
         self._aux = aux_free_route
         self._max_aux = max_aux_tokens
         self._bindings: dict[str, Route] = {}
+        self._lock = threading.Lock()  # LiteLLM calls hooks from worker threads
 
     def _is_aux(self, body: Mapping) -> bool:
         tools = body.get("tools")
@@ -64,22 +66,28 @@ class Binder:
         route = routes.get(model)
         if route is not None and route.kind == "free":
             if session_id:
-                self._bindings[session_id] = route  # also re-binds after a broker restart
+                with self._lock:
+                    self._bindings[session_id] = route  # also re-binds after a broker restart
             return RouteDecision(route, "model")
         paid_names = {name for name, r in routes.items() if r.kind == "paid"}
-        if session_id and session_id in self._bindings and (model in paid_names or model in DEFAULT_PAID_NAMES):
-            return RouteDecision(self._bindings[session_id], "bound")
+        if session_id:
+            with self._lock:
+                bound = self._bindings.get(session_id)
+            # M-A finding 6: ANY claude-* name from a bound session follows the binding
+            if bound is not None and (model in paid_names or model in DEFAULT_PAID_NAMES or model.startswith("claude-")):
+                return RouteDecision(bound, "bound")
         if route is None:
             return RouteDecision(None, "refused", status=404)
-        if not session_id:
-            if self._is_aux(body):
-                if strict_free:
-                    if self._aux is not None:
-                        return RouteDecision(self._aux, "aux-free")
-                    return RouteDecision(None, "refused", status=403)
-                return RouteDecision(route, "aux-default")
-            if strict_free and route.kind == "paid":
+        if not session_id and self._is_aux(body):
+            if strict_free:
+                if self._aux is not None:
+                    return RouteDecision(self._aux, "aux-free")
                 return RouteDecision(None, "refused", status=403)
+            return RouteDecision(route, "aux-default")
+        # M-A finding 5: under strict-free an UNBOUND non-aux paid request is refused
+        # no matter whether it carries a session id — never sent to JoyIA
+        if strict_free and route.kind == "paid":
+            return RouteDecision(None, "refused", status=403)
         return RouteDecision(route, "model")
 
 

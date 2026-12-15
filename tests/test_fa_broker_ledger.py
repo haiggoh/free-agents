@@ -48,7 +48,7 @@ def test_one_line_per_call_and_json_round_trip(tmp_path):
 
 def test_credential_or_body_substring_in_any_field_is_rejected(tmp_path):
     p = tmp_path / "ledger.jsonl"
-    for bad in ("sk-abc123SECRETKEY", "Bearer PLANTED-xyz", '{"messages": [{"role": "user"}]}', "line1\nline2"):
+    for bad in ("sk-abc123SECRETKEY", "Bearer PLANTED-xyz", '{"messages": [{"role": "user"}]}', "line1\nline2", "How do I configure nginx reverse proxy"):
         for field in ("model", "route", "served_by", "session_id"):
             try:
                 _call(p, **{field: bad})

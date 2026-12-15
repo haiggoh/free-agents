@@ -81,6 +81,8 @@ def test_unknown_window_is_none_not_zero():
     assert by_name["claude-free-mistral-large-4"].window is None
     assert by_name["claude-free-gemini-3-8-flash"].window == 1048576
     assert by_name["claude-free-gemini-3-8-flash"].upstream == "gemini/gemini-3.8-flash"
+    # M-A finding 1: a model already carrying the provider prefix must not be double-prefixed
+    assert by_name["claude-free-mistral-large-4"].upstream == "nvidia/mistral-large-4-1t-a52b"
     assert by_name["claude-free-gemini-3-8-flash"].label == "Gemini 3.8 Flash"
     # excluded ids and non-remote entries are not free routes
     assert "claude-free-nvidia-nemotron-3-ultra" not in by_name

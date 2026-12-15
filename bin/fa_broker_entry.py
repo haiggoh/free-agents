@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -65,7 +66,8 @@ def render_entry(
 
 def _check_out_path(out: Path) -> None:
     resolved = str(out.resolve())
-    if _CONFIGLIB_MARK in resolved:
+    # M-A finding 7: APFS is case-insensitive — compare case-insensitively
+    if _CONFIGLIB_MARK.lower() in resolved.lower():
         raise ValueError(f"--out must never point inside Desktop's {_CONFIGLIB_MARK}: {resolved}")
 
 
@@ -90,7 +92,13 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"fa_broker_entry: {exc}", file=sys.stderr)
         return 2
-    Path(args.out).write_text(json.dumps(entry, indent=2) + "\n", encoding="utf-8")
+    # M-A finding 2: the rendered entry embeds the broker key — write it mode 600
+    payload = (json.dumps(entry, indent=2) + "\n").encode("utf-8")
+    fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, payload)
+    finally:
+        os.close(fd)
     return 0
 
 
