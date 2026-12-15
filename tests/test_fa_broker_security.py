@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Task 1.3 tests: broker auth and request hygiene (bin/fa_broker_security.py)."""
+
+from __future__ import annotations
+
+import hmac
+import importlib.util
+import inspect
+import sys
+import uuid
+from pathlib import Path
+
+MODULE_PATH = Path(__file__).resolve().parent.parent / "bin" / "fa_broker_security.py"
+spec = importlib.util.spec_from_file_location("fa_broker_security", MODULE_PATH)
+assert spec and spec.loader
+fa_broker_security = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = fa_broker_security
+spec.loader.exec_module(fa_broker_security)
+
+BROKER_KEY = "BROKER-KEY-XYZ"
+GOOD = {"Authorization": f"Bearer {BROKER_KEY}", "Host": "127.0.0.1:4170"}
+
+
+def test_missing_or_wrong_credential_is_401():
+    assert fa_broker_security.check_inbound({}, BROKER_KEY, 10, 1000)[0] == 401
+    assert fa_broker_security.check_inbound({"Authorization": "Bearer wrong"}, BROKER_KEY, 10, 1000)[0] == 401
+    assert fa_broker_security.check_inbound({"x-api-key": "wrong"}, BROKER_KEY, 10, 1000)[0] == 401
+    assert fa_broker_security.check_inbound(GOOD, BROKER_KEY, 10, 1000) is None
+    assert fa_broker_security.check_inbound({"x-api-key": BROKER_KEY, "Host": "127.0.0.1:4170"}, BROKER_KEY, 10, 1000) is None
+    # empty configured key must fail closed, not match an empty header
+    assert fa_broker_security.check_inbound({"Authorization": ""}, "", 10, 1000)[0] == 401
+
+
+def test_credential_compared_with_compare_digest():
+    # both the x-api-key and the Authorization comparisons must use compare_digest,
+    # so an == mutant (timing-unsafe) drops the count below 2
+    src = inspect.getsource(fa_broker_security.check_inbound)
+    assert src.count("compare_digest") >= 2
+
+
+def test_non_loopback_host_is_421():
+    bad = dict(GOOD, Host="example.invalid:4170")
+    assert fa_broker_security.check_inbound(bad, BROKER_KEY, 10, 1000)[0] == 421
+    assert fa_broker_security.check_inbound(dict(GOOD, Host="localhost:4170"), BROKER_KEY, 10, 1000)[0] == 421
+
+
+def test_any_origin_is_403_no_cors():
+    bad = dict(GOOD, Origin="http://evil.example")
+    status, _ = fa_broker_security.check_inbound(bad, BROKER_KEY, 10, 1000)
+    assert status == 403
+
+
+def test_body_over_limit_is_413():
+    status, text = fa_broker_security.check_inbound(GOOD, BROKER_KEY, 1001, 1000)
+    assert status == 413
+    assert "1001" in text and "1000" in text
+
+
+def test_planted_key_never_reaches_upstream():
+    planted = f"PLANTED-{uuid.uuid4()}"
+    joyia_stub = "sk-joyia-STUB-do-not-ship"
+    headers = {
+        "Authorization": f"Bearer {planted}",
+        "X-Api-Key": BROKER_KEY,
+        "Cookie": f"session={joyia_stub}",
+        "X-Forwarded-For": "10.0.0.1",
+        "X-Forwarded-Proto": "https",
+        "Proxy-Authorization": f"Bearer {joyia_stub}",
+        "Host": "127.0.0.1:4170",
+        "Anthropic-Version": "2023-06-01",
+    }
+    scrubbed = fa_broker_security.scrub_upstream_headers(headers)
+    blob = str(scrubbed)
+    assert planted not in blob
+    assert joyia_stub not in blob
+    assert "authorization" not in {k.lower() for k in scrubbed}
+    assert "x-api-key" not in {k.lower() for k in scrubbed}
+    assert "cookie" not in {k.lower() for k in scrubbed}
+    assert not any(k.lower().startswith("x-forwarded-") for k in scrubbed)
+    assert scrubbed["Host"] == "127.0.0.1:4170"
+    assert scrubbed["Anthropic-Version"] == "2023-06-01"
+    assert hmac.compare_digest(BROKER_KEY.encode(), BROKER_KEY.encode())
