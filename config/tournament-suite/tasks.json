@@ -632,7 +632,7 @@
   "id": "reason-03",
   "category": "reason",
   "difficulty": "medium",
-  "prompt": "Consider a synchronous 3-bit binary counter with register state (Q2, Q1, Q0) starting at (0, 0, 0) at clock cycle 0. On each clock tick, the counter updates according to the following synchronous logic:\n- Q0_next = NOT Q0\n- Q1_next = Q1 XOR Q0\n- Q2_next = Q2 XOR (Q1 AND Q0)\n\nHowever, there is a stuck-at-0 hardware fault on Q1's input: before computing the next cycle's state from the current cycle, if Q2 is 1, Q1 is forced to 0 at the end of that clock cycle.\nSpecifically, after regular update:\nIf Q2_next == 1, then Q1_next is overridden to 0.\n\nStarting from (0, 0, 0) at cycle 0:\n- Cycle 0: (0, 0, 0)\nCompute the state (Q2, Q1, Q0) at cycle 5. Format the answer as 3 bits without spaces, e.g. 101.\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
+  "prompt": "Consider a synchronous 3-bit binary counter with register state (Q2, Q1, Q0) starting at (0, 0, 0) at clock cycle 0. On each clock tick, the counter updates according to the following synchronous logic:\n- Q0_next = NOT Q0\n- Q1_next = Q1 XOR Q0\n- Q2_next = Q2 XOR (Q1 AND Q0)\n\nHowever, there is a stuck-at-0 hardware fault on Q1's input: before computing the next cycle's state from the current cycle, if Q2 is 1, Q1 is forced to 0 at the end of that clock cycle.\nSpecifically, after regular update:\nIf Q2_next == 1, then Q1_next is overridden to 0.\n\nStarting from (0, 0, 0) at cycle 0:\n- Cycle 0: (0, 0, 0)\nCompute the state (Q2, Q1, Q0) at cycle 7. Format the answer as 3 bits without spaces, e.g. 101.\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
   "grader": {
    "type": "exact",
    "expected": "101"

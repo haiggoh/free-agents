@@ -205,12 +205,16 @@ def models_up(port):
         return [m.get("id") for m in d["data"]]
     return None
 
-def wait_ready(port, timeout, logf=None):
+def wait_ready(port, timeout, logf=None, proc=None):
+    """Poll /v1/models until it answers. A launched server that has already EXITED (Rapid refuses
+    a model with no loader within seconds) is not waited out: one last probe, then give up."""
     deadline = now() + timeout
     while now() < deadline:
         ids = models_up(port)
         if ids:
             return ids
+        if proc is not None and proc.poll() is not None:
+            return models_up(port) or None
         time.sleep(2)
     return None
 
@@ -421,7 +425,7 @@ SUITE_TASKS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "c
                            "tournament-suite", "tasks.json")
 
 
-def run_one(m, operator_port, scratch_port, suite=False):
+def run_one(m, operator_port, scratch_port, suite=False, perf_runs=3):
     res = {"alias": m["alias"], "dir": m["dir"], "role": m["role"],
            "tool_parser": m["tool_parser"], "reasoning_parser": m.get("reasoning_parser")}
     mdir = f"{MODELS_DIR}/{m['dir']}"
@@ -458,7 +462,7 @@ def run_one(m, operator_port, scratch_port, suite=False):
             p, logf = launch_vllm(m, scratch_port)
             expect_id = m["alias"]
         write_server_meta(scratch_port, p.pid)   # R3.6: reclaimable by recorded pid after a crash
-        ids = wait_ready(scratch_port, READY_TIMEOUT, logf)
+        ids = wait_ready(scratch_port, READY_TIMEOUT, logf, p)
         res["load_time_s"] = round(now() - t0, 1)
         if not ids:
             res["status"] = "FAILED_to_start"
@@ -473,7 +477,7 @@ def run_one(m, operator_port, scratch_port, suite=False):
             res["suite"] = tournament_suite.run_suite(
                 scratch_port, model_id, SUITE_TASKS,
                 max_tokens=16384 if m.get("thinking") == "true" else 4096)
-            res["perf"] = tournament_suite.perf_probe(scratch_port, model_id, p.pid)
+            res["perf"] = tournament_suite.perf_probe_repeated(scratch_port, model_id, p.pid, runs=perf_runs)
     finally:
         kill_port(scratch_port); time.sleep(2)
     return res
@@ -506,6 +510,8 @@ def main():
     ap.add_argument("--scratch-port", type=int, default=8001)
     ap.add_argument("--suite", action="store_true",
                     help="also run Stage B: the frozen graded task set + perf probe (results dir gets -suite)")
+    ap.add_argument("--perf-runs", type=int, default=3,
+                    help="with --suite: repeat the perf probe N times per model, report median + range (default 3)")
     a = ap.parse_args()
 
     # R3.6: the tournament holds the scratch port for its whole run (`run`); a SIGKILLed
@@ -532,7 +538,7 @@ def main():
     results = []
     for m in sel:
         print(f"\n--- {m['alias']} ({m['role']}) ---", flush=True)
-        r = run_one(m, a.operator_port, a.scratch_port, suite=a.suite)
+        r = run_one(m, a.operator_port, a.scratch_port, suite=a.suite, perf_runs=a.perf_runs)
         r["verdict"] = verdict(r)
         print(f"  => {r['verdict']}", flush=True)
         results.append(r)

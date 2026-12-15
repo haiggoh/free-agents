@@ -21,6 +21,8 @@ def test_grade_strips_think_tags():
     assert ts.grade(t, "<think>maybe ANSWER: 41</think>\nSo.\nANSWER: 42") == (1.0, "ok")
     # a template that opens thinking in the prompt leaves only a closing tag in the output
     assert ts.grade(t, "ANSWER: 41 hmm\n</think>\nANSWER: 42") == (1.0, "ok")
+    # an answer that PRECEDES a trailing think block survives (the close-tag split alone would drop it)
+    assert ts.grade(t, "ANSWER: 42\n<think>double-checking</think>") == (1.0, "ok")
     # no credit for a value that appears only while thinking
     needle = {"id": "l", "category": "longctx", "grader": {"type": "contains", "expected": ["7731"]}}
     assert ts.grade(needle, "<think>the code might be 7731</think>I could not find it.") == (0.0, "wrong")
@@ -90,6 +92,9 @@ class Fake:
     hang_on = None          # task prompt substring that makes the server hang
     fail_from_chars = None  # perf: error when the prompt is at least this long
     reply = "ANSWER: 42"
+    seen = []               # every non-stream request body
+    script = None           # list of canned /chat/completions message dicts, served in order
+    chunks, pace = ["a", "b", "c", "d"], 0.0  # streamed deltas and the pause between them
 
 
 def _handler():
@@ -106,11 +111,15 @@ def _handler():
                 self.send_response(500); self.end_headers(); self.wfile.write(b"{}"); return
             if body.get("stream"):
                 self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
-                for w in ["a", "b", "c", "d"]:
+                for i, w in enumerate(Fake.chunks):
+                    if i and Fake.pace:
+                        self.wfile.flush(); time.sleep(Fake.pace)
                     self.wfile.write(f'data: {json.dumps({"choices": [{"delta": {"content": w}}]})}\n\n'.encode())
                 self.wfile.write(b"data: [DONE]\n\n")
                 return
-            out = {"choices": [{"message": {"content": Fake.reply}, "finish_reason": "stop"}],
+            Fake.seen.append(body)
+            msg = Fake.script.pop(0) if Fake.script else {"content": Fake.reply}
+            out = {"choices": [{"message": msg, "finish_reason": "stop"}],
                    "usage": {"completion_tokens": 3}}
             raw = json.dumps(out).encode()
             self.send_response(200); self.send_header("Content-Type", "application/json")
@@ -120,7 +129,8 @@ def _handler():
 
 @pytest.fixture
 def server():
-    Fake.hang_on = Fake.fail_from_chars = None
+    Fake.hang_on = Fake.fail_from_chars = Fake.script = None
+    Fake.chunks, Fake.pace, Fake.reply, Fake.seen = ["a", "b", "c", "d"], 0.0, "ANSWER: 42", []
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _handler())
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv.server_address[1]
@@ -147,3 +157,171 @@ def test_perf_probe_stops_at_first_failing_size(server):
     assert rows[0]["status"] == "ok" and rows[0]["ttft_s"] is not None and rows[0]["peak_mem_gb"] > 0
     assert rows[0]["peak_wired_sys_gb"] > 0  # MLX weights live in wired memory, which RSS does not show
     assert rows[1]["status"].startswith("error")
+
+
+def test_perf_probe_decode_rate_counts_intervals_not_chunks(server):
+    Fake.chunks, Fake.pace = ["a", "b"], 0.2  # 1 interval of 0.2 s = 5 tok/s; counting chunks would say 10
+    row = ts.perf_probe(server, "m", os.getpid(), sizes=(4096,))[0]
+    assert 3.0 < row["decode_tok_s"] <= 5.5, row
+
+
+def test_tool_loop_threads_results_and_grades_the_chain(server, tmp_path):
+    task = {"id": "t", "category": "tools", "prompt": "who is alice?",
+            "tools": [{"type": "function", "function": {"name": "get_user", "parameters": {"type": "object"}}}],
+            "tool_results": [{"name": "get_user", "args": {"id": 7}, "result": {"city": "Oslo"}}],
+            "grader": {"type": "tool_chain", "order": "sequential", "final_answer_contains": ["oslo"],
+                       "expected_calls": [{"name": "get_user", "args": {"id": 7}}]}}
+    p = tmp_path / "tasks.json"; p.write_text(json.dumps([task]))
+    Fake.script = [{"content": None, "tool_calls": [{"id": "c1", "function": {"name": "get_user", "arguments": '{"id": 7}'}}]},
+                   {"content": "She lives in Oslo."}]
+    row = ts.run_suite(server, "m", str(p))["tasks"][0]
+    assert (row["score"], row["status"]) == (1.0, "ok") and row["calls"] == [{"name": "get_user", "args": {"id": 7}}]
+    # the tool result reached the model on turn 2 — a broken _lookup would send an error instead
+    tool_msgs = [m for m in Fake.seen[-1]["messages"] if m["role"] == "tool"]
+    assert json.loads(tool_msgs[0]["content"]) == {"city": "Oslo"}
+
+
+def test_run_suite_rows_keep_full_raw_output(server, tmp_path):
+    t = {"id": "r", "category": "reason", "prompt": "p", "grader": {"type": "exact", "expected": "42"}}
+    p = tmp_path / "tasks.json"; p.write_text(json.dumps([t]))
+    Fake.reply = "x" * 9000 + "\nANSWER: 42"
+    row = ts.run_suite(server, "m", str(p))["tasks"][0]
+    assert {"latency_s", "out_tokens", "raw", "calls"} <= set(row) and len(row["raw"]) == len(Fake.reply)
+
+
+def test_json_exact_ignores_case_and_padding_of_strings():
+    t = {"id": "e", "category": "extract", "grader": {"type": "json_exact", "expected": {"sev": "SEV-2", "n": 3}}}
+    assert ts.grade(t, '{"sev": " sev-2 ", "n": 3}') == (1.0, "ok")
+    assert ts.grade(t, '{"sev": "SEV-3", "n": 3}') == (0.5, "wrong")
+
+
+# --- the FROZEN task file itself (a change here is a new suite identity: update FROZEN_SHA on purpose) ------
+TASKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "tournament-suite", "tasks.json")
+REFS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "tournament-reference")
+FROZEN_SHA = "c816c7cba98559424c5b4d7bf9782236f20e58c1c93acd2fe0c560bc61b768d2"
+
+
+def test_frozen_task_file_shape_and_sha():
+    tasks = json.load(open(TASKS))
+    assert ts.suite_sha(TASKS) == FROZEN_SHA
+    assert len({t["id"] for t in tasks}) == 20
+    cats = {}
+    for t in tasks:
+        cats[t["category"]] = cats.get(t["category"], 0) + 1
+    assert cats == {c: 4 for c in ("code", "tools", "extract", "longctx", "reason")}
+
+
+# Answer keys written down INDEPENDENTLY of tasks.json (hand/simulation-verified 2026-12-13/15), so a corrupted
+# key in the file cannot also corrupt the "known-good" reply that is meant to catch it.
+GOLDEN = {
+    "extract-01": {
+        "date": "2024-02-14",
+        "time": "15:30",
+        "room": "Room 405",
+        "duration_minutes": 45
+    },
+    "extract-02": {
+        "vendor": {
+            "name": "Apex Rack Systems",
+            "id": "VEN-104"
+        },
+        "shipping_fee": 350.0,
+        "tax_rate": 0.0,
+        "tracking_number": None,
+        "item": {
+            "quantity": 55,
+            "unit_price": 410.0
+        }
+    },
+    "extract-03": {
+        "incident_id": "INC-5519",
+        "service": "checkout-service",
+        "region": "us-east-1",
+        "final_severity": "SEV-2",
+        "rollback_version": "v4.11.8",
+        "status": "RESOLVED",
+        "post_mortem_url": None,
+    },
+    "extract-04": {
+        "source_ip": "198.51.100.44",
+        "source_port": 54322,
+        "destination_ip": "10.0.12.8",
+        "destination_port": 443,
+        "origin_country_code": "PL",
+        "final_action": "dropped",
+        "active_rule_id": "SEC-OVERRIDE-33",
+        "bytes_transferred": 4892,
+        "cve_id": None,
+    },
+    "longctx-01": [
+        "7731"
+    ],
+    "longctx-02": [
+        "Okafor"
+    ],
+    "longctx-03": [
+        "03:40"
+    ],
+    "longctx-04": [
+        "Varga"
+    ],
+    "reason-01": "Blue",
+    "reason-02": "36",
+    "reason-03": "101",
+    "reason-04": "19"
+}
+
+
+def _good_and_bad(t):
+    """A known-correct and a known-wrong model reply built from the GOLDEN keys, never the file's own."""
+    assert t["grader"]["expected"] == GOLDEN[t["id"]], f"{t['id']}: answer key in tasks.json differs from GOLDEN"
+    g = dict(t["grader"], expected=GOLDEN[t["id"]])
+    if g["type"] == "exact":
+        return f"ANSWER: {g['expected']}", "ANSWER: zzz-wrong"
+    if g["type"] == "contains":
+        return " ".join(g["expected"]), "no idea"
+    if g["type"] == "json_exact":
+        return json.dumps(g["expected"]), json.dumps({k: "zzz-wrong" for k in g["expected"]})
+    raise AssertionError(g["type"])
+
+
+def test_every_frozen_grader_is_two_sided():
+    for t in json.load(open(TASKS)):
+        if t["grader"]["type"] == "pytest":
+            ref = open(os.path.join(REFS, t["id"] + ".py")).read()
+            assert ts.grade(t, f"```python\n{ref}```") == (1.0, "ok"), t["id"]
+            assert ts.grade(t, "def nothing():\n    pass\n")[0] == 0.0, t["id"]
+        elif t["grader"]["type"] == "tool_chain":
+            g = t["grader"]
+            calls = [{"name": c["name"], "args": c["args"]} for c in g["expected_calls"]]
+            assert ts.grade(t, " ".join(g["final_answer_contains"]), calls=calls) == (1.0, "ok"), t["id"]
+            assert ts.grade(t, "no idea", calls=[])[0] == 0.0, t["id"]
+        else:
+            good, bad = _good_and_bad(t)
+            assert ts.grade(t, good) == (1.0, "ok"), t["id"]
+            assert ts.grade(t, bad)[0] == 0.0, t["id"]
+
+
+def test_reason_03_is_decided_by_the_fault_clause():
+    # at cycle 7 a counter that ignores the stuck-at fault reads 111; only fault-aware reasoning gives 101
+    t = next(t for t in json.load(open(TASKS)) if t["id"] == "reason-03")
+    assert "cycle 7" in t["prompt"]
+    assert ts.grade(t, "ANSWER: 111") == (0.0, "wrong") and ts.grade(t, "ANSWER: 101") == (1.0, "ok")
+
+
+def test_perf_repeated_reports_median_range_and_keeps_every_sample(monkeypatch):
+    runs = iter([[{"ctx": 4096, "ttft_s": 2.0, "decode_tok_s": 10.0, "peak_mem_gb": 8.0, "peak_wired_sys_gb": 30.0, "status": "ok"},
+                  {"ctx": 16384, "ttft_s": 9.0, "decode_tok_s": 6.0, "peak_mem_gb": 8.0, "peak_wired_sys_gb": 31.0, "status": "ok"}],
+                 [{"ctx": 4096, "ttft_s": 3.0, "decode_tok_s": 14.0, "peak_mem_gb": 8.0, "peak_wired_sys_gb": 32.0, "status": "ok"},
+                  {"ctx": 16384, "ttft_s": 8.0, "decode_tok_s": 7.0, "peak_mem_gb": 8.0, "peak_wired_sys_gb": 31.0, "status": "ok"}],
+                 [{"ctx": 4096, "ttft_s": 2.5, "decode_tok_s": 12.0, "peak_mem_gb": 8.0, "peak_wired_sys_gb": 30.5, "status": "ok"},
+                  {"ctx": 16384, "ttft_s": 10.0, "decode_tok_s": 5.0, "peak_mem_gb": 8.0, "peak_wired_sys_gb": 31.5, "status": "error: boom"}]])
+    monkeypatch.setattr(ts, "perf_probe", lambda *a, **k: next(runs))
+    monkeypatch.setattr(ts.os, "getloadavg", lambda: (1.5, 1.0, 1.0))
+    rows = ts.perf_probe_repeated(1, "m", 2, runs=3)
+    r4, r16 = rows
+    assert (r4["decode_tok_s"], r4["decode_range"], r4["ttft_s"], r4["ttft_range"]) == (12.0, [10.0, 14.0], 2.5, [2.0, 3.0])
+    assert r4["peak_wired_sys_gb"] == 32.0 and r4["runs"] == 3 and r4["status"] == "ok"
+    assert [s["decode_tok_s"] for s in r4["samples"]] == [10.0, 14.0, 12.0] and r4["load_avg_1m"] == [1.5, 1.5, 1.5]
+    # one failing run at a size makes that size 'error' (a flaky size must not read as healthy), medians use the ok runs
+    assert r16["status"] == "error: boom" and r16["decode_tok_s"] == 6.5 and r16["runs"] == 3

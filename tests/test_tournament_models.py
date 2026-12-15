@@ -81,11 +81,12 @@ def test_run_one_with_suite_runs_suite_and_perf_then_kills(monkeypatch, tmp_path
         assert not killed[1:], "suite must run while the server is still up"
         return {"suite_sha": "s", "tasks": [], "by_category": {"code": 1.0}}
     monkeypatch.setattr(td.tournament_suite, "run_suite", fake_suite)
-    monkeypatch.setattr(td.tournament_suite, "perf_probe", lambda port, mid, pid: calls.setdefault("perf", (port, mid, pid)) and [])
+    monkeypatch.setattr(td.tournament_suite, "perf_probe_repeated",
+                        lambda port, mid, pid, runs: calls.setdefault("perf", (port, mid, pid, runs)) and [])
     m = dict(alias="al", dir="m", serve="rapid", tool_parser=None, role="r", thinking=thinking)
     res = td.run_one(m, 8000, 8021, suite=True)
     assert calls["suite"] == (8021, "al", "tasks.json", max_tokens)
-    assert calls["perf"] == (8021, "al", 4242)
+    assert calls["perf"] == (8021, "al", 4242, 3)  # >= 3 runs: one speed sample is not a property
     assert res["suite"]["suite_sha"] == "s" and "perf" in res
     assert killed[-1] == 8021
 
@@ -103,3 +104,68 @@ def test_run_one_without_suite_skips_it(monkeypatch, tmp_path):
     monkeypatch.setattr(td.tournament_suite, "run_suite", lambda *a, **k: pytest.fail("suite ran without --suite"))
     res = td.run_one(dict(alias="al", dir="m", serve="rapid", tool_parser=None, role="r", thinking="false"), 8000, 8021)
     assert "suite" not in res
+
+
+def test_field_thinking_and_parser_assignments_are_pinned():
+    field = [m for m in td.MODELS if m.get("field") == "qwen"]
+    assert {m["alias"] for m in field if m["thinking"] == "true"} == {
+        "qwen-3.6-27b-think", "qwen38-27b-think", "qwen4-35b-a3b-ad4-think", "qwen3-next-80b-think"}
+    # one parser for the whole field (a TEST CANDIDATE, see the registry comment); empty = tool calls untested
+    assert {m.get("rapid_parser") for m in field} == {"qwen3_coder_xml"}
+
+
+def test_frozen_task_file_path_resolves():
+    assert os.path.isfile(td.SUITE_TASKS)
+
+
+def _stub_run_one(monkeypatch, tmp_path, free_gb):
+    (tmp_path / "m").mkdir(exist_ok=True)
+    monkeypatch.setattr(td, "MODELS_DIR", str(tmp_path))
+    monkeypatch.setattr(td, "models_up", lambda port: [])
+    monkeypatch.setattr(td, "dir_size_gb", lambda p: 30.0)
+    monkeypatch.setattr(td, "free_ram_gb", lambda: free_gb)
+    monkeypatch.setattr(td, "kill_port", lambda port: None)
+    monkeypatch.setattr(td.time, "sleep", lambda s: None)
+
+
+def test_low_memory_skips_with_recorded_reason_and_never_launches(monkeypatch, tmp_path):
+    _stub_run_one(monkeypatch, tmp_path, free_gb=20.0)  # needs 30 + HEADROOM_GB
+    monkeypatch.setattr(td, "launch_rapid", lambda *a: pytest.fail("launched despite low memory"))
+    res = td.run_one(dict(alias="al", dir="m", serve="rapid", tool_parser=None, role="r", thinking="false"), 8000, 8021)
+    assert res["status"].startswith("SKIPPED_low_memory") and "20G" in res["status"]
+
+
+def test_dead_server_fails_fast_not_after_the_ready_timeout(monkeypatch, tmp_path):
+    _stub_run_one(monkeypatch, tmp_path, free_gb=100.0)
+    class Dead:
+        pid = 1
+        def poll(self): return 1  # the server exited at once (e.g. Rapid has no loader for the model)
+    monkeypatch.setattr(td, "launch_rapid", lambda m, port: (Dead(), str(tmp_path / "log")))
+    monkeypatch.setattr(td, "write_server_meta", lambda *a: None)
+    monkeypatch.setattr(td, "models_up", lambda port: None)
+    monkeypatch.setattr(td, "READY_TIMEOUT", 8)  # a stalled wait fails the < 5 s bound below
+    t0 = td.time.monotonic()
+    res = td.run_one(dict(alias="al", dir="m", serve="rapid", tool_parser=None, role="r", thinking="false"), 8000, 8021)
+    assert res["status"] == "FAILED_to_start" and td.time.monotonic() - t0 < 5
+
+
+def test_main_suite_flag_reaches_run_one_and_results_are_written(monkeypatch, tmp_path):
+    import json, sys, types
+    seen = {}
+    monkeypatch.setitem(sys.modules, "server_holders", types.SimpleNamespace(
+        add=lambda *a: "h", release=lambda *a: None))
+    monkeypatch.setattr(td, "HOME", str(tmp_path))
+    monkeypatch.setattr(td, "free_ram_gb", lambda: 99.0)
+    def fake_run_one(m, op, sc, suite=False, perf_runs=3):
+        seen.setdefault("calls", []).append((m["alias"], sc, suite, perf_runs))
+        return {"alias": m["alias"], "role": m["role"], "status": "tested",
+                "suite": {"suite_sha": "s", "tasks": [], "by_category": {"code": 1.0}}}
+    monkeypatch.setattr(td, "run_one", fake_run_one)
+    monkeypatch.setattr(sys, "argv", ["tournament-dispatch.py", "--only", "qwen4-35b-a3b-ad4", "--suite",
+                                      "--scratch-port", "8021", "--perf-runs", "4"])
+    td.main()
+    assert seen["calls"] == [("qwen4-35b-a3b-ad4", 8021, True, 4)]
+    outdirs = [d for d in (tmp_path / ".claude" / "logs").iterdir() if d.name.endswith("-suite")]
+    assert len(outdirs) == 1
+    assert json.loads((outdirs[0] / "results.json").read_text())[0]["suite"]["suite_sha"] == "s"
+    assert (outdirs[0] / "results.md").exists()

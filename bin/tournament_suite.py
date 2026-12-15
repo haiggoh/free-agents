@@ -44,6 +44,8 @@ def _subset(exp, got):
     """Expected dicts match as a subset (ungraded free-text siblings are ignored); else equality."""
     if isinstance(exp, dict):
         return isinstance(got, dict) and all(k in got and _subset(v, got[k]) for k, v in exp.items())
+    if isinstance(exp, str) and isinstance(got, str):
+        return _norm(exp) == _norm(got)  # same leniency as the exact/contains graders
     return exp == got
 
 
@@ -191,7 +193,7 @@ def run_suite(port, model_id, tasks_path, timeout_s=300, max_tokens=4096):
             score, status, raw = 0.0, "runtime-error", f"{type(e).__name__}: {e}"
         rows.append({"id": t["id"], "category": t["category"], "score": score, "status": status,
                      "latency_s": round(time.monotonic() - t0, 2), "out_tokens": toks,
-                     "calls": calls, "raw": raw[-4000:]})
+                     "calls": calls, "raw": raw})  # raw output is evidence: kept whole
     cats = {}
     for r in rows:
         cats.setdefault(r["category"], []).append(r["score"])
@@ -262,3 +264,34 @@ def perf_probe(port, model_id, server_pid, sizes=(4096, 16384, 32768), out_token
         if row["status"] != "ok":
             break
     return rows
+
+
+def _median(v):
+    v = sorted(v)
+    n = len(v)
+    return v[n // 2] if n % 2 else round((v[n // 2 - 1] + v[n // 2]) / 2, 3)
+
+
+def perf_probe_repeated(port, model_id, server_pid, runs=3, **kw):
+    """perf_probe `runs` times; one row per ctx with the MEDIAN and [min, max] of ttft/decode over the
+    ok runs (identical runs differed ~25% in speed on 2026-12-13, so one sample is not a property),
+    max of the memory peaks, every sample kept, and the 1-min load average at each run's start
+    (what else was running). A size that failed in ANY run reports that error."""
+    per_run, loads = [], []
+    for _ in range(runs):
+        loads.append(os.getloadavg()[0])
+        per_run.append(perf_probe(port, model_id, server_pid, **kw))
+    out = []
+    for ctx in dict.fromkeys(r["ctx"] for rows in per_run for r in rows):
+        got = [r for rows in per_run for r in rows if r["ctx"] == ctx]
+        ok = [r for r in got if r["status"] == "ok"]
+        row = {"ctx": ctx, "runs": len(got), "status": next((r["status"] for r in got if r["status"] != "ok"), "ok"),
+               "peak_mem_gb": max(r["peak_mem_gb"] or 0 for r in got),
+               "peak_wired_sys_gb": max(r["peak_wired_sys_gb"] or 0 for r in got),
+               "load_avg_1m": loads, "samples": ok}
+        for key, rng in (("ttft_s", "ttft_range"), ("decode_tok_s", "decode_range")):
+            vals = [r[key] for r in ok if r[key] is not None]
+            row[key] = _median(vals) if vals else None
+            row[rng] = [min(vals), max(vals)] if vals else None
+        out.append(row)
+    return out
