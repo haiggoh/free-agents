@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Render the Increment 2 broker's configLibrary entry (plan 2026-12-15-increment-2-desktop-broker-PLAN, Task 1.2).
+
+The entry is built from an ALLOW-LIST of Default's non-credential keys plus the
+broker's own loopback gateway, a static broker credential, and an inferenceModels
+list that copies Default's paid claude-* rows VERBATIM and appends one row per
+free route (name + labelOverride only; behavesAs is never set on a free route — U7).
+Never copies Default's credential-helper fields or its JoyIA host, so the paid key
+cannot leak into the rendered file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any, Mapping
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fa_broker_routes import DEFAULT_PAID_NAMES, Route, load_routes  # noqa: E402
+
+# Non-credential, non-URL keys carried over from Default verbatim. Anything else
+# (authentication, inferenceCredentialHelper*, inferenceCredentialKind,
+# inferenceGatewayBaseUrl, ...) is deliberately NOT copied.
+ALLOW_COPY = (
+    "inferenceProvider",
+    "inferenceModelPricingEnabled",
+    "modelPrefer1mContext",
+    "defaultModelEffort",
+    "disableDeploymentModeChooser",
+    "disableEssentialTelemetry",
+    "disableNonessentialTelemetry",
+    "coworkEgressAllowedHosts",
+)
+
+_LOOPBACK_URL = re.compile(r"^http://127\.0\.0\.1:([1-9][0-9]{0,4})$")
+_CONFIGLIB_MARK = "Claude-3p/configLibrary"
+
+
+def render_entry(
+    default_entry: Mapping[str, Any],
+    routes: list[Route],
+    base_url: str,
+    broker_key: str,
+    cred_kind: str,
+) -> dict:
+    """Pure: build the broker entry dict; writes nothing."""
+    match = _LOOPBACK_URL.match(base_url)
+    if not match:
+        raise ValueError(f"base_url must be http://127.0.0.1:<port>, got {base_url!r}")
+    if not (1 <= int(match.group(1)) <= 65535):
+        raise ValueError(f"port out of range in {base_url!r}")
+    entry: dict[str, Any] = {k: default_entry[k] for k in ALLOW_COPY if k in default_entry}
+    entry["inferenceGatewayBaseUrl"] = base_url
+    entry["inferenceCredentialKind"] = cred_kind
+    entry["inferenceGatewayApiKey"] = broker_key
+    paid = [dict(m) for m in default_entry.get("inferenceModels", []) if m.get("name") in DEFAULT_PAID_NAMES]
+    free = [{"name": r.name, "labelOverride": r.label} for r in routes if r.kind == "free"]
+    entry["inferenceModels"] = paid + free
+    return entry
+
+
+def _check_out_path(out: Path) -> None:
+    resolved = str(out.resolve())
+    if _CONFIGLIB_MARK in resolved:
+        raise ValueError(f"--out must never point inside Desktop's {_CONFIGLIB_MARK}: {resolved}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--catalog", required=True, help="dispatch-preferences.json to build free routes from")
+    ap.add_argument("--default", required=True, help="the live Default entry JSON (read-only)")
+    ap.add_argument("--base-url", required=True, help="broker loopback URL, http://127.0.0.1:<port>")
+    ap.add_argument("--key-file", required=True, help="file holding the generated broker key (mode 600; never printed)")
+    ap.add_argument("--cred-kind", required=True, help="inferenceCredentialKind value, e.g. static")
+    ap.add_argument("--out", required=True, help="where to write the rendered entry (never inside configLibrary)")
+    args = ap.parse_args(argv)
+    try:
+        _check_out_path(Path(args.out))
+        catalog = json.loads(Path(args.catalog).read_text(encoding="utf-8"))
+        default_entry = json.loads(Path(args.default).read_text(encoding="utf-8"))
+        key_path = Path(args.key_file)
+        if key_path.stat().st_mode & 0o077:
+            raise ValueError(f"key file {key_path} must be mode 600")
+        broker_key = key_path.read_text(encoding="utf-8").strip()
+        entry = render_entry(default_entry, load_routes(catalog), args.base_url, broker_key, args.cred_kind)
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        print(f"fa_broker_entry: {exc}", file=sys.stderr)
+        return 2
+    Path(args.out).write_text(json.dumps(entry, indent=2) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
