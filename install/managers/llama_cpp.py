@@ -6,6 +6,7 @@ Manages llama.cpp binary installation via GitHub releases.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -22,20 +23,22 @@ from . import register_manager
 
 GITHUB_REPO = "ggml-org/llama.cpp"
 GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases"
-VERSION_RE = re.compile(r"^b?(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
+VERSION_RE = re.compile(r"^[bv]?(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
 
 # Apple Silicon optimized builds
-PLATFORM_ASSET_PATTERN = "llama-b*-macos-arm64.zip"
+# Verified 2026-12-15: ggml-org b-tags ship llama-b{N}-bin-macos-arm64.tar.gz (nested llama-b{N}/ dir);
+# the semver v-tags (v1.1.1) carry no binaries, and every b-tag is flagged prerelease on GitHub.
+PLATFORM_ASSET_PATTERN = "llama-b*-bin-macos-arm64.tar.gz"
 
 
 @register_manager
 class LlamaCppManager(BackendManager):
     BACKEND_NAME = "llama-cpp"
     VENV_PREFIX = "llama-cpp"  # Binary installation, not venv
-    DEFAULT_VERSION = "b5000"  # Recent stable build
+    DEFAULT_VERSION = "b13171"  # build Atomic Chat approved (flag-diff verified 2026-12-14)
     PACKAGE_NAME = "llama-cpp"
     PYPI_URL = ""  # Not on PyPI
-    VERSION_RE = re.compile(r"^b?(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
+    VERSION_RE = re.compile(r"^[bv]?(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
 
     def version_key(self, value: str) -> tuple[int, int, int, int, str, int]:
         """Parse version into sortable key compatible with base class."""
@@ -90,10 +93,8 @@ class LlamaCppManager(BackendManager):
                 releases = json.load(response)
             result = []
             for rel in releases:
-                tag = rel.get("tag_name", "").lstrip('b')
+                tag = rel.get("tag_name", "").lstrip('bv')
                 if VERSION_RE.fullmatch(tag):
-                    if not include_prereleases and rel.get("prerelease", False):
-                        continue
                     # Only include releases with macOS ARM64 assets
                     assets = rel.get("assets", [])
                     if any("macos-arm64" in a.get("name", "") for a in assets):
@@ -209,7 +210,7 @@ class LlamaCppManager(BackendManager):
     def _download_and_extract(self, version: str, target: Path) -> None:
         # Get release info
         request = urllib.request.Request(
-            f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/b{version}",
+            f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/b{version.lstrip('b')}",
             headers={"Accept": "application/vnd.github+json"},
         )
         with urllib.request.urlopen(request, timeout=30.0) as response:
@@ -218,19 +219,26 @@ class LlamaCppManager(BackendManager):
         # Find macOS ARM64 asset
         asset_url = None
         for asset in release.get("assets", []):
-            if "macos-arm64" in asset.get("name", ""):
+            if fnmatch.fnmatch(asset.get("name", ""), PLATFORM_ASSET_PATTERN):
                 asset_url = asset.get("browser_download_url")
                 break
 
         if not asset_url:
-            raise ManagerError(f"No macOS ARM64 asset found for llama.cpp b{version}")
+            raise ManagerError(f"No macOS ARM64 asset found for llama.cpp {version}")
 
         # Download and extract
         import tempfile
-        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tmp:
             urllib.request.urlretrieve(asset_url, tmp.name)
             shutil.unpack_archive(tmp.name, target)
             os.unlink(tmp.name)
+
+        # The tarball nests everything in llama-b{N}/; flatten so target/llama-server exists.
+        nested = [d for d in target.iterdir() if d.is_dir() and d.name.startswith("llama-b")]
+        if len(nested) == 1 and not (target / "llama-server").exists():
+            for item in nested[0].iterdir():
+                shutil.move(str(item), target / item.name)
+            nested[0].rmdir()
 
         # Ensure llama-server is executable
         server = target / "llama-server"

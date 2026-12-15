@@ -81,7 +81,7 @@ def test_llama_cpp_class_attributes():
     mgr = LlamaCppManager()
     assert mgr.BACKEND_NAME == "llama-cpp"
     assert mgr.VENV_PREFIX == "llama-cpp"
-    assert mgr.DEFAULT_VERSION == "b5000"
+    assert mgr.DEFAULT_VERSION == "b13171"
     assert mgr.PACKAGE_NAME == "llama-cpp"
     assert mgr.PYPI_URL == ""
 
@@ -228,3 +228,22 @@ def test_the_cli_dry_run_reports_the_effective_version(mgr):
         d = json.loads(r.stdout)
         if d["target"] == "/opt/homebrew/bin":
             assert d["version"] == "0.7.0", f"version/target disagree: {d}"
+
+
+def test_prerelease_b_tags_with_new_asset_names_are_listed():
+    """ggml-org flags every b-tag prerelease and names assets llama-bN-bin-macos-arm64.tar.gz."""
+    import io, json
+    from install.managers import llama_cpp as lc
+    body = json.dumps([
+        {"tag_name": "b13304", "prerelease": True, "assets": [{"name": "llama-b13304-bin-macos-arm64.tar.gz"}]},
+        {"tag_name": "v1.1.1", "prerelease": False, "assets": [{"name": "nightly-tag.txt"}]},
+    ]).encode()
+    with patch.object(lc.urllib.request, "urlopen", return_value=io.BytesIO(body)):
+        assert lc.LlamaCppManager.__new__(lc.LlamaCppManager).get_available_versions() == ["13304"]
+
+
+def test_version_re_accepts_v_prefix_and_asset_pattern_matches_new_name():
+    import fnmatch
+    from install.managers import llama_cpp as lc
+    assert lc.VERSION_RE.fullmatch("1.1.1") and lc.VERSION_RE.fullmatch("b13171")
+    assert fnmatch.fnmatch("llama-b13171-bin-macos-arm64.tar.gz", lc.PLATFORM_ASSET_PATTERN)
