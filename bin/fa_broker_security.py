@@ -27,11 +27,18 @@ def check_inbound(
     broker_key: str,
     body_len: int,
     max_body: int,
+    *,
+    credential_verified: bool = False,
 ) -> Optional[tuple[int, str]]:
     """Return None when the request may proceed, else (status, reason).
 
     M-A finding 4: Host/Origin/body are checked BEFORE the credential, so a
     cross-origin page cannot use the status code as an auth oracle.
+
+    credential_verified=True is for a caller that runs AFTER another layer already
+    authenticated the request (the LiteLLM callback: its master_key check is a
+    secrets.compare_digest at user_api_key_auth.py:1223, and clean_headers strips the key
+    before any hook sees the headers). It skips ONLY the credential check.
     """
     h = {str(k).lower(): str(v) for k, v in headers.items()}
     if not _LOOPBACK_HOST.match(h.get("host", "")):
@@ -40,6 +47,8 @@ def check_inbound(
         return (403, "cross-origin requests are not accepted")
     if body_len > max_body:
         return (413, f"body of {body_len} bytes exceeds the {max_body}-byte limit")
+    if credential_verified:
+        return None
     if not broker_key:
         return (401, "unauthorized")  # fail closed: an empty configured key matches an empty header
     key_ok = hmac.compare_digest(h.get("x-api-key", "").encode(), broker_key.encode())
