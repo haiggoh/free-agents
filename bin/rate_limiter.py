@@ -102,6 +102,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Callable
 
 from quota_ledger import Receipt
 
@@ -560,7 +561,69 @@ def _cooling(models: dict, now: float) -> dict:
             for m, e in models.items() if float(e.get("until", 0.0)) > now}
 
 
-class SmoothTokenBucket:
+class _GrantLoopMixin:
+    """Shared acquire_grant/aacquire_grant wait-loop (2026-12-15 code-insights dedupe:
+    both limiter classes carried it verbatim). Only try_acquire/_take_grant_receipt/
+    _release differ per class and stay on the concrete class."""
+
+    try_acquire: Callable[..., float]
+    _take_grant_receipt: Callable[[str], object]
+    _release: Callable[[str], None]
+
+    def acquire_grant(self, max_wait: float | None = None, priority: bool | None = None,
+                      kind: str | None = None, model: str | None = None,
+                      tokens: int = 0):
+        """acquire(), returning (seconds waited, the reservation's Receipt | None) —
+        the receipt a success settles against (0.63.4)."""
+        limit = _max_wait(max_wait)
+        waited = 0.0
+        token = _waiter_token(_owner())
+        poll = _cfg()["waiter_poll_seconds"]
+        try:
+            while True:
+                need = self.try_acquire(priority=priority, token=token, kind=kind,
+                                        model=model, tokens=tokens)
+                if need == 0.0:
+                    return waited, self._take_grant_receipt(token)
+                if need == float("inf"):
+                    raise RateLimitTimeout(
+                        f"ineligible: {tokens} tokens can never fit this provider's limits")
+                if waited + need > limit:
+                    raise RateLimitTimeout(f"no NVIDIA slot within {limit:.0f}s")
+                s = min(need, poll)
+                time.sleep(s)
+                waited += s
+        finally:
+            self._release(token)
+
+    async def aacquire_grant(self, max_wait: float | None = None,
+                             priority: bool | None = None, kind: str | None = None,
+                             model: str | None = None, tokens: int = 0):
+        """aacquire(), returning (seconds waited, the reservation's Receipt | None) —
+        the receipt a success settles against (0.63.4)."""
+        limit = _max_wait(max_wait)
+        waited = 0.0
+        token = _waiter_token(_owner())
+        poll = _cfg()["waiter_poll_seconds"]
+        try:
+            while True:
+                need = self.try_acquire(priority=priority, token=token, kind=kind,
+                                        model=model, tokens=tokens)
+                if need == 0.0:
+                    return waited, self._take_grant_receipt(token)
+                if need == float("inf"):
+                    raise RateLimitTimeout(
+                        f"ineligible: {tokens} tokens can never fit this provider's limits")
+                if waited + need > limit:
+                    raise RateLimitTimeout(f"no NVIDIA slot within {limit:.0f}s")
+                s = min(need, poll)
+                await asyncio.sleep(s)
+                waited += s
+        finally:
+            self._release(token)
+
+
+class SmoothTokenBucket(_GrantLoopMixin):
     """Token bucket with small capacity and continuous refill for smooth 40 RPM.
 
     Same average rate as sliding window (40 RPM = 0.667 tokens/sec) but with
@@ -1013,64 +1076,12 @@ class SmoothTokenBucket:
                                          model=model, tokens=tokens)
         return waited
 
-    def acquire_grant(self, max_wait: float | None = None, priority: bool | None = None,
-                      kind: str | None = None, model: str | None = None,
-                      tokens: int = 0):
-        """acquire(), returning (seconds waited, the reservation's Receipt | None) —
-        the receipt a success settles against (0.63.4)."""
-        limit = _max_wait(max_wait)
-        waited = 0.0
-        token = _waiter_token(_owner())
-        poll = _cfg()["waiter_poll_seconds"]
-        try:
-            while True:
-                need = self.try_acquire(priority=priority, token=token, kind=kind,
-                                        model=model, tokens=tokens)
-                if need == 0.0:
-                    return waited, self._take_grant_receipt(token)
-                if need == float("inf"):
-                    raise RateLimitTimeout(
-                        f"ineligible: {tokens} tokens can never fit this provider's limits")
-                if waited + need > limit:
-                    raise RateLimitTimeout(f"no NVIDIA slot within {limit:.0f}s")
-                s = min(need, poll)
-                time.sleep(s)
-                waited += s
-        finally:
-            self._release(token)
-
     async def aacquire(self, max_wait: float | None = None, priority: bool | None = None,
                        kind: str | None = None, model: str | None = None,
                        tokens: int = 0) -> float:
         waited, _rc = await self.aacquire_grant(max_wait=max_wait, priority=priority,
                                                 kind=kind, model=model, tokens=tokens)
         return waited
-
-    async def aacquire_grant(self, max_wait: float | None = None,
-                             priority: bool | None = None, kind: str | None = None,
-                             model: str | None = None, tokens: int = 0):
-        """aacquire(), returning (seconds waited, the reservation's Receipt | None) —
-        the receipt a success settles against (0.63.4)."""
-        limit = _max_wait(max_wait)
-        waited = 0.0
-        token = _waiter_token(_owner())
-        poll = _cfg()["waiter_poll_seconds"]
-        try:
-            while True:
-                need = self.try_acquire(priority=priority, token=token, kind=kind,
-                                        model=model, tokens=tokens)
-                if need == 0.0:
-                    return waited, self._take_grant_receipt(token)
-                if need == float("inf"):
-                    raise RateLimitTimeout(
-                        f"ineligible: {tokens} tokens can never fit this provider's limits")
-                if waited + need > limit:
-                    raise RateLimitTimeout(f"no NVIDIA slot within {limit:.0f}s")
-                s = min(need, poll)
-                await asyncio.sleep(s)
-                waited += s
-        finally:
-            self._release(token)
 
     def status(self) -> dict:
         fd = self._locked()
@@ -1109,7 +1120,7 @@ class SmoothTokenBucket:
             os.close(fd)
 
 
-class SlidingWindowLimiter:
+class SlidingWindowLimiter(_GrantLoopMixin):
     def __init__(self, path: Path | str | None = None, rpm: float | None = None,
                  clock=time.time, cooldown: float | None = None, quota=None):
         self.path = Path(path or os.environ.get("LA_NVIDIA_THROTTLE_STATE") or DEFAULT_STATE)
@@ -1502,32 +1513,6 @@ class SlidingWindowLimiter:
                                          model=model, tokens=tokens)
         return waited
 
-    def acquire_grant(self, max_wait: float | None = None, priority: bool | None = None,
-                      kind: str | None = None, model: str | None = None,
-                      tokens: int = 0):
-        """acquire(), returning (seconds waited, the reservation's Receipt | None) —
-        the receipt a success settles against (0.63.4)."""
-        limit = _max_wait(max_wait)
-        waited = 0.0
-        token = _waiter_token(_owner())
-        poll = _cfg()["waiter_poll_seconds"]
-        try:
-            while True:
-                need = self.try_acquire(priority=priority, token=token, kind=kind,
-                                        model=model, tokens=tokens)
-                if need == 0.0:
-                    return waited, self._take_grant_receipt(token)
-                if need == float("inf"):
-                    raise RateLimitTimeout(
-                        f"ineligible: {tokens} tokens can never fit this provider's limits")
-                if waited + need > limit:
-                    raise RateLimitTimeout(f"no NVIDIA slot within {limit:.0f}s")
-                s = min(need, poll)
-                time.sleep(s)
-                waited += s
-        finally:
-            self._release(token)
-
     async def aacquire(self, max_wait: float | None = None, priority: bool | None = None,
                        kind: str | None = None, model: str | None = None,
                        tokens: int = 0) -> float:
@@ -1535,32 +1520,6 @@ class SlidingWindowLimiter:
         waited, _rc = await self.aacquire_grant(max_wait=max_wait, priority=priority,
                                                 kind=kind, model=model, tokens=tokens)
         return waited
-
-    async def aacquire_grant(self, max_wait: float | None = None,
-                             priority: bool | None = None, kind: str | None = None,
-                             model: str | None = None, tokens: int = 0):
-        """aacquire(), returning (seconds waited, the reservation's Receipt | None) —
-        the receipt a success settles against (0.63.4)."""
-        limit = _max_wait(max_wait)
-        waited = 0.0
-        token = _waiter_token(_owner())
-        poll = _cfg()["waiter_poll_seconds"]
-        try:
-            while True:
-                need = self.try_acquire(priority=priority, token=token, kind=kind,
-                                        model=model, tokens=tokens)
-                if need == 0.0:
-                    return waited, self._take_grant_receipt(token)
-                if need == float("inf"):
-                    raise RateLimitTimeout(
-                        f"ineligible: {tokens} tokens can never fit this provider's limits")
-                if waited + need > limit:
-                    raise RateLimitTimeout(f"no NVIDIA slot within {limit:.0f}s")
-                s = min(need, poll)
-                await asyncio.sleep(s)
-                waited += s
-        finally:
-            self._release(token)
 
     def status(self) -> dict:
         fd = self._locked()
