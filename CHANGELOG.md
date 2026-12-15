@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.84.2] — 2026-12-15 — llama.cpp installer tracks current ggml-org asset naming
+
+### Fixed — llama.cpp GitHub install path (`install/managers/llama_cpp.py`)
+
+- Asset pattern is now `llama-b{N}-bin-macos-arm64.tar.gz` (ggml-org renamed it from `llama-b*-macos-arm64.zip`);
+  the download is a `.tar.gz` and the nested `llama-bN/` directory is flattened so `llama-server` lands at `target/llama-server`.
+- `b`-tag builds are `prerelease: true` upstream, so the old prerelease filter hid every installable build; `b` tags are no longer filtered out.
+- `install_version("b5000")` no longer requests the tag `bb5000`; `v`-prefixed versions parse.
+- `DEFAULT_VERSION` moves from the stale `b5000` to `b13171`.
+- Not exercised against a real download: the Homebrew route takes priority on this machine, so the GitHub path is covered by tests only.
+
 ## [0.84.1] — 2026-12-15 — kits from rtc 1.17.7; four main test failures fixed
 
 ### Changed — `lib/spawn` and `lib/door` re-vendored from run-to-completion 1.17.7
