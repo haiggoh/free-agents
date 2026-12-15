@@ -13,6 +13,12 @@
   `llama-b13171-bin-macos-arm64.tar.gz` (17,281,988 bytes), and the downloaded tarball's single top-level
   `llama-b13171/` with `llama-server` at its root is what the flattening logic expects. A full install into a
   target dir is still not run — the Homebrew route takes priority on this machine.
+- Red-first review fixes (out-of-family validator): the release listing filters on the same
+  `PLATFORM_ASSET_PATTERN` as the installer, so an old `.zip`-named or assetless release can no longer be
+  advertised as available and then fail at install; the exact `llama-b{N}-bin-macos-arm64.tar.gz` asset is
+  preferred over any other pattern match; a failed download/extract removes the partial target dir instead of
+  poisoning every later install and no longer leaks the temp tarball; an unknown tag raises `ManagerError`
+  naming it (with the `v`-tags-carry-no-binaries caveat) rather than a raw HTTP traceback.
 
 ## [0.84.2] — 2026-12-15 — dedupe the hosted code-insights copy findings (zero behavior change)
 
