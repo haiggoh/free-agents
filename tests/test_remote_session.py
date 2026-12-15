@@ -95,7 +95,12 @@ class RemoteSessionTests(unittest.TestCase):
                         # the trust wrapper) cannot apply to them. Point the launcher at
                         # the stub as a complete command instead. The trust-wrapper path
                         # itself is covered by tests/test_litellm_trust_shim.py.
-                        LA_LITELLM_CMD=str(self.root / 'stubs' / 'litellm'))
+                        LA_LITELLM_CMD=str(self.root / 'stubs' / 'litellm'),
+                        # The fixture lsof says "all ports free", so the launcher takes the
+                        # FIRST port of its scan band. Left at the default 4141-4190 the stub
+                        # proxy squats a real proxy-band port: in a Lima VM that listener is
+                        # auto-forwarded onto the host and shadows a live proxy (2026-12-14).
+                        LA_REMOTE_PROXY_PORT_MIN='24141', LA_REMOTE_PROXY_PORT_MAX='24150')
         # 0.59.0 pre-trust fixture: redirect the helper's config to a temp dir so no test
         # ever writes the real ~/.claude.json (tests/test_fa_pre_trust.py guards the
         # default path separately).
@@ -247,7 +252,7 @@ a = sys.argv[1:]
 for i, x in enumerate(a):
     if x == '--port' and i + 1 < len(a): port = int(a[i + 1])
 socketserver.TCPServer.allow_reuse_address = True
-with socketserver.TCPServer(('', port), H) as s: s.serve_forever()
+with socketserver.TCPServer(('127.0.0.1', port), H) as s: s.serve_forever()
 " litellm "$@"
 ''')
         self.env['CLAUDE_ARGV'] = str(self.root / 'claude-argv')
@@ -828,8 +833,9 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         owner = subprocess.Popen(['sleep', '120'])
         self.addCleanup(owner.kill)
         self.stub('lsof', '#!/bin/sh\nexit 1\n')                     # every port looks free
+        p0 = int(self.env['LA_REMOTE_PROXY_PORT_MIN'])               # first port of the pinned band
         def port(owner_line):
-            (rundir / 'proxy-4141.owner').write_text(owner_line)
+            (rundir / f'proxy-{p0}.owner').write_text(owner_line)
             r = subprocess.run(['bash', '-c', 'source "$1"; free_port', 'x', str(self.root / 'bin/library.sh')],
                                env=self.env, text=True, capture_output=True)
             return r.stdout.strip()
@@ -838,8 +844,8 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
                                 str(self.root / 'bin/library.sh'), str(owner.pid)],
                                env=self.env, text=True, capture_output=True).stdout.strip()
         self.assertTrue(start)
-        self.assertEqual(port(f'{owner.pid} {start}'), '4142', 'live owner: 4141 is reserved')
-        self.assertEqual(port('999999 x'), '4141', 'dead owner: 4141 is free again')
+        self.assertEqual(port(f'{owner.pid} {start}'), str(p0 + 1), f'live owner: {p0} is reserved')
+        self.assertEqual(port('999999 x'), str(p0), f'dead owner: {p0} is free again')
 
     # ---- INCIDENT 2026-11-27: three same-second launches (nemotron, mistral-large4, glm53) all
     # got port 4144 — free_port() checked the port, but the owner record that reserves it was
@@ -903,7 +909,7 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         lock.write_text('999999 x\n')
         r, _ = free_port('2')
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertRegex(r.stdout.strip(), r'^41\d\d$')
+        self.assertRegex(r.stdout.strip(), r'^241[45]\d$')               # inside the pinned 24141-24150 band
 
     def test_ready_refuses_a_port_answered_by_another_proxy(self):
         # a real foreign listener; curl is stubbed to "answer", like any live proxy would
@@ -1383,7 +1389,7 @@ with open(os.environ['CLAUDE_RESULT'],'w') as f:
                 self.assertEqual(child['provider'], provider)
                 self.assertTrue(child['base'].startswith('http://127.0.0.1:'))
                 self.assertEqual(child['argv'][-2:], ['-p', 'fixture prompt'])
-                cfg = (self.root / 'local-agents-remote/proxy-4141.yaml').read_text()
+                cfg = (self.root / f"local-agents-remote/proxy-{self.env['LA_REMOTE_PROXY_PORT_MIN']}.yaml").read_text()
                 if provider in NATIVE_PREFIX:
                     self.assertNotIn('api_base:', cfg)
                     self.assertIn('model: ' + NATIVE_PREFIX[provider] + 'fixture/model:free', cfg)
@@ -1575,7 +1581,7 @@ while i < len(args):
     i += 1
 
 print(f'LITELLM: Starting proxy on port {port}', flush=True)
-with socketserver.TCPServer(('', port), HealthHandler) as httpd:
+with socketserver.TCPServer(('127.0.0.1', port), HealthHandler) as httpd:
     print(f'LITELLM: Proxy ready on port {port}', flush=True)
     httpd.serve_forever()
 " litellm "$@"
@@ -1941,7 +1947,7 @@ while i < len(args):
     i += 1
 
 print(f'LITELLM: Starting proxy on port {port}', flush=True)
-with socketserver.TCPServer(('', port), HealthHandler) as httpd:
+with socketserver.TCPServer(('127.0.0.1', port), HealthHandler) as httpd:
     print(f'LITELLM: Proxy ready on port {port}', flush=True)
     httpd.serve_forever()
 " litellm "$@"
@@ -2009,7 +2015,7 @@ for i, a in enumerate(sys.argv[1:]):
     if a == "--port" and i + 1 < len(sys.argv):
         port = int(sys.argv[i + 2]); break
 print(f"LITELLM: Starting proxy on port {port}", flush=True)
-with socketserver.TCPServer(('', port), H) as httpd:
+with socketserver.TCPServer(('127.0.0.1', port), H) as httpd:
     print(f"LITELLM: Proxy ready on port {port}", flush=True)
     httpd.serve_forever()
 " litellm "$@"

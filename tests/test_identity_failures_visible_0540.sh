@@ -46,7 +46,7 @@ done
 mkdir -p "$T/stubs" "$T/keys" "$T/home" "$T/state"
 printf '#!/bin/sh\nif [ "${1:-}" = "--version" ] || [ "${1:-}" = "-v" ]; then echo "2.1.304 (Claude Code)"; exit 0; fi\nprintf %%s "$*" >> "$ID_ARGV_LOG"\nprintf "\\n" >> "$ID_ARGV_LOG"\nexit 0\n' > "$T/stubs/claude"
 chmod 755 "$T/stubs/claude"
-printf '#!/usr/bin/env python3\nimport sys, http.server\nport = 4181\nargs = sys.argv[1:]\nfor i, a in enumerate(args):\n    if a == "--port" and i + 1 < len(args):\n        port = int(args[i + 1])\nhttp.server.test(HandlerClass=http.server.SimpleHTTPRequestHandler, port=port)\n' > "$T/stubs/litellm"
+printf '#!/usr/bin/env python3\nimport sys, http.server\nport = 4181\nargs = sys.argv[1:]\nfor i, a in enumerate(args):\n    if a == "--port" and i + 1 < len(args):\n        port = int(args[i + 1])\nhttp.server.test(HandlerClass=http.server.SimpleHTTPRequestHandler, port=port, bind="127.0.0.1")\n' > "$T/stubs/litellm"
 chmod 755 "$T/stubs/litellm"
 printf 'sk-test-fixture-not-a-real-key\n' > "$T/keys/nvidia"
 chmod 600 "$T/keys/nvidia"

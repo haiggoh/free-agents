@@ -40,7 +40,7 @@ RECORDER = ('#!/bin/sh\n'
 STUB_PROXY = ('#!/usr/bin/env python3\nimport sys\nport = 4170\nargs = sys.argv[1:]\n'
               'for i, a in enumerate(args):\n    if a == "--port" and i + 1 < len(args):\n'
               '        port = int(args[i + 1])\nimport http.server\n'
-              'http.server.test(HandlerClass=http.server.SimpleHTTPRequestHandler, port=port)\n')
+              'http.server.test(HandlerClass=http.server.SimpleHTTPRequestHandler, port=port, bind="127.0.0.1")\n')
 
 
 class _Sandbox(unittest.TestCase):
