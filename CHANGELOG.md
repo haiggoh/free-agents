@@ -9,7 +9,10 @@
 - `b`-tag builds are `prerelease: true` upstream, so the old prerelease filter hid every installable build; `b` tags are no longer filtered out.
 - `install_version("b5000")` no longer requests the tag `bb5000`; `v`-prefixed versions parse.
 - `DEFAULT_VERSION` moves from the stale `b5000` to `b13171`.
-- Not exercised against a real download: the Homebrew route takes priority on this machine, so the GitHub path is covered by tests only.
+- Verified against the real release 2026-12-15: tag `b13171` (prerelease, published 2026-12-11) ships exactly
+  `llama-b13171-bin-macos-arm64.tar.gz` (17,281,988 bytes), and the downloaded tarball's single top-level
+  `llama-b13171/` with `llama-server` at its root is what the flattening logic expects. A full install into a
+  target dir is still not run — the Homebrew route takes priority on this machine.
 
 ## [0.84.2] — 2026-12-15 — dedupe the hosted code-insights copy findings (zero behavior change)
 
