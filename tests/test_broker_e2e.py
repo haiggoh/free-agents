@@ -27,7 +27,6 @@ FIX = REPO / "tests" / "fixtures"
 LITELLM = shutil.which("litellm") or str(Path.home() / ".local/pipx/venvs/litellm/bin/litellm")
 pytestmark = pytest.mark.skipif(not Path(LITELLM).exists(), reason="litellm proxy not installed")
 STUB_JOYIA = "STUB-JOYIA-KEY"
-SENT: list[str] = []  # one entry per request the broker should have ledgered
 
 
 def free_port() -> int:
@@ -50,34 +49,38 @@ def rows(path: Path) -> list[dict]:
     return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
 
 
-@pytest.fixture(scope="module")
-def broker(tmp_path_factory):
-    tmp = tmp_path_factory.mktemp("e2e")
+def _make_broker(tmp_path_factory, strict: bool):
+    tmp = tmp_path_factory.mktemp("e2e-strict" if strict else "e2e")
     planted = f"PLANTED-{uuid.uuid4()}"
-    paid_port, free_p = free_port(), free_port()
-    logs = {"paid": tmp / "paid.jsonl", "free": tmp / "free.jsonl"}
+    paid_port, free_p, flaky_p = free_port(), free_port(), free_port()
+    logs = {"paid": tmp / "paid.jsonl", "free": tmp / "free.jsonl", "flaky": tmp / "flaky.jsonl"}
     fakes = []
-    for kind, port in (("paid", paid_port), ("free", free_p)):
+    for kind, port in (("paid", paid_port), ("free", free_p), ("flaky", flaky_p)):
         env = dict(os.environ, FAKE_FORBID=planted, FAKE_EXPECT_KEY=STUB_JOYIA if kind == "paid" else "")
-        fakes.append(subprocess.Popen([sys.executable, str(FIX / "fake_anthropic_upstream.py"), str(port), str(logs[kind])], env=env))
+        argv = [sys.executable, str(FIX / "fake_anthropic_upstream.py"), str(port), str(logs[kind])]
+        fakes.append(subprocess.Popen(argv + (["--status-on-validation", "429"] if kind == "flaky" else []), env=env))
         wait_port(port)
     helper = tmp / "helper.sh"
     helper.write_text(f"#!/usr/bin/env bash\necho {STUB_JOYIA}\n")
     hotswap = tmp / "hotswap.sh"
-    hotswap.write_text(f"#!/usr/bin/env bash\necho SUCCESS_PORT={free_p}\necho DISPATCH_MODEL=stub\n")
+    hotswap.write_text("#!/usr/bin/env bash\ncase \"$1\" in\n"
+                       f"  local/flaky) echo SUCCESS_PORT={flaky_p} ;;\n  *) echo SUCCESS_PORT={free_p} ;;\nesac\n"
+                       "echo DISPATCH_MODEL=stub\n")
     for f in (helper, hotswap):
         f.chmod(0o755)
     default = json.loads((FIX / "default_entry.sample.json").read_text())
     default["inferenceGatewayBaseUrl"] = f"http://127.0.0.1:{paid_port}"
     (tmp / "default.json").write_text(json.dumps(default))
     (tmp / "catalog.json").write_text(json.dumps({"order": [
-        {"id": "e2e-free", "kind": "local", "model": "local/e2e", "display": "E2E Free", "context_window": 3000}]}))
+        {"id": "e2e-free", "kind": "local", "model": "local/e2e", "display": "E2E Free", "context_window": 3000},
+        {"id": "e2e-flaky", "kind": "local", "model": "local/flaky", "display": "E2E Flaky", "context_window": 3000}]}))
     (tmp / "keys").mkdir()
     env = dict(os.environ, FA_BROKER_STATE_DIR=str(tmp / "state"), FA_BROKER_LITELLM_CMD=LITELLM,
                FA_BROKER_HOTSWAP=str(hotswap), FA_BROKER_HELPER=str(helper), LA_API_KEYS_DIR=str(tmp / "keys"),
                FA_BROKER_CATALOG=str(tmp / "catalog.json"), FA_BROKER_DEFAULT_ENTRY=str(tmp / "default.json"))
     cli = str(REPO / "bin" / "fa-broker")
-    start = subprocess.run([cli, "start", "--port", "0"], env=env, capture_output=True, text=True, timeout=60)
+    start = subprocess.run([cli, "start", "--port", "0", *(["--strict-free"] if strict else [])],
+                           env=env, capture_output=True, text=True, timeout=60)
     assert start.returncode == 0, start.stderr
     state = json.loads((tmp / "state" / "state.json").read_text())
     key = Path(state["key_file"]).read_text().strip()
@@ -91,10 +94,21 @@ def broker(tmp_path_factory):
     else:
         raise AssertionError("broker never became ready:\n" + (tmp / "state" / "litellm.log").read_text()[-3000:])
     yield {"port": state["port"], "key": key, "logs": logs, "planted": planted, "free_port": free_p,
-           "ledger": tmp / "state" / "ledger.jsonl", "free_name": "claude-free-e2e-free"}
+           "ledger": tmp / "state" / "ledger.jsonl", "free_name": "claude-free-e2e-free",
+           "flaky_name": "claude-free-e2e-flaky", "flaky_port": flaky_p, "sent": []}
     subprocess.run([cli, "stop"], env=env, capture_output=True, text=True, timeout=60)
     for p in fakes:
         p.kill()
+
+
+@pytest.fixture(scope="module")
+def broker(tmp_path_factory):
+    yield from _make_broker(tmp_path_factory, strict=False)
+
+
+@pytest.fixture(scope="module")
+def strict_broker(tmp_path_factory):
+    yield from _make_broker(tmp_path_factory, strict=True)
 
 
 def post(b: dict, shape: str, *, sid: str = "", extra_headers: dict | None = None, body_patch: dict | None = None):
@@ -106,7 +120,7 @@ def post(b: dict, shape: str, *, sid: str = "", extra_headers: dict | None = Non
     headers.update({"content-type": "application/json", "anthropic-version": "2023-06-01",
                     "authorization": f"Bearer {b['key']}", **(extra_headers or {})})
     req = urllib.request.Request(f"http://127.0.0.1:{b['port']}{spec['path']}", json.dumps(body).encode(), headers)
-    SENT.append(shape)
+    b["sent"].append(shape)
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.status, r.read().decode()
@@ -148,6 +162,23 @@ def test_validation_on_paid_route_goes_paid_with_helper_credential(broker):
     assert counts(broker) == (before[0], before[1] + 1)
     row = rows(broker["logs"]["paid"])[-1]
     assert row["auth_is_expected"] is True  # the helper-sourced JoyIA stub, not the broker key
+
+
+def test_failing_free_upstream_on_validation_answers_fast_with_a_structured_error(broker):
+    # Review Focus 2, the part testable offline: a free upstream answering 429 on Desktop's model-switch
+    # validation must neither hang the request nor answer unparseable text. (How Desktop RENDERS that
+    # error — vs "undefined.input_tokens" — is only observable live: Task 3.2.)
+    started = time.time()
+    status, text = post(broker, "validation", body_patch={"model": broker["flaky_name"]})
+    assert time.time() - started < 30
+    # LiteLLM answers an upstream 429 as an Anthropic-shaped 5xx api_error. What matters here: NOT a
+    # 2xx (a success-shaped body without usage is exactly what shows "undefined.input_tokens")
+    assert status >= 400, text
+    err = json.loads(text)
+    assert err.get("type") == "error" and err["error"]["message"], text
+    assert "usage" not in err
+    # the route is not poisoned: a normal (non-validation) request to it still succeeds
+    assert post(broker, "stream_with_session", sid=str(uuid.uuid4()), body_patch={"model": broker["flaky_name"]})[0] == 200
 
 
 def test_request_without_the_broker_credential_never_reaches_an_upstream(broker):
@@ -205,11 +236,29 @@ def test_planted_client_key_never_reaches_any_upstream(broker):
     assert seen and not any(r["forbidden_seen"] for r in seen)
 
 
+def test_strict_free_title_request_goes_to_the_free_aux_route_never_paid(strict_broker):
+    # Review Focus 1 end to end: a session-less title request (no tools, 2248 tokens) naming a PAID
+    # model, while strict-free is on, must be served by a free route and never reach JoyIA
+    free_before, _ = counts(strict_broker)
+    status, text = post(strict_broker, "title_default_model")
+    assert status == 200, text
+    assert counts(strict_broker)[0] == free_before + 1  # served by the free upstream
+    assert rows(strict_broker["logs"]["paid"]) == []  # and the paid upstream saw nothing at all
+
+
+def test_strict_free_refuses_an_unbound_paid_session_and_sends_nothing_paid(strict_broker):
+    status, text = post(strict_broker, "startup_default_model", sid=str(uuid.uuid4()))
+    assert status == 403, text
+    assert rows(strict_broker["logs"]["paid"]) == []
+    assert [r["status"] for r in rows(strict_broker["ledger"])][-1] == 403  # the refusal is ledgered
+
+
 def test_ledger_has_one_row_per_request_with_the_right_served_by(broker):
     ledger = rows(broker["ledger"])
-    assert len(ledger) == len(SENT)
+    assert len(ledger) == len(broker["sent"])
     free_up = f"http://127.0.0.1:{broker['free_port']}"
-    assert {r["served_by"] for r in ledger if r["kind"] == "free"} == {free_up, ""}  # "" = refused by admission
+    flaky_up = f"http://127.0.0.1:{broker['flaky_port']}"
+    assert {r["served_by"] for r in ledger if r["kind"] == "free"} == {free_up, flaky_up, ""}  # "" = refused by admission
     assert any(r["kind"] == "paid" and r["status"] == 200 for r in ledger)
     assert all(set(r) == {"ts", "session_id", "model", "route", "kind", "served_by", "in_tokens", "out_tokens", "status"}
                for r in ledger)
