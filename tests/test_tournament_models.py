@@ -61,8 +61,8 @@ def test_rapid_entry_overrides_memory_and_spec(captured):
     assert "--no-thinking" not in a
 
 
-@pytest.mark.parametrize("thinking,max_tokens", [("false", 4096), ("true", 16384)])
-def test_run_one_with_suite_runs_suite_and_perf_then_kills(monkeypatch, tmp_path, thinking, max_tokens):
+@pytest.mark.parametrize("thinking,max_tokens,timeout_s", [("false", 4096, 300), ("true", 16384, 1200)])
+def test_run_one_with_suite_runs_suite_and_perf_then_kills(monkeypatch, tmp_path, thinking, max_tokens, timeout_s):
     calls, killed = {}, []
     (tmp_path / "m").mkdir()
     monkeypatch.setattr(td, "MODELS_DIR", str(tmp_path))
@@ -76,8 +76,8 @@ def test_run_one_with_suite_runs_suite_and_perf_then_kills(monkeypatch, tmp_path
     monkeypatch.setattr(td, "launch_rapid", lambda m, port: (P(), str(tmp_path / "log")))
     monkeypatch.setattr(td, "wait_ready", lambda *a: ["al"])
     monkeypatch.setattr(td, "probe_model", lambda *a, **k: {"hello": {}})
-    def fake_suite(port, model_id, tasks_path, max_tokens):
-        calls["suite"] = (port, model_id, os.path.basename(tasks_path), max_tokens)
+    def fake_suite(port, model_id, tasks_path, max_tokens, timeout_s):
+        calls["suite"] = (port, model_id, os.path.basename(tasks_path), max_tokens, timeout_s)
         assert not killed[1:], "suite must run while the server is still up"
         return {"suite_sha": "s", "tasks": [], "by_category": {"code": 1.0}}
     monkeypatch.setattr(td.tournament_suite, "run_suite", fake_suite)
@@ -85,7 +85,7 @@ def test_run_one_with_suite_runs_suite_and_perf_then_kills(monkeypatch, tmp_path
                         lambda port, mid, pid, runs: calls.setdefault("perf", (port, mid, pid, runs)) and [])
     m = dict(alias="al", dir="m", serve="rapid", tool_parser=None, role="r", thinking=thinking)
     res = td.run_one(m, 8000, 8021, suite=True)
-    assert calls["suite"] == (8021, "al", "tasks.json", max_tokens)
+    assert calls["suite"] == (8021, "al", "tasks.json", max_tokens, timeout_s)
     assert calls["perf"] == (8021, "al", 4242, 3)  # >= 3 runs: one speed sample is not a property
     assert res["suite"]["suite_sha"] == "s" and "perf" in res
     assert killed[-1] == 8021
@@ -106,10 +106,25 @@ def test_run_one_without_suite_skips_it(monkeypatch, tmp_path):
     assert "suite" not in res
 
 
+# Chat templates that carry an enable_thinking switch (grep of ~/.models/<dir>/chat_template.jinja, 2026-12-15):
+# every field model but the two below. Thinking is part of the test: reasoning-reliant models are hamstrung
+# with it off, others may do best without it — which, per model, is an OPEN question the run must answer.
+NO_TOGGLE = {"Qwen3-Coder-Next-4bit": "no think support in its template",
+             "Qwen3-Next-80B-A3B-Thinking-4bit": "always thinks (thinking-only checkpoint)"}
+
+
+def test_every_toggleable_model_is_tested_with_and_without_thinking():
+    field = [m for m in td.MODELS if m.get("field") == "qwen"]
+    for d in QWEN_FIELD - set(NO_TOGGLE):
+        modes = {m["thinking"] for m in field if m["dir"] == d}
+        assert modes == {"true", "false"}, (d, modes)
+    assert {m["thinking"] for m in field if m["dir"] == "Qwen3-Next-80B-A3B-Thinking-4bit"} == {"true"}
+    assert {m["thinking"] for m in field if m["dir"] == "Qwen3-Coder-Next-4bit"} == {"false"}
+
+
 def test_field_thinking_and_parser_assignments_are_pinned():
     field = [m for m in td.MODELS if m.get("field") == "qwen"]
-    assert {m["alias"] for m in field if m["thinking"] == "true"} == {
-        "qwen-3.6-27b-think", "qwen38-27b-think", "qwen4-35b-a3b-ad4-think", "qwen3-next-80b-think"}
+    assert "qwen3-next-80b-think" in {m["alias"] for m in field if m["thinking"] == "true"}
     # one parser for the whole field (a TEST CANDIDATE, see the registry comment); empty = tool calls untested
     assert {m.get("rapid_parser") for m in field} == {"qwen3_coder_xml"}
 

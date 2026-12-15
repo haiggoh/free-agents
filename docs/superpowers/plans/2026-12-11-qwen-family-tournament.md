@@ -32,6 +32,7 @@ User 2026-12-13: "please don't run the actual tournament model runs from this se
 ## Global Constraints
 
 - Field (13): Qwen3.6-27B-UD-MLX-4bit, Qwen3.6-35B-A3B-4bit, qwen36-35b-a3b-mlx4-text, Qwen3.8-27B-4bit (+MTP), qwen-agentworld-4bit, Qwen4-35B-A3B-MLX-AD-4bit, KAT-Coder-V2.5-Dev-OptiQ-4bit, kat-v2.5-6bit-xl, Ornith-1.5-35B-A3B-MLX-4bit, agents-a1-kimi-bf16, Ternary-Bonsai-27B-mlx-2bit, Qwen3-Coder-Next-4bit, Qwen3-Next-80B-A3B-Thinking-4bit.
+- THINKING IS PART OF THE TEST (user 2026-12-15): every model whose chat template has an `enable_thinking` switch (11 of 13) runs BOTH non-thinking and thinking — reasoning-reliant models are hamstrung with it off, others may shine without it, and which is true per model is an open question the run must answer, never assume. Exceptions: Qwen3-Coder-Next (no think support) and Qwen3-Next-80B-Thinking (always thinks). A thinking run gets max_tokens 16384 and a 1200 s request timeout; a cut-off at max_tokens is recorded `truncated`, not `wrong`. Each (model, mode) is its own ranked entry; verdicts name the better mode per model.
 - Rapid-MLX for every model; a failed load is a recorded FINDING (recorded token: `status: FAILED_to_start` with `log_tail`; a server that exits at once is detected immediately, not after READY_TIMEOUT).
 - Task set + weights committed and sha256 recorded BEFORE the first decisive run; every result carries the sha. A task change = new sha = all models re-run.
 - Parser/runtime failures are scored separately from model failures; raw output kept.
@@ -98,6 +99,7 @@ User 2026-12-13: "please don't run the actual tournament model runs from this se
 ### Task 6: Run the field — `cloud:live-state (orchestration only — the model compute itself is local, $0; background run + watch-until)`
 
 - [ ] `tournament-dispatch.py --suite --include-large --scratch-port 8021` in the background (80Bs are >40G). One verdict line per model in the log; on completion check every model has `suite_sha` == frozen sha or a recorded skip/load-failed reason.
+- [ ] Per model, a with/without-thinking comparison table (category scores, tok/s, wall time, `truncated` counts) — the headline output of this task, since the right mode per model is unknown beforehand.
 - [ ] Rank Lane 2 aggregate = mean of category scores (equal weights, frozen in Task 3) with tok/s and peak memory as tie-breaking columns; Lane 1 = per-category leader.
 
 ### Task 7: Session trial for the top 3 — `cloud:live-state (drives local sessions on this machine's endpoint)`

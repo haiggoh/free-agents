@@ -152,7 +152,7 @@ def _lookup(task, name, args):
 
 def _run_task(port, model_id, task, timeout_s, max_tokens):
     prompt = build_longctx_prompt(task["generate"]) if task.get("generate") else task["prompt"]
-    msgs, calls, out_tokens = [{"role": "user", "content": prompt}], [], 0
+    msgs, calls, out_tokens, finish = [{"role": "user", "content": prompt}], [], 0, None
     for _ in range(10 if task.get("tools") else 1):
         payload = {"model": model_id, "messages": msgs, "temperature": 0, "max_tokens": max_tokens}
         if task.get("tools"):
@@ -160,9 +160,10 @@ def _run_task(port, model_id, task, timeout_s, max_tokens):
         resp = _post(port, payload, timeout_s)
         out_tokens += (resp.get("usage") or {}).get("completion_tokens") or 0
         msg = resp["choices"][0]["message"]
+        finish = resp["choices"][0].get("finish_reason")
         tcs = msg.get("tool_calls") or []
         if not tcs:
-            return msg.get("content") or "", calls, out_tokens
+            return msg.get("content") or "", calls, out_tokens, finish
         msgs.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": tcs})
         for tc in tcs:
             fn = tc["function"]
@@ -173,7 +174,7 @@ def _run_task(port, model_id, task, timeout_s, max_tokens):
             calls.append({"name": fn["name"], "args": args})
             msgs.append({"role": "tool", "tool_call_id": tc.get("id", ""),
                          "content": json.dumps(_lookup(task, fn["name"], args))})
-    return "", calls, out_tokens  # never stopped calling tools
+    return "", calls, out_tokens, finish  # never stopped calling tools
 
 
 def run_suite(port, model_id, tasks_path, timeout_s=300, max_tokens=4096):
@@ -181,10 +182,12 @@ def run_suite(port, model_id, tasks_path, timeout_s=300, max_tokens=4096):
         tasks = json.load(f)
     rows = []
     for t in tasks:
-        t0, raw, calls, toks = time.monotonic(), "", [], 0
+        t0, raw, calls, toks, finish = time.monotonic(), "", [], 0, None
         try:
-            raw, calls, toks = _run_task(port, model_id, t, timeout_s, max_tokens)
+            raw, calls, toks, finish = _run_task(port, model_id, t, timeout_s, max_tokens)
             score, status = grade(t, raw, calls=calls)
+            if finish == "length" and status != "ok":  # cut off at max_tokens: a budget finding, not a wrong answer
+                status = "truncated"
         except (TimeoutError, OSError) as e:  # socket timeout surfaces as TimeoutError or URLError
             reason = getattr(e, "reason", e)
             status = "timeout" if isinstance(reason, TimeoutError) or "timed out" in str(e) else "runtime-error"
@@ -192,7 +195,7 @@ def run_suite(port, model_id, tasks_path, timeout_s=300, max_tokens=4096):
         except (KeyError, IndexError, ValueError) as e:
             score, status, raw = 0.0, "runtime-error", f"{type(e).__name__}: {e}"
         rows.append({"id": t["id"], "category": t["category"], "score": score, "status": status,
-                     "latency_s": round(time.monotonic() - t0, 2), "out_tokens": toks,
+                     "latency_s": round(time.monotonic() - t0, 2), "out_tokens": toks, "finish_reason": finish,
                      "calls": calls, "raw": raw})  # raw output is evidence: kept whole
     cats = {}
     for r in rows:

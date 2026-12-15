@@ -103,8 +103,8 @@ MODELS = [
               "tower off under --no-mllm) — loads on rapid and passed Stage A 2026-12-11 "
               "(structured tool call via qwen3_coder_xml)"),
     # --- Qwen-family tournament field (2026-12, plan docs/superpowers/plans/2026-12-11-qwen-
-    # family-tournament.md). Every model runs NON-thinking once; registered/likely reasoners
-    # also run thinking. rapid_parser qwen3_coder_xml is a TEST CANDIDATE for all of them.
+    # family-tournament.md). Every model runs NON-thinking once, and every model whose template
+    # has an enable_thinking switch ALSO runs thinking (see NO_TOGGLE in tests/test_tournament_models.py). rapid_parser qwen3_coder_xml is a TEST CANDIDATE for all of them.
     *[dict(serve="rapid", field="qwen", tool_parser=None, reasoning_parser=None,
            rapid_parser="qwen3_coder_xml", **e) for e in (
         dict(alias="qwen-3.6-27b-think", dir="Qwen3.6-27B-UD-MLX-4bit", thinking="true",
@@ -132,6 +132,24 @@ MODELS = [
         dict(alias="ternary-bonsai-27b", dir="Ternary-Bonsai-27B-mlx-2bit", thinking="false",
              role="Ternary Bonsai 27B 2-bit (Qwen3.5 dense) — extreme-quant control; a load "
                   "failure on rapid is a finding"),
+        # thinking variants of every remaining toggleable model (template has enable_thinking): whether a
+        # model does better with or without reasoning is measured per model, never assumed
+        dict(alias="qwen36-35b-a3b-think", dir="Qwen3.6-35B-A3B-4bit", thinking="true",
+             role="Qwen3.6 35B-A3B MoE, thinking mode"),
+        dict(alias="qwen36-35b-a3b-text-think", dir="qwen36-35b-a3b-mlx4-text", thinking="true",
+             role="Qwen3.6 35B-A3B text-only extraction, thinking mode"),
+        dict(alias="qwen-agentworld-think", dir="qwen-agentworld-4bit", thinking="true",
+             role="Qwen AgentWorld 35B-A3B fine-tune, thinking mode"),
+        dict(alias="kat-coder-rapid-think", dir="KAT-Coder-V2.5-Dev-OptiQ-4bit", thinking="true",
+             role="KAT-Coder V2.5 OptiQ-4bit, thinking mode"),
+        dict(alias="kat-6bit-xl-think", dir="kat-v2.5-6bit-xl", thinking="true",
+             role="KAT-Coder V2.5 6-bit XL, thinking mode"),
+        dict(alias="ornith-1.5-think", dir="Ornith-1.5-35B-A3B-MLX-4bit", thinking="true",
+             role="Ornith 1.5 35B-A3B, thinking mode"),
+        dict(alias="agents-a1-kimi-think", dir="agents-a1-kimi-bf16", thinking="true",
+             role="agents-a1 ~8B dense bf16, thinking mode (Rapid refuses this checkpoint: a load failure is the finding)"),
+        dict(alias="ternary-bonsai-27b-think", dir="Ternary-Bonsai-27B-mlx-2bit", thinking="true",
+             role="Ternary Bonsai 27B 2-bit, thinking mode"),
         dict(alias="qwen3-coder-next", dir="Qwen3-Coder-Next-4bit", thinking="false", large=True,
              rapid_mem_gb=72, role="Qwen3-Coder-Next 80B-A3B (2026-02) coding-agent specialist"),
         dict(alias="qwen3-next-80b-think", dir="Qwen3-Next-80B-A3B-Thinking-4bit", thinking="true",
@@ -476,7 +494,8 @@ def run_one(m, operator_port, scratch_port, suite=False, perf_runs=3):
         if suite:  # Stage B while the server is still up; a thinking run needs room to finish thinking
             res["suite"] = tournament_suite.run_suite(
                 scratch_port, model_id, SUITE_TASKS,
-                max_tokens=16384 if m.get("thinking") == "true" else 4096)
+                max_tokens=16384 if m.get("thinking") == "true" else 4096,
+                timeout_s=1200 if m.get("thinking") == "true" else 300)  # 16K tokens at ~15 tok/s must fit
             res["perf"] = tournament_suite.perf_probe_repeated(scratch_port, model_id, p.pid, runs=perf_runs)
     finally:
         kill_port(scratch_port); time.sleep(2)

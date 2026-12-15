@@ -119,7 +119,8 @@ def _handler():
                 return
             Fake.seen.append(body)
             msg = Fake.script.pop(0) if Fake.script else {"content": Fake.reply}
-            out = {"choices": [{"message": msg, "finish_reason": "stop"}],
+            msg = dict(msg); finish = msg.pop("finish_reason", "stop")
+            out = {"choices": [{"message": msg, "finish_reason": finish}],
                    "usage": {"completion_tokens": 3}}
             raw = json.dumps(out).encode()
             self.send_response(200); self.send_header("Content-Type", "application/json")
@@ -325,3 +326,14 @@ def test_perf_repeated_reports_median_range_and_keeps_every_sample(monkeypatch):
     assert [s["decode_tok_s"] for s in r4["samples"]] == [10.0, 14.0, 12.0] and r4["load_avg_1m"] == [1.5, 1.5, 1.5]
     # one failing run at a size makes that size 'error' (a flaky size must not read as healthy), medians use the ok runs
     assert r16["status"] == "error: boom" and r16["decode_tok_s"] == 6.5 and r16["runs"] == 3
+
+
+def test_token_cut_off_is_recorded_as_truncated_not_as_a_wrong_answer(server, tmp_path):
+    # a thinking model cut off at max_tokens mid-reasoning is a budget finding, not a reasoning failure
+    t = {"id": "r", "category": "reason", "prompt": "p", "grader": {"type": "exact", "expected": "42"}}
+    p = tmp_path / "tasks.json"; p.write_text(json.dumps([t]))
+    Fake.script = [{"content": "<think>still thinking about it", "finish_reason": "length"}]
+    row = ts.run_suite(server, "m", str(p))["tasks"][0]
+    assert (row["score"], row["status"]) == (0.0, "truncated")
+    Fake.script = [{"content": "ANSWER: 42", "finish_reason": "length"}]  # cut right after a correct answer: still credited
+    assert ts.run_suite(server, "m", str(p))["tasks"][0]["status"] == "ok"
