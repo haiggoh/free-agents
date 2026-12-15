@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Route table for the Increment 2 Desktop broker (plan 2026-12-15-increment-2-desktop-broker-PLAN, Task 1.1).
+
+Free routes come from the free-agents dispatch catalog (config/dispatch-preferences.json,
+"order" entries with kind == "remote", minus "exclusions"). Their wire names MUST match
+Desktop's rule ^claude-[a-z0-9-]+$ (U7-measured): spaces, emoji and brackets are rejected
+by Desktop, and behavesAs does not rescue them, so they are slugged away here and the
+friendly name travels in the entry's labelOverride instead.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+from dataclasses import dataclass
+from typing import Any, Literal, Mapping, Optional
+
+# The Default entry's Claude names always route to JoyIA (plan Global Constraints).
+DEFAULT_PAID_NAMES = ("claude-sonnet", "claude-haiku", "claude-opus-5-5")
+
+_NAME_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+@dataclass(frozen=True)
+class Route:
+    name: str  # wire name sent in the request's model field
+    label: str  # picker label (rendered as labelOverride)
+    kind: Literal["paid", "free"]
+    upstream: str  # litellm model id for free routes ("<provider>/<model>"); paid routes keep their claude-* name
+    window: Optional[int]  # context window in tokens; None = unknown (admission fails closed)
+
+
+def route_name(alias: str) -> str:
+    """Wire name for a free route: claude-free-<slug>."""
+    slug = _NAME_SLUG.sub("-", alias.lower()).strip("-")
+    if not slug:
+        raise ValueError(f"alias {alias!r} has no slug-ready characters")
+    return f"claude-free-{slug}"
+
+
+def _window(entry: Mapping[str, Any]) -> Optional[int]:
+    for key in ("context_window", "window"):
+        value = entry.get(key)
+        if isinstance(value, int) and value > 0:
+            return value
+    return None
+
+
+def load_routes(catalog: Mapping[str, Any]) -> list[Route]:
+    """Build the route table from a dispatch-preferences-shaped mapping.
+
+    Paid routes (the Default entry's claude-* names) are always present; their windows
+    come from catalog["paid_windows"] when given, else None.
+    """
+    excluded = {e.get("id") for e in catalog.get("exclusions", []) if isinstance(e, Mapping)}
+    routes: list[Route] = []
+    seen: dict[str, str] = {}
+    for entry in catalog.get("order", []):
+        if not isinstance(entry, Mapping) or entry.get("kind") != "remote":
+            continue
+        alias = str(entry.get("id") or entry.get("model") or "")
+        if not alias or alias in excluded:
+            continue
+        name = route_name(alias)
+        if name in seen:
+            raise ValueError(f"route collision: aliases {seen[name]!r} and {alias!r} both render {name!r}")
+        seen[name] = alias
+        provider = entry.get("provider")
+        model = str(entry.get("model") or alias)
+        upstream = f"{provider}/{model}" if provider else model
+        routes.append(
+            Route(
+                name=name,
+                label=str(entry.get("display") or alias),
+                kind="free",
+                upstream=upstream,
+                window=_window(entry),
+            )
+        )
+    paid_windows = catalog.get("paid_windows") or {}
+    for name in DEFAULT_PAID_NAMES:
+        routes.append(Route(name=name, label=name, kind="paid", upstream=name, window=paid_windows.get(name)))
+    return routes
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.parse_args()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
