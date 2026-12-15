@@ -76,7 +76,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "9ec7337592fe9fb83701f8b839870bccf018a8ef186f31194e412495a1d64f85",
+    ".claude-plugin/plugin.json": "252c1d4e8d977153a0285faeaf20b168d52e01a77fe46def21177293c4712ff0",
     "door/fa-door": "7fc8a11dc110d035707b43531f0baa1204d5f02a32684592944b4df3c1c28dd0",
     "hooks/cloud-agent-intercept.py": "dcbbfdb15d840c5578b9cf7d7c386a895c1e5b4d2bfb8fac26ac7ce9c72c025f",
     "hooks/ensure-path-wrappers.sh": "596c9bd8dd44d57e337eb36ec819c009aab736339d1d09343c152cac6fe771cf",
@@ -94,9 +94,9 @@
     "hooks/session-title-prefix.py": "6cc1c79242391db3e09d8910c6b6461dcdc0973f978a9e306c7a90938a4506f6",
     "hooks/superseded-notice.py": "b6057de762121155bf5d239202726ee1a73cec0d57d3095a3f4b7663045b5876",
     "hooks/transcript-identity.py": "2ce181688f6408debb8fd82c5c08eb17d56ea8403b4ebdacb15e38e53dad99f6",
-    "lib/door/door-kit.json": "266f898ac5ab17f18fe0bda91b6043ca1dcbebc2c47694b3defb27432b0b022f",
-    "lib/door/door-uv.sh": "39f650fd9615b1312ce767b657d6d80596d89dca4919b109967918e47551eeb9",
-    "lib/door/door.sh": "201756023b6f6f489c66aada975f29ab7f9c244fd1d2e8fdaee66285ad076aaf",
+    "lib/door/door-kit.json": "c90770be56fd3f2f2e69f3548fb4d5a4ff85088c87b60cb6c4d7c89fca6d4d7f",
+    "lib/door/door-uv.sh": "e8bf57a71654e61e74ffef810786cbbc12d105b8358ade85b5b03ba86a7796a8",
+    "lib/door/door.sh": "11f8493f8c33e60a82f6886a9a57885e3661be9e1bf2ea4a1c807af9f4f05713",
     "lib/door/needs": "474ff562ee1a34a3563f1cc8020903cf79dce4ee19dfd9d6974de531b4cbfafa",
     "skills/brief-the-delegate/SKILL.md": "55713dbd554e39ba70307e99e639d7580fefa76e2cd8f178081130a13d6156ae",
     "skills/compose-the-payload/SKILL.md": "7767fb462df602e709594d79b2c0b9a401cbd659b3e5dd20be810e2006f4ffc0",
@@ -109,7 +109,7 @@
     "skills/verify-delegated-work/SKILL.md": "84a75f05b51f8979639232afc153108a210470d2b2f8f6fdd687e7b8c031970e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "938397d1bc013904e3519850c651f3fa15376790",
+  "source_commit": "8b5bc9b6fb303303106515c915dfdb93e8134d5c",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "2"
 }
