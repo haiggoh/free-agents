@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.84.2] — 2026-12-15 — llama.cpp installer tracks current ggml-org asset naming
+## [0.84.3] — 2026-12-15 — llama.cpp installer tracks current ggml-org asset naming
 
 ### Fixed — llama.cpp GitHub install path (`install/managers/llama_cpp.py`)
 
@@ -10,6 +10,34 @@
 - `install_version("b5000")` no longer requests the tag `bb5000`; `v`-prefixed versions parse.
 - `DEFAULT_VERSION` moves from the stale `b5000` to `b13171`.
 - Not exercised against a real download: the Homebrew route takes priority on this machine, so the GitHub path is covered by tests only.
+
+## [0.84.2] — 2026-12-15 — dedupe the hosted code-insights copy findings (zero behavior change)
+
+### Changed — the four actionable duplicate-code findings, all red-first pinned
+
+The hosted Graphify code-insights panel flagged 18 copy findings (waypoint
+`free-agents-act-on-the-code`); 11 were the generated `portable/` mirror
+(scripts/build-portable.py — expected, not debt). The four real groups:
+
+- **install/managers:** `_get_latest_package_version` (litellm/rapid-mlx/vllm-mlx)
+  and `version_key` (omlx/vllm-mlx) were copied verbatim while `BackendManager`
+  declared one abstract and lacked the other — both now live in the base; managers
+  with different tag formats keep their overrides; the dead `choose_python` stubs
+  (llama.cpp/omlx, never called for those backends) are deleted.
+- **bin/rate_limiter.py:** `acquire_grant`/`aacquire_grant` were copied between
+  SmoothTokenBucket and SlidingWindowLimiter — one `_GrantLoopMixin` now owns the
+  wait loop; `try_acquire`/receipt/release stay per class.
+- **settings generators:** `select_spinner_verbs` moved into `bin/theme_colors.py`
+  (already imported by both generators; no new bin file, the launcher-smoke fixture
+  list is unaffected).
+- **bin/remote_provider_core.py:** re-exports the registry's `Provider` instead of
+  redefining it — which also fixes the split class identity (core's copy lacked
+  the registry's `retired_message` field).
+
+Every group was pinned by a characterization test that failed before the move;
+201 targeted tests green across the touched suites; out-of-family QC (Gemini 3.8
+Flash, verdict SHIP) drove two extra pins (grant-loop execution, provider
+properties/retired_message).
 
 ## [0.84.1] — 2026-12-15 — kits from rtc 1.17.7; four main test failures fixed
 
@@ -39,7 +67,6 @@
   with a stated reason only when there is none.
 - `tests/test_rtc_hooks.sh`: pre-flight's door-kit gate exited on the stale kits before the case
   under test ran. It passes again with current kits and a fresh `portable/`.
-
 ## [0.84.0] — 2026-12-14 — model-names mode: real|spoofed ids at launch and in csl (K6b)
 
 ### Added — `--model-names real|spoofed` at launch, with a csl row (plan 2026-12-12-native-surface-spawning, K6b)

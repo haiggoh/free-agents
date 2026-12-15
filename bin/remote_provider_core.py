@@ -14,12 +14,6 @@ provider and a routing mode. Which lanes run by default is the router's policy
 This module is import-only: running it directly just prints the provider
 definitions (a handy way to inspect them) and exits 0. It has no side effects.
 """
-import json
-import os
-import sys
-import time
-from dataclasses import dataclass, field
-
 SCHEMA_VERSION = 1
 
 
@@ -38,77 +32,6 @@ UNKNOWN = "unknown"
 TIER_CHOICES = (LOCAL, RENEWING_FREE, TRIAL, PAID, CONSUMER_WEB, UNKNOWN)
 
 
-@dataclass(frozen=True)
-class Provider:
-    """A remote provider endpoint. Identity + how to reach it + its cost tier.
-
-    `key_env` is the NAME of the environment variable that holds the key — the
-    key itself is read from the environment at call time, never stored here or
-    written to a config file (config constraint: secrets only via env vars).
-    `extra_env` names additional env vars required (e.g. an account id).
-    """
-    id: str
-    display: str
-    tier: str
-    base_url: str                  # no trailing slash
-    chat_path: str                 # e.g. "/chat/completions"
-    models_path: str               # e.g. "/models"; may be a full URL (GitHub)
-    key_env: str
-    extra_env: tuple = ()
-    static_headers: dict = field(default_factory=dict)
-    catalog_url: str = ""          # optional: a separate catalog endpoint (GitHub)
-    default_models: tuple = ()     # known-good model ids, in preference order
-    supports_responses: bool = False
-    notes: str = ""
-
-    @property
-    def key_name(self):
-        return self.key_env
-
-    def required_env(self):
-        """All env var names this provider needs (key + extras)."""
-        return (self.key_env,) + tuple(self.extra_env)
-
-    def key(self):
-        """The API key: the environment variable if set, else the canonical key file
-        ``${LA_API_KEYS_DIR:-~/.api_keys}/<provider id>`` (the same store remote-session.sh
-        reads). Read at call time and never cached, logged or written anywhere."""
-        val = os.environ.get(self.key_env, "").strip()
-        if val:
-            return val
-        path = os.path.join(os.environ.get("LA_API_KEYS_DIR") or
-                            os.path.expanduser("~/.api_keys"), self.id)
-        try:
-            with open(path) as fh:
-                return fh.read().strip()
-        except OSError:
-            return ""
-
-    def auth_headers(self):
-        """The Authorization / version headers, built from the live environment."""
-        key = self.key()
-        return {"Authorization": "Bearer " + key,
-                **self.static_headers}
-
-    def base(self):
-        """The base URL with any env-var placeholders (e.g. a Cloudflare account id) filled in."""
-        url = self.base_url
-        for name in self.required_env():
-            url = url.replace("{%s}" % name, os.environ.get(name, ""))
-        return url.rstrip("/")
-
-    def config_present(self):
-        """True iff every required env var is non-empty. Never touches the network."""
-        if not self.key():
-            return False
-        return all(os.environ.get(n, "").strip() != "" for n in self.extra_env)
-
-    @property
-    def has_catalog(self):
-        """True iff the provider exposes a callable catalog endpoint (models_path or catalog_url)."""
-        return bool(self.catalog_url or self.models_path)
-
-
 # Provider data is loaded from config/remote-registry.yaml by
 # remote_provider_registry.py. Re-export everything from there so that
 # existing importers (remote-agent-dispatch.py, remote-provider-doctor.py,
@@ -119,6 +42,7 @@ from remote_provider_registry import (  # noqa: F401,F403
     RATE_LIMITED,
     CATALOG_SCANABLE,
     ENTRIES,
+    Provider,        # 2026-12-15 dedupe: the ONE Provider class lives in the registry module
     Result,          # 0.53.0: the ONE Result dataclass lives in the registry module
 )
 

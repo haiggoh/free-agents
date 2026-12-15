@@ -10,8 +10,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
-import sys
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -144,16 +142,6 @@ class LitellmManager(BackendManager):
 
     def get_packages_to_check(self) -> list[str]:
         return ["litellm", "litellm-proxy"]
-
-    def _get_latest_package_version(self, package: str) -> str:
-        url = f"https://pypi.org/pypi/{package}/json"
-        request = urllib.request.Request(url, headers={"Accept": "application/json"})
-        try:
-            with urllib.request.urlopen(request, timeout=15.0) as response:
-                payload = json.load(response)
-        except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
-            raise ManagerError(f"could not retrieve {package} releases: {exc}") from exc
-        return payload.get("info", {}).get("version", "")
 
     def install_version(
         self,
