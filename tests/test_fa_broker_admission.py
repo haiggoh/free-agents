@@ -29,9 +29,23 @@ def test_estimate_within_window_is_admitted():
     assert fa_broker_admission.admit(FREE, body, "sess-1") is None
 
 
+def test_completion_cap_is_not_input_tokens():
+    # Desktop sends max_tokens=128000 on every main request (U7). The window check is about
+    # INPUT: a tiny prompt with a huge output cap must be admitted on a 131072-token route.
+    big = Route(name="claude-free-big", label="Big", kind="free", upstream="x/y", window=131072)
+    body = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 128000, "stream": True}
+    assert fa_broker_admission.admit(big, body, "sess-1") is None
+    # system prompt and tools count as input
+    huge_system = {"messages": [{"role": "user", "content": "hi"}], "system": "s" * 600000, "max_tokens": 10}
+    assert fa_broker_admission.admit(big, huge_system, "sess-1")[0] == 400
+    # count_tokens reports input only, and includes system + tools too
+    assert fa_broker_admission.count_tokens_reply(body)["input_tokens"] < 50
+    assert fa_broker_admission.count_tokens_reply(huge_system)["input_tokens"] > 100000
+
+
 def test_overflow_refuses_with_exact_text_and_real_numbers():
     body = {"messages": [{"role": "user", "content": "x" * 8000}], "max_tokens": 100}
-    est = _estimate_tokens(dict(body))
+    est = fa_broker_admission.input_tokens(body)
     status, text = fa_broker_admission.admit(FREE, body, "sess-9")
     assert status == 400
     assert est > FREE.window
@@ -47,7 +61,10 @@ def test_unknown_window_refuses_fail_closed():
 def test_count_tokens_reply_is_local_and_correct():
     body = {"messages": [{"role": "user", "content": "abcd" * 100}], "max_tokens": 5}
     reply = fa_broker_admission.count_tokens_reply(body)
-    assert reply == {"input_tokens": _estimate_tokens(dict(body))}
+    assert reply == {"input_tokens": fa_broker_admission.input_tokens(body)}
+    # same estimator family as the proxy hooks (chars//4 of the prompt), WITHOUT the completion
+    # cap: body has max_tokens=5, so leaking the cap in would move the number by 5 > tolerance 2
+    assert abs(reply["input_tokens"] - _estimate_tokens({"messages": body["messages"]})) <= 2
     src = inspect.getsource(fa_broker_admission.count_tokens_reply)
     for banned in ("litellm", "urllib", "requests", "socket", "http"):
         assert banned not in src, banned

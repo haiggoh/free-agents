@@ -21,11 +21,22 @@ from fa_broker_routes import Route  # noqa: E402
 from la_proxy_hooks import _estimate_tokens  # noqa: E402
 
 
+def input_tokens(body: Mapping) -> int:
+    """Estimated INPUT tokens: system + tools + messages through the proxy hooks' own estimator.
+
+    la_proxy_hooks._estimate_tokens books max_tokens too (a quota concept). Desktop sends
+    max_tokens=128000 on every main request (U7), so counting the completion cap as input
+    would refuse a 131072-token route on nearly every call; the cap is deliberately left out.
+    """
+    parts = [body.get(k) for k in ("system", "tools", "messages") if body.get(k)]
+    return _estimate_tokens({"messages": parts})
+
+
 def admit(route: Route, body: Mapping, session_id: Optional[str]) -> Optional[tuple[int, str]]:
     """None = admit; else (400, exact refusal text). Never trims the body."""
     if route.window is None:
         return (400, f"route {route.name} has no known context window; refusing to admit")
-    estimate = _estimate_tokens(dict(body))
+    estimate = input_tokens(body)
     if estimate > route.window:
         session = session_id or "unknown"
         return (
@@ -37,7 +48,7 @@ def admit(route: Route, body: Mapping, session_id: Optional[str]) -> Optional[tu
 
 def count_tokens_reply(body: Mapping) -> dict:
     """Answer POST /v1/messages/count_tokens locally; never calls an upstream."""
-    return {"input_tokens": _estimate_tokens(dict(body))}
+    return {"input_tokens": input_tokens(body)}
 
 
 def main(argv: list[str] | None = None) -> int:
