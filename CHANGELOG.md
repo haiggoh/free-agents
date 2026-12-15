@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.84.3] — 2026-12-15 — thinking comes from the `j` toggle only; picker knob reads the row's value
+
+### Fixed
+
+- **remote-session.sh:** `_resolve_thinking` no longer seeds thinking ON from a
+  `-thinking` alias suffix. Those roster rows were removed by the 2026-11-02
+  one-entry-per-model dedupe (the `j` toggle owns the mode), so the string match was
+  dead legacy that could silently re-enable thinking for any alias named that way.
+  Resolution is now override → capability table; the stale notices/comments are
+  rewritten. The local lane keeps its suffix rule (its `-thinking` aliases are real
+  data). History-checked against CHANGELOG 0.44.0 (the toggle design) and the 0.50.8
+  dedupe rationale before changing. Pinned red-first; 171 tests pass on the full
+  remote-session suite + launcher smoke.
+- **session picker:** a binary toggle row's knob is now derived from the row's
+  structured value (`Action.value`, filled by `setting()`), not from re-parsing the
+  label text — the auto-launch row's "(agent: loaded)" suffix contains ": " and made
+  the last-colon split misread the value, so the knob showed OFF while the label said
+  ON (reproduced with a pilot test, red before / green after). Any future row with a
+  colon-bearing suffix can no longer desync the knob.
+
+### Chore
+
+- `.gitignore`: ignore `graphify-out/` (a graphify run with the scan root as cache
+  root wrote a 2.4 MB cache dir inside the repo, untracked and unignored).
+
 ## [0.84.2] — 2026-12-15 — dedupe the hosted code-insights copy findings (zero behavior change)
 
 ### Changed — the four actionable duplicate-code findings, all red-first pinned
