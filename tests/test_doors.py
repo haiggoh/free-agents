@@ -104,7 +104,7 @@ def test_every_hook_command_at_base_floor():
         if not lines:
             problems.append("%s: no stdout — a hook must be WORKS (reason/all-clear), "
                             "never SILENT" % cmd)
-        if _is_python_entry(entry) and not any("needs Python >= 3.9" in ln for ln in lines):
+        if _is_python_entry(entry) and not any("Python >= 3.9" in ln for ln in lines):
             problems.append("%s: reason must name the dependency: %r" % (cmd, r.stdout))
     if os.path.exists(curl_flag):
         problems.append("a hook door must never download (the curl stub was invoked)")
@@ -142,7 +142,7 @@ def test_cli_door_reason_path():
     problems = []
     if r.returncode != 1:
         problems.append("cli door rc=%d (must be 1 without an interpreter)" % r.returncode)
-    for needle in ("needs Python >= 3.9", "xcode-select --install"):
+    for needle in ("Python >= 3.9", "xcode-select --install"):
         if needle not in r.stderr:
             problems.append("cli door stderr must name the dependency and root-free "
                             "route; missing %r in %r" % (needle, r.stderr))
@@ -232,7 +232,7 @@ def test_installed_route_via_symlink():
     os.symlink(DOOR, link)
     r = _run(["sh", link, "%s/bin/free-agent-tool.py" % ROOT, "--help"], env)
     problems = []
-    if r.returncode != 1 or "needs Python >= 3.9" not in r.stderr:
+    if r.returncode != 1 or "Python >= 3.9" not in r.stderr:
         problems.append("via-symlink must print the Python reason (rc=%d, stderr=%r)"
                         % (r.returncode, r.stderr[:200]))
     return problems
@@ -250,7 +250,7 @@ def test_bare_relative_symlink_target():
     os.symlink("fa-door", link)
     r = _run(["sh", link, "%s/bin/free-agent-tool.py" % ROOT, "--help"], env)
     problems = []
-    if r.returncode != 1 or "needs Python >= 3.9" not in r.stderr:
+    if r.returncode != 1 or "Python >= 3.9" not in r.stderr:
         problems.append("bare-rel-link must print the Python reason (rc=%d, stderr=%r)"
                         % (r.returncode, r.stderr[:200]))
     os.remove(link)

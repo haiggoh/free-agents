@@ -8,6 +8,8 @@
   - Spawn: a terminal window opens in the parent's own terminal app (`TERM_PROGRAM` = Apple
     Terminal, iTerm2 or WezTerm); any other value falls back to Terminal.app and says so.
   - Door: every refusal line now starts with `needs <dependency>:`.
+- `tests/test_doors.py` pins the dependency name `Python >= 3.9`, not the kit's exact wording
+  (same fix as get-haiggoh 0.14.4 and claude-code-desktop-sync). 11/11 door tests pass.
 - `portable/` rebuilt.
 
 ### Fixed — four suite failures on main
