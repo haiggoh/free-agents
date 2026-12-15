@@ -25,7 +25,9 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 FIX = REPO / "tests" / "fixtures"
 LITELLM = shutil.which("litellm") or str(Path.home() / ".local/pipx/venvs/litellm/bin/litellm")
-pytestmark = pytest.mark.skipif(not Path(LITELLM).exists(), reason="litellm proxy not installed")
+# load_sensitive: the repo gate (-m 'not load_sensitive') deselects litellm-spawning modules on a loaded
+# box (tests/conftest.py); run this module explicitly before a ship: pytest -m load_sensitive tests/test_broker_e2e.py
+pytestmark = [pytest.mark.skipif(not Path(LITELLM).exists(), reason="litellm proxy not installed"), pytest.mark.load_sensitive]
 STUB_JOYIA = "STUB-JOYIA-KEY"
 
 
