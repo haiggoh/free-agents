@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.84.1] — 2026-12-15 — kits from rtc 1.17.7; four main test failures fixed
+
+### Changed — `lib/spawn` and `lib/door` re-vendored from run-to-completion 1.17.7
+
+- The release gate had flagged both copies stale (`door-kit check --against`: rc 3, now 0).
+  - Spawn: a terminal window opens in the parent's own terminal app (`TERM_PROGRAM` = Apple
+    Terminal, iTerm2 or WezTerm); any other value falls back to Terminal.app and says so.
+  - Door: every refusal line now starts with `needs <dependency>:`.
+- `tests/test_doors.py` pins the dependency name `Python >= 3.9`, not the kit's exact wording
+  (same fix as get-haiggoh 0.14.4 and claude-code-desktop-sync). 11/11 door tests pass.
+- `portable/` rebuilt.
+
+### Fixed — four suite failures on main
+
+- `tests/test_model_name_mode.py`: since d073f72a, the remote-session harness pins the proxy band
+  to 24141-24150, so stub proxies never take a real 4141-4190 port. The K6b golden output had been
+  recorded with the default band. The band comes from the harness, not from the model-names mode,
+  so the test now compares it as a placeholder on both sides.
+- `tests/test_sudo_in_terminal.sh`: the deployed driver opens windows through the spawn kit, which
+  needs a window id back from `osascript`. The test's stub returned none, so the driver stopped
+  before its `--verify` polling. The stub now returns an id, the other window drivers are faked,
+  and the caller's terminal identity is scrubbed. Together with no-hidden-changes 2.3.3
+  (`--help`, `--verify` in a subshell), this test passes 8/8.
+- `tests/test_manage_rapid_mlx_wrapper.py`: the smoke test pinned rapid-mlx 1.0.0, which this
+  machine no longer has. It now smokes the newest complete install the manager reports, and skips
+  with a stated reason only when there is none.
+- `tests/test_rtc_hooks.sh`: pre-flight's door-kit gate exited on the stale kits before the case
+  under test ran. It passes again with current kits and a fresh `portable/`.
+
 ## [0.84.0] — 2026-12-14 — model-names mode: real|spoofed ids at launch and in csl (K6b)
 
 ### Added — `--model-names real|spoofed` at launch, with a csl row (plan 2026-12-12-native-surface-spawning, K6b)
