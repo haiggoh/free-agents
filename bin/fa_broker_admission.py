@@ -35,6 +35,8 @@ def input_tokens(body: Mapping) -> int:
 def admit(route: Route, body: Mapping, session_id: Optional[str]) -> Optional[tuple[int, str]]:
     """None = admit; else (400, exact refusal text). Never trims the body."""
     if route.window is None:
+        if route.kind == "paid":
+            return None  # JoyIA enforces its own limits; only FREE routes fail closed (Review Focus 5)
         return (400, f"route {route.name} has no known context window; refusing to admit")
     estimate = input_tokens(body)
     if estimate > route.window:

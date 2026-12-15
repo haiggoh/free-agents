@@ -58,6 +58,17 @@ def test_unknown_window_refuses_fail_closed():
     assert NO_WINDOW.name in decision[1]
 
 
+def test_paid_route_without_a_window_is_not_gated_but_a_known_window_is():
+    # Review Focus 5 (fail closed) is about FREE routes. The Default entry's paid names have no
+    # catalog window; refusing them would break every JoyIA request (found by the real-LiteLLM e2e).
+    body = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 10}
+    unknown = Route(name="claude-sonnet", label="s", kind="paid", upstream="claude-sonnet", window=None)
+    assert fa_broker_admission.admit(unknown, body, "sess-1") is None
+    small = Route(name="claude-haiku", label="h", kind="paid", upstream="claude-haiku", window=100)
+    huge = {"messages": [{"role": "user", "content": "x" * 5000}], "max_tokens": 10}
+    assert fa_broker_admission.admit(small, huge, "sess-1")[0] == 400
+
+
 def test_count_tokens_reply_is_local_and_correct():
     body = {"messages": [{"role": "user", "content": "abcd" * 100}], "max_tokens": 5}
     reply = fa_broker_admission.count_tokens_reply(body)

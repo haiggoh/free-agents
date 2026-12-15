@@ -31,6 +31,17 @@ def test_missing_or_wrong_credential_is_401():
     assert fa_broker_security.check_inbound(dict(host, Authorization=""), "", 10, 1000)[0] == 401
 
 
+def test_credential_verified_skips_only_the_credential_check():
+    # LiteLLM authenticates first (master_key, secrets.compare_digest) and strips the key from the
+    # headers its hooks see (litellm_pre_call_utils.py:1821); the hook may skip ONLY that check
+    host = {"Host": "127.0.0.1:4170"}
+    assert fa_broker_security.check_inbound(host, BROKER_KEY, 10, 1000, credential_verified=True) is None
+    assert fa_broker_security.check_inbound({"Host": "evil.invalid"}, BROKER_KEY, 10, 1000, credential_verified=True)[0] == 421
+    assert fa_broker_security.check_inbound(dict(host, Origin="http://x"), BROKER_KEY, 10, 1000, credential_verified=True)[0] == 403
+    assert fa_broker_security.check_inbound(host, BROKER_KEY, 1001, 1000, credential_verified=True)[0] == 413
+    assert fa_broker_security.check_inbound(host, BROKER_KEY, 10, 1000)[0] == 401  # default still demands it
+
+
 def test_host_origin_body_checked_before_credentials():
     # M-A finding 4: no credential at all must still get 421/403/413, never an
     # auth-oracle 401 that reveals whether a guessed key is correct
