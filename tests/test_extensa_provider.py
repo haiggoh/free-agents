@@ -46,6 +46,8 @@ class TestExtensaProvider(unittest.TestCase):
         self.assertEqual(prov["base_url"], BASE)
         self.assertEqual(prov["key_env"], "EXTENSA_API_KEY")
         self.assertTrue(prov["generic_openai_base"])
+        self.assertEqual((prov["chat_path"], prov["models_path"]), ("/chat/completions", "/models"))
+        self.assertEqual((prov["litellm_prefix"], prov["api_base_mode"]), ("openai", "static"))
         # anthropic_base must be https:// (generator rule) and we have no TLS endpoint: omit it.
         self.assertFalse(prov.get("anthropic_base"))
 

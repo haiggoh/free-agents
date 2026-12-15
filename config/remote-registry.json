@@ -817,6 +817,15 @@
       "tier": "paid_only",
       "notes": "Select a catalog model; needs Inference credits (free accounts have none, PRO: 2 USD/month). https://huggingface.co/settings/tokens. Tool session untested.",
       "autocompact_default": "-"
+    },
+    {
+      "alias": "extensa-qwen4-35b",
+      "provider": "extensa",
+      "model_id": "extensa-qwen4",
+      "display": "Qwen4 35B-A3B (your Extensa CUDA box)",
+      "tier": "unknown",
+      "notes": "Self-hosted: needs your own NVIDIA CUDA box running extensa v0.7.0 (Linux/WSL2) reachable at 127.0.0.1:8087, e.g. via ssh -L 8087:127.0.0.1:8087 HOST. Speed is per the upstream README (one RTX 5060 laptop), not measured here. Tool session untested.",
+      "autocompact_default": "-"
     }
   ]
 }

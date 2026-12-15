@@ -140,6 +140,7 @@ LA_REMOTE_AGENTS=(
   "modelscope|modelscope|SELECT|ModelScope (choose model)|unknown|Explicit API-Inference model required; account quota and tool use untested.|-"
   "streamlake|streamlake|SELECT|Streamlake (choose model)|unknown|Select a catalog model; https://console.streamlake.ai/console/wanqing/api-key. Tool session untested.|-"
   "huggingface|huggingface|SELECT|Hugging Face (choose model)|paid_only|Select a catalog model; needs Inference credits (free accounts have none, PRO: 2 USD/month). https://huggingface.co/settings/tokens. Tool session untested.|-"
+  "extensa-qwen4-35b|extensa|extensa-qwen4|Qwen4 35B-A3B (your Extensa CUDA box)|unknown|Self-hosted: needs your own NVIDIA CUDA box running extensa v0.7.0 (Linux/WSL2) reachable at 127.0.0.1:8087, e.g. via ssh -L 8087:127.0.0.1:8087 HOST. Speed is per the upstream README (one RTX 5060 laptop), not measured here. Tool session untested.|-"
 )
 LA_PAID_PROVIDERS="cerebras huggingface llm7 mistral siliconflow vercel"
 # <<< generated roster <<<

@@ -200,6 +200,22 @@
         "utility"
       ],
       "note": "0.62.0 C7: Groq burst bucket (1000 rpm / 8000 tpm); 131k context is dispatch-fine (the 256k line is sessions-only). qwen/qwen3-32b 404s (measured 2026-11-23); gpt-oss-120b is the catalog id. Smoke-tested 2026-11-23 (PONG through the provider bucket)."
+    },
+    {
+      "id": "extensa-qwen4-35b",
+      "kind": "remote",
+      "provider": "extensa",
+      "model": "extensa-qwen4",
+      "display": "Qwen4 35B-A3B (your Extensa CUDA box)",
+      "reasoning_effort": "medium",
+      "max_tokens": 16384,
+      "smoke_tested": false,
+      "family": "alibaba",
+      "roles": [
+        "operator",
+        "utility"
+      ],
+      "note": "Self-hosted (extensa v0.7.0, CUDA, Linux/WSL2): runs only if you keep ~/.api_keys/extensa AND set FA_DISPATCH_INCLUDE_UNTESTED=1, with the box reachable at 127.0.0.1:8087 (SSH tunnel). Last on purpose: a self-hosted lane never leads a default ladder. smoke_tested stays false until the Task 7 hardware receipt exists; speed is per the upstream README, not measured here."
     }
   ],
   "task_exceptions": {
