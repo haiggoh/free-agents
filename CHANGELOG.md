@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.86.0] — 2026-12-16 — Desktop broker: a second configLibrary entry routing claude-* through a local LiteLLM broker
+
+### Added — `bin/fa-broker`: a local broker behind a second Desktop configLibrary entry
+
+- `bin/fa-broker` (`start [--port N] [--strict-free]`, `stop`, `status`,
+  `render-entry --out FILE`): a broker bound to 127.0.0.1 with a fixed default port 4135
+  (outside the 4141–4190 live-session proxy band; `--port 0` picks ephemeral). Process control
+  by recorded pid + `procStart` only; `stop` escalates SIGTERM→SIGKILL after
+  `FA_BROKER_STOP_GRACE_S` (default 5); state private (0700 dir, 0600 files). `start` reuses an
+  existing `broker.key` and keeps the fixed port, so an installed entry keeps working across
+  restarts (rotation = delete `broker.key`).
+- Strict-free admission (default OFF; `--strict-free` refuses unbound paid), context-fit
+  refusal with exact text (never silent trim), `count_tokens` answered locally (one Desktop
+  request fires ~60 — U7 probe), and the local front fails closed (install failure aborts the
+  proxy boot).
+- Credential hygiene: paid routes take their key only from `FA_BROKER_HELPER`
+  (`joyia-keyswitch-helper` by default); a missing or failing helper aborts start before
+  anything is written; inbound `Authorization` and client headers are never forwarded upstream;
+  helper output (keys, prompt text) is never printed or logged.
+- Per-request ledger rows written AFTER the upstream answered — real status + usage tokens;
+  refusals ledgered immediately; one row per request, order-independent.
+- `render-entry` emits the additive configLibrary entry (route names `claude-free-<slug>` +
+  `labelOverride` — Desktop rejects any other shape, U7 probe; the Default entry is never
+  modified; rollback = re-select Default; `appliedId` untouched until the user applies).
+- README gained a "Desktop broker" section; `tests/test_readme_drift.py` now enforces
+  hyphenated subcommands and asserts instead of returning booleans (it was vacuous under the
+  suite).
+- Verified: 49 unit tests + real-LiteLLM e2e 20/20, every guard mutation-proven RED; two
+  out-of-family reviews (Gemini 3.8 Flash) — findings fixed or rejected with reasons. Known
+  limits: after a restart only a FREE model name re-binds a session; a free upstream answering
+  200 without usage is passed through as-is.
+
 ## [0.85.2] — 2026-12-16 — Extensa CUDA engine as a self-hosted remote lane
 
 ### Added — Phase 1 of the extensa plan (`docs/superpowers/plans/2026-12-15-extensa-cuda-backend.md`)
