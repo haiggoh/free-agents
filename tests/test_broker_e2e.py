@@ -86,7 +86,7 @@ def _make_broker(tmp_path_factory, strict: bool):
     assert start.returncode == 0, start.stderr
     state = json.loads((tmp / "state" / "state.json").read_text())
     key = Path(state["key_file"]).read_text().strip()
-    end = time.time() + 150
+    end = time.time() + float(os.environ.get("FA_E2E_READY_S", "150"))  # raise on a stalled box: importing the proxy took 87 s there
     while time.time() < end:
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{state['port']}/health/liveliness", timeout=2).read()
