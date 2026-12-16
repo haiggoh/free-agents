@@ -16,7 +16,7 @@ REPO = Path(__file__).resolve().parent.parent
 BROKER = REPO / "bin" / "fa-broker"
 
 
-def run_cli(args, env, timeout=30):
+def run_cli(args, env, timeout=120):  # 30 s timed out on a fork-stalled box (100 forks = 7.5 s, measured 2026-12-16)
     return subprocess.run([str(BROKER), *args], capture_output=True, text=True, env=env, timeout=timeout)
 
 
@@ -239,3 +239,20 @@ def test_start_fails_when_the_proxy_dies_immediately(tmp_path):
     proc = run_cli(["start", "--port", "0"], env)
     assert proc.returncode == 1 and "exited" in proc.stderr
     assert not (tmp_path / "state" / "state.json").exists()
+
+
+def test_loose_modes_of_an_existing_state_dir_and_log_are_tightened(tmp_path):
+    # mkdir(mode=0o700) only covers a fresh directory; an older run may have left both loose
+    env = base_env(tmp_path)
+    state = tmp_path / "state"
+    state.mkdir(mode=0o755)
+    state.chmod(0o755)
+    log = state / "litellm.log"
+    log.write_text("old run\n")
+    log.chmod(0o644)
+    assert run_cli(["start", "--port", "0"], env).returncode == 0
+    try:
+        assert stat.S_IMODE(state.stat().st_mode) == 0o700
+        assert stat.S_IMODE(log.stat().st_mode) == 0o600
+    finally:
+        run_cli(["stop"], env)
