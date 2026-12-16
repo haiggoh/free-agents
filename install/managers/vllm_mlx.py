@@ -11,8 +11,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
-import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -75,25 +73,6 @@ class VLLMMLXManager(BackendManager):
 
         return self.set_live_config_var("LA_VENV", home_relative_pin(bindir, self.home),
                                         purpose=f"promote-vllm-mlx-{version}", validate=validate, dry_run=dry_run)
-
-    def version_key(self, value: str) -> tuple[int, int, int, int, str, int]:
-        """Parse version into sortable key compatible with base class."""
-        # vllm-mlx uses simpler versioning (no prerelease labels in PyPI)
-        match = VERSION_RE.fullmatch(value.lstrip('v'))
-        if not match:
-            # Try base class format
-            base_version_re = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:([a-zA-Z]+)(\d+))?$")
-            match = base_version_re.fullmatch(value)
-            if not match:
-                raise ValueError(value)
-            major, minor, patch, label, serial = match.groups()
-            return (
-                int(major), int(minor), int(patch),
-                1 if label is None else 0, label or "", int(serial or 0),
-            )
-        major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))
-        # No prerelease label in vllm-mlx PyPI versions
-        return (major, minor, patch, 1, "", 0)
 
     def get_installed_versions(self) -> list[str]:
         root = self.venv_root
@@ -165,16 +144,6 @@ class VLLMMLXManager(BackendManager):
 
     def get_packages_to_check(self) -> list[str]:
         return ["vllm-mlx", "mlx", "mlx-lm", "mlx-vlm"]
-
-    def _get_latest_package_version(self, package: str) -> str:
-        url = f"https://pypi.org/pypi/{package}/json"
-        request = urllib.request.Request(url, headers={"Accept": "application/json"})
-        try:
-            with urllib.request.urlopen(request, timeout=15.0) as response:
-                payload = json.load(response)
-        except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
-            raise ManagerError(f"could not retrieve {package} releases: {exc}") from exc
-        return payload.get("info", {}).get("version", "")
 
     def needs_fork_patches(self, version: str) -> bool:
         """Check if a version needs the local fork patches applied."""

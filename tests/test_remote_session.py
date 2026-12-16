@@ -2091,25 +2091,23 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         lines = r.stdout.split('\n')
         return lines[0], (lines[1] if len(lines) > 1 else ''), r.stderr
 
-    def test_thinking_resolution_defaults_follow_the_alias_suffix(self):
-        # Fails if a launch without the env changes today's behavior: base alias thinks
-        # off, -thinking alias thinks on, and no notice fires for either.
+    def test_thinking_resolution_has_no_alias_suffix_fallback(self):
+        # The -thinking roster rows are gone (one entry per model, 2026-11-02), so the
+        # alias name no longer selects the mode: base and -thinking aliases both resolve
+        # OFF with no override, and no notice fires for either.
         self.assertEqual(self._resolve_thinking('nvidia-glm53', 'nvidia', 'z-ai/glm-5.3-flash')[0], 'false')
-        self.assertEqual(self._resolve_thinking('nvidia-glm53-thinking', 'nvidia', 'z-ai/glm-5.3-flash')[0], 'true')
+        self.assertEqual(self._resolve_thinking('nvidia-glm53-thinking', 'nvidia', 'z-ai/glm-5.3-flash')[0], 'false')
         self.assertEqual(self._resolve_thinking('nvidia-glm53', 'nvidia', 'z-ai/glm-5.3-flash')[1], '')
         self.assertEqual(self._resolve_thinking('nvidia-glm53-thinking', 'nvidia', 'z-ai/glm-5.3-flash')[1], '')
 
-    def test_thinking_override_flips_the_alias_suffix(self):
-        # Fails if the picker's remembered choice cannot turn thinking on for a base alias
-        # or off for a -thinking alias: the toggle would silently do nothing.
+    def test_thinking_override_sets_the_mode_directly(self):
+        # The picker's remembered choice is the only selector: ON for any alias, OFF for
+        # any alias. No divergence notice fires — there is no alias-derived value left to
+        # diverge from (GLM's constraint notice for an OFF choice is the exception, tested
+        # in test_thinking_glm_on_nim_constraint_reported_when_off).
         thinking, notice, _ = self._resolve_thinking('nvidia-glm53', 'nvidia', 'z-ai/glm-5.3-flash', 'true')
         self.assertEqual(thinking, 'true')
-        self.assertIn('override', notice.lower())
-        thinking, notice, _ = self._resolve_thinking('nvidia-glm53-thinking', 'nvidia', 'z-ai/glm-5.3-flash', 'false')
-        self.assertEqual(thinking, 'false')
-        self.assertIn('override', notice.lower())
-        # A no-op override stays silent: the value already matches. (GLM is excluded — an
-        # OFF *choice* there always surfaces the constraint notice, flip or not.)
+        self.assertEqual(notice, '')
         thinking, notice, _ = self._resolve_thinking('nvidia-deepseek', 'nvidia', 'deepseek-ai/deepseek-v4.1-flash', 'false')
         self.assertEqual(thinking, 'false')
         self.assertEqual(notice, '')
@@ -2136,9 +2134,10 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
 
     def test_thinking_override_invalid_value_is_ignored_loudly(self):
         # Fails if a typo'd env value silently wins or silently does nothing: the resolver
-        # must keep the alias-derived value AND warn on stderr.
+        # must keep the default (OFF) AND warn on stderr — the alias name is no fallback
+        # source anymore now that the -thinking roster rows are removed.
         thinking, notice, err = self._resolve_thinking('nvidia-glm53-thinking', 'nvidia', 'z-ai/glm-5.3-flash', 'yes')
-        self.assertEqual(thinking, 'true')
+        self.assertEqual(thinking, 'false')
         self.assertEqual(notice, '')
         self.assertIn('LA_THINKING_OVERRIDE', err)
 

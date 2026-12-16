@@ -55,8 +55,10 @@
 #   LA_CLASSIFIER_MODEL=prov:model  auto-mode classifier (-a once) on a DEDICATED free model, e.g.
 #                                 nvidia:nvidia/nemotron-3-super-120b-a12b (recommended; measured 3s/8s)
 #                                 unset = the session model answers claude-sonnet-5 (works, slower)
-#   LA_THINKING_OVERRIDE=true|false  session thinking toggle (picker `j`); unset = thinking follows
-#                                 the alias suffix (-thinking = on). A model constraint may
+#   LA_THINKING_OVERRIDE=true|false  session thinking toggle (picker `j`); unset = thinking OFF
+#                                 (a CLI/headless launch; the -thinking alias variants were removed
+#                                 2026-11-02, so the alias suffix no longer selects the mode).
+#                                 A model constraint may
 #                                 override the choice; the banner says so when it does.
 #   LA_MODEL_NAMES=real|spoofed   K6b: set from --model-names / the stored setting; real adds the
 #                                 real provider id as the proxy's first entry and launches claude
@@ -1212,8 +1214,9 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
     # backend unless the caller explicitly asked for thinking.
     # ONLY for Nemotron models; other NVIDIA models (Kimi, DeepSeek, GLM) have
     # different behavior and this setting breaks them or does nothing useful.
-    # EXPLICIT CONTROL: the -thinking suffix means enable_thinking: true,
-    # the default (no suffix) means enable_thinking: false. Effort does NOT
+    # EXPLICIT CONTROL: thinking ON means enable_thinking: true, thinking OFF means
+    # enable_thinking: false (the -thinking alias variants were removed 2026-11-02; the
+    # `j` toggle / LA_THINKING_OVERRIDE owns the mode). Effort does NOT
     # change this - it only sets reasoning_effort for non-Nemotron models.
     if [[ "$prov" == "nvidia" && "$model" == *nemotron* ]]; then
         if [[ "$thinking" == "true" ]]; then
@@ -1240,8 +1243,9 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
     #   * reasoning_effort (low|medium|high) -- the OpenAI-compatible spelling. LiteLLM
     #     translates it per provider, so it is the right default for OpenAI-compatible routes.
     #   * NVIDIA Nemotron does NOT take reasoning_effort; it gates reasoning with
-    #     enable_thinking inside chat_template_kwargs, controlled by the -thinking suffix,
-    #     not by effort. So effort has no request-body field to travel in for Nemotron.
+    #     enable_thinking inside chat_template_kwargs, controlled by the thinking mode
+    #     (the `j` toggle / LA_THINKING_OVERRIDE), not by effort. So effort has no
+    #     request-body field to travel in for Nemotron.
     #     Other NVIDIA models DO accept reasoning_effort.
     # Claude Code offers five levels; xhigh/max fold to high for reasoning_effort (OpenAI
     # only accepts low/medium/high).
@@ -1257,12 +1261,13 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
         xhigh)            mapped_effort="xhigh" ;;
         max)              mapped_effort="max" ;;
         "")               mapped_effort="" ;;
-        *)                echo "remote-session: unknown effort '\''$effort'\'', ignoring" >&2 ;;
+        *)                printf '%s\n' "remote-session: unknown effort '$effort', ignoring" >&2 ;;
     esac
     # GLM on NIM has no chat_template thinking control (inert in every shape, measured
-    # 2026-10-13), so the -thinking suffix must express itself through reasoning_effort:
-    # default high for -thinking, low for the base alias (low -> 0 reasoning tokens on
-    # NIM, verified direct). An explicit --effort still wins.
+    # 2026-10-13), so the thinking mode expresses itself through reasoning_effort:
+    # high when thinking is ON, low otherwise (low -> 0 reasoning tokens on
+    # NIM, verified direct; the -thinking alias variants were removed 2026-11-02).
+    # An explicit --effort still wins.
     if [[ "$prov" == "nvidia" && "$model" == *glm* && -z "$mapped_effort" ]]; then
         if [[ "$thinking" == "true" ]]; then
             mapped_effort="high"
@@ -1300,35 +1305,37 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
 # THINKING RESOLUTION (waypoint fa-thinking-toggle): one place that turns (alias, provider,
 # model, env) into the session's thinking mode and the notice the banner must show. Sets
 # RV_THINKING ("true"|"false") and RV_NOTICE ("" or one line). Order of precedence:
-#   1. the alias suffix (today's behavior, unchanged when no override is set);
-#   2. LA_THINKING_OVERRIDE=true|false (the picker's remembered session choice) — an invalid
-#      value is ignored LOUDLY, never silently honored or silently dropped;
-#   3. the model-constraint table LAST: GLM on NIM always runs its thinking template
+#   1. LA_THINKING_OVERRIDE=true|false (the picker's remembered session choice; the picker
+#      always exports it — None means ON) — an invalid value is ignored LOUDLY, never
+#      silently honored or silently dropped; unset = thinking OFF (a CLI/headless launch);
+#   2. the model-constraint table LAST: GLM on NIM always runs its thinking template
 #      (chat_template_kwargs inert, measured 2026-10-13, docs/nvidia-nim-serving-notes.md),
 #      so OFF cannot disable it — reasoning_effort low (≈0 reasoning tokens, verified
 #      direct) is the closest the session gets, and the notice says exactly that instead
 #      of claiming an off it cannot deliver. Nemotron honors enable_thinking both ways;
 #      Gemini is disabled unless asked; other families take the choice as given.
+# (The alias suffix used to seed the value before the 2026-11-02 one-entry-per-model
+# dedupe removed the -thinking variants; 0.44.0's `j` toggle owns the mode.)
 _resolve_thinking() { # _resolve_thinking <alias> <provider> <model>
     local alias="$1" prov="$2" model="$3"
-    local thinking="false"; [[ "$alias" == *-thinking ]] && thinking="true"
+    # 2026-12-14: the alias suffix no longer seeds this value. The roster carried
+    # `-thinking` variants until the one-entry-per-model dedupe (2026-11-02) removed
+    # them — the `j` toggle (LA_THINKING_OVERRIDE) owns the mode now, and a suffix match
+    # against a name that no roster has was dead legacy that could silently re-enable
+    # thinking for any alias somebody happened to name that way.
+    local thinking="false"
     RV_NOTICE=""
     local override="${LA_THINKING_OVERRIDE:-}"
     if [[ -n "$override" ]]; then
         case "$override" in
-            true)   if [[ "$thinking" == "false" ]]; then
-                        thinking="true"
-                        RV_NOTICE="thinking override: ON (alias '$alias' has no -thinking suffix)"
-                    fi ;;
-            false)  if [[ "$thinking" == "true" ]]; then
-                        thinking="false"
-                        RV_NOTICE="thinking override: OFF (alias '$alias' is a -thinking variant)"
-                    fi ;;
+            true)   thinking="true" ;;
+            false)  thinking="false" ;;
             *)      echo "remote-session: ignoring invalid LA_THINKING_OVERRIDE '$override' (use true|false)" >&2 ;;
         esac
-        # The constraint answers the USER'S choice, not the alias: an alias-derived false on
-        # GLM is the alias's own long-standing meaning (no notice); the toggle asking OFF on
-        # GLM is a choice the model cannot honor, so the banner says what the session gets.
+        # The constraint answers the USER'S choice: a default OFF on GLM (nothing asked,
+        # no override set) is not a choice the model failed to honor, so it stays silent;
+        # the toggle asking OFF on GLM is a choice the model cannot honor, so the banner
+        # says what the session gets.
         if [[ "$override" == "false" && "$prov" == "nvidia" && "$model" == *glm* ]]; then
             local constraint="GLM on NIM always runs its thinking template — OFF cannot disable it; reasoning_effort low is used unless you set an explicit --effort (≈0 reasoning tokens at low, measured 2026-10-13)"
             RV_NOTICE="${RV_NOTICE:+$RV_NOTICE — }$constraint"

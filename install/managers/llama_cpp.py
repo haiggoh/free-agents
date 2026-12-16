@@ -6,12 +6,13 @@ Manages llama.cpp binary installation via GitHub releases.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
 import shutil
 import subprocess
-import sys
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,20 +23,22 @@ from . import register_manager
 
 GITHUB_REPO = "ggml-org/llama.cpp"
 GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases"
-VERSION_RE = re.compile(r"^b?(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
+VERSION_RE = re.compile(r"^[bv]?(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
 
 # Apple Silicon optimized builds
-PLATFORM_ASSET_PATTERN = "llama-b*-macos-arm64.zip"
+# Verified 2026-12-15: ggml-org b-tags ship llama-b{N}-bin-macos-arm64.tar.gz (nested llama-b{N}/ dir);
+# the semver v-tags (v1.1.1) carry no binaries, and every b-tag is flagged prerelease on GitHub.
+PLATFORM_ASSET_PATTERN = "llama-b*-bin-macos-arm64.tar.gz"
 
 
 @register_manager
 class LlamaCppManager(BackendManager):
     BACKEND_NAME = "llama-cpp"
     VENV_PREFIX = "llama-cpp"  # Binary installation, not venv
-    DEFAULT_VERSION = "b5000"  # Recent stable build
+    DEFAULT_VERSION = "b13171"  # build Atomic Chat approved (flag-diff verified 2026-12-14)
     PACKAGE_NAME = "llama-cpp"
     PYPI_URL = ""  # Not on PyPI
-    VERSION_RE = re.compile(r"^b?(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
+    VERSION_RE = re.compile(r"^[bv]?(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
 
     def version_key(self, value: str) -> tuple[int, int, int, int, str, int]:
         """Parse version into sortable key compatible with base class."""
@@ -64,7 +67,8 @@ class LlamaCppManager(BackendManager):
         install_dir = self.home / ".local" / "llama-cpp"
         if install_dir.exists():
             for path in install_dir.iterdir():
-                if path.is_dir() and path.name.startswith("b"):
+                # b13171 and the bare "13171" a listing hands out are the same install
+                if path.is_dir() and VERSION_RE.fullmatch(path.name):
                     versions.append(path.name)
 
         # Check for brew installation
@@ -81,6 +85,8 @@ class LlamaCppManager(BackendManager):
         return sorted(set(versions), key=self.version_key, reverse=True)
 
     def get_available_versions(self, include_prereleases: bool = False) -> list[str]:
+        # include_prereleases is no longer consulted: every b-tag is prerelease:true upstream,
+        # so filtering on it would list nothing (verified 2026-12-15). Kept for API compatibility.
         try:
             request = urllib.request.Request(
                 GITHUB_API_URL,
@@ -90,13 +96,12 @@ class LlamaCppManager(BackendManager):
                 releases = json.load(response)
             result = []
             for rel in releases:
-                tag = rel.get("tag_name", "").lstrip('b')
+                tag = rel.get("tag_name", "").lstrip('bv')
                 if VERSION_RE.fullmatch(tag):
-                    if not include_prereleases and rel.get("prerelease", False):
-                        continue
-                    # Only include releases with macOS ARM64 assets
+                    # List only releases the installer can actually fetch — the same pattern, so
+                    # an old .zip-named release can never be advertised and then fail at install.
                     assets = rel.get("assets", [])
-                    if any("macos-arm64" in a.get("name", "") for a in assets):
+                    if any(fnmatch.fnmatch(a.get("name", ""), PLATFORM_ASSET_PATTERN) for a in assets):
                         result.append(tag)
             return sorted(result, key=self.version_key, reverse=True)
         except Exception as exc:
@@ -207,30 +212,65 @@ class LlamaCppManager(BackendManager):
         return self.validate_environment(version)
 
     def _download_and_extract(self, version: str, target: Path) -> None:
-        # Get release info
+        # Get release info. The tag is the version as given when it carries a prefix (b-builds,
+        # and v-tags), else a b-build: b13171 and 13171 request b13171, v1.1.1 requests v1.1.1
+        # and never bv1.1.1 / b1.1.1.
+        tag = version if version[:1] in ("b", "v") else f"b{version}"
         request = urllib.request.Request(
-            f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/b{version}",
+            f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/{tag}",
             headers={"Accept": "application/vnd.github+json"},
         )
-        with urllib.request.urlopen(request, timeout=30.0) as response:
-            release = json.load(response)
+        try:
+            with urllib.request.urlopen(request, timeout=30.0) as response:
+                release = json.load(response)
+        except urllib.error.HTTPError as exc:
+            raise ManagerError(
+                f"llama.cpp release {tag!r} not found on GitHub (HTTP {exc.code}) - "
+                f"v-tags ship no binaries; use a b-build like {self.DEFAULT_VERSION}"
+            ) from exc
 
-        # Find macOS ARM64 asset
+        # Find macOS ARM64 asset. The exact llama-b{N}-bin-... name is preferred, so a re-uploaded
+        # or extra-pattern asset on the same release can never be downloaded by mistake.
+        wanted = PLATFORM_ASSET_PATTERN.replace("*", version.lstrip("bv"))
         asset_url = None
         for asset in release.get("assets", []):
-            if "macos-arm64" in asset.get("name", ""):
+            name = asset.get("name", "")
+            if name == wanted:
                 asset_url = asset.get("browser_download_url")
                 break
+            if asset_url is None and fnmatch.fnmatch(name, PLATFORM_ASSET_PATTERN):
+                asset_url = asset.get("browser_download_url")
 
         if not asset_url:
-            raise ManagerError(f"No macOS ARM64 asset found for llama.cpp b{version}")
+            raise ManagerError(f"No macOS ARM64 asset found for llama.cpp {version}")
 
-        # Download and extract
+        # Download and extract. A failed run must leave neither a half-extracted target dir
+        # (install_version treats any existing target as installed) nor a leaked temp file.
         import tempfile
-        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
-            urllib.request.urlretrieve(asset_url, tmp.name)
-            shutil.unpack_archive(tmp.name, target)
-            os.unlink(tmp.name)
+        tmp_name = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tmp:
+                tmp_name = tmp.name
+            urllib.request.urlretrieve(asset_url, tmp_name)
+            shutil.unpack_archive(tmp_name, target)
+        except Exception:
+            shutil.rmtree(target, ignore_errors=True)
+            raise
+        finally:
+            if tmp_name is not None:
+                os.unlink(tmp_name)
+
+        # The tarball nests everything in llama-b{N}/; flatten so target/llama-server exists.
+        nested = [d for d in target.iterdir() if d.is_dir() and d.name.startswith("llama-b")]
+        if not (target / "llama-server").exists():
+            if len(nested) != 1:
+                raise ManagerError(
+                    f"unexpected archive layout for llama.cpp {version}: "
+                    f"expected exactly one nested llama-b*/ dir, found {[d.name for d in nested]}"
+                )
+            for item in nested[0].iterdir():
+                shutil.move(str(item), target / item.name)
+            nested[0].rmdir()
 
         # Ensure llama-server is executable
         server = target / "llama-server"
@@ -270,18 +310,5 @@ class LlamaCppManager(BackendManager):
         )
 
     # Helper methods
-    def choose_python(self, explicit: str | None) -> Path:
-        # Not used for llama.cpp, but required by base class
-        candidates = [sys.executable, "/opt/homebrew/bin/python3.12", "python3.12", "python3"]
-        for candidate in candidates:
-            resolved = shutil.which(candidate) if "/" not in candidate else candidate
-            if not resolved:
-                continue
-            path = Path(resolved).expanduser().resolve()
-            if os.access(path, os.X_OK):
-                if subprocess.run([str(path), "-c", "import venv"], capture_output=True).returncode == 0:
-                    return path
-        raise ManagerError("no Python with the stdlib venv module was found; pass --python")
-
     def cache_root(self) -> Path:
         return self.home / ".cache" / "local-agents" / "llama-cpp-manager"

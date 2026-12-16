@@ -35,23 +35,21 @@ def test_llama_cpp_get_installed_versions():
 
 
 def test_llama_cpp_get_available_versions():
-    """Test get_available_versions with mocked GitHub response."""
+    """Only releases carrying the CURRENT asset pattern are listed — an old .zip-named
+    release or an assetless v-tag must not be advertised as installable (the listing
+    and the installer filter on the same PLATFORM_ASSET_PATTERN)."""
     mgr = LlamaCppManager()
-
-    with patch("urllib.request.urlopen") as mock_urlopen:
+    releases = [
+        {"tag_name": "b13304", "prerelease": True, "assets": [{"name": "llama-b13304-bin-macos-arm64.tar.gz"}]},
+        {"tag_name": "b5000", "prerelease": False, "assets": [{"name": "llama-b5000-macos-arm64.zip"}]},
+        {"tag_name": "v1.1.1", "prerelease": False, "assets": [{"name": "nightly-tag.txt"}]},
+    ]
+    with patch("urllib.request.urlopen") as mock_urlopen, patch("json.load", return_value=releases):
         mock_response = MagicMock()
         mock_response.__enter__.return_value = mock_response
-        mock_response.read.return_value = b'[{"tag_name": "b5000", "prerelease": False, "assets": [{"name": "llama-b5000-macos-arm64.zip"}]}, {"tag_name": "b4900", "prerelease": False, "assets": [{"name": "llama-b4900-macos-arm64.zip"}]}]'
         mock_urlopen.return_value = mock_response
-
-        import json
-        with patch("json.load", return_value=[
-            {"tag_name": "b5000", "prerelease": False, "assets": [{"name": "llama-b5000-macos-arm64.zip"}]},
-            {"tag_name": "b4900", "prerelease": False, "assets": [{"name": "llama-b4900-macos-arm64.zip"}]},
-        ]):
-            versions = mgr.get_available_versions()
-            assert isinstance(versions, list)
-            assert "5000" in versions or "b5000" in versions
+        versions = mgr.get_available_versions()
+    assert versions == ["13304"], versions
 
 
 def test_llama_cpp_get_packages_to_check():
@@ -81,7 +79,7 @@ def test_llama_cpp_class_attributes():
     mgr = LlamaCppManager()
     assert mgr.BACKEND_NAME == "llama-cpp"
     assert mgr.VENV_PREFIX == "llama-cpp"
-    assert mgr.DEFAULT_VERSION == "b5000"
+    assert mgr.DEFAULT_VERSION == "b13171"
     assert mgr.PACKAGE_NAME == "llama-cpp"
     assert mgr.PYPI_URL == ""
 
@@ -228,3 +226,129 @@ def test_the_cli_dry_run_reports_the_effective_version(mgr):
         d = json.loads(r.stdout)
         if d["target"] == "/opt/homebrew/bin":
             assert d["version"] == "0.7.0", f"version/target disagree: {d}"
+
+
+def test_prerelease_b_tags_with_new_asset_names_are_listed():
+    """ggml-org flags every b-tag prerelease and names assets llama-bN-bin-macos-arm64.tar.gz."""
+    import io, json
+    from install.managers import llama_cpp as lc
+    body = json.dumps([
+        {"tag_name": "b13304", "prerelease": True, "assets": [{"name": "llama-b13304-bin-macos-arm64.tar.gz"}]},
+        {"tag_name": "v1.1.1", "prerelease": False, "assets": [{"name": "nightly-tag.txt"}]},
+    ]).encode()
+    with patch.object(lc.urllib.request, "urlopen", return_value=io.BytesIO(body)):
+        assert lc.LlamaCppManager.__new__(lc.LlamaCppManager).get_available_versions() == ["13304"]
+
+
+def test_version_re_accepts_v_prefix_and_asset_pattern_matches_new_name():
+    import fnmatch
+    from install.managers import llama_cpp as lc
+    assert lc.VERSION_RE.fullmatch("1.1.1") and lc.VERSION_RE.fullmatch("b13171")
+    assert fnmatch.fnmatch("llama-b13171-bin-macos-arm64.tar.gz", lc.PLATFORM_ASSET_PATTERN)
+
+
+# --- pins for the 2026-12-15 review of the asset-sourcing change (step-5 validator, StepFun) ---
+
+def _release_json(assets):
+    import json
+    return json.dumps({"assets": [{"name": n, "browser_download_url": u} for n, u in assets]}).encode()
+
+
+def _nested_tarball(path, build="b9999"):
+    """A real tar.gz shaped like the upstream asset: everything nested under llama-b{build}/."""
+    import tarfile
+    nested = f"llama-{build}"
+    root = Path(path).parent / f"src-{build}"
+    (root / nested).mkdir(parents=True)
+    (root / nested / "llama-server").write_text("#!/bin/sh\n")
+    with tarfile.open(path, "w:gz") as tf:
+        tf.add(root / nested, arcname=nested)
+    return str(path)
+
+
+def test_tag_url_keeps_the_versions_own_prefix(mgr, tmp_path):
+    """b13171 and bare 13171 both request tag b13171; v1.1.1 requests v1.1.1 (never bv1.1.1/b1.1.1)."""
+    import io
+    from install.managers import llama_cpp as lc
+    from managers.base import ManagerError
+    seen = []
+    def fake_urlopen(req, timeout=None):
+        seen.append(req.full_url)
+        return io.BytesIO(_release_json([]))  # assetless release: raises ManagerError after the URL
+    with patch.object(lc.urllib.request, "urlopen", side_effect=fake_urlopen):
+        for version, want in [("b13171", "/tags/b13171"), ("13171", "/tags/b13171"), ("v1.1.1", "/tags/v1.1.1")]:
+            seen.clear()
+            with pytest.raises(ManagerError):
+                mgr._download_and_extract(version, tmp_path / version)
+            assert seen and seen[0].endswith(want), (version, seen)
+
+
+def test_unknown_tag_raises_managererror_not_raw_http_error(mgr, tmp_path):
+    import urllib.error
+    from install.managers import llama_cpp as lc
+    from managers.base import ManagerError
+    def fake_urlopen(req, timeout=None):
+        import email.message
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", email.message.Message(), None)
+    with patch.object(lc.urllib.request, "urlopen", side_effect=fake_urlopen):
+        with pytest.raises(ManagerError, match="not found"):
+            mgr._download_and_extract("v9.9.9", tmp_path / "v9.9.9")
+
+
+def test_flatten_of_real_nested_tarball(mgr, tmp_path):
+    """Delivery-shaped pin: a real llama-bN/-nested tar.gz lands as target/llama-server."""
+    import io, shutil
+    from install.managers import llama_cpp as lc
+    tar = _nested_tarball(tmp_path / "asset.tar.gz", build="b9999")
+    release = _release_json([("llama-b9999-bin-macos-arm64.tar.gz", "https://x/asset")])
+    target = tmp_path / "b9999"
+    with patch.object(lc.urllib.request, "urlopen", return_value=io.BytesIO(release)), \
+         patch.object(lc.urllib.request, "urlretrieve", side_effect=lambda url, fname: shutil.copy(tar, fname)):
+        mgr._download_and_extract("b9999", target)
+    assert (target / "llama-server").exists()
+    assert not (target / "llama-b9999").exists()
+
+
+def test_failed_download_leaves_no_poisoned_target(mgr, tmp_path):
+    """A network drop mid-download must remove the partial target dir (install_version treats
+    any existing target as installed) instead of poisoning every later install."""
+    import io
+    from install.managers import llama_cpp as lc
+    target = tmp_path / "b9999"
+    release = _release_json([("llama-b9999-bin-macos-arm64.tar.gz", "https://x/asset")])
+    def boom(url, fname):
+        target.mkdir(parents=True)
+        (target / "partial").write_text("x")
+        raise OSError("network drop")
+    with patch.object(lc.urllib.request, "urlopen", return_value=io.BytesIO(release)), \
+         patch.object(lc.urllib.request, "urlretrieve", side_effect=boom):
+        with pytest.raises(OSError):
+            mgr._download_and_extract("b9999", target)
+    assert not target.exists(), "half-extracted target dir would poison every later install"
+
+
+def test_exact_build_asset_preferred_over_other_pattern_matches(mgr, tmp_path):
+    import io, shutil
+    from install.managers import llama_cpp as lc
+    tar = _nested_tarball(tmp_path / "asset.tar.gz", build="b9999")
+    release = _release_json([
+        ("llama-b9998-bin-macos-arm64.tar.gz", "https://x/9998"),
+        ("llama-b9999-bin-macos-arm64.tar.gz", "https://x/9999"),
+    ])
+    chosen = {}
+    def fake_retrieve(url, fname):
+        chosen["url"] = url
+        shutil.copy(tar, fname)
+    with patch.object(lc.urllib.request, "urlopen", return_value=io.BytesIO(release)), \
+         patch.object(lc.urllib.request, "urlretrieve", side_effect=fake_retrieve):
+        mgr._download_and_extract("b9999", tmp_path / "b9999")
+    assert chosen["url"] == "https://x/9999", chosen
+
+
+def test_get_installed_versions_accepts_bare_numeric_dirs(mgr, tmp_path):
+    """A dir created from a stripped listed version ("13171") must be reported too."""
+    with patch("subprocess.run", return_value=_brew_absent()):
+        (mgr.home / ".local" / "llama-cpp" / "13171").mkdir(parents=True)
+        (mgr.home / ".local" / "llama-cpp" / "b9999").mkdir(parents=True)
+        versions = mgr.get_installed_versions()
+    assert "13171" in versions and "b9999" in versions, versions

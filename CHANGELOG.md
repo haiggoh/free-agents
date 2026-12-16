@@ -1,5 +1,78 @@
 # Changelog
 
+## [0.84.4] — 2026-12-15 — llama.cpp installer tracks current ggml-org asset naming
+
+### Fixed — llama.cpp GitHub install path (`install/managers/llama_cpp.py`)
+
+- Asset pattern is now `llama-b{N}-bin-macos-arm64.tar.gz` (ggml-org renamed it from `llama-b*-macos-arm64.zip`);
+  the download is a `.tar.gz` and the nested `llama-bN/` directory is flattened so `llama-server` lands at `target/llama-server`.
+- `b`-tag builds are `prerelease: true` upstream, so the old prerelease filter hid every installable build; `b` tags are no longer filtered out.
+- `install_version("b5000")` no longer requests the tag `bb5000`; `v`-prefixed versions parse.
+- `DEFAULT_VERSION` moves from the stale `b5000` to `b13171`.
+- Verified against the real release 2026-12-15: tag `b13171` (prerelease, published 2026-12-11) ships exactly
+  `llama-b13171-bin-macos-arm64.tar.gz` (17,281,988 bytes), and the downloaded tarball's single top-level
+  `llama-b13171/` with `llama-server` at its root is what the flattening logic expects. A full install into a
+  target dir is still not run — the Homebrew route takes priority on this machine.
+- Red-first review fixes (out-of-family validator): the release listing filters on the same
+  `PLATFORM_ASSET_PATTERN` as the installer, so an old `.zip`-named or assetless release can no longer be
+  advertised as available and then fail at install; the exact `llama-b{N}-bin-macos-arm64.tar.gz` asset is
+  preferred over any other pattern match; a failed download/extract removes the partial target dir instead of
+  poisoning every later install and no longer leaks the temp tarball; an unknown tag raises `ManagerError`
+  naming it (with the `v`-tags-carry-no-binaries caveat) rather than a raw HTTP traceback.
+
+## [0.84.3] — 2026-12-15 — thinking comes from the `j` toggle only; picker knob reads the row's value
+
+### Fixed
+
+- **remote-session.sh:** `_resolve_thinking` no longer seeds thinking ON from a
+  `-thinking` alias suffix. Those roster rows were removed by the 2026-11-02
+  one-entry-per-model dedupe (the `j` toggle owns the mode), so the string match was
+  dead legacy that could silently re-enable thinking for any alias named that way.
+  Resolution is now override → capability table; the stale notices/comments are
+  rewritten. The local lane keeps its suffix rule (its `-thinking` aliases are real
+  data). History-checked against CHANGELOG 0.44.0 (the toggle design) and the 0.50.8
+  dedupe rationale before changing. Pinned red-first; 171 tests pass on the full
+  remote-session suite + launcher smoke.
+- **session picker:** a binary toggle row's knob is now derived from the row's
+  structured value (`Action.value`, filled by `setting()`), not from re-parsing the
+  label text — the auto-launch row's "(agent: loaded)" suffix contains ": " and made
+  the last-colon split misread the value, so the knob showed OFF while the label said
+  ON (reproduced with a pilot test, red before / green after). Any future row with a
+  colon-bearing suffix can no longer desync the knob.
+
+### Chore
+
+- `.gitignore`: ignore `graphify-out/` (a graphify run with the scan root as cache
+  root wrote a 2.4 MB cache dir inside the repo, untracked and unignored).
+
+## [0.84.2] — 2026-12-15 — dedupe the hosted code-insights copy findings (zero behavior change)
+
+### Changed — the four actionable duplicate-code findings, all red-first pinned
+
+The hosted Graphify code-insights panel flagged 18 copy findings (waypoint
+`free-agents-act-on-the-code`); 11 were the generated `portable/` mirror
+(scripts/build-portable.py — expected, not debt). The four real groups:
+
+- **install/managers:** `_get_latest_package_version` (litellm/rapid-mlx/vllm-mlx)
+  and `version_key` (omlx/vllm-mlx) were copied verbatim while `BackendManager`
+  declared one abstract and lacked the other — both now live in the base; managers
+  with different tag formats keep their overrides; the dead `choose_python` stubs
+  (llama.cpp/omlx, never called for those backends) are deleted.
+- **bin/rate_limiter.py:** `acquire_grant`/`aacquire_grant` were copied between
+  SmoothTokenBucket and SlidingWindowLimiter — one `_GrantLoopMixin` now owns the
+  wait loop; `try_acquire`/receipt/release stay per class.
+- **settings generators:** `select_spinner_verbs` moved into `bin/theme_colors.py`
+  (already imported by both generators; no new bin file, the launcher-smoke fixture
+  list is unaffected).
+- **bin/remote_provider_core.py:** re-exports the registry's `Provider` instead of
+  redefining it — which also fixes the split class identity (core's copy lacked
+  the registry's `retired_message` field).
+
+Every group was pinned by a characterization test that failed before the move;
+201 targeted tests green across the touched suites; out-of-family QC (Gemini 3.8
+Flash, verdict SHIP) drove two extra pins (grant-loop execution, provider
+properties/retired_message).
+
 ## [0.84.1] — 2026-12-15 — kits from rtc 1.17.7; four main test failures fixed
 
 ### Changed — `lib/spawn` and `lib/door` re-vendored from run-to-completion 1.17.7
@@ -28,7 +101,6 @@
   with a stated reason only when there is none.
 - `tests/test_rtc_hooks.sh`: pre-flight's door-kit gate exited on the stale kits before the case
   under test ran. It passes again with current kits and a fresh `portable/`.
-
 ## [0.84.0] — 2026-12-14 — model-names mode: real|spoofed ids at launch and in csl (K6b)
 
 ### Added — `--model-names real|spoofed` at launch, with a csl row (plan 2026-12-12-native-surface-spawning, K6b)

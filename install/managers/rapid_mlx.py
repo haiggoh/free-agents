@@ -120,16 +120,6 @@ class RapidMLXManager(BackendManager):
     def get_packages_to_check(self) -> list[str]:
         return ["rapid-mlx", "mlx", "mlx-lm"]
 
-    def _get_latest_package_version(self, package: str) -> str:
-        url = f"https://pypi.org/pypi/{package}/json"
-        request = urllib.request.Request(url, headers={"Accept": "application/json"})
-        try:
-            with urllib.request.urlopen(request, timeout=15.0) as response:
-                payload = json.load(response)
-        except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
-            raise ManagerError(f"could not retrieve {package} releases: {exc}") from exc
-        return payload.get("info", {}).get("version", "")
-
     def validate_environment(self, version: str) -> BackendInfo:
         target = self.resolve_target(version)
         if target.is_symlink() or not target.is_dir():
