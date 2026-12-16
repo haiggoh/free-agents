@@ -352,3 +352,302 @@ def test_get_installed_versions_accepts_bare_numeric_dirs(mgr, tmp_path):
         (mgr.home / ".local" / "llama-cpp" / "b9999").mkdir(parents=True)
         versions = mgr.get_installed_versions()
     assert "13171" in versions and "b9999" in versions, versions
+
+
+# --- T4: pinned-manifest mode (plan 2026-12-14 §2; live registry fetched 2026-12-16) ---------
+# LA_LLAMACPP_SOURCE=manifest switches listing AND install to Atomic Chat's public mirror
+# (backends/llamacpp-upstream-releases.json): assets re-hosted at download_base/<tag>/<name>,
+# each sha256-pinned, validation in {approved, candidate}. Only APPROVED macOS-ARM64 assets
+# install; candidate assets, wrong-platform assets and an invalid source env fail closed.
+
+import io as _io
+import json as _json
+import os as _os
+import shutil as _shutil
+
+
+def _manifest_fixture(real_sha=None):
+    """Shape mirrors the live registry (14 b-builds, gates 0.0.0-0.25.5, two validation
+    states); four releases here cover the filter axes: approved+platform, candidate-only,
+    wrong-platform, older gate."""
+    return {
+        "schema_version": 1,
+        "download_base": "https://mirror.example/download",
+        "releases": [
+            {"tag": "b13171", "min_core_version": "0.25.5", "assets": [
+                {"name": "llama-b13171-bin-macos-arm64.tar.gz",
+                 "sha256": real_sha or "a" * 64, "validation": "approved"}]},
+            {"tag": "b13132", "min_core_version": "0.24.16", "assets": [
+                {"name": "llama-b13132-bin-macos-arm64.tar.gz",
+                 "sha256": "b" * 64, "validation": "candidate"}]},
+            {"tag": "b12973", "min_core_version": "0.24.15", "assets": [
+                {"name": "llama-b12973-bin-ubuntu-arm64.tar.gz",
+                 "sha256": "c" * 64, "validation": "approved"}]},
+            {"tag": "b12887", "min_core_version": "0.24.1", "assets": [
+                {"name": "llama-b12887-bin-macos-arm64.tar.gz",
+                 "sha256": "d" * 64, "validation": "approved"}]},
+            {"tag": "b12722", "min_core_version": "0.24.0", "assets": [
+                {"name": "llama-b12722-bin-macos-arm64.tar.gz",
+                 "sha256": "f" * 64, "validation": "approved"}]},
+        ],
+    }
+
+
+def _manifest_response(fixture):
+    return _io.BytesIO(_json.dumps(fixture).encode())
+
+
+def test_manifest_mode_lists_approved_platform_versions_only(mgr):
+    """The mirror listing keeps the ggml lane's contract: stripped tags, newest first — and
+    only releases with an APPROVED macOS-ARM64 asset (candidate fails closed)."""
+    from install.managers import llama_cpp as lc
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(lc.urllib.request, "urlopen", return_value=_manifest_response(_manifest_fixture())):
+        assert mgr.get_available_versions() == ["13171", "12887", "12722"]
+
+
+def test_manifest_core_gate_hides_releases_above_a_given_core(mgr):
+    """The gate models an Atomic-core version. free-agents passes none by default (its
+    compatibility evidence is the per-pin flag diff), so every approved platform release
+    lists; a caller that models a core gets fail-closed filtering above its version."""
+    from install.managers import llama_cpp as lc
+    with patch.object(lc.urllib.request, "urlopen",
+                      side_effect=lambda *a, **k: _manifest_response(_manifest_fixture())):
+        assert mgr.get_manifest_versions(core_version="0.24.16") == ["12887", "12722"]
+        assert mgr.get_manifest_versions() == ["13171", "12887", "12722"]
+
+
+def test_an_invalid_source_env_fails_loudly(mgr):
+    """An explicit LA_LLAMACPP_SOURCE that is neither route aborts — never a silent github fallback."""
+    from managers.base import ManagerError
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest-typo"}):
+        with pytest.raises(ManagerError, match="LA_LLAMACPP_SOURCE"):
+            mgr.get_available_versions()
+        with pytest.raises(ManagerError, match="LA_LLAMACPP_SOURCE"):
+            mgr.install_version("b13171", dry_run=True)
+
+
+def test_manifest_fetch_failure_raises_managererror(mgr):
+    """Fail closed: an unreachable manifest is an error, never an empty listing."""
+    from install.managers import llama_cpp as lc
+    from managers.base import ManagerError
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(lc.urllib.request, "urlopen", side_effect=OSError("dns down")):
+        with pytest.raises(ManagerError, match="manifest"):
+            mgr.get_available_versions()
+
+
+def _sha256_of(path):
+    import hashlib
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def test_manifest_dry_run_reports_the_pinned_asset(mgr):
+    from install.managers import llama_cpp as lc
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(lc.urllib.request, "urlopen", return_value=_manifest_response(_manifest_fixture())), \
+         patch.object(mgr, "brew_available", return_value=None):
+        info = mgr.install_version("b13171", dry_run=True)
+    assert info.status == "dry_run"
+    assert info.metadata.get("method") == "manifest", info.metadata
+    assert info.metadata.get("asset") == "llama-b13171-bin-macos-arm64.tar.gz", info.metadata
+    assert info.metadata.get("sha256") == "a" * 64, info.metadata
+    assert info.metadata.get("url") == \
+        "https://mirror.example/download/b13171/llama-b13171-bin-macos-arm64.tar.gz", info.metadata
+
+
+def test_manifest_install_verifies_sha256_and_lands_llama_server(mgr, tmp_path):
+    """Delivery-shaped pin: the mirrored tarball downloads, its bytes are checked against the
+    manifest's sha256 pin, and target/llama-server exists after the flatten."""
+    from install.managers import llama_cpp as lc
+    tar = _nested_tarball(tmp_path / "asset.tar.gz", build="b13171")
+    fixture = _manifest_fixture(real_sha=_sha256_of(tar))
+    seen = []
+    def retrieve(url, fname):
+        seen.append(url)
+        _shutil.copy(tar, fname)
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(lc.urllib.request, "urlopen", return_value=_manifest_response(fixture)), \
+         patch.object(lc.urllib.request, "urlretrieve", side_effect=retrieve), \
+         patch.object(mgr, "brew_available", return_value=None), \
+         patch.object(mgr, "run_command", return_value=MagicMock(stdout="version: b13171\n")):
+        mgr.install_version("b13171")
+    assert seen == ["https://mirror.example/download/b13171/llama-b13171-bin-macos-arm64.tar.gz"], seen
+    assert (mgr.home / ".local" / "llama-cpp" / "b13171" / "llama-server").exists()
+
+
+def test_manifest_install_refuses_a_sha256_mismatch_and_leaves_no_target(mgr, tmp_path):
+    """A pin that cannot match the real bytes aborts before unpack, and the failed run must
+    not poison the target (install_version treats any existing target as installed)."""
+    from install.managers import llama_cpp as lc
+    from managers.base import ManagerError
+    tar = _nested_tarball(tmp_path / "asset.tar.gz", build="b13171")
+    fixture = _manifest_fixture(real_sha="e" * 64)
+    target = mgr.home / ".local" / "llama-cpp" / "b13171"
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(lc.urllib.request, "urlopen", return_value=_manifest_response(fixture)), \
+         patch.object(lc.urllib.request, "urlretrieve", side_effect=lambda u, f: _shutil.copy(tar, f)), \
+         patch.object(mgr, "brew_available", return_value=None):
+        with pytest.raises(ManagerError, match="sha256"):
+            mgr.install_version("b13171")
+    assert not target.exists(), "a sha-mismatched download must not leave a half-installed target"
+
+
+def test_manifest_install_bypasses_a_brew_install(mgr, tmp_path):
+    """Manifest mode is chosen for byte-parity with the pinned asset — a present brew formula
+    (which installs its own version) must not silently take over the request."""
+    from install.managers import llama_cpp as lc
+    tar = _nested_tarball(tmp_path / "asset.tar.gz", build="b13171")
+    fixture = _manifest_fixture(real_sha=_sha256_of(tar))
+    seen = []
+    def retrieve(url, fname):
+        seen.append(url)
+        _shutil.copy(tar, fname)
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(lc.urllib.request, "urlopen", return_value=_manifest_response(fixture)), \
+         patch.object(lc.urllib.request, "urlretrieve", side_effect=retrieve), \
+         patch.object(mgr, "brew_available", return_value="0.7.0"), \
+         patch.object(mgr, "run_command", return_value=MagicMock(stdout="version: b13171\n")):
+        info = mgr.install_version("b13171")
+    assert seen and "mirror.example" in seen[0], "the mirror download must run even when brew has the formula"
+    assert (mgr.home / ".local" / "llama-cpp" / "b13171" / "llama-server").exists()
+    assert info.path == str(mgr.home / ".local" / "llama-cpp" / "b13171"), (
+        f"validation must describe the pinned bytes, not brew's binary: {info.path}")
+
+
+def test_manifest_validate_uses_the_unpacked_binary_even_when_brew_has_llama_cpp(mgr, tmp_path):
+    """In manifest mode validation must describe the pinned bytes — the brew binary is not
+    those bytes, so the brew-first preference is suspended for this lane."""
+    t = self_target(mgr, "b13171")
+    t.mkdir(parents=True)
+    (t / "llama-server").write_text("#!/bin/sh\n")
+    (t / "llama-server").chmod(0o755)
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(mgr, "brew_available", return_value="0.7.0"), \
+         patch.object(mgr, "run_command", return_value=MagicMock(stdout="version: b13171\n")):
+        info = mgr.validate_environment("b13171")
+    assert info.path == str(t), info.path
+
+
+def test_manifest_listing_ignores_a_stray_approved_asset_when_the_build_asset_is_candidate(mgr):
+    """The release's pinned binary is the exact-name asset. A stray pattern-match asset from
+    another build (misfiled, approved) must never be listed or installed for this release."""
+    from install.managers import llama_cpp as lc
+    from managers.base import ManagerError
+    fixture = _manifest_fixture()
+    fixture["releases"][1]["assets"].append(  # b13132: the exact-name asset stays candidate
+        {"name": "llama-b12019-bin-macos-arm64.tar.gz", "sha256": "9" * 64,
+         "validation": "approved"})
+    with patch.object(lc.urllib.request, "urlopen",
+                      side_effect=lambda *a, **k: _manifest_response(fixture)):
+        assert "13132" not in mgr.get_manifest_versions()
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(lc.urllib.request, "urlopen",
+                      side_effect=lambda *a, **k: _manifest_response(fixture)), \
+         patch.object(lc.urllib.request, "urlretrieve") as retrieve, \
+         patch.object(mgr, "brew_available", return_value=None):
+        with pytest.raises(ManagerError, match="approved"):
+            mgr.install_version("b13132")
+    assert not retrieve.called, "a candidate build asset must be refused before any download"
+
+
+def test_manifest_core_gate_rejects_an_invalid_core_version_before_any_release(mgr):
+    """The caller's core_version is validated up front: an invalid one raises even when every
+    release would otherwise be skipped (fail closed on an explicit override)."""
+    from install.managers import llama_cpp as lc
+    from managers.base import ManagerError
+    fixture = _manifest_fixture()
+    # only releases that are skipped BEFORE the core_version check: a candidate build asset
+    # and a wrong-platform release — so pre-fix code returns [] instead of raising
+    fixture["releases"] = [r for r in fixture["releases"] if r["tag"] in ("b13132", "b12973")]
+    with patch.object(lc.urllib.request, "urlopen",
+                      side_effect=lambda *a, **k: _manifest_response(fixture)):
+        with pytest.raises(ManagerError, match="core_version"):
+            mgr.get_manifest_versions(core_version="0.24-beta")
+
+
+def test_manifest_core_gate_pads_short_core_versions(mgr):
+    """0.24 must satisfy a 0.24.0 gate — tuple comparison zero-padded — instead of hiding it
+    as (0, 24) < (0, 24, 0)."""
+    from install.managers import llama_cpp as lc
+    with patch.object(lc.urllib.request, "urlopen",
+                      side_effect=lambda *a, **k: _manifest_response(_manifest_fixture())):
+        assert "12722" in mgr.get_manifest_versions(core_version="0.24")
+        assert "12887" not in mgr.get_manifest_versions(core_version="0.24")
+
+
+def test_manifest_sha256_pin_is_case_insensitive(mgr, tmp_path):
+    """Hex digests compare case-insensitively: an uppercase pin on the same bytes installs."""
+    from install.managers import llama_cpp as lc
+    tar = _nested_tarball(tmp_path / "asset.tar.gz", build="b13171")
+    fixture = _manifest_fixture(real_sha=_sha256_of(tar).upper())
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(lc.urllib.request, "urlopen", return_value=_manifest_response(fixture)), \
+         patch.object(lc.urllib.request, "urlretrieve",
+                      side_effect=lambda u, f: _shutil.copy(tar, f)), \
+         patch.object(mgr, "brew_available", return_value=None), \
+         patch.object(mgr, "run_command", return_value=MagicMock(stdout="version: b13171\n")):
+        mgr.install_version("b13171")
+    assert (mgr.home / ".local" / "llama-cpp" / "b13171" / "llama-server").exists()
+
+
+def test_a_wrong_layout_archive_leaves_no_poisoned_target(mgr, tmp_path):
+    """Unpack succeeds but the archive layout is wrong: the run must fail AND remove the
+    extracted target (install_version treats any existing target as installed)."""
+    import tarfile
+    from install.managers import llama_cpp as lc
+    from managers.base import ManagerError
+    src = tmp_path / "src-b9999"
+    for build in ("llama-b9999", "llama-b8888"):
+        (src / build).mkdir(parents=True)
+        (src / build / "llama-server").write_text("#!/bin/sh\n")
+    tar = str(tmp_path / "asset.tar.gz")
+    with tarfile.open(tar, "w:gz") as tf:
+        tf.add(src / "llama-b9999", arcname="llama-b9999")
+        tf.add(src / "llama-b8888", arcname="llama-b8888")
+    release = _release_json([("llama-b9999-bin-macos-arm64.tar.gz", "https://x/asset")])
+    target = tmp_path / "b9999"
+    with patch.object(lc.urllib.request, "urlopen", return_value=_io.BytesIO(release)), \
+         patch.object(lc.urllib.request, "urlretrieve",
+                      side_effect=lambda u, f: _shutil.copy(tar, f)):
+        with pytest.raises(ManagerError, match="layout"):
+            mgr._download_and_extract("b9999", target)
+    assert not target.exists(), "a wrong-layout extract must not poison the target"
+
+
+def test_manifest_install_refuses_a_release_with_only_a_candidate_asset(mgr):
+    """`candidate` is the registry's not-yet-vetted state — the manifest lane must not install
+    it, at the asset-pick level either, and must attempt no download."""
+    from install.managers import llama_cpp as lc
+    from managers.base import ManagerError
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(lc.urllib.request, "urlopen",
+                      side_effect=lambda *a, **k: _manifest_response(_manifest_fixture())), \
+         patch.object(lc.urllib.request, "urlretrieve") as retrieve, \
+         patch.object(mgr, "brew_available", return_value=None):
+        with pytest.raises(ManagerError, match="approved"):
+            mgr.install_version("b13132")
+    assert not retrieve.called, "a candidate-only release must be refused before any download"
+
+
+def test_the_shipped_cli_dry_run_reports_the_manifest_lane(tmp_path, capsys):
+    """Playbook rule 3 (reachability): the path the user runs — manage-backend.py — must plan
+    the manifest lane when it is selected. With brew present (deterministically patched), a
+    pre-manifest-aware planner would report brew's version and /opt/homebrew/bin instead of
+    the unpack target the manifest install really uses."""
+    import runpy
+    from install.managers import llama_cpp as lc
+    manifest_file = tmp_path / "manifest.json"
+    manifest_file.write_text(_json.dumps(_manifest_fixture()))
+    argv = ["manage-backend.py", "--backend", "llama-cpp", "--dry-run", "install", "b13171"]
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(lc, "MANIFEST_URL", manifest_file.as_uri()), \
+         patch.object(sys, "argv", argv), \
+         patch.object(lc.LlamaCppManager, "brew_available", return_value="0.7.0"):
+        with pytest.raises(SystemExit) as exc:
+            runpy.run_path(str(Path(__file__).resolve().parents[1] / "install" / "manage-backend.py"),
+                           run_name="__main__")
+    assert exc.value.code in (0, None), exc.value.code
+    out = _json.loads(capsys.readouterr().out)
+    assert out["target"].endswith(".local/llama-cpp/b13171"), out
+    assert out["version"] == "b13171", out

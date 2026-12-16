@@ -1,43 +1,46 @@
 # Changelog
 
-## [0.85.0] — 2026-12-16 — Extensa CUDA engine as a self-hosted remote lane
+## [0.85.0] — 2026-12-16 — pinned-manifest mode: sha256-pinned Atomic mirror lane for llama.cpp
 
-### Added — Phase 1 of the extensa plan (`docs/superpowers/plans/2026-12-15-extensa-cuda-backend.md`)
+### Added — llama.cpp pinned-manifest lane (`install/managers/llama_cpp.py`)
 
-- **New provider `extensa`** in `config/remote-registry.yaml` (tier `local`): a self-hosted
-  [extensa](https://github.com/dialectmaterial/extensa) server (upstream v0.7.0 — a CUDA inference
-  engine for Qwen4-35B-A3B with its DFlash2 drafter; Linux/WSL2) at its default
-  `http://127.0.0.1:8087/v1`. A remote CUDA box is reached over an SSH tunnel
-  (`ssh -L 8087:127.0.0.1:8087 HOST`), which keeps the bearer key off plain-http LAN. No
-  `anthropic_base` — the generator accepts `https://` only and extensa serves plain http — so the
-  lane routes through LiteLLM's chat path.
-- **Lane alias `extensa-qwen4-35b`** (model id `extensa-qwen4`) and the provider-level `extensa`
-  "choose model" roster row, in the roster and
-  `config/dispatch-preferences.json`, deliberately last: a self-hosted lane never leads a default
-  ladder. `smoke_tested: false`; the lane is tried only with `FA_DISPATCH_INCLUDE_UNTESTED=1` and
-  the `~/.api_keys/extensa` credential — skipped even when a key file exists without the opt-in.
-  An unreachable host fails over within the caller cap; a hung tunnel is cut by the stall timer
-  (both pinned).
-- **Hand-wired routing surfaces** the YAML does not drive (found by following a recent provider
-  through the repo): `bin/remote_provider_registry.py` `IMPLEMENTED`, `bin/remote-keys.sh` provider
-  spec + `ALL_PROVIDERS` (`EXTENSA_API_KEY`), picker display name, roster row, and a
-  `config/provider-limits.json` model-facts row (context `null` — the server's `--ctx` is the
-  owner's choice). Generated artifacts (`config/remote-registry.json`,
-  `bin/remote-provider-registry.sh`) were rebuilt with `bin/remote-registry-generate.py --write`,
-  never hand-edited.
-- **Tests, red-first:** new `tests/test_extensa_provider.py` (yaml declares a local self-hosted
-  provider; generated bash routes the chat path; generated files not stale; `IMPLEMENTED` gate;
-  key lookup) and `tests/test_extensa_lane.py` (roster row survives bash sourcing; picker label;
-  `--list` shows the lane but never tries it by default; last + opt-in; unreachable host fails over
-  within the cap; fast conn-failure; hung-tunnel stall cut). Provider-roster pins in
-  `tests/remote/test_remote_fallback.py` and `tests/test_remote_session.py` updated: 18 providers,
-  17 catalog-scannable, `extensa` in both sets.
-- **Docs:** `docs/remote-session/README.md` — pointing at your own CUDA box (SSH tunnel,
-  `--api-key-file`, credential file).
-- **Honest claims:** upstream's speed figures (137–166 tok/s decode, 11–13× vs llama.cpp, one RTX
-  5060 laptop) are per the upstream README, **not measured here** — the hardware receipt is Task 7
-  of the plan; `smoke_tested` stays `false` until it exists. Phase 2 (installable `cuda-extensa`
-  backend, 0.86.0) is planned, not in this release.
+- `LA_LLAMACPP_SOURCE=manifest` switches version listing AND install to Atomic Chat's public
+  registry (`backends/llamacpp-upstream-releases.json`), for byte-parity with the binary Atomic
+  Chat actually serves. Registry facts verified live 2026-12-16: 14 b-builds, `min_core_version`
+  gates 0.0.0–0.25.5, per-asset sha256 + `validation` in {approved, candidate}; a mirror asset
+  URL is `download_base/<tag>/<asset-name>` (HEAD-verified against the real b13171 asset).
+- Only the release's **exact-name** macOS-ARM64 asset installs, and only when it is
+  `validation: "approved"` and sha256-pinned — `candidate` assets, stray pattern-match assets
+  from another build, and unpinned entries fail closed, in both the listing and the installer.
+- The download is sha256-verified **before** unpack (hex compare case-insensitive); any failure —
+  download, sha mismatch, unpack, or wrong archive layout — removes the target dir, so no run can
+  leave the half-installed state that `install_version` treats as "already installed".
+- The manifest lane bypasses the Homebrew shortcut by design (byte-parity is the point), and
+  `validate_environment`/`target_for`/`effective_version` are lane-aware, so the shipped CLI's
+  `--dry-run` plans the unpack target and requested build instead of brew's version and prefix.
+- `min_core_version` gating is an explicit parameter (`get_manifest_versions(core_version=...)`),
+  default none: free-agents is not an Atomic Chat core — the per-pin flag-diff (plan 2026-12-14
+  §1) is the compatibility evidence. A caller that models a core gets fail-closed filtering with
+  zero-padded comparison (0.24 satisfies a 0.24.0 gate).
+- An unknown `LA_LLAMACPP_SOURCE` value aborts naming it — never a silent fallthrough to the
+  GitHub lane.
+
+### Fixed — review findings (cross-family dispatch: Gemini 3.8 Flash, 7 findings, all verified)
+
+- In manifest mode, validation described brew's binary when brew had llama.cpp (the brew-first
+  preference now suspends for this lane); a wrong-layout extract left a poisoned target (the
+  flatten/chmod tail moved inside the cleanup `try`, inherited fix for the ggml path too); a
+  stray approved pattern-match asset could substitute for a `candidate` exact-name build asset;
+  an invalid `core_version` could pass silently when every release was skipped before the check;
+  tuple comparison hid a satisfied gate (`(0,25,0) > (0,25)`); the sha256 compare was
+  case-sensitive; the brew-bypass test did not pin the validated path.
+
+### Tests
+
+- 41 tests in `tests/test_llama_cpp_manager.py` (was 25), RED-first; 11/11 new guards
+  mutation-checked RED by an 11-mutation drill; related suites 104 passed / 2 pre-existing
+  skips. The mutation drill itself caught a stale-`__pycache__` false "still green" and is now
+  hermetic (clears bytecode + prints the on-disk mutated line as a receipt).
 
 ## [0.84.4] — 2026-12-15 — llama.cpp installer tracks current ggml-org asset naming
 
