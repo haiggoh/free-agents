@@ -819,6 +819,15 @@
       "autocompact_default": "-"
     },
     {
+      "alias": "extensa",
+      "provider": "extensa",
+      "model_id": "SELECT",
+      "display": "Extensa (choose model)",
+      "tier": "unknown",
+      "notes": "Select the model your server was compiled for (upstream v0.7.0 builds one model: Qwen4-35B-A3B) via --remote-model, or use the lane alias extensa-qwen4-35b. Self-hosted CUDA box reachable at 127.0.0.1:8087 (SSH tunnel from a remote box). Tool session untested.",
+      "autocompact_default": "-"
+    },
+    {
       "alias": "extensa-qwen4-35b",
       "provider": "extensa",
       "model_id": "extensa-qwen4",

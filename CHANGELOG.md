@@ -11,7 +11,8 @@
   (`ssh -L 8087:127.0.0.1:8087 HOST`), which keeps the bearer key off plain-http LAN. No
   `anthropic_base` — the generator accepts `https://` only and extensa serves plain http — so the
   lane routes through LiteLLM's chat path.
-- **Lane alias `extensa-qwen4-35b`** (model id `extensa-qwen4`) in the roster and
+- **Lane alias `extensa-qwen4-35b`** (model id `extensa-qwen4`) and the provider-level `extensa`
+  "choose model" roster row, in the roster and
   `config/dispatch-preferences.json`, deliberately last: a self-hosted lane never leads a default
   ladder. `smoke_tested: false`; the lane is tried only with `FA_DISPATCH_INCLUDE_UNTESTED=1` and
   the `~/.api_keys/extensa` credential — skipped even when a key file exists without the opt-in.
