@@ -297,8 +297,39 @@ def test_ledger_has_exactly_one_row_per_request_with_the_right_served_by(broker)
     assert [r["kind"] for r in got] == ["free", "paid", "free"]
     assert got[0]["served_by"] == f"http://127.0.0.1:{broker['free_port']}"
     assert got[2]["served_by"] == "" and got[2]["status"] == 400
+    # M-B finding 3: a forwarded row records the OUTCOME — the upstream's real status and usage (the fake
+    # answers input_tokens 10 / output_tokens 1) — not "admitted" with no tokens
+    for forwarded in got[:2]:
+        assert forwarded["status"] == 200 and (forwarded["in_tokens"], forwarded["out_tokens"]) == (10, 1)
     assert all(set(r) == {"ts", "session_id", "model", "route", "kind", "served_by", "in_tokens", "out_tokens", "status"}
                for r in got)
+
+
+def test_no_broker_bookkeeping_reaches_any_upstream(broker):
+    # the ledger stash rides inside the request to LiteLLM's callbacks; it must never be forwarded to a provider
+    assert post(broker, "stream_with_session", sid=str(uuid.uuid4()))[0] == 200
+    assert post(broker, "validation_paid")[0] == 200
+    seen = rows(broker["logs"]["free"]) + rows(broker["logs"]["paid"])
+    assert seen and not any(r["bookkeeping_seen"] for r in seen)
+
+
+def test_a_failing_upstream_is_ledgered_with_its_real_status(broker):
+    # the row used to be written before the upstream answered, so a 429/5xx was recorded as status 200
+    before = len(rows(broker["ledger"]))
+    status, _ = post(broker, "validation", body_patch={"model": broker["flaky_name"]})
+    assert status >= 400
+    got = new_rows(broker, before, 1)
+    assert len(got) == 1, got
+    assert got[0]["status"] == status and got[0]["served_by"] == f"http://127.0.0.1:{broker['flaky_port']}"
+    assert got[0]["in_tokens"] is None  # no usage came back
+
+
+def test_a_streamed_request_is_ledgered_once_with_usage(broker):
+    before = len(rows(broker["ledger"]))
+    assert post(broker, "stream_with_session", sid=str(uuid.uuid4()))[0] == 200
+    got = new_rows(broker, before, 1)
+    assert len(got) == 1 and got[0]["status"] == 200, got
+    assert isinstance(got[0]["in_tokens"], int) and isinstance(got[0]["out_tokens"], int), got
 
 
 def test_free_route_with_an_unknown_window_fails_closed(broker):

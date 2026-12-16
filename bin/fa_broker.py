@@ -335,10 +335,27 @@ def handle_request(headers: Mapping[str, str], body: Mapping, path: str, *, rout
         status, text = fit
         record(ledger_path, ts=time.time(), session_id=session_id, model=model, route=decision.route.name, kind=decision.route.kind, served_by="", in_tokens=None, out_tokens=None, status=status)
         return {"action": "refuse", "status": status, "body": {"error": {"message": text}}, "route": decision.route.name, "reason": "admission"}
-    record(ledger_path, ts=time.time(), session_id=session_id, model=model, route=decision.route.name, kind=decision.route.kind, served_by=decision.route.upstream, in_tokens=None, out_tokens=None, status=200)
+    # M-B finding 3: NOT recorded here. A forwarded request's row is written when the upstream has answered
+    # (BrokerHooks.async_log_success_event / async_log_failure_event, or the count_tokens front), so its status
+    # and usage are the outcome. These are the facts the later row needs; the hook stashes them in the request.
     # No client headers are forwarded at all: LiteLLM builds its own upstream request from the deployment config
     # (M-B finding 4's proposed fix would have FORWARDED them). The planted-key e2e test guards that.
-    return {"action": "forward", "status": 200, "route": decision.route.name, "reason": decision.reason}
+    ctx = {"session_id": session_id, "model": model, "route": decision.route.name, "kind": decision.route.kind, "served_by": decision.route.upstream}
+    return {"action": "forward", "status": 200, "route": decision.route.name, "reason": decision.reason, "ledger": ctx}
+
+
+def _usage_of(response) -> tuple:
+    """(input_tokens, output_tokens) from an Anthropic-shaped dict or a LiteLLM response object; None when absent."""
+    usage = response.get("usage") if isinstance(response, dict) else getattr(response, "usage", None)
+
+    def pick(*names):
+        for name in names:
+            value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+        return None
+
+    return pick("input_tokens", "prompt_tokens"), pick("output_tokens", "completion_tokens")
 
 
 try:  # litellm is only present inside the proxy venv; the CLI and tests run without it
@@ -383,7 +400,31 @@ class BrokerHooks(CustomLogger):  # wired via callbacks: [fa_broker.broker_hooks
 
             raise HTTPException(status_code=result["status"], detail=result["body"]["error"]["message"])
         data["model"] = result["route"]  # a bound session's paid name is rewritten to its free route
+        # read back by the outcome hooks below. For /v1/messages LiteLLM keeps ITS bookkeeping in "litellm_metadata"
+        # (litellm_pre_call_utils.py: LITELLM_METADATA_ROUTES); plain "metadata" is the provider-facing field, so a
+        # stash there would never reach the callbacks and could be forwarded upstream as the provider's `metadata`.
+        data.setdefault("litellm_metadata", {})["fa_broker"] = result["ledger"]
         return data
+
+    def _record_outcome(self, kwargs, status, response) -> None:
+        """M-B finding 3: the ONE ledger row of a forwarded request, written once the upstream has answered."""
+        params = kwargs.get("litellm_params") or {}
+        ctx = None
+        for holder in (params.get("litellm_metadata"), params.get("metadata"), kwargs.get("litellm_metadata"), kwargs.get("metadata")):
+            if isinstance(holder, dict) and holder.get("fa_broker"):
+                ctx = holder["fa_broker"]
+                break
+        if not ctx:
+            return  # not a forwarded request of ours (a refusal was already ledgered before the call)
+        tokens_in, tokens_out = _usage_of(response)
+        record(self._runtime()[3], ts=time.time(), status=status, in_tokens=tokens_in, out_tokens=tokens_out, **ctx)
+
+    async def async_log_success_event(self, kwargs, response_obj, start_time, end_time):
+        self._record_outcome(kwargs, 200, response_obj)
+
+    async def async_log_failure_event(self, kwargs, response_obj, start_time, end_time):
+        status = getattr(kwargs.get("exception") or response_obj, "status_code", None)
+        self._record_outcome(kwargs, status if isinstance(status, int) else 500, None)
 
 
 broker_hooks = BrokerHooks()
@@ -410,7 +451,16 @@ def _install_count_tokens_front(hooks: BrokerHooks) -> None:  # pragma: no cover
             raise HTTPException(status_code=result["status"], detail=result["body"]["error"]["message"])
         if result["action"] == "count_tokens":
             return result["body"]
-        return await litellm_count_tokens(request, fastapi_response, user_api_key_dict)
+        # delegated to LiteLLM, whose hooks never fire for this endpoint: record the outcome here
+        try:
+            out = await litellm_count_tokens(request, fastapi_response, user_api_key_dict)
+        except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            record(ledger, ts=time.time(), status=status if isinstance(status, int) else 500, in_tokens=None, out_tokens=None, **result["ledger"])
+            raise
+        tokens = out.get("input_tokens") if isinstance(out, dict) else None
+        record(ledger, ts=time.time(), status=200, in_tokens=tokens if isinstance(tokens, int) else None, out_tokens=None, **result["ledger"])
+        return out
 
     # `from __future__ import annotations` made these strings that FastAPI cannot resolve from this
     # function's local imports (it then reads them as query params): bind the real classes

@@ -64,6 +64,7 @@ class H(BaseHTTPRequestHandler):
             "auth_present": bool(cred),
             "auth_is_expected": bool(EXPECT) and cred == EXPECT,
             "forbidden_seen": bool(FORBID) and FORBID in blob,
+            "bookkeeping_seen": "fa_broker" in blob,  # the broker's own ledger stash must never reach an upstream
             "session_id": self.headers.get("x-claude-code-session-id"),
             "body_len": len(body),
         }
