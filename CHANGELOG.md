@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.85.2] — 2026-12-16 — Extensa CUDA engine as a self-hosted remote lane
+
+### Added — Phase 1 of the extensa plan (`docs/superpowers/plans/2026-12-15-extensa-cuda-backend.md`)
+
+- **Version note:** shipped as 0.85.2 — a parallel main-line session published 0.85.0 (llama.cpp
+  pinned-manifest, 12:47 CET) and 0.85.1 (holder-test hardening, 15:08 CET) the same day while
+  this branch carried its own bumps; published tags are immutable, so this release skips past
+  both. Both of their mains are merged into this branch before shipping.
+- **New provider `extensa`** in `config/remote-registry.yaml` (tier `local`): a self-hosted
+  [extensa](https://github.com/dialectmaterial/extensa) server (upstream v0.7.0 — a CUDA inference
+  engine for Qwen4-35B-A3B with its DFlash2 drafter; Linux/WSL2) at its default
+  `http://127.0.0.1:8087/v1`. A remote CUDA box is reached over an SSH tunnel
+  (`ssh -L 8087:127.0.0.1:8087 HOST`), which keeps the bearer key off plain-http LAN. No
+  `anthropic_base` — the generator accepts `https://` only and extensa serves plain http — so the
+  lane routes through LiteLLM's chat path.
+- **Lane alias `extensa-qwen4-35b`** (model id `extensa-qwen4`) and the provider-level `extensa`
+  "choose model" roster row, in the roster and
+  `config/dispatch-preferences.json`, deliberately last: a self-hosted lane never leads a default
+  ladder. `smoke_tested: false`; the lane is tried only with `FA_DISPATCH_INCLUDE_UNTESTED=1` and
+  the `~/.api_keys/extensa` credential — skipped even when a key file exists without the opt-in.
+  An unreachable host fails over within the caller cap; a hung tunnel is cut by the stall timer
+  (both pinned).
+- **Hand-wired routing surfaces** the YAML does not drive (found by following a recent provider
+  through the repo): `bin/remote_provider_registry.py` `IMPLEMENTED`, `bin/remote-keys.sh` provider
+  spec + `ALL_PROVIDERS` (`EXTENSA_API_KEY`), picker display name, roster row, and the
+  `config/provider-limits.json` model-facts rows for both extensa aliases (context `null` — the
+  server's `--ctx` is the owner's choice; the SELECT alias's facts row was added after the gate
+  caught its absence). Generated artifacts (`config/remote-registry.json`,
+  `bin/remote-provider-registry.sh`) were rebuilt with `bin/remote-registry-generate.py --write`,
+  never hand-edited.
+- **Tests, red-first:** new `tests/test_extensa_provider.py` (yaml declares a local self-hosted
+  provider; generated bash routes the chat path; generated files not stale; `IMPLEMENTED` gate;
+  key lookup) and `tests/test_extensa_lane.py` (roster row survives bash sourcing; picker label;
+  `--list` shows the lane but never tries it by default; last + opt-in; unreachable host fails over
+  within the cap; fast conn-failure; hung-tunnel stall cut). Provider-roster pins in
+  `tests/remote/test_remote_fallback.py` and `tests/test_remote_session.py` updated: 18 providers,
+  17 catalog-scannable, `extensa` in both sets. The provider-level sweeps caught one real gap the
+  targeted tests never showed — the missing provider-level SELECT entry (10 subfails at HEAD,
+  serially reproducible) — fixed before release; both key surfaces mutation-checked RED
+  (generator refuses a missing `key_env`; scheme drift caught by assertion).
+- **Docs:** `docs/remote-session/README.md` — pointing at your own CUDA box (SSH tunnel,
+  `--api-key-file`, credential file).
+- **Honest claims:** upstream's speed figures (137–166 tok/s decode, 11–13× vs llama.cpp, one RTX
+  5060 laptop) are per the upstream README, **not measured here** — the hardware receipt is Task 7
+  of the plan; `smoke_tested` stays `false` until it exists. Phase 2 (installable `cuda-extensa`
+  backend, 0.86.0) is planned, not in this release.
+
 ## [0.85.1] — 2026-12-16 — holder tests wait for readiness instead of fixed sleeps
 
 ### Fixed — two load-sensitive shell tests (test-only, no product change)
