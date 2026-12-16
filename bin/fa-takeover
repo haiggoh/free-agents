@@ -383,14 +383,29 @@ def _open_terminal_window(argv: list, window_title=None, cwd=None, herdr_space=N
     sink = os.environ.get("FA_NOTIFY_SINK") or None  # an EMPTY sink is unset (env -i passthrough)
     cwd_r = os.path.realpath(cwd) if cwd else None  # K5a: realpath'd before the kit sees it
     detected = _kit_detect(os.environ)
+    fb_hc = None
     if herdr_space and hc_bin:
         surface = "herdr"  # the manifest says the source lived in a Herdr tab
     elif detected == "desktop":
-        surface = "terminal"
-        print("fa-takeover: FELL_BACK desktop terminal draft-not-sent "
-              "(the Desktop draft rung is K5b)", file=sys.stderr)
+        # Desktop cannot host the successor (the draft rung is K5b): prefer a Herdr tab
+        # when Herdr is detectable on this device, else the old Terminal default (user
+        # 2026-12-16). A set-but-broken FA_HC_BIN falls back to Terminal, never aborts.
+        try:
+            fb_hc = fa_capture.resolve_hc_bin()
+        except ValueError as e:
+            print(f"fa-takeover: {e} — opening a Terminal window instead", file=sys.stderr)
+        if fb_hc:
+            surface = "herdr"
+            print("fa-takeover: FELL_BACK desktop herdr draft-not-sent "
+                  "(the Desktop draft rung is K5b)", file=sys.stderr)
+        else:
+            surface = "terminal"
+            print("fa-takeover: FELL_BACK desktop terminal draft-not-sent "
+                  "(the Desktop draft rung is K5b)", file=sys.stderr)
     else:
         surface = "auto"
+    if fb_hc and not hc_bin:
+        hc_bin = fb_hc  # the kit's herdr route needs SPAWN_HC_BIN (exported below)
     clean = {k: v for k, v in os.environ.items() if k not in SESSION_IDENTITY_VARS}
     if sink is not None:
         clean["SPAWN_SINK"] = sink
