@@ -29,14 +29,22 @@ def wait_for(path: Path, timeout: float = 10.0) -> str:
     raise AssertionError(f"{path} never appeared within {timeout}s")
 
 
+def stub(tmp: Path, name: str, body: str) -> Path:
+    p = tmp / name
+    p.write_text("#!/usr/bin/env bash\n" + body)
+    p.chmod(0o755)
+    return p
+
+
 def base_env(tmp: Path) -> dict:
     env = dict(os.environ)
     env["FA_BROKER_STATE_DIR"] = str(tmp / "state")
+    # hermetic: never run the user's real credential helper or read their real provider keys
+    env["FA_BROKER_HELPER"] = str(stub(tmp, "helper.sh", "echo STUB-KEY\n"))
+    (tmp / "keys").mkdir(exist_ok=True)
+    env["LA_API_KEYS_DIR"] = str(tmp / "keys")
     # stub litellm: records its argv, then sleeps like a real proxy
-    stub = tmp / "stub-litellm.sh"
-    stub.write_text('#!/usr/bin/env bash\necho "$@" > "%s/litellm.argv"\nexec sleep 300\n' % tmp)
-    stub.chmod(0o755)
-    env["FA_BROKER_LITELLM_CMD"] = str(stub)
+    env["FA_BROKER_LITELLM_CMD"] = str(stub(tmp, "stub-litellm.sh", 'echo "$@" > "%s/litellm.argv"\nexec sleep 300\n' % tmp))
     # stub hotswap: records args, prints the contract lines, spawns nothing
     hs = tmp / "stub-hotswap.sh"
     hs.write_text('#!/usr/bin/env bash\necho "$@" >> "%s/hotswap.argv"\necho SUCCESS_PORT=45671\necho DISPATCH_MODEL=claude-stub-1\n' % tmp)
@@ -58,7 +66,8 @@ def test_help_names_subcommands_and_env_vars():
     env = dict(os.environ)
     proc = run_cli(["--help"], env)
     assert proc.returncode == 0
-    for word in ("start", "stop", "status", "render-entry", "FA_BROKER_STATE_DIR", "FA_BROKER_LITELLM_CMD", "FA_BROKER_HOTSWAP"):
+    for word in ("start", "stop", "status", "render-entry", "FA_BROKER_STATE_DIR", "FA_BROKER_LITELLM_CMD", "FA_BROKER_HOTSWAP",
+                 "FA_BROKER_HELPER", "FA_BROKER_STOP_GRACE_S", "LA_API_KEYS_DIR"):
         assert word in proc.stdout, word
 
 
@@ -155,3 +164,78 @@ def test_render_entry_subcommand(tmp_path):
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     names = [m["name"] for m in entry["inferenceModels"]]
     assert "claude-free-glm-5-3-flash" in names and "claude-opus-5-5" in names
+
+
+def alive(pid: int) -> bool:
+    return subprocess.run(["ps", "-p", str(pid), "-o", "pid="], capture_output=True, text=True).stdout.strip() != ""
+
+
+def state_of(tmp: Path) -> dict:
+    return json.loads((tmp / "state" / "state.json").read_text())
+
+
+def test_second_start_refuses_and_leaves_the_first_broker_alive(tmp_path):
+    # M-B finding 1: a second start used to overwrite state.json and orphan the first proxy
+    env = base_env(tmp_path)
+    assert run_cli(["start", "--port", "0"], env).returncode == 0
+    first = state_of(tmp_path)
+    try:
+        second = run_cli(["start", "--port", "0"], env)
+        assert second.returncode == 1
+        assert "already running" in second.stderr
+        assert state_of(tmp_path)["pid"] == first["pid"] and alive(first["pid"])
+    finally:
+        run_cli(["stop"], env)
+
+
+def test_stop_escalates_to_sigkill_when_sigterm_is_ignored(tmp_path):
+    # M-B finding 2: stop used to give up after SIGTERM, delete the state and report success
+    env = base_env(tmp_path)
+    env["FA_BROKER_LITELLM_CMD"] = str(stub(tmp_path, "deaf.sh", "trap '' TERM\nwhile true; do sleep 1; done\n"))
+    env["FA_BROKER_STOP_GRACE_S"] = "1"
+    assert run_cli(["start", "--port", "0"], env).returncode == 0
+    pid = state_of(tmp_path)["pid"]
+    proc = run_cli(["stop"], env)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["status"] == "killed"
+    assert not alive(pid) and not (tmp_path / "state" / "state.json").exists()
+
+
+def test_invalid_stop_grace_fails_loudly(tmp_path):
+    env = base_env(tmp_path)
+    env["FA_BROKER_STOP_GRACE_S"] = "soon"
+    proc = run_cli(["stop"], env)
+    assert proc.returncode == 2 and "FA_BROKER_STOP_GRACE_S" in proc.stderr
+
+
+def test_missing_or_failing_helper_fails_loudly_without_a_traceback(tmp_path):
+    # M-B finding 7: a missing helper used to crash start with a raw FileNotFoundError
+    env = base_env(tmp_path)
+    env["FA_BROKER_HELPER"] = str(tmp_path / "no-such-helper")
+    proc = run_cli(["start", "--port", "0"], env)
+    assert proc.returncode == 2 and "no-such-helper" in proc.stderr and "Traceback" not in proc.stderr
+    env["FA_BROKER_HELPER"] = str(stub(tmp_path, "failing.sh", "exit 3\n"))
+    proc = run_cli(["start", "--port", "0"], env)
+    assert proc.returncode == 2 and "failing.sh" in proc.stderr and "Traceback" not in proc.stderr
+    assert not (tmp_path / "state" / "state.json").exists()
+
+
+def test_state_files_are_private(tmp_path):
+    # M-B finding 8: the state dir and the proxy log used the default umask
+    env = base_env(tmp_path)
+    assert run_cli(["start", "--port", "0"], env).returncode == 0
+    try:
+        state = tmp_path / "state"
+        assert stat.S_IMODE(state.stat().st_mode) == 0o700
+        for name in ("litellm.log", "runtime.json", "broker.key"):
+            assert stat.S_IMODE((state / name).stat().st_mode) == 0o600, name
+    finally:
+        run_cli(["stop"], env)
+
+
+def test_start_fails_when_the_proxy_dies_immediately(tmp_path):
+    env = base_env(tmp_path)
+    env["FA_BROKER_LITELLM_CMD"] = str(stub(tmp_path, "dies.sh", "exit 3\n"))
+    proc = run_cli(["start", "--port", "0"], env)
+    assert proc.returncode == 1 and "exited" in proc.stderr
+    assert not (tmp_path / "state" / "state.json").exists()
