@@ -189,10 +189,15 @@ def cmd_start(args: argparse.Namespace) -> int:
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(state, 0o700)  # M-B finding 8: holds the broker key, the ledger and the proxy log
     key_file = state / "broker.key"
-    broker_key = secrets.token_urlsafe(32)
-    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.write(fd, (broker_key + "\n").encode())
-    os.close(fd)
+    existing = key_file.read_text().strip() if key_file.exists() else ""
+    if existing:
+        broker_key = existing  # reuse: an installed Desktop entry embeds this key (rotation = delete broker.key)
+    else:
+        broker_key = secrets.token_urlsafe(32)
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.write(fd, (broker_key + "\n").encode())
+        os.close(fd)
+    os.chmod(key_file, 0o600)
     paid_base = str(default_entry.get("inferenceGatewayBaseUrl", ""))
     cfg = _write_config(state, routes, paid_base)
     free_routes = [r for r in routes if r.kind == "free"]
@@ -482,7 +487,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = ap.add_subparsers(dest="command", required=True)
     p_start = sub.add_parser("start", help="start the broker on 127.0.0.1 (port outside 4141-4190)")
-    p_start.add_argument("--port", type=int, default=0, help="port; 0 = pick a free one outside the band")
+    p_start.add_argument("--port", type=int, default=4135, help="port; default 4135 (fixed so an installed Desktop entry keeps its base-url across restarts); 0 = pick a free one outside the band")
     p_start.add_argument("--strict-free", action="store_true", help="refuse unbound paid requests instead of sending them to JoyIA")
     p_start.add_argument("--catalog", default=None)
     p_start.add_argument("--default", default=None)

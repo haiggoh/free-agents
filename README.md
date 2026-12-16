@@ -466,6 +466,9 @@ bin/fa-broker render-entry --out FILE
   disable Apply. `render-entry` only emits valid shapes.
 - Known limits: after a broker restart only a FREE model name re-binds a session (a paid name
   alone cannot); a free upstream answering 200 without usage is passed through as-is.
+- Restarts keep the entry working: `start` defaults to port 4135 and reuses the existing
+  `broker.key` (both are baked into a rendered entry); rotate the key by deleting
+  `broker.key` before the next start, or pick a one-off port with `--port`.
 
 ## Recent releases
 

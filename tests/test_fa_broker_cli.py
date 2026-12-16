@@ -256,3 +256,32 @@ def test_loose_modes_of_an_existing_state_dir_and_log_are_tightened(tmp_path):
         assert stat.S_IMODE(log.stat().st_mode) == 0o600
     finally:
         run_cli(["stop"], env)
+
+
+def test_start_reuses_the_existing_broker_key(tmp_path):
+    # An installed Desktop entry embeds inferenceGatewayApiKey — a re-mint on
+    # every start would 401 the entry after the first restart.
+    env = base_env(tmp_path)
+    assert run_cli(["start", "--port", "0"], env).returncode == 0
+    keyfile = Path(json.loads((tmp_path / "state" / "state.json").read_text())["key_file"])
+    first = keyfile.read_text()
+    assert run_cli(["stop"], env).returncode == 0
+    assert run_cli(["start", "--port", "0"], env).returncode == 0
+    try:
+        assert keyfile.read_text() == first, "start re-minted the broker key; the installed entry would go stale"
+        assert stat.S_IMODE(keyfile.stat().st_mode) == 0o600
+    finally:
+        run_cli(["stop"], env)
+
+
+def test_start_default_port_is_fixed_not_ephemeral(tmp_path):
+    # The rendered entry pins the base-url — an ephemeral default port would
+    # break it on every restart the same way a re-minted key would.
+    env = base_env(tmp_path)
+    assert run_cli(["start"], env).returncode == 0
+    try:
+        state = json.loads((tmp_path / "state" / "state.json").read_text())
+        assert state["port"] == 4135, state["port"]
+        assert not (4141 <= state["port"] <= 4190)
+    finally:
+        run_cli(["stop"], env)
