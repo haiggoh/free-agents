@@ -62,7 +62,7 @@ import socket
 s = socket.socket(); s.bind(('127.0.0.1', 0)); print(s.getsockname()[1]); s.close()
 ")
 python3 -m http.server "$LP_PORT" --bind 127.0.0.1 >/dev/null 2>&1 & LP_PID=$!
-sleep 0.5
+for _ in $(seq 100); do lsof -nP -iTCP:"$LP_PORT" -sTCP:LISTEN -t >/dev/null 2>&1 && break; sleep 0.1; done  # bounded 10s: a fixed sleep raced the bind under load
 printf 'backend=rapid\nalias=x\npid=999999\n' > "$TMP/meta/server_$LP_PORT.meta"
 run_succeed "$LP_PORT" 1 >/dev/null
 meta_pid=$(awk -F= '$1=="pid"{print $2}' "$TMP/meta/server_$LP_PORT.meta")
