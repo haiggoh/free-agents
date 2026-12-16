@@ -426,6 +426,47 @@ is (re)installed at the next session start on any machine — one visible notice
   nothing new. Warn-only; a source that walled again or ended does not trigger it.
 - Manual commands stay available: `fa-takeover capture / launch / verify / list / show`.
 
+## Desktop broker (📡, unreleased)
+
+A second Desktop configLibrary entry routes Desktop's `claude-*` routes through a local
+LiteLLM **broker** instead of straight at JoyIA: strict-free admission decides per request
+whether it may go to a free provider, `count_tokens` is answered locally (one Desktop request
+fires ~60 of them — observed in the U7 probe), and a per-request ledger records the real
+upstream outcome. The entry is additive: the Default entry is never modified, and rollback is
+re-selecting Default in Desktop's settings.
+
+Commands (`bin/fa-broker`, exit codes: 0 ok, 1 refused/failed at runtime, 2 usage/config):
+
+```bash
+bin/fa-broker start [--port N] [--strict-free]
+bin/fa-broker stop
+bin/fa-broker status
+bin/fa-broker render-entry --out FILE
+```
+
+- The broker binds 127.0.0.1 only and refuses any port in 4141–4190 — the band the live
+  remote-session proxies run on. State lives in
+  `${FA_BROKER_STATE_DIR:-~/.local/state/free-agents/broker}/state.json`, directory 0700 and
+  files 0600 (old loose modes are tightened on start).
+- Process control is by the recorded pid + `procStart` only — never by name or port band, so a
+  live session's proxy is unreachable by mistake. `start` refuses while a recorded broker is
+  alive and fails if the proxy dies immediately; `stop` sends SIGTERM and escalates to SIGKILL
+  after `FA_BROKER_STOP_GRACE_S` (default 5; an invalid value aborts with exit 2), keeping
+  state and exiting 1 if the proxy survived.
+- Credentials: paid routes take their key only from `FA_BROKER_HELPER` (default
+  `joyia-keyswitch-helper`); a missing or failing helper aborts `start` with exit 2 before
+  anything is written. Inbound `Authorization` and client headers are never forwarded
+  upstream, and helper output (keys, prompt text) is never printed or logged.
+- Admission: a request that does not fit a route's context window is refused with exact text —
+  never trimmed silently; `--strict-free` (default OFF) additionally refuses any unbound paid
+  request. The local `count_tokens` front fails closed: if it cannot install, the proxy does
+  not boot.
+- Route names follow Desktop's own validation (U7 probe): `claude-free-<slug>` with a
+  `labelOverride` — spaces, emoji or other shapes make Desktop mark the whole list invalid and
+  disable Apply. `render-entry` only emits valid shapes.
+- Known limits: after a broker restart only a FREE model name re-binds a session (a paid name
+  alone cannot); a free upstream answering 200 without usage is passed through as-is.
+
 ## Recent releases
 
 Newest first. `CHANGELOG.md` has every release in full.
