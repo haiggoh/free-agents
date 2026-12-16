@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.84.5] — 2026-12-16 — holder tests wait for readiness instead of fixed sleeps
+
+### Fixed — two load-sensitive shell tests (test-only, no product change)
+
+- `tests/test_hotswap_holders.sh`: the fresh-start meta-pid check slept a fixed 0.5s before the
+  script under test looked for the listener, so under load it ran before `http.server` had bound
+  and the meta pid stayed at the fixture's `999999`. It now polls `lsof` (bounded 10s).
+- `tests/test_launcher_holders.sh`: the SIGHUP case sent `HUP` a fixed 1.5s after starting the
+  harness; under load the harness had not yet installed its trap, so the server survived
+  ("server stopped after SIGHUP"). The harness now drops a ready marker after the holder block and
+  the test waits for it (bounded 15s).
+- Verified: with the server / harness delayed 2s / 3s the old tests failed 16/1 and 4/2; the fixed
+  tests pass 17/0 and 6/0. Both had failed intermittently in the 0.84.4 release gate at load 26-56.
+
 ## [0.84.4] — 2026-12-15 — llama.cpp installer tracks current ggml-org asset naming
 
 ### Fixed — llama.cpp GitHub install path (`install/managers/llama_cpp.py`)
