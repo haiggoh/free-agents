@@ -155,15 +155,21 @@ def counts(b: dict) -> tuple[int, int]:
 
 
 def test_fake_upstream_flags_a_planted_value(tmp_path):
-    # positive control: the "forbidden_seen" instrument must be able to fire at all
+    # positive control: the "forbidden_seen" and "bookkeeping_seen" instruments must be able to fire at all,
+    # and must stay quiet on a clean request (so a green result elsewhere means something)
     port, log = free_port(), tmp_path / "f.jsonl"
     p = subprocess.Popen([sys.executable, str(FIX / "fake_anthropic_upstream.py"), str(port), str(log)],
                          env=dict(os.environ, FAKE_FORBID="PLANTED-X"))
     try:
         wait_port(port)
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages", b"{}", {"x-leak": "PLANTED-X"})
-        urllib.request.urlopen(req, timeout=10).read()
-        assert rows(log)[0]["forbidden_seen"] is True
+        url = f"http://127.0.0.1:{port}/v1/messages"
+        urllib.request.urlopen(urllib.request.Request(url, b"{}", {}), timeout=10).read()  # clean
+        urllib.request.urlopen(urllib.request.Request(url, b"{}", {"x-leak": "PLANTED-X"}), timeout=10).read()
+        urllib.request.urlopen(urllib.request.Request(url, b'{"metadata": {"fa_broker": {}}}', {}), timeout=10).read()
+        clean, planted, bookkeeping = rows(log)
+        assert (clean["forbidden_seen"], clean["bookkeeping_seen"]) == (False, False)
+        assert planted["forbidden_seen"] is True and planted["bookkeeping_seen"] is False
+        assert bookkeeping["bookkeeping_seen"] is True and bookkeeping["forbidden_seen"] is False
     finally:
         p.kill()
 
