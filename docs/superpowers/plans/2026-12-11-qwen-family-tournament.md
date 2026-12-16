@@ -102,6 +102,13 @@ User 2026-12-13: "please don't run the actual tournament model runs from this se
 - [ ] Per model, a with/without-thinking comparison table (category scores, tok/s, wall time, `truncated` counts) — the headline output of this task, since the right mode per model is unknown beforehand.
 - [ ] Rank Lane 2 aggregate = mean of category scores (equal weights, frozen in Task 3) with tok/s and peak memory as tie-breaking columns; Lane 1 = per-category leader.
 
+### Task 6b: One suite, every transport — ladder check (user 2026-12-16) — `cloud:spec (small exact tools; remote runs need free-API quota, attended)`
+
+Goal: an apples-to-apples ranking across local models AND remote API models, for free sessions and dispatch offloads, to see whether the measured order matches the curated ladder (`config/dispatch-preferences.json` `order`) or strongly suggests revising it.
+- Built (2026-12-16, tests + mutants in `tests/test_tournament_suite.py`, `tests/test_tournament_rank.py`): `tournament_suite.run_suite(..., api_base=, api_key=, ask=)` — the SAME frozen tasks/graders/sha over a local port, any OpenAI-compatible remote endpoint, or `dispatch_ask(entry_id)` (the real `dispatch_entry` of one ladder entry; stateless, so tool tasks are `skipped-needs-tools` and absent from `by_category`, never 0). `bin/suite-run.py` writes tournament-shaped rows; `bin/tournament_rank.py` ranks every row carrying the frozen sha on the categories ALL entries share (so no transport is penalised for a limit), then reports Spearman rho vs the ladder, per-entry moves (|delta| >= 2 big) and challengers. Advisory: it never edits the ladder.
+- To run (after Task 6 finishes — local ladder entries share the GPU; remote ones are quota-bound): `bin/suite-run.py --via dispatch --entry gemini-3.8-flash --entry nvidia-mistral-large4 ...` then `bin/tournament_rank.py <task6 results.json> <suite-run results.json> --ladder config/dispatch-preferences.json --map local-kat-coder=kat-coder-rapid`.
+- Known limits, stated up front: dispatch rows carry no finish_reason/out_tokens (a truncated answer cannot be told from a wrong one); a free provider's rate-limit failure is a non-result, not a 0 (re-run, do not rank); the suite is only as discriminating as its spread — if top models all score 1.00 the ranking is a tie, not an order (first Task 6 model scored 1.00 in every category), which would call for HARDER tasks (a new frozen sha, all models re-run), not for trusting the order.
+
 ### Task 7: Session trial for the top 3 — `cloud:live-state (drives local sessions on this machine's endpoint)`
 
 **Files:** Create `tests/fixtures/tournament-session-repo/` (tiny Python package: 3 failing tests + a one-paragraph feature request in `TASK.md`).

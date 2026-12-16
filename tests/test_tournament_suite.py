@@ -93,6 +93,7 @@ class Fake:
     fail_from_chars = None  # perf: error when the prompt is at least this long
     reply = "ANSWER: 42"
     seen = []               # every non-stream request body
+    auth = []               # the Authorization header of every non-stream request
     script = None           # list of canned /chat/completions message dicts, served in order
     chunks, pace = ["a", "b", "c", "d"], 0.0  # streamed deltas and the pause between them
 
@@ -117,7 +118,7 @@ def _handler():
                     self.wfile.write(f'data: {json.dumps({"choices": [{"delta": {"content": w}}]})}\n\n'.encode())
                 self.wfile.write(b"data: [DONE]\n\n")
                 return
-            Fake.seen.append(body)
+            Fake.seen.append(body); Fake.auth.append(self.headers.get("Authorization"))
             msg = Fake.script.pop(0) if Fake.script else {"content": Fake.reply}
             msg = dict(msg); finish = msg.pop("finish_reason", "stop")
             out = {"choices": [{"message": msg, "finish_reason": finish}],
@@ -131,7 +132,7 @@ def _handler():
 @pytest.fixture
 def server():
     Fake.hang_on = Fake.fail_from_chars = Fake.script = None
-    Fake.chunks, Fake.pace, Fake.reply, Fake.seen = ["a", "b", "c", "d"], 0.0, "ANSWER: 42", []
+    Fake.chunks, Fake.pace, Fake.reply, Fake.seen, Fake.auth = ["a", "b", "c", "d"], 0.0, "ANSWER: 42", [], []
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _handler())
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv.server_address[1]
@@ -337,3 +338,74 @@ def test_token_cut_off_is_recorded_as_truncated_not_as_a_wrong_answer(server, tm
     assert (row["score"], row["status"]) == (0.0, "truncated")
     Fake.script = [{"content": "ANSWER: 42", "finish_reason": "length"}]  # cut right after a correct answer: still credited
     assert ts.run_suite(server, "m", str(p))["tasks"][0]["status"] == "ok"
+
+
+# --- one suite, any transport: remote OpenAI-compatible endpoints and the real dispatch path ----------------
+def _one_task_file(tmp_path, tools=False):
+    t = {"id": "r1", "category": "reason", "prompt": "p", "grader": {"type": "exact", "expected": "42"}}
+    u = {"id": "t1", "category": "tools", "prompt": "q", "tools": [{"type": "function", "function": {"name": "f"}}],
+         "grader": {"type": "tool_chain", "expected_calls": [], "final_answer_contains": ["x"]}}
+    p = tmp_path / "tasks.json"; p.write_text(json.dumps([t, u] if tools else [t]))
+    return str(p)
+
+
+def test_run_suite_can_target_a_remote_openai_compatible_base_with_a_key(server, tmp_path):
+    res = ts.run_suite(None, "remote-model", _one_task_file(tmp_path), api_base=f"http://127.0.0.1:{server}/v1",
+                       api_key="sk-test")
+    assert res["tasks"][0]["status"] == "ok" and Fake.auth == ["Bearer sk-test"]
+    assert Fake.seen[0]["model"] == "remote-model"
+
+
+def test_dispatch_transport_runs_stateless_tasks_and_skips_tool_tasks_out_of_the_ranking(tmp_path):
+    asked = []
+    def ask(prompt, max_tokens, timeout_s):
+        asked.append(prompt); return "ANSWER: 42"
+    res = ts.run_suite(None, "entry-x", _one_task_file(tmp_path, tools=True), ask=ask)
+    by = {r["id"]: r for r in res["tasks"]}
+    assert by["r1"]["status"] == "ok" and by["t1"]["status"] == "skipped-needs-tools" and asked == ["p"]
+    assert res["by_category"] == {"reason": 1.0}  # a skipped task is absent, never a zero
+    assert res["suite_sha"] == ts.suite_sha(_one_task_file(tmp_path, tools=True))
+
+
+def test_dispatch_ask_goes_through_the_real_dispatch_entry_of_the_named_ladder_entry(monkeypatch):
+    got = {}
+    class Mod:
+        @staticmethod
+        def dispatch_entry(entry, prompt, env, **kw):
+            got.update(entry=entry["id"], prompt=prompt, kw=kw); return "ANSWER: 7"
+    monkeypatch.setattr(ts, "_load_dispatch_tool", lambda: Mod)
+    ask = ts.dispatch_ask("nvidia-glm-5.3-flash")  # NOT the first ladder entry: first-entry fallback must fail
+    assert ask("hello", 4096, 77) == "ANSWER: 7"
+    assert got["entry"] == "nvidia-glm-5.3-flash" and got["prompt"] == "hello" and got["kw"]["timeout_s"] == 77
+    with pytest.raises(SystemExit, match="no-such-entry"):
+        ts.dispatch_ask("no-such-entry")
+
+
+def _suite_run():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("suite_run", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "suite-run.py"))
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+
+
+def test_suite_run_endpoint_writes_rows_the_ranker_reads(server, tmp_path, monkeypatch):
+    sr = _suite_run()
+    task_file = _one_task_file(tmp_path)
+    monkeypatch.setattr(sr, "TASKS", task_file)
+    key = tmp_path / "key"; key.write_text("sk-file\n")
+    sr.main(["--via", "endpoint", "--api-base", f"http://127.0.0.1:{server}/v1", "--model", "m", "--alias", "remote-x",
+             "--key-file", str(key), "--out", str(tmp_path / "out")])
+    rows = json.load(open(tmp_path / "out" / "results.json"))
+    assert rows[0]["alias"] == "remote-x" and rows[0]["suite"]["suite_sha"] == ts.suite_sha(task_file)
+    assert rows[0]["suite"]["by_category"] == {"reason": 1.0} and Fake.auth == ["Bearer sk-file"]
+    import tournament_rank as tr
+    assert tr.rank(rows)["ranked"][0]["alias"] == "remote-x"
+
+
+def test_suite_run_fails_loudly_on_unknown_entry_and_missing_key_file(tmp_path):
+    sr = _suite_run()
+    with pytest.raises(SystemExit, match="nope-entry"):
+        sr.main(["--via", "dispatch", "--entry", "nope-entry", "--out", str(tmp_path)])
+    with pytest.raises(SystemExit, match="no-such-key"):
+        sr.main(["--via", "endpoint", "--api-base", "http://x/v1", "--model", "m", "--alias", "a",
+                 "--key-file", str(tmp_path / "no-such-key")])

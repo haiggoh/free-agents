@@ -135,10 +135,14 @@ def build_longctx_prompt(spec):
             + f"\n\nQuestion: {spec['question']}")
 
 
-def _post(port, payload, timeout_s):
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
-                                 data=json.dumps(payload).encode(),
-                                 headers={"Content-Type": "application/json"}, method="POST")
+def _post(port, payload, timeout_s, api_base=None, api_key=None):
+    """POST a chat completion. Local default http://127.0.0.1:<port>/v1; api_base (everything before
+    /chat/completions) + api_key aim the SAME suite at any remote OpenAI-compatible endpoint."""
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(f"{(api_base or f'http://127.0.0.1:{port}/v1').rstrip('/')}/chat/completions",
+                                 data=json.dumps(payload).encode(), headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout_s) as r:
         return json.loads(r.read())
 
@@ -150,14 +154,22 @@ def _lookup(task, name, args):
     return {"error": "unknown arguments"}
 
 
-def _run_task(port, model_id, task, timeout_s, max_tokens):
+class NeedsTools(Exception):
+    """A tool task offered to a transport that cannot run a tool loop (stateless dispatch)."""
+
+
+def _run_task(port, model_id, task, timeout_s, max_tokens, ask=None, api_base=None, api_key=None):
     prompt = build_longctx_prompt(task["generate"]) if task.get("generate") else task["prompt"]
+    if ask is not None:  # stateless transport: one prompt in, text out — no tool loop, no usage numbers
+        if task.get("tools"):
+            raise NeedsTools()
+        return ask(prompt, max_tokens, timeout_s), [], 0, None
     msgs, calls, out_tokens, finish = [{"role": "user", "content": prompt}], [], 0, None
     for _ in range(10 if task.get("tools") else 1):
         payload = {"model": model_id, "messages": msgs, "temperature": 0, "max_tokens": max_tokens}
         if task.get("tools"):
             payload["tools"] = task["tools"]
-        resp = _post(port, payload, timeout_s)
+        resp = _post(port, payload, timeout_s, api_base, api_key)
         out_tokens += (resp.get("usage") or {}).get("completion_tokens") or 0
         msg = resp["choices"][0]["message"]
         finish = resp["choices"][0].get("finish_reason")
@@ -177,17 +189,22 @@ def _run_task(port, model_id, task, timeout_s, max_tokens):
     return "", calls, out_tokens, finish  # never stopped calling tools
 
 
-def run_suite(port, model_id, tasks_path, timeout_s=300, max_tokens=4096):
+def run_suite(port, model_id, tasks_path, timeout_s=300, max_tokens=4096, ask=None, api_base=None, api_key=None):
+    """The one suite, any transport: a local port (default), a remote OpenAI-compatible api_base + api_key,
+    or ask(prompt, max_tokens, timeout_s) -> text (e.g. dispatch_ask: the real dispatch path, stateless —
+    tool tasks are then `skipped-needs-tools` and left out of by_category, never scored 0)."""
     with open(tasks_path) as f:
         tasks = json.load(f)
     rows = []
     for t in tasks:
         t0, raw, calls, toks, finish = time.monotonic(), "", [], 0, None
         try:
-            raw, calls, toks, finish = _run_task(port, model_id, t, timeout_s, max_tokens)
+            raw, calls, toks, finish = _run_task(port, model_id, t, timeout_s, max_tokens, ask, api_base, api_key)
             score, status = grade(t, raw, calls=calls)
             if finish == "length" and status != "ok":  # cut off at max_tokens: a budget finding, not a wrong answer
                 status = "truncated"
+        except NeedsTools:
+            score, status = None, "skipped-needs-tools"
         except (TimeoutError, OSError) as e:  # socket timeout surfaces as TimeoutError or URLError
             reason = getattr(e, "reason", e)
             status = "timeout" if isinstance(reason, TimeoutError) or "timed out" in str(e) else "runtime-error"
@@ -199,7 +216,8 @@ def run_suite(port, model_id, tasks_path, timeout_s=300, max_tokens=4096):
                      "calls": calls, "raw": raw})  # raw output is evidence: kept whole
     cats = {}
     for r in rows:
-        cats.setdefault(r["category"], []).append(r["score"])
+        if r["score"] is not None:
+            cats.setdefault(r["category"], []).append(r["score"])
     return {"suite_sha": suite_sha(tasks_path), "tasks": rows,
             "by_category": {c: round(sum(v) / len(v), 4) for c, v in cats.items()}}
 
@@ -298,3 +316,27 @@ def perf_probe_repeated(port, model_id, server_pid, runs=3, **kw):
             row[rng] = [min(vals), max(vals)] if vals else None
         out.append(row)
     return out
+
+
+def _load_dispatch_tool():
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "free-agent-tool.py")
+    spec = importlib.util.spec_from_file_location("free_agent_tool", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, os.path.dirname(path))
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def dispatch_ask(entry_id, prefs_path=None):
+    """ask() for run_suite that sends each prompt through the REAL dispatch path (dispatch_entry) of one
+    entry of config/dispatch-preferences.json — what an offload actually experiences, provider quirks and
+    reasoning_effort included. Exits naming the entry if it is not in the ladder."""
+    prefs_path = prefs_path or os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "config",
+                                            "dispatch-preferences.json")
+    entries = {e["id"]: e for e in json.load(open(prefs_path))["order"]}
+    if entry_id not in entries:
+        sys.exit(f"tournament_suite: no ladder entry {entry_id!r} in {prefs_path} (have: {', '.join(entries)})")
+    entry, mod = dict(entries[entry_id]), _load_dispatch_tool()
+    return lambda prompt, max_tokens, timeout_s: mod.dispatch_entry(
+        dict(entry, max_tokens=max_tokens), prompt, dict(os.environ), timeout_s=timeout_s)
