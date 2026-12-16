@@ -957,6 +957,7 @@ def test_auto_prompt_arms_watcher_for_launched_sid(tmp_path, monkeypatch):
     argv = win_argv(sink)
     prompt = argv[argv.index("--prompt") + 1]
     assert "start your lineage inbox watcher with run_in_background" in prompt
+    assert "verify-source" in prompt  # the stale-standdown check (incident 2026-12-16)
     assert _arm_sid(prompt) == argv[argv.index("--session-id") + 1]
 
 

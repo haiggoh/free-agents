@@ -31,6 +31,40 @@
   out-of-family reviews (Gemini 3.8 Flash) — findings fixed or rejected with reasons. Known
   limits: after a restart only a FREE model name re-binds a session; a free upstream answering
   200 without usage is passed through as-is.
+## [0.85.3] — 2026-12-16 — takeover fallback opens Herdr tabs; stand-downs verify the source tail
+
+### Changed — desktop-parent takeover fallback (`bin/fa-takeover`)
+
+- A takeover of a desktop-app session cannot launch inside the desktop app (the draft rung is
+  K5b), so it fell back to a Terminal window. When **Herdr is detectable on the device** (the
+  `hc` CLI via `FA_HC_BIN`, `PATH`, or `~/.local/bin/hc`) the fallback now opens a **Herdr tab**
+  instead (user 2026-12-16). Terminal stays the default when Herdr is absent — not every user
+  has it — and a set-but-broken `FA_HC_BIN` reports and takes Terminal rather than letting the
+  spawn kit abort with nothing opened. Same-surface rules unchanged (terminal→terminal,
+  herdr→herdr via the manifest).
+
+### Added — stand-down staleness check (`bin/fa_lineage.py`)
+
+- `fa_lineage.py verify-source <source-sid>`: a stand-down is only good while its source can
+  still act. It reads the source transcript **tail** via `fa_transcript.recovered_after_wall`:
+  a trailing budget wall with no real reply after it reports `SOURCE-WALLED … STALE: YOU are
+  the driver again`; recovered/never-walled reports `SOURCE-ACTIVE`; anything inconclusive
+  reports `SOURCE-UNKNOWN` (never stand down on that alone). Resolves 8-char ids, never raises.
+- Every journalled stand-down (`standdown_text`) and every takeover launch prompt
+  (`ARM_SENTENCE`) now names the check — covering the **peer-message** stand-downs that never
+  touch the journal (and that the `driver_stalled` dead-man therefore cannot rescue).
+- Incident 2026-12-16 (mp-0-12-tui): a revived source sent a stand-down, then budget-walled
+  again; the successor verified the user's pick mid-transcript but never read the tail, where
+  the second wall sat 2 h later, so it accepted a stale stand-down. `verify-source` replayed
+  on that transcript reports `SOURCE-WALLED` as designed.
+
+### Tests
+
+- 2 RED-first fallback tests + 3 pins (incl. a hermeticity PATH pin: `hc` exists on dev
+  machines, so the no-Herdr route must not depend on it) + a threading pin; mutants M1/M2/M4
+  verified RED (M4 shows the real harm: `FELL_BACK herdr terminal stale-terminal-id`).
+- 6 RED-first verify-source tests + a prompt pin; mutants M-S1 (always-active = the incident
+  failure) and M-S2 verified RED; 97 + 105 consumer/lineage tests pass.
 
 ## [0.85.2] — 2026-12-16 — Extensa CUDA engine as a self-hosted remote lane
 
