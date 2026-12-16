@@ -51,12 +51,12 @@ T0 `cloud:spec` (needs cross-worktree judgment; expires when its answers are wri
 
 **Files:** Modify: this plan (an `## Phase 0 answers` section).
 
-- [ ] **Step 1:** Does the `fa-qwen4` worktree (`feat/qwen4-35b-a3b-catalog`) already register a Qwen4 alias? Run `git -C ~/ClaudeWorkspace/.wt/fa-qwen4 diff main --stat` and `grep -n qwen4 ~/ClaudeWorkspace/.wt/fa-qwen4/config/config.example.sh`. **If yes, reuse its alias and subdir; do not register a second one**, and record whether it must merge first.
-- [ ] **Step 2:** Does session `Free agents backend parity plan` (worktree `llama-cpp-sourcing`) touch `config/config-lib.sh` `LA_SERVE_BACKENDS` or `install/managers/*`? `git -C ~/ClaudeWorkspace/.wt/llama-cpp-sourcing diff main --stat`. Record overlap; plan the rebase point.
-- [ ] **Step 3:** Registry mechanics. Read `bin/remote-provider-registry.sh` (`_openai_base`, `:44-90`) and `bin/remote-registry-generate.py`. Answer: (a) is `tier` a closed vocabulary — is there a value fit for a self-hosted/free-to-us endpoint? (b) can `base_url` be overridden by an env var, or is it static? (c) what does `generic_openai_base: true` require of `remote-session.sh`? (d) does remote-session route Anthropic-native endpoints directly, so extensa's `/v1/messages` could bypass LiteLLM?
-- [ ] **Step 4:** Drafter field. `la_register` has no second-repo field (`config-lib.sh:206`). Read `bin/download-models.sh`: can one alias download two repos? Decide between (i) sibling-dir convention `<subdir>-dflash2` + `LA_EXTENSA_DFLASH_DIR` override, or (ii) a new optional 13th field. **Default if undecided: (i)** — smaller, additive.
-- [ ] **Step 5:** Name the CUDA host for T7 (user's box? rented?) or record "T7 blocked: no host" — then Phase 2 ships as `experimental`/unverified.
-- [ ] **Step 6:** Commit `docs(plan): extensa phase-0 answers` (stage by path).
+- [x] **Step 1:** Does the `fa-qwen4` worktree (`feat/qwen4-35b-a3b-catalog`) already register a Qwen4 alias? Run `git -C ~/ClaudeWorkspace/.wt/fa-qwen4 diff main --stat` and `grep -n qwen4 ~/ClaudeWorkspace/.wt/fa-qwen4/config/config.example.sh`. **If yes, reuse its alias and subdir; do not register a second one**, and record whether it must merge first.
+- [x] **Step 2:** Does session `Free agents backend parity plan` (worktree `llama-cpp-sourcing`) touch `config/config-lib.sh` `LA_SERVE_BACKENDS` or `install/managers/*`? `git -C ~/ClaudeWorkspace/.wt/llama-cpp-sourcing diff main --stat`. Record overlap; plan the rebase point.
+- [x] **Step 3:** Registry mechanics. Read `bin/remote-provider-registry.sh` (`_openai_base`, `:44-90`) and `bin/remote-registry-generate.py`. Answer: (a) is `tier` a closed vocabulary — is there a value fit for a self-hosted/free-to-us endpoint? (b) can `base_url` be overridden by an env var, or is it static? (c) what does `generic_openai_base: true` require of `remote-session.sh`? (d) does remote-session route Anthropic-native endpoints directly, so extensa's `/v1/messages` could bypass LiteLLM?
+- [x] **Step 4:** Drafter field. `la_register` has no second-repo field (`config-lib.sh:206`). Read `bin/download-models.sh`: can one alias download two repos? Decide between (i) sibling-dir convention `<subdir>-dflash2` + `LA_EXTENSA_DFLASH_DIR` override, or (ii) a new optional 13th field. **Default if undecided: (i)** — smaller, additive.
+- [x] **Step 5:** Name the CUDA host for T7 (user's box? rented?) or record "T7 blocked: no host" — then Phase 2 ships as `experimental`/unverified.
+- [x] **Step 6:** Commit `docs(plan): extensa phase-0 answers` (stage by path).
 
 ### Task 1 [free:session]: Provider entry `extensa` in the registry source (Phase 1)
 
@@ -66,11 +66,11 @@ T0 `cloud:spec` (needs cross-worktree judgment; expires when its answers are wri
 
 **Interfaces:** Produces provider id `extensa` with `key_env: EXTENSA_API_KEY`, `base_url` default `http://127.0.0.1:8087/v1` (override per T0 step 3b), `chat_path: /chat/completions`, `models_path: /models`, `generic_openai_base: true`, `litellm_prefix: openai`, `api_base_mode: static`, notes stating "self-hosted; extensa upstream v0.7.0".
 
-- [ ] **Step 1:** Failing test `test_extensa_provider_present_and_generated`: asserts the provider exists in both yaml and json, JSON is byte-equal to generator output, and `key_env == "EXTENSA_API_KEY"`.
-- [ ] **Step 2:** Run `python3 -m pytest tests/test_remote_registry_generated.py -k extensa -q` → FAIL (no provider).
-- [ ] **Step 3:** Add the yaml entry; run the generator (never hand-edit the JSON).
-- [ ] **Step 4:** Test passes; run `bash tests/test_registry_hygiene.sh` green.
-- [ ] **Step 5:** Commit `feat(registry): self-hosted extensa provider`.
+- [x] **Step 1:** Failing test `test_extensa_provider_present_and_generated`: asserts the provider exists in both yaml and json, JSON is byte-equal to generator output, and `key_env == "EXTENSA_API_KEY"`.
+- [x] **Step 2:** Run `python3 -m pytest tests/test_remote_registry_generated.py -k extensa -q` → FAIL (no provider).
+- [x] **Step 3:** Add the yaml entry; run the generator (never hand-edit the JSON).
+- [x] **Step 4:** Test passes; run `bash tests/test_registry_hygiene.sh` green.
+- [x] **Step 5:** Commit `feat(registry): self-hosted extensa provider`.
 
 ### Task 2 [free:session]: Lane entry, fail-over and unreachable-host behaviour (Phase 1)
 
@@ -78,19 +78,19 @@ T0 `cloud:spec` (needs cross-worktree judgment; expires when its answers are wri
 
 **Interfaces:** Consumes T1's provider id. Produces entry alias `extensa-qwen4-35b` resolvable by `free-agent-tool.py --list`.
 
-- [ ] **Step 1:** Tests: `test_entry_resolves_to_extensa_provider`; `test_unreachable_host_fails_over_within_cap` (stub a TCP-refused base URL → envelope reports `LANE_FAILED`/substituted, elapsed < caller cap — Review Focus 6).
-- [ ] **Step 2–4:** Fail → implement entry + doc → pass.
-- [ ] **Step 5:** `python3 bin/free-agent-tool.py --list` shows the entry as **unverified** (no real dispatch yet). Record the output in the commit body.
-- [ ] **Step 6:** Commit `feat(remote): extensa-qwen4-35b lane entry`.
+- [x] **Step 1:** Tests: `test_entry_resolves_to_extensa_provider`; `test_unreachable_host_fails_over_within_cap` (stub a TCP-refused base URL → envelope reports `LANE_FAILED`/substituted, elapsed < caller cap — Review Focus 6).
+- [x] **Step 2–4:** Fail → implement entry + doc → pass.
+- [x] **Step 5:** `python3 bin/free-agent-tool.py --list` shows the entry as **unverified** (no real dispatch yet). Record the output in the commit body.
+- [x] **Step 6:** Commit `feat(remote): extensa-qwen4-35b lane entry`.
 
 ### Task 3 [cloud:user-gated]: Phase 1 release gate — version 0.85.0 (no tag without user)
 
 **Files:** Modify: `VERSION`, `.claude-plugin/plugin.json`, `CHANGELOG.md`, every surface `bin/rtc-ship.sh --versions-only` lists (config: `rtc-ship.json`).
 
-- [ ] **Step 1:** `bin/rtc-ship.sh --versions-only` currently agrees on 0.84.0 (record). Bump to 0.85.0 everywhere; re-run → all surfaces agree.
-- [ ] **Step 2:** Full suite: `pytest -n auto` → result line quoted; compare against a `main` baseline run so pre-existing reds are not blamed on this branch.
-- [ ] **Step 3:** **Milestone QC** per `Playbook-milestone-qc-offload-test-proof.md`: out-of-family `/offload` dispatch reviews the branch diff; each proposed mutation (e.g. remove `key_env`, change `base_url` scheme) must turn a test RED; attach delivery-shaped receipts.
-- [ ] **Step 4:** Stop. Report to the user; **push/merge/tag/release only on their go.** (Phase 1 is shippable on its own.)
+- [x] **Step 1:** `bin/rtc-ship.sh --versions-only` currently agrees on 0.84.0 (record). Bump to 0.85.0 everywhere; re-run → all surfaces agree.
+- [x] **Step 2:** Full suite: `pytest -n auto` → result line quoted; compare against a `main` baseline run so pre-existing reds are not blamed on this branch.
+- [x] **Step 3:** **Milestone QC** per `Playbook-milestone-qc-offload-test-proof.md`: out-of-family `/offload` dispatch reviews the branch diff; each proposed mutation (e.g. remove `key_env`, change `base_url` scheme) must turn a test RED; attach delivery-shaped receipts.
+- [x] **Step 4:** Stop. Report to the user; **push/merge/tag/release only on their go.** (Phase 1 is shippable on its own.)
 
 ### Task 4 [free:session]: `cuda-extensa` manager (Phase 2)
 
