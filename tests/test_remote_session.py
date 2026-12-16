@@ -30,6 +30,7 @@ NEW_ROUTES = {
     'modelscope': ('MODELSCOPE_API_KEY', 'https://api-inference.modelscope.cn/v1'),
     'streamlake': ('STREAMLAKE_API_KEY', 'https://vanchin.streamlake.ai/api/gateway/v1/endpoints'),
     'huggingface': ('HF_TOKEN', 'https://router.huggingface.co/v1'),
+    'extensa': ('EXTENSA_API_KEY', 'http://127.0.0.1:8087/v1'),  # self-hosted (SSH tunnel), plain http
 }
 # Providers with a NATIVE LiteLLM prefix (no api_base line); every other NEW_ROUTES entry is a generic
 # openai/ route with an explicit api_base. Mistral moved to native mistral/ in 0.28.x.

@@ -652,7 +652,7 @@ PROVIDER_LABELS = {"nvidia": "NVIDIA", "gemini": "Gemini", "groq": "Groq",
                    "mistral": "Mistral", "zai": "Z.ai", "siliconflow": "SiliconFlow",
                    "llm7": "LLM7", "kilo": "Kilo", "vercel": "Vercel", "sambanova": "SambaNova",
                    "modelscope": "ModelScope", "streamlake": "Streamlake",
-                   "huggingface": "Hugging Face"}
+                   "huggingface": "Hugging Face", "extensa": "Extensa"}
 
 # Provider-wide notes for every model's info box (catalog rows included), after the model note.
 # Gemini (user 2026-10-29): the free daily quota cannot carry a full session — loading one eats

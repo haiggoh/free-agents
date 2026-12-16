@@ -367,6 +367,25 @@ providers:
     notes: >-
       Native Anthropic endpoint at /api/anthropic (exists; answered "Insufficient balance or no resource package", code 1113, 2026-10-20 -- free allowance may be daily). Some GLM models always think and reject thinking-off. ZAI Coding Plan endpoint is distinct; this route uses general API billing. OpenAI-compatible. /models answers (11 ids, checked 2026-10-18).
 
+  extensa:
+    id: extensa
+    display: Extensa (self-hosted CUDA)
+    tier: local
+    base_url: http://127.0.0.1:8087/v1
+    chat_path: /chat/completions
+    models_path: /models
+    catalog_url: ""
+    key_env: EXTENSA_API_KEY
+    extra_env: []
+    static_headers: {}
+    default_models: []
+    supports_responses: false
+    litellm_prefix: openai
+    api_base_mode: static
+    generic_openai_base: true
+    notes: >-
+      Self-hosted extensa server (github.com/dialectmaterial/extensa, pinned v0.7.0; CUDA, Linux/WSL2, one model: Qwen4-35B-A3B). The base URL is the extensa default 127.0.0.1:8087: reach a remote CUDA box with an SSH tunnel (ssh -L 8087:127.0.0.1:8087 HOST), which also keeps the bearer key off plain-http LAN. Auth is only enforced when the server runs with --api-key-file; the credential file ~/.api_keys/extensa must still exist (any non-empty value when the server has no key). No anthropic_base: the generator accepts https:// only and extensa serves plain http. Speed figures are upstream's, unverified here.
+
 # Model roster — one row per (alias, provider, model_id) triple.
 # The hierarchy (provider accordion → models underneath) is computed
 # at render time; this is a flat list of edges in the provider↔model graph.
@@ -904,4 +923,22 @@ entries:
     tier: paid_only
     notes: >-
       Select a catalog model; needs Inference credits (free accounts have none, PRO: 2 USD/month). https://huggingface.co/settings/tokens. Tool session untested.
+    autocompact_default: "-"
+
+  - alias: extensa
+    provider: extensa
+    model_id: SELECT
+    display: Extensa (choose model)
+    tier: unknown
+    notes: >-
+      Select the model your server was compiled for (upstream v0.7.0 builds one model: Qwen4-35B-A3B) via --remote-model, or use the lane alias extensa-qwen4-35b. Self-hosted CUDA box reachable at 127.0.0.1:8087 (SSH tunnel from a remote box). Tool session untested.
+    autocompact_default: "-"
+
+  - alias: extensa-qwen4-35b
+    provider: extensa
+    model_id: extensa-qwen4
+    display: Qwen4 35B-A3B (your Extensa CUDA box)
+    tier: unknown
+    notes: >-
+      Self-hosted: needs your own NVIDIA CUDA box running extensa v0.7.0 (Linux/WSL2) reachable at 127.0.0.1:8087, e.g. via ssh -L 8087:127.0.0.1:8087 HOST. Speed is per the upstream README (one RTX 5060 laptop), not measured here. Tool session untested.
     autocompact_default: "-"
