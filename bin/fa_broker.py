@@ -12,7 +12,14 @@ and refuses any port in the forbidden band.
 
 Env vars: FA_BROKER_STATE_DIR, FA_BROKER_LITELLM_CMD (test stub), FA_BROKER_HOTSWAP
 (local-route preparation script), FA_BROKER_CATALOG, FA_BROKER_DEFAULT_ENTRY,
-FA_BROKER_PORT_MIN / FA_BROKER_PORT_MAX (forbidden band, default 4141/4190).
+FA_BROKER_PORT_MIN / FA_BROKER_PORT_MAX (forbidden band, default 4141/4190),
+FA_BROKER_HELPER (credential helper, default joyia-keyswitch-helper; a missing or failing
+helper aborts start with exit 2), FA_BROKER_STOP_GRACE_S (seconds `stop` waits after SIGTERM
+before SIGKILL, default 5; invalid aborts with exit 2), LA_API_KEYS_DIR (provider key
+directory, default ~/.api_keys).
+
+Exit codes: 0 ok, 1 refused/failed at runtime (a broker already running, the proxy died or
+survived SIGKILL), 2 usage or configuration error.
 """
 
 from __future__ import annotations
@@ -141,9 +148,13 @@ def _joyia_key_env() -> dict:
     """Child env gets the JoyIA desktop key from the helper (value never printed/logged)."""
     env = dict(os.environ)
     helper = os.environ.get("FA_BROKER_HELPER", "joyia-keyswitch-helper")
-    proc = subprocess.run([helper, "desktop"], capture_output=True, text=True, timeout=60)
-    if proc.returncode == 0 and proc.stdout.strip():
-        env["JOYIA_DESKTOP_KEY"] = proc.stdout.strip()
+    try:
+        proc = subprocess.run([helper, "desktop"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"credential helper {helper!r} could not run ({exc.__class__.__name__}); set FA_BROKER_HELPER") from exc
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise RuntimeError(f"credential helper {helper!r} failed (exit {proc.returncode}) or printed nothing")
+    env["JOYIA_DESKTOP_KEY"] = proc.stdout.strip()
     keys_dir = Path(os.environ.get("LA_API_KEYS_DIR") or Path.home() / ".api_keys")  # the repo-wide override
     for r_provider in ("NVIDIA", "GEMINI", "GROQ", "MISTRAL"):
         keyfile = keys_dir / r_provider.lower()
@@ -153,9 +164,20 @@ def _joyia_key_env() -> dict:
 
 
 def cmd_start(args: argparse.Namespace) -> int:
+    existing = state_dir() / "state.json"
+    if existing.exists():  # M-B finding 1: a second start used to overwrite this and orphan the first proxy
+        prev = json.loads(existing.read_text(encoding="utf-8"))
+        if pid_alive(int(prev["pid"])) and proc_start(int(prev["pid"])) == prev.get("proc_start"):
+            print(f"fa-broker: already running (pid {prev['pid']}, port {prev['port']}); run `fa-broker stop` first", file=sys.stderr)
+            return 1
     port = args.port or free_port_outside_band()
     if FORBIDDEN_MIN <= port <= FORBIDDEN_MAX:
         print(f"fa-broker: refusing port {port}: inside the live-session band {FORBIDDEN_MIN}-{FORBIDDEN_MAX}", file=sys.stderr)
+        return 2
+    try:  # before anything is prepared or written: a missing/failing helper must leave no half-started broker
+        child_env = _joyia_key_env()
+    except RuntimeError as exc:
+        print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
     catalog_path = Path(args.catalog or os.environ.get("FA_BROKER_CATALOG", str(BIN.parent / "config" / "dispatch-preferences.json")))
     default_path = Path(args.default or os.environ.get("FA_BROKER_DEFAULT_ENTRY", ""))
@@ -164,7 +186,8 @@ def cmd_start(args: argparse.Namespace) -> int:
     routes = load_routes(catalog)
     warnings = _prepare_local_routes(catalog, routes)
     state = state_dir()
-    state.mkdir(parents=True, exist_ok=True)
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(state, 0o700)  # M-B finding 8: holds the broker key, the ledger and the proxy log
     key_file = state / "broker.key"
     broker_key = secrets.token_urlsafe(32)
     fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -186,11 +209,21 @@ def cmd_start(args: argparse.Namespace) -> int:
     os.close(fd)
     litellm_cmd = os.environ.get("FA_BROKER_LITELLM_CMD", "litellm")
     argv = [litellm_cmd, "--config", str(cfg), "--port", str(port), "--host", "127.0.0.1"]
-    child_env = _joyia_key_env()
     child_env["FA_BROKER_STATE_DIR"] = str(state)
     child_env["FA_BROKER_KEY"] = broker_key  # LiteLLM master_key: its own auth layer in front of the hook
-    log = open(state / "litellm.log", "ab")  # noqa: SIM115 - handed to the child, which outlives this call
-    proc = subprocess.Popen(argv, env=child_env, stdout=log, stderr=log)
+    log_fd = os.open(state / "litellm.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.fchmod(log_fd, 0o600)  # a log left by an older run keeps its old mode otherwise
+    try:
+        proc = subprocess.Popen(argv, env=child_env, stdout=log_fd, stderr=log_fd)
+    finally:
+        os.close(log_fd)  # the child holds its own copy
+    try:
+        proc.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        pass  # still running half a second in: the normal case
+    else:
+        print(f"fa-broker: the proxy exited immediately (code {proc.returncode}); see {state / 'litellm.log'}", file=sys.stderr)
+        return 1
     state_file = state / "state.json"
     state_file.write_text(json.dumps({
         "pid": proc.pid,
@@ -205,7 +238,21 @@ def cmd_start(args: argparse.Namespace) -> int:
     return 0
 
 
+def _wait_dead(pid: int, seconds: float) -> bool:
+    deadline = time.time() + seconds
+    while pid_alive(pid) and time.time() < deadline:
+        time.sleep(0.1)
+    return not pid_alive(pid)
+
+
 def cmd_stop(args: argparse.Namespace) -> int:
+    try:  # an explicit override that is set but invalid aborts loudly, before anything is touched
+        grace = float(os.environ.get("FA_BROKER_STOP_GRACE_S", "5"))
+        if grace < 0:
+            raise ValueError
+    except ValueError:
+        print(f"fa-broker: FA_BROKER_STOP_GRACE_S must be a non-negative number, got {os.environ['FA_BROKER_STOP_GRACE_S']!r}", file=sys.stderr)
+        return 2
     state_file = state_dir() / "state.json"
     if not state_file.exists():
         print(json.dumps({"status": "no-broker"}))
@@ -218,12 +265,16 @@ def cmd_stop(args: argparse.Namespace) -> int:
         print(json.dumps({"status": "stale", "pid": pid, "signalled": False}))
         return 0
     os.kill(pid, signal.SIGTERM)
-    for _ in range(50):
-        if not pid_alive(pid):
-            break
-        time.sleep(0.1)
+    status = "stopped"
+    if not _wait_dead(pid, grace):
+        # M-B finding 2: identity was verified above, so escalating is safe; never report a survivor as stopped
+        os.kill(pid, signal.SIGKILL)
+        status = "killed"
+        if not _wait_dead(pid, 2):
+            print(f"fa-broker: pid {pid} survived SIGKILL; state kept so `stop` can be retried", file=sys.stderr)
+            return 1
     state_file.unlink()
-    print(json.dumps({"status": "stopped", "pid": pid, "signalled": True}))
+    print(json.dumps({"status": status, "pid": pid, "signalled": True}))
     return 0
 
 
