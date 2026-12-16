@@ -83,9 +83,16 @@ RESUME_TEXT = ("⚠️ free-agents: the source session {src8} hit its budget wal
                "your inbox watcher running (re-arm if it ended): {arm}")
 
 # 0.76.0: the successor arms its inbox watcher ONCE at launch (replaces the lineage Stop hook)
+# 0.85.2: the stand-down it wakes for must be verified against the source transcript TAIL —
+# mid-transcript evidence proves the decision, never that the source can still act (incident
+# 2026-12-16, mp-0-12-tui: the source walled again after sending its stand-down).
 ARM_SENTENCE = (" Before anything else, start your lineage inbox watcher with run_in_background "
                 "(it wakes you if the source session sends you a delta, a stand-down or a "
-                "resume): {arm}")
+                "resume): {arm}"
+                " When a stand-down (or a peer message saying the source is working again) "
+                "arrives, verify it still holds BEFORE standing down: python3 <plugin>/bin/"
+                "fa_lineage.py verify-source <source-sid> — a source that budget-walled again "
+                "after sending it makes the stand-down stale, and YOU are the driver again.")
 
 
 def _root() -> Path:

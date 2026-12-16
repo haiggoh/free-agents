@@ -26,7 +26,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-USAGE = "usage: fa_lineage.py [--help] | show ROOT_SID | watch SID"
+USAGE = "usage: fa_lineage.py [--help] | show ROOT_SID | watch SID | verify-source SOURCE_SID"
 MAX_LINE_BYTES = 4000  # < PIPE_BUF (4096 on macOS): one write stays atomic under O_APPEND
 _WALL_HINT = re.compile(r"\(sk-\.\.\.([A-Za-z0-9]{4})\)")
 
@@ -360,6 +360,9 @@ def standdown_text(src8: str, why: str, arm: str) -> str:
     if arm:
         text += (f" Leave your inbox watcher running (re-arm it if it ended: {arm}) — the work "
                  f"may come back to you.")
+    text += (f" Before acting on this, verify it still holds: fa_lineage.py verify-source {src8} "
+             f"— a source that hit its budget wall again after sending this makes the stand-down "
+             f"stale, and you are the driver again.")
     return text
 
 
@@ -508,6 +511,57 @@ def transcript_for(sid: str):
     return str(matches[-1]) if matches else None
 
 
+def _transcript_for_prefix(sid: str):
+    """transcript_for first; a short id (e.g. the src8 a stand-down carries) resolves by
+    filename prefix, newest transcript wins."""
+    tp = transcript_for(sid)
+    if tp or len(sid) >= 36:
+        return tp
+    home = Path(os.environ.get("HOME") or Path.home())
+    try:
+        matches = sorted(home.glob(f".claude/projects/*/{_safe_sid(sid)}*.jsonl"),
+                         key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return None
+    return str(matches[-1]) if matches else None
+
+
+def verify_source(src_sid: str) -> str:
+    """The stand-down staleness check (incident 2026-12-16, mp-0-12-tui): a stand-down is
+    only good while its SOURCE can still act. Reads the source transcript TAIL — a trailing
+    budget wall with no real reply after it (fa_transcript.recovered_after_wall) means the
+    source walled again AFTER sending the stand-down: the notice is stale and the addressed
+    session is the driver again. Mid-transcript evidence (the user's pick, earlier activity)
+    proves the decision, never the source's capacity. Never raises."""
+    try:
+        import fa_transcript
+        _safe_sid(src_sid)
+        tp = _transcript_for_prefix(src_sid)
+        if not tp:
+            return (f"SOURCE-UNKNOWN: no transcript for {src_sid[:8]} — do NOT stand down "
+                    f"on this notice alone.")
+        recovered, wall_line = fa_transcript.recovered_after_wall(tp)
+        records, _malformed = fa_transcript.load_records(tp)
+        last_ts = None
+        for _ln, rec in records:
+            t = parse_ts(rec.get("timestamp"))
+            if t is not None:
+                last_ts = t
+        if recovered or wall_line is None:
+            age = (f"last record {(datetime.now(timezone.utc) - last_ts).total_seconds():.0f}s ago"
+                   if last_ts else "last record age unknown")
+            return (f"SOURCE-ACTIVE: no unanswered budget wall at the tail of {src_sid[:8]}'s "
+                    f"transcript ({age}) — the stand-down stands.")
+        wall_ts = next((parse_ts(r.get("timestamp")) for ln, r in records if ln == wall_line), None)
+        return (f"SOURCE-WALLED: {src_sid[:8]} hit its budget wall at "
+                f"{wall_ts.isoformat() if wall_ts else 'an unknown time'} and never replied after "
+                f"it — this stand-down is STALE: the source cannot act, YOU are the driver again. "
+                f"Continue the work; re-arm your inbox watcher.")
+    except Exception as e:  # a broken check must never stand anyone down or block a resume
+        return (f"SOURCE-UNKNOWN: verify-source failed ({e}) — do NOT stand down on this "
+                f"notice alone.")
+
+
 def stall_grace_s() -> int:
     """The dead-man grace: AFTER the hold cap, so a captured wall is always resumed (part B)
     before the stood-down successor resumes itself (part C)."""
@@ -587,9 +641,17 @@ def main(argv) -> int:
             return 0
         print(USAGE, file=sys.stderr)
         return 2
-    if argv[0] not in ("show", "watch") or len(argv) != 2:
+    if argv[0] not in ("show", "watch", "verify-source") or len(argv) != 2:
         print(f"fa_lineage.py: unknown arguments: {' '.join(argv)}\n{USAGE}", file=sys.stderr)
         return 2
+    if argv[0] == "verify-source":
+        try:
+            _safe_sid(argv[1])
+        except ValueError as e:
+            print(f"fa_lineage.py: {e}\n{USAGE}", file=sys.stderr)
+            return 2
+        print(verify_source(argv[1]))
+        return 0
     if argv[0] == "watch":
         try:
             _safe_sid(argv[1])

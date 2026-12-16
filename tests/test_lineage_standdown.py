@@ -88,3 +88,64 @@ def test_delta_with_records_still_asserts_role(tmp_path):
     md, _tok = fl.build_delta(manifest)
     assert "You are the driver of this lineage" in md
     assert json.dumps(md)  # renders as text
+
+
+# ---- verify-source: a stand-down is only good while its source can still act ----------
+# Incident 2026-12-16 (mp-0-12-tui): a revived source sent a stand-down, then budget-walled
+# AGAIN. The successor verified the user's pick in the source transcript (mid-transcript
+# evidence) but never read the TAIL, where the second wall was visible — so it accepted a
+# stale stand-down and the work sat driverless. verify-source reads the tail.
+
+def _project_transcript(tmp_path, name, sid=SRC):
+    d = tmp_path / ".claude" / "projects" / "p1"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{sid}.jsonl"
+    p.write_text((FIX / name).read_text())
+    return p
+
+
+def test_verify_source_trailing_wall_is_stale(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _project_transcript(tmp_path, "budget_wall.jsonl")
+    out = fl.verify_source(SRC)
+    assert out.startswith("SOURCE-WALLED"), out
+    assert "STALE" in out and "driver" in out
+
+
+def test_verify_source_recovered_after_wall_is_active(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    reply = json.dumps({"type": "assistant", "timestamp": "2026-11-19T03:05:00.000Z",
+                        "message": {"role": "assistant", "model": "claude-opus-5-5",
+                                    "content": [{"type": "text", "text": "back at it"}]}}) + "\n"
+    _project_transcript(tmp_path, "budget_wall.jsonl").write_text(
+        (FIX / "budget_wall.jsonl").read_text() + reply)
+    assert fl.verify_source(SRC).startswith("SOURCE-ACTIVE")
+
+
+def test_verify_source_no_wall_is_active(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _project_transcript(tmp_path, "basic.jsonl")
+    assert fl.verify_source(SRC).startswith("SOURCE-ACTIVE")
+
+
+def test_verify_source_missing_transcript_is_unknown(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert fl.verify_source(SRC).startswith("SOURCE-UNKNOWN")
+
+
+def test_verify_source_cli_resolves_short_id(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _project_transcript(tmp_path, "budget_wall.jsonl")
+    assert fl.main(["verify-source", SRC[:8]]) == 0
+    assert "SOURCE-WALLED" in capsys.readouterr().out
+
+
+def test_verify_source_unsafe_sid_exits_usage(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert fl.main(["verify-source", "../escape"]) == 2
+
+
+def test_standdown_text_names_verify_source():
+    t = fl.standdown_text("11111111", "new key", fl.arm_command(SUCC))
+    assert "verify-source 11111111" in t
+    assert "driver" in t
