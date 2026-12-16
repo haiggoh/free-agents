@@ -75,29 +75,43 @@ def _make_broker(tmp_path_factory, strict: bool):
     (tmp / "default.json").write_text(json.dumps(default))
     (tmp / "catalog.json").write_text(json.dumps({"order": [
         {"id": "e2e-free", "kind": "local", "model": "local/e2e", "display": "E2E Free", "context_window": 3000},
-        {"id": "e2e-flaky", "kind": "local", "model": "local/flaky", "display": "E2E Flaky", "context_window": 3000}]}))
+        {"id": "e2e-flaky", "kind": "local", "model": "local/flaky", "display": "E2E Flaky", "context_window": 3000},
+        {"id": "e2e-nowindow", "kind": "local", "model": "local/nowindow", "display": "E2E No Window"}]}))  # window unknown
     (tmp / "keys").mkdir()
     env = dict(os.environ, FA_BROKER_STATE_DIR=str(tmp / "state"), FA_BROKER_LITELLM_CMD=LITELLM,
                FA_BROKER_HOTSWAP=str(hotswap), FA_BROKER_HELPER=str(helper), LA_API_KEYS_DIR=str(tmp / "keys"),
                FA_BROKER_CATALOG=str(tmp / "catalog.json"), FA_BROKER_DEFAULT_ENTRY=str(tmp / "default.json"))
     cli = str(REPO / "bin" / "fa-broker")
-    start = subprocess.run([cli, "start", "--port", "0", *(["--strict-free"] if strict else [])],
-                           env=env, capture_output=True, text=True, timeout=60)
-    assert start.returncode == 0, start.stderr
-    state = json.loads((tmp / "state" / "state.json").read_text())
-    key = Path(state["key_file"]).read_text().strip()
-    end = time.time() + float(os.environ.get("FA_E2E_READY_S", "150"))  # raise on a stalled box: importing the proxy took 87 s there
-    while time.time() < end:
-        try:
-            urllib.request.urlopen(f"http://127.0.0.1:{state['port']}/health/liveliness", timeout=2).read()
-            break
-        except (urllib.error.URLError, OSError):
-            time.sleep(1)
-    else:
+    def wait_ready(port: int) -> None:
+        end = time.time() + float(os.environ.get("FA_E2E_READY_S", "150"))  # raise on a stalled box: importing the proxy took 87 s there
+        while time.time() < end:
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/health/liveliness", timeout=2).read()
+                return
+            except (urllib.error.URLError, OSError):
+                time.sleep(1)
         raise AssertionError("broker never became ready:\n" + (tmp / "state" / "litellm.log").read_text()[-3000:])
-    yield {"port": state["port"], "key": key, "logs": logs, "planted": planted, "free_port": free_p,
-           "ledger": tmp / "state" / "ledger.jsonl", "free_name": "claude-free-e2e-free",
-           "flaky_name": "claude-free-e2e-flaky", "flaky_port": flaky_p, "sent": []}
+
+    def start_broker(d: dict | None = None) -> dict:
+        start = subprocess.run([cli, "start", "--port", "0", *(["--strict-free"] if strict else [])],
+                               env=env, capture_output=True, text=True, timeout=120)
+        assert start.returncode == 0, start.stderr
+        state = json.loads((tmp / "state" / "state.json").read_text())
+        d = d if d is not None else {}
+        d.update(port=state["port"], key=Path(state["key_file"]).read_text().strip())
+        wait_ready(state["port"])
+        return d
+
+    def restart(d: dict) -> None:  # a broker restart: new process, new key, EMPTY session bindings
+        subprocess.run([cli, "stop"], env=env, capture_output=True, text=True, timeout=120)
+        start_broker(d)
+
+    broker_d = start_broker()
+    broker_d.update(logs=logs, planted=planted, free_port=free_p, ledger=tmp / "state" / "ledger.jsonl",
+                    free_name="claude-free-e2e-free", flaky_name="claude-free-e2e-flaky",
+                    nowindow_name="claude-free-e2e-nowindow", flaky_port=flaky_p, sent=[],
+                    restart=lambda: restart(broker_d))
+    yield broker_d
     subprocess.run([cli, "stop"], env=env, capture_output=True, text=True, timeout=60)
     for p in fakes:
         p.kill()
@@ -111,6 +125,12 @@ def broker(tmp_path_factory):
 @pytest.fixture(scope="module")
 def strict_broker(tmp_path_factory):
     yield from _make_broker(tmp_path_factory, strict=True)
+
+
+@pytest.fixture(scope="module")
+def restart_broker(tmp_path_factory):
+    # its own broker: a restart must not disturb the shared one's counters and ledger
+    yield from _make_broker(tmp_path_factory, strict=False)
 
 
 def post(b: dict, shape: str, *, sid: str = "", extra_headers: dict | None = None, body_patch: dict | None = None):
@@ -255,12 +275,70 @@ def test_strict_free_refuses_an_unbound_paid_session_and_sends_nothing_paid(stri
     assert [r["status"] for r in rows(strict_broker["ledger"])][-1] == 403  # the refusal is ledgered
 
 
-def test_ledger_has_one_row_per_request_with_the_right_served_by(broker):
-    ledger = rows(broker["ledger"])
-    assert len(ledger) == len(broker["sent"])
-    free_up = f"http://127.0.0.1:{broker['free_port']}"
-    flaky_up = f"http://127.0.0.1:{broker['flaky_port']}"
-    assert {r["served_by"] for r in ledger if r["kind"] == "free"} == {free_up, flaky_up, ""}  # "" = refused by admission
-    assert any(r["kind"] == "paid" and r["status"] == 200 for r in ledger)
+def new_rows(b: dict, before: int, n: int, timeout: float = 20.0) -> list[dict]:
+    """Ledger rows after index `before`, waiting for `n` of them (a row may land just after the response)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        got = rows(b["ledger"])
+        if len(got) >= before + n:
+            break
+        time.sleep(0.2)
+    return rows(b["ledger"])[before:]
+
+
+def test_ledger_has_exactly_one_row_per_request_with_the_right_served_by(broker):
+    # self-contained (a delta of this test's own requests), so it passes alone and in any order
+    before = len(rows(broker["ledger"]))
+    big = {"messages": [{"role": "user", "content": "x" * 20000}]}
+    assert post(broker, "validation")[0] == 200  # free
+    assert post(broker, "validation_paid")[0] == 200  # paid
+    assert post(broker, "stream_with_session", sid=str(uuid.uuid4()), body_patch=big)[0] == 400  # refused by admission
+    got = new_rows(broker, before, 3)
+    assert [r["kind"] for r in got] == ["free", "paid", "free"]
+    assert got[0]["served_by"] == f"http://127.0.0.1:{broker['free_port']}"
+    assert got[2]["served_by"] == "" and got[2]["status"] == 400
     assert all(set(r) == {"ts", "session_id", "model", "route", "kind", "served_by", "in_tokens", "out_tokens", "status"}
-               for r in ledger)
+               for r in got)
+
+
+def test_free_route_with_an_unknown_window_fails_closed(broker):
+    # Review Focus 5 end to end: a free route whose catalog window is unknown refuses instead of admitting everything
+    free_before = len(rows(broker["logs"]["free"]))
+    status, text = post(broker, "validation", body_patch={"model": broker["nowindow_name"]})
+    assert status == 400 and "no known context window" in text, text
+    assert len(rows(broker["logs"]["free"])) == free_before
+
+
+def test_two_interleaved_sessions_keep_their_own_routes(broker):
+    # Review Focus 3: A is bound to the free route, B to the flaky one; their paid-named requests must not swap
+    a, b = str(uuid.uuid4()), str(uuid.uuid4())
+    assert post(broker, "stream_with_session", sid=a)[0] == 200
+    assert post(broker, "stream_with_session", sid=b, body_patch={"model": broker["flaky_name"]})[0] == 200
+    for _ in range(2):
+        f0, k0 = len(rows(broker["logs"]["free"])), len(rows(broker["logs"]["flaky"]))
+        assert post(broker, "startup_default_model", sid=a)[0] == 200
+        assert (len(rows(broker["logs"]["free"])), len(rows(broker["logs"]["flaky"]))) == (f0 + 1, k0)
+        assert post(broker, "startup_default_model", sid=b)[0] == 200
+        assert (len(rows(broker["logs"]["free"])), len(rows(broker["logs"]["flaky"]))) == (f0 + 1, k0 + 1)
+
+
+def test_broker_restart_rebinds_from_the_free_model_name(restart_broker):
+    # Review Focus 4: after a restart the bindings are gone; a FREE model name must re-bind the session
+    b, sid = restart_broker, str(uuid.uuid4())
+    assert post(b, "stream_with_session", sid=sid)[0] == 200
+    b["restart"]()
+    paid0 = len(rows(b["logs"]["paid"]))
+    # a paid name alone cannot know the session was free once the process is new (a documented limit)
+    assert post(b, "startup_default_model", sid=sid)[0] == 200
+    assert len(rows(b["logs"]["paid"])) == paid0 + 1
+    assert post(b, "stream_with_session", sid=sid)[0] == 200  # the free name re-binds ...
+    free0 = len(rows(b["logs"]["free"]))
+    assert post(b, "startup_default_model", sid=sid)[0] == 200  # ... so the paid-named request is bound again
+    assert len(rows(b["logs"]["free"])) == free0 + 1 and len(rows(b["logs"]["paid"])) == paid0 + 1
+
+
+def test_cross_origin_and_foreign_host_requests_are_refused_before_any_upstream(broker):
+    before = counts(broker)
+    assert post(broker, "validation_paid", extra_headers={"Origin": "http://evil.example"})[0] == 403
+    assert post(broker, "validation_paid", extra_headers={"Host": "evil.example"})[0] == 421
+    assert counts(broker) == before
