@@ -109,6 +109,8 @@ Goal: an apples-to-apples ranking across local models AND remote API models, for
 - To run (after Task 6 finishes — local ladder entries share the GPU; remote ones are quota-bound): `bin/suite-run.py --via dispatch --entry gemini-3.8-flash --entry nvidia-mistral-large4 ...` then `bin/tournament_rank.py <task6 results.json> <suite-run results.json> --ladder config/dispatch-preferences.json --map local-kat-coder=kat-coder-rapid`.
 - Known limits, stated up front: dispatch rows carry no finish_reason/out_tokens (a truncated answer cannot be told from a wrong one); a free provider's rate-limit failure is a non-result, not a 0 (re-run, do not rank); the suite is only as discriminating as its spread — if top models all score 1.00 the ranking is a tie, not an order (first Task 6 model scored 1.00 in every category), which would call for HARDER tasks (a new frozen sha, all models re-run), not for trusting the order.
 
+> DECISION (user 2026-12-16): the CURRENT frozen suite (sha `c816c7cb…`) is the FIRST-RUN SMOKE TEST for the whole field — keep it unchanged. A harder, more discriminating suite (new frozen sha, all models re-run) is designed LATER, once every model has been smoke-tested on the existing tests. Ceiling scores (1.00 everywhere) in this run are expected smoke-test output, not a defect to fix now; they only mean the order among strong models is not yet informative.
+
 ### Task 7: Session trial for the top 3 — `cloud:live-state (drives local sessions on this machine's endpoint)`
 
 **Files:** Create `tests/fixtures/tournament-session-repo/` (tiny Python package: 3 failing tests + a one-paragraph feature request in `TASK.md`).
