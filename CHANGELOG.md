@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.85.0] — 2026-12-16 — pinned-manifest mode: sha256-pinned Atomic mirror lane for llama.cpp
+
+### Added — llama.cpp pinned-manifest lane (`install/managers/llama_cpp.py`)
+
+- `LA_LLAMACPP_SOURCE=manifest` switches version listing AND install to Atomic Chat's public
+  registry (`backends/llamacpp-upstream-releases.json`), for byte-parity with the binary Atomic
+  Chat actually serves. Registry facts verified live 2026-12-16: 14 b-builds, `min_core_version`
+  gates 0.0.0–0.25.5, per-asset sha256 + `validation` in {approved, candidate}; a mirror asset
+  URL is `download_base/<tag>/<asset-name>` (HEAD-verified against the real b13171 asset).
+- Only the release's **exact-name** macOS-ARM64 asset installs, and only when it is
+  `validation: "approved"` and sha256-pinned — `candidate` assets, stray pattern-match assets
+  from another build, and unpinned entries fail closed, in both the listing and the installer.
+- The download is sha256-verified **before** unpack (hex compare case-insensitive); any failure —
+  download, sha mismatch, unpack, or wrong archive layout — removes the target dir, so no run can
+  leave the half-installed state that `install_version` treats as "already installed".
+- The manifest lane bypasses the Homebrew shortcut by design (byte-parity is the point), and
+  `validate_environment`/`target_for`/`effective_version` are lane-aware, so the shipped CLI's
+  `--dry-run` plans the unpack target and requested build instead of brew's version and prefix.
+- `min_core_version` gating is an explicit parameter (`get_manifest_versions(core_version=...)`),
+  default none: free-agents is not an Atomic Chat core — the per-pin flag-diff (plan 2026-12-14
+  §1) is the compatibility evidence. A caller that models a core gets fail-closed filtering with
+  zero-padded comparison (0.24 satisfies a 0.24.0 gate).
+- An unknown `LA_LLAMACPP_SOURCE` value aborts naming it — never a silent fallthrough to the
+  GitHub lane.
+
+### Fixed — review findings (cross-family dispatch: Gemini 3.8 Flash, 7 findings, all verified)
+
+- In manifest mode, validation described brew's binary when brew had llama.cpp (the brew-first
+  preference now suspends for this lane); a wrong-layout extract left a poisoned target (the
+  flatten/chmod tail moved inside the cleanup `try`, inherited fix for the ggml path too); a
+  stray approved pattern-match asset could substitute for a `candidate` exact-name build asset;
+  an invalid `core_version` could pass silently when every release was skipped before the check;
+  tuple comparison hid a satisfied gate (`(0,25,0) > (0,25)`); the sha256 compare was
+  case-sensitive; the brew-bypass test did not pin the validated path.
+
+### Tests
+
+- 41 tests in `tests/test_llama_cpp_manager.py` (was 25), RED-first; 11/11 new guards
+  mutation-checked RED by an 11-mutation drill; related suites 104 passed / 2 pre-existing
+  skips. The mutation drill itself caught a stale-`__pycache__` false "still green" and is now
+  hermetic (clears bytecode + prints the on-disk mutated line as a receipt).
+
 ## [0.84.4] — 2026-12-15 — llama.cpp installer tracks current ggml-org asset naming
 
 ### Fixed — llama.cpp GitHub install path (`install/managers/llama_cpp.py`)
