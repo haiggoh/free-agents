@@ -46,7 +46,7 @@ from fa_broker_admission import admit, count_tokens_reply  # noqa: E402
 from fa_broker_binding import Binder  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
 from fa_broker_routes import Route, load_routes, route_name  # noqa: E402
-from fa_broker_security import check_inbound, scrub_upstream_headers  # noqa: E402
+from fa_broker_security import check_inbound  # noqa: E402
 
 FORBIDDEN_MIN = int(os.environ.get("FA_BROKER_PORT_MIN", "4141"))
 FORBIDDEN_MAX = int(os.environ.get("FA_BROKER_PORT_MAX", "4190"))
@@ -336,7 +336,9 @@ def handle_request(headers: Mapping[str, str], body: Mapping, path: str, *, rout
         record(ledger_path, ts=time.time(), session_id=session_id, model=model, route=decision.route.name, kind=decision.route.kind, served_by="", in_tokens=None, out_tokens=None, status=status)
         return {"action": "refuse", "status": status, "body": {"error": {"message": text}}, "route": decision.route.name, "reason": "admission"}
     record(ledger_path, ts=time.time(), session_id=session_id, model=model, route=decision.route.name, kind=decision.route.kind, served_by=decision.route.upstream, in_tokens=None, out_tokens=None, status=200)
-    return {"action": "forward", "status": 200, "headers": scrub_upstream_headers(headers), "route": decision.route.name, "reason": decision.reason}
+    # No client headers are forwarded at all: LiteLLM builds its own upstream request from the deployment config
+    # (M-B finding 4's proposed fix would have FORWARDED them). The planted-key e2e test guards that.
+    return {"action": "forward", "status": 200, "route": decision.route.name, "reason": decision.reason}
 
 
 try:  # litellm is only present inside the proxy venv; the CLI and tests run without it
@@ -417,10 +419,9 @@ def _install_count_tokens_front(hooks: BrokerHooks) -> None:  # pragma: no cover
 
 
 if CustomLogger is not object and os.environ.get("FA_BROKER_STATE_DIR"):  # only inside the broker's proxy process
-    try:
-        _install_count_tokens_front(broker_hooks)
-    except Exception as exc:  # pragma: no cover
-        print(f"fa_broker: could not install the count_tokens front: {exc!r}", file=sys.stderr)
+    # M-B finding 6: deliberately NO try/except. A front that failed to install would let count_tokens fall
+    # through to LiteLLM's own handler and reach an upstream; a failure here aborts the proxy boot instead.
+    _install_count_tokens_front(broker_hooks)
 
 
 def main(argv: list[str] | None = None) -> int:
