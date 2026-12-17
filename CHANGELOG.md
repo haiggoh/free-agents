@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.86.1] — 2026-12-17 — llama.cpp manifest lane: an existing install dir is trusted only if it carries its sha256 pin
+
+### Fixed — `LA_LLAMACPP_SOURCE=manifest` no longer "validates" a directory it did not install
+
+- Found in review of 0.85.0: the manifest lane returned `validated` for ANY existing
+  `~/.local/llama-cpp/<version>` without re-checking what produced it, so a github-lane
+  directory (ggml-org bytes, a different sha256 than the Atomic mirror's) or a hand-made one
+  counted as the byte-parity install (probe: a shell stub printing "not the pinned bytes"
+  passed).
+- A verified manifest unpack now writes `.pinned-sha256` into the install directory. An
+  existing directory is accepted only when that marker equals the manifest's current pin;
+  no marker, or a different pin, aborts with `ManagerError` naming the directory, the pin
+  expected and the one found, and the remedy (remove it and re-run).
+- **Upgrade note:** a manifest-lane install made by 0.85.0 or later has no marker and is
+  refused once until its directory is removed and re-installed.
+- Tests: three new in `tests/test_llama_cpp_manager.py` (no marker, different pin, write +
+  reuse); the refusal mutant turns two of them RED.
+
 ## [0.86.0] — 2026-12-16 — Desktop broker: a second configLibrary entry routing claude-* through a local LiteLLM broker
 
 ### Added — `bin/fa-broker`: a local broker behind a second Desktop configLibrary entry
