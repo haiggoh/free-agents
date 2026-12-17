@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.86.4] — 2026-12-17 — Atomic's llama-server serving profile as the hotswap default
+
+### Added — Atomic Chat's proven llama-server serving profile (T5)
+
+- Both llama-server launch sites (CUDA Tier B and Tier C) now serve with the flag-diff-verified
+  profile `--flash-attn auto --cont-batching --parallel 2 -kvu --n-predict 32768` (plan
+  2026-12-14 T5; every flag verified present in both the ggml-org b-builds Atomic serves and
+  brew's binary). free-agents' smarter parts keep governing: the dynamic -ngl heuristic stays
+  (a fixed `-ngl -1` OOMs the ≤8 GB tier), memguard's KV flags append after the preset so
+  machine RAM protection wins, and `--reasoning-budget` is deliberately NOT defaulted (the
+  evidence proves the flag's presence, not its per-template value semantics) — opt in via
+  `LA_LLAMA_PRESET_FLAGS`, which also replaces the default wholesale.
+- **Fixed en route:** llama.cpp 1.2.x (brew build 13368) rejects bare `--mlock` at arg parse —
+  the Tier-B launch could not start on current brew at all. The launch now probes the binary:
+  `--load-mode mlock` on 1.2.x, bare `--mlock` on the older managed b-build lane.
+- Tests: 14 static/position checks (red first; single-append mutation RED; sibling hotswap
+  suites green); real-binary smoke on brew 1.2.0 + a real 35B GGUF reaches model load with zero
+  invalid-argument lines.
+
 ## [0.86.3] — 2026-12-17 — llama.cpp manifest sha256 pin; rate-limiter race control made load-proof
 
 ### Fixed — `LA_LLAMACPP_SOURCE=manifest` no longer "validates" a directory it did not install
