@@ -121,6 +121,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Refuse launcher-owned claude flags HERE too, so a dry run never plans a launch the
+# gate would reject (the launcher runs the same gate again at exec time).
+if [ ${#CLAUDE_PASSTHRU[@]} -gt 0 ]; then
+    . "$SCRIPT_DIR/fa-claude-flags.sh"
+    fa_claude_flags_check local-session ${CLAUDE_PASSTHRU[@]+"${CLAUDE_PASSTHRU[@]}"} || exit $?
+fi
+
 # Validate temperature if provided
 if [[ -n "$LA_TEMPERATURE" ]]; then
     if ! python3 -c "import sys; v=float(sys.argv[1]); sys.exit(0 if 0.0<=v<=2.0 else 1)" "$LA_TEMPERATURE" 2>/dev/null; then

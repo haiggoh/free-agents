@@ -24,22 +24,16 @@ _fa_flags_is_refused() {
 }
 
 _fa_flags_consume_value() {
-    # $1=i current index, $2=n arg count: prints the index of the LAST consumed
-    # arg when the next arg is this flag's value (does not start with '-'),
-    # else echoes the same index (nothing consumed). Value-taking forwarded
-    # flags only; --name/-n is handled by its caller (its next arg is ALWAYS
-    # its value).
-    local i="$1" n="$2" v=""
-    local j=$((i + 1))
-    if [ "$j" -le "$n" ]; then
-        v="${!j}"
-        case "$v" in
-            -*) printf '%s\n' "$i" ;;
-            *)  printf '%s\n' "$j" ;;
-        esac
-    else
-        printf '%s\n' "$i"
-    fi
+    # $1 = the caller's NEXT arg ("" when the flag is last). Prints how many args
+    # the caller should ADVANCE past the flag: 2 when the next arg is this flag's
+    # value (does not start with '-'), else 1. The CALLER reads its own next arg
+    # and passes it in — a helper cannot ${!j} into the caller's positionals
+    # (function positionals are its own, which both misread values and, under
+    # the launcher's set -u, aborts on an unset index).
+    case "$1" in
+        ""|-*) printf '1\n' ;;
+        *)     printf '2\n' ;;
+    esac
 }
 
 fa_claude_flags_check() {
@@ -53,7 +47,13 @@ fa_claude_flags_check() {
                 i=$(_fa_flags_consume_value_always "$i" "$n"); continue ;;
             --resume|--session-id|--add-dir|--from-pr|--agent|--debug|\
 --worktree|-r|-w|-d)
-                i=$(_fa_flags_consume_value "$i" "$n") ;;
+                local k
+                k=$((i + 1))
+                local next="" adv
+                if [ "$k" -le "$n" ]; then next="${!k}"; fi
+                adv="$(_fa_flags_consume_value "$next")"
+                i=$((i + adv))
+                continue ;;
             --*)
                 f="$a"
                 case "$a" in --*=*) f="${a%%=*}" ;; esac
@@ -80,7 +80,13 @@ fa_claude_flags_resume_intent() {
             --name|-n)
                 i=$(_fa_flags_consume_value_always "$i" "$n"); continue ;;
             --session-id|--add-dir|--agent|--debug|--worktree|-w|-d)
-                i=$(_fa_flags_consume_value "$i" "$n"); continue ;;
+                local k
+                k=$((i + 1))
+                local next="" adv
+                if [ "$k" -le "$n" ]; then next="${!k}"; fi
+                adv="$(_fa_flags_consume_value "$next")"
+                i=$((i + adv))
+                continue ;;
         esac
         i=$((i + 1))
     done

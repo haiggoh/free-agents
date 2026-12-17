@@ -113,3 +113,52 @@ def test_remote_session_refuses_before_work():
     assert r.returncode == 2, f"rc={r.returncode} tail={r.stdout[-1500:]!r} {r.stderr[-1500:]!r}"
     assert "--model" in r.stderr, f"stderr must name the flag, got {r.stderr[-500:]!r}"
     assert not (after - before), f"proxy logs appeared: {after - before}"
+
+
+def test_remote_session_refuses_eq_form():
+    # the = form must be refused at the launcher too, not only at the unit gate
+    r = subprocess.run(
+        ["bash", str(REMOTE), "nvidia-glm53", "--dry-run", "--model=x"],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert r.returncode == 2, f"rc={r.returncode} stderr={r.stderr[-500:]}"
+    assert "--model" in r.stderr, r.stderr[-500:]
+
+
+def test_resume_intent_consumes_and_terminates():
+    # A value-taking flag with no value must terminate (a `continue` without
+    # advancing once looped forever on a bare --debug) and must consume its
+    # value when one is present — a value is never an intent flag.
+    for argv in (
+        ["--debug"], ["--worktree"], ["--session-id", "abc-123"],
+        ["-d", "filter"], ["-w", "wt"], ["--agent", "a1"],
+    ):
+        r = run_resume_intent(*argv)
+        assert r.returncode == 0, (argv, r.stderr)
+        assert r.stdout.strip() == "", f"{argv}: got {r.stdout!r}"
+
+
+def test_sourced_file_does_not_run_cli():
+    # Sourcing must never trigger the direct-run CLI — not even with a stray
+    # positional in $1 (an inverted direct-run guard would exit 2 here).
+    r = subprocess.run(
+        ["bash", "-c", 'source "$1" && echo SOURCED-OK', "gate", str(GATE)],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert r.returncode == 0, r.stderr[-500:]
+    assert "SOURCED-OK" in r.stdout, r.stdout[-500:]
+
+
+def test_flag_after_value_taking_flag_is_not_consumed():
+    # --resume takes an OPTIONAL id: a following --flag is a flag, not its value,
+    # so --model must still be refused here.
+    r = run_gate("--resume", "--model", "x")
+    assert r.returncode == 2, f"rc={r.returncode} stderr={r.stderr[-500:]}"
+    assert "--model" in r.stderr, r.stderr[-500:]
+
+
+def test_value_consumed_between_two_flags():
+    # --name's value sits between two flags: only --model (after the value) is refused.
+    r = run_gate("--name", "nm", "--model", "x")
+    assert r.returncode == 2, f"rc={r.returncode} stderr={r.stderr[-500:]}"
+    assert "--model" in r.stderr, r.stderr[-500:]

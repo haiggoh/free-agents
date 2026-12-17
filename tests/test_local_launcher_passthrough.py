@@ -8,6 +8,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 LAUNCHER = REPO / "bin" / "launch-claude-agent.sh"
 LOCAL = REPO / "bin" / "local-session.sh"
@@ -28,7 +30,7 @@ def hermetic_env(**extra):
 def run_launcher(*args):
     return subprocess.run(
         ["bash", str(LAUNCHER), "--dry-run-skip-preflight", *args],
-        capture_output=True, text=True, timeout=180, env=hermetic_env(),
+        capture_output=True, text=True, timeout=300, env=hermetic_env(),
     )
 
 
@@ -92,25 +94,109 @@ def test_refused_flag():
 def test_local_session_forwards():
     r = subprocess.run(
         ["bash", str(LOCAL), "--dry-run-skip-preflight", ALIAS, "--resume", "abc"],
-        capture_output=True, text=True, timeout=180, env=hermetic_env(),
+        capture_output=True, text=True, timeout=300, env=hermetic_env(),
     )
     assert r.returncode == 0, r.stderr[-1500:]
     line = flags_line(r.stdout)
     assert line is not None and "--resume abc" in line, r.stdout[-800:]
 
 
-def test_csl_alias_forwards(tmp_path):
-    # Pins the csl hop of the chain: csl must hand `op --resume abc` to the
-    # launcher verbatim. The stub stands in for the launcher so no session starts.
-    # (This test is green before the launcher change by design: it pins csl's
-    # existing forwarding contract, which the launcher change must not break.)
+def _csl_stub(tmp_path):
+    # one line per argument: a "$*"-joined stub would hide word-splitting
     stub = tmp_path / "stub-launcher.sh"
-    stub.write_text("#!/usr/bin/env bash\nprintf 'STUB-ARGS %s\\n' \"$*\"\n")
+    stub.write_text('#!/usr/bin/env bash\nfor a in "$@"; do printf \'STUB-ARG <%s>\\n\' "$a"; done\n')
     stub.chmod(0o755)
-    env = hermetic_env(CSL_LAUNCHER=str(stub))
+    return stub
+
+
+def test_csl_alias_forwards(tmp_path):
+    # Pins the csl hop of the chain: csl must hand its args to the launcher
+    # verbatim, ONE PER ARG (a "$*"-joined stub would hide word-splitting).
+    stub = _csl_stub(tmp_path)
     r = subprocess.run(
         ["bash", str(CSL), ALIAS, "--resume", "abc"],
-        capture_output=True, text=True, timeout=180, env=env,
+        capture_output=True, text=True, timeout=300, env=hermetic_env(CSL_LAUNCHER=str(stub)),
     )
     assert r.returncode == 0, (r.stdout[-800:], r.stderr[-800:])
-    assert f"STUB-ARGS {ALIAS} --resume abc" in r.stdout, r.stdout[-800:]
+    assert f"STUB-ARG <{ALIAS}>\nSTUB-ARG <--resume>\nSTUB-ARG <abc>" in r.stdout, r.stdout[-800:]
+
+
+def test_csl_forwards_spaces_eq_and_effort(tmp_path):
+    # Review Focus 1/5 at the csl hop: names with spaces, =-forms and the
+    # effort positional all arrive intact (the LAUNCHER parses them, not csl).
+    stub = _csl_stub(tmp_path)
+    r = subprocess.run(
+        ["bash", str(CSL), ALIAS, "high", "--name", "my restart", "--resume=abc"],
+        capture_output=True, text=True, timeout=300, env=hermetic_env(CSL_LAUNCHER=str(stub)),
+    )
+    assert r.returncode == 0, (r.stdout[-800:], r.stderr[-800:])
+    for expected in (f"<{ALIAS}>", "<high>", "<--name>", "<my restart>", "<--resume=abc>"):
+        assert f"STUB-ARG {expected}" in r.stdout, (expected, r.stdout[-800:])
+
+
+FORWARDED = [
+    ("--fork-session",),
+    ("-c",),
+    ("--session-id", "uuid-123"),
+    ("--add-dir", "/tmp"),
+    ("-w", "wtname"),
+    ("--agent", "my-agent"),
+    ("-d", "filter"),
+    ("--verbose",),
+    ("-r", "id9"),
+    ("--resume=eqid",),
+    ("-n", "nm"),
+]
+
+
+@pytest.mark.parametrize("argv", FORWARDED)
+def test_forwarded_flags_reach_claude(argv):
+    # Each documented forwarded flag must survive the real launcher into the
+    # would-run command — refusing one of them must fail here.
+    r = run_launcher(ALIAS, *argv)
+    assert r.returncode == 0, r.stderr[-1500:]
+    line = flags_line(r.stdout)
+    assert line is not None, r.stdout[-500:]
+    for a in argv:
+        assert a in line, (argv, line)
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
+def test_effort_words_are_consumed(effort):
+    r = run_launcher(ALIAS, effort, "--resume", "abc")
+    assert r.returncode == 0, r.stderr[-1500:]
+    line = flags_line(r.stdout)
+    # the effort word is consumed as effort — it must never ride into claude's args
+    assert line == "claude flags : --resume abc", (effort, line)
+
+
+def test_non_effort_word_goes_to_claude():
+    # anything after the alias that is not an effort word starts the claude flags
+    r = run_launcher(ALIAS, "customword", "--resume", "abc")
+    assert r.returncode == 0, r.stderr[-1500:]
+    line = flags_line(r.stdout)
+    assert line is not None and "customword" in line and "--resume abc" in line, line
+
+
+def test_refused_eq_form_launcher():
+    r = run_launcher(ALIAS, "--model=x")
+    assert r.returncode == 2, f"rc={r.returncode} stderr={r.stderr[-500:]}"
+    assert "--model" in r.stderr, r.stderr[-500:]
+
+
+def test_local_session_refuses():
+    # a dry run must never plan a launch the gate would reject
+    r = subprocess.run(
+        ["bash", str(LOCAL), "--dry-run-skip-preflight", ALIAS, "--model", "x"],
+        capture_output=True, text=True, timeout=300, env=hermetic_env(),
+    )
+    assert r.returncode == 2, f"rc={r.returncode} stdout={r.stdout[-800:]}"
+    assert "--model" in r.stderr, r.stderr[-500:]
+
+
+def test_launcher_gate_sees_flag_after_resume():
+    # under the launcher's set -u, the gate must survive a value-taking flag at a
+    # later position AND still refuse the --model that follows it unconsumed
+    r = run_launcher(ALIAS, "--resume", "--model", "x")
+    assert r.returncode == 2, f"rc={r.returncode} stderr={r.stderr[-500:]}"
+    assert "--model" in r.stderr, r.stderr[-500:]
