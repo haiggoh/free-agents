@@ -33,6 +33,13 @@
 #   remote-session.sh <alias> --prompt-file <path>  # the launch's first prompt, from a file
 #   remote-session.sh <alias> --prompt <text>       # the launch's first prompt, inline
 #                             # (C0: a launch without its first prompt yields an idle session)
+#   remote-session.sh <alias> [-- claude-flags…]  # anything after the alias (or --) goes
+#                             # to claude VERBATIM (e.g. --resume <id> to continue a session,
+#                             # --continue, --fork-session). Launcher-owned flags --model,
+#                             # --settings, --permission-mode, --tools, --system-prompt(-file),
+#                             # --append-system-prompt(-file), --strict-mcp-config, --mcp-config,
+#                             # --plugin-dir, --dangerously-skip-permissions are REFUSED with a
+#                             # message before any work. Resume is folder-scoped.
 #   remote-session.sh --inventory [ALIAS ...]  # machine-readable roster for the picker (TSV);
 #                             # with aliases: only those rows, in that order (unknown alias = exit 2)
 #
@@ -2107,6 +2114,13 @@ while [[ $# -gt 0 ]]; do
         *)                if [[ -z "$ALIAS" && ${#PASSTHRU[@]} -eq 0 ]]; then ALIAS="$1"; else PASSTHRU+=("$1"); fi; shift ;;
     esac
 done
+
+# Refuse launcher-owned claude flags before any catalog/proxy work: a passthrough
+# copy of --model or --settings would silently override what the free lane depends on.
+if [ ${#PASSTHRU[@]} -gt 0 ]; then
+    . "$SCRIPT_DIR/fa-claude-flags.sh"
+    fa_claude_flags_check remote-session ${PASSTHRU[@]+"${PASSTHRU[@]}"} || exit $?
+fi
 
 # C0 (v0.46.0): a launch can carry its first prompt. Validation happens HERE — before any
 # catalog read or proxy work — because a prompt-less launch yields an idle session
