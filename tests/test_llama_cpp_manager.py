@@ -651,3 +651,57 @@ def test_the_shipped_cli_dry_run_reports_the_manifest_lane(tmp_path, capsys):
     out = _json.loads(capsys.readouterr().out)
     assert out["target"].endswith(".local/llama-cpp/b13171"), out
     assert out["version"] == "b13171", out
+
+
+# --- review fix: an existing target is only a manifest install if it carries its sha pin ------
+# (probe 2026-12-17: a github-lane dir holding arbitrary bytes returned status=validated in the
+# manifest lane because `if target.exists()` never re-checked what produced it.)
+
+def _stub_server(target):
+    target.mkdir(parents=True)
+    srv = target / "llama-server"
+    srv.write_text("#!/bin/sh\necho not-the-pinned-bytes\n")
+    srv.chmod(0o755)
+
+
+def _manifest_reinstall(mgr, fixture):
+    from install.managers import llama_cpp as lc
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(lc.urllib.request, "urlopen", return_value=_manifest_response(fixture)), \
+         patch.object(lc.urllib.request, "urlretrieve", side_effect=AssertionError("must not download")), \
+         patch.object(mgr, "brew_available", return_value=None), \
+         patch.object(mgr, "run_command", return_value=MagicMock(stdout="version: b13171\n")):
+        return mgr.install_version("b13171")
+
+
+def test_manifest_lane_refuses_an_existing_dir_with_no_pin_marker(mgr):
+    from managers.base import ManagerError
+    target = mgr.home / ".local" / "llama-cpp" / "b13171"
+    _stub_server(target)  # e.g. left by the github lane: ggml-org bytes, not the mirror's
+    with pytest.raises(ManagerError, match="b13171"):
+        _manifest_reinstall(mgr, _manifest_fixture())
+
+
+def test_manifest_lane_refuses_an_existing_dir_pinned_to_a_different_sha(mgr):
+    from managers.base import ManagerError
+    target = mgr.home / ".local" / "llama-cpp" / "b13171"
+    _stub_server(target)
+    (target / ".pinned-sha256").write_text("e" * 64)
+    with pytest.raises(ManagerError, match="sha256"):
+        _manifest_reinstall(mgr, _manifest_fixture())  # manifest pins "a"*64
+
+
+def test_manifest_install_writes_the_pin_and_a_second_install_reuses_it(mgr, tmp_path):
+    from install.managers import llama_cpp as lc
+    tar = _nested_tarball(tmp_path / "asset.tar.gz", build="b13171")
+    fixture = _manifest_fixture(real_sha=_sha256_of(tar))
+    with patch.dict(_os.environ, {"LA_LLAMACPP_SOURCE": "manifest"}), \
+         patch.object(lc.urllib.request, "urlopen", return_value=_manifest_response(fixture)), \
+         patch.object(lc.urllib.request, "urlretrieve", side_effect=lambda u, f: _shutil.copy(tar, f)), \
+         patch.object(mgr, "brew_available", return_value=None), \
+         patch.object(mgr, "run_command", return_value=MagicMock(stdout="version: b13171\n")):
+        mgr.install_version("b13171")
+    target = mgr.home / ".local" / "llama-cpp" / "b13171"
+    assert (target / ".pinned-sha256").read_text().strip() == _sha256_of(tar)
+    info = _manifest_reinstall(mgr, _manifest_fixture(real_sha=_sha256_of(tar)))
+    assert info.status == "validated"
