@@ -344,7 +344,7 @@ fi
 # for an operator whose engine does read the format (a newer runtime than this checkout knows).
 if [ "${LA_GATE_WEIGHT_FORMAT:-1}" != "0" ]; then
   case "$SERVE" in
-    rapid|vllm|mlx_lm|omlx)
+    rapid|vllm|mlx_lm|omlx|mlx_vlm)
       if ! _fmt_gate="$(python3 "$HOTSWAP_DIR/la-detect-backend.py" --gate "$MODEL_DIR" 2>/dev/null)"; then
         echo "🛑 Not launching $MODEL_NAME on $SERVE — its weights are not readable by an MLX engine." >&2
         [ -n "$_fmt_gate" ] && echo "   $_fmt_gate" >&2
@@ -362,7 +362,7 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
         CURRENT_IDS=$(curl -s --max-time 4 "http://localhost:$port/v1/models" | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]*"' | sed -E 's/.*:[[:space:]]*"([^"]*)"/\1/')
         CURRENT_MODEL=$(printf '%s\n' "$CURRENT_IDS" | head -n 1)
 
-        if [ "$SERVE" = "rapid" ] || [ "$SERVE" = "omlx" ] || [ "$SERVE" = "moespresso" ] || [ "$SERVE" = "extensa" ]; then
+        if [ "$SERVE" = "rapid" ] || [ "$SERVE" = "omlx" ] || [ "$SERVE" = "moespresso" ] || [ "$SERVE" = "extensa" ] || [ "$SERVE" = "mlx_vlm" ]; then
             _meta="$CONFIG_DIR/server_${port}.meta"
             _listener_pid=$(lsof -t -i ":$port" -sTCP:LISTEN 2>/dev/null | head -1)
             _meta_backend=$(awk -F= '$1=="backend"{print substr($0,index($0,"=")+1)}' "$_meta" 2>/dev/null)
@@ -772,6 +772,7 @@ fi
 # The lane resolves its venv from the promoted LA_MLX_VLM_VENV pin; an unpromoted machine refuses
 # naming the remedy, never a silent substitution to another backend (that is what a pin means).
 if [ "$SERVE" = "mlx_vlm" ]; then
+    # LA_MLX_VLM_VENV is the promoted venv's ROOT (promote's pin); the console script under bin/.
     if [ -z "${LA_MLX_VLM_VENV:-}" ]; then
         echo "❌ $MODEL_NAME is pinned to serve=mlx_vlm, but no lane venv is promoted on this machine." >&2
         echo "   Install + promote:  manage-backend.py --backend mlx-vlm install <version>" >&2
@@ -779,26 +780,40 @@ if [ "$SERVE" = "mlx_vlm" ]; then
         exit 1
     fi
     MLX_VLM_SERVER="$LA_MLX_VLM_VENV/bin/mlx_vlm.server"
-    if [ ! -x "$MLX_VLM_SERVER" ]; then
-        echo "❌ mlx-vlm server not found or not runnable: ${MLX_VLM_SERVER}" >&2
-        echo "   Repair with:  manage-backend.py --backend mlx-vlm repair <version>   (LA_MLX_VLM_VENV=$LA_MLX_VLM_VENV)" >&2
-        exit 1
-    fi
+    _require_backend_bin "mlx-vlm ($MLX_VLM_SERVER)" "$MLX_VLM_SERVER"
+    # memguard's llama KV-precision flags do NOT apply (MLX-native engine) — said, never silent.
+    [ "$MG_KV" != "auto" ] && echo "⚠️  KV precision $MG_KV is saved for $MODEL_NAME, but mlx-vlm's server has no llama KV-precision flags (MLX-native) — the engine serves its own default." >&2
     MLX_VLM_CMD=(
         "$MLX_VLM_SERVER"
         --model-dir "$MODEL_DIR"
         --host 127.0.0.1
         --port "$TARGET_PORT"
     )
+    # the reuse/holder machinery needs the meta the other branches write
+    MLX_VLM_META="$CONFIG_DIR/server_${TARGET_PORT}.meta"
+    MLX_VLM_META_TMP="${MLX_VLM_META}.tmp.$$"
 
     echo "🚀 Launching $MODEL_NAME via mlx-vlm (lane venv $LA_MLX_VLM_VENV) on port $TARGET_PORT..."
     nohup "${MLX_VLM_CMD[@]}" > "$LOG_FILE" 2>&1 &
     MLX_VLM_PID=$!
 
-    wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$MLX_VLM_PID" "$MODEL_NAME"
+    {
+        echo "backend=mlx_vlm"
+        echo "alias=$MODEL_NAME"
+        echo "model_dir=$MODEL_DIR"
+        echo "served_id=$MODEL_DIR"
+        echo "kv_dtype=auto"
+        echo "pid=$MLX_VLM_PID"
+        [ "$USE_PROFILE" = "true" ] && echo "profile_id=$PROFILE_ID"
+    } > "$MLX_VLM_META_TMP"
+    mv -f "$MLX_VLM_META_TMP" "$MLX_VLM_META"
+
+    # upstream serves a custom model dir under its RESOLVED PATH as the model id (verified:
+    # mlx_vlm/server/model_discovery.py -- "id": str(path)) — the llama Tier C convention.
+    wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$MLX_VLM_PID" "$MODEL_DIR"
     tail -n 8 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$MODEL_NAME" "$MODEL_NAME" || exit 1
-    echo "DISPATCH_MODEL=$MODEL_NAME"
+    _preflight_warmup "$TARGET_PORT" "$MODEL_DIR" "$MODEL_NAME" || exit 1
+    echo "DISPATCH_MODEL=$MODEL_DIR"
     _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # test_hotswap_mlx_vlm_branch.sh — the SERVE=mlx_vlm branch (plan 2026-12-14 M1-alt, serve step).
-# The branch launches the promoted LANE venv's console script (LA_MLX_VLM_VENV, set by
-# `manage-backend.py --backend mlx-vlm promote <version>`) with Atomic's proven serving profile,
-# memguard's KV precision applied through the llama backend flags (mlx-vlm IS llama.cpp under the
-# hood), and the shared readiness tail. An unpromoted machine refuses with the promote remedy —
-# never a silent fallback to another engine.
+# The branch launches the promoted LANE venv's console script (LA_MLX_VLM_VENV — the venv ROOT,
+# set by `manage-backend.py --backend mlx-vlm promote <version>`; the script resolves at
+# $LA_MLX_VLM_VENV/bin/mlx_vlm.server) with UPSTREAM'S OWN flags (verified against its parser:
+# MLX-native, --model-dir/--host/--port — neither the Atomic llama profile nor memguard's llama
+# KV-precision flags apply), writes the reuse/holder meta the other branches write, and ends on the
+# shared readiness tail with the model id upstream serves (a custom dir under its RESOLVED PATH).
+# An unpromoted machine refuses with the promote remedy — never a silent fallback to another engine.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 HOTSWAP="bin/local-llm-hotswap.sh"
@@ -69,6 +71,11 @@ fi
 #    no Atomic serving profile, no memguard llama kv-flags (the T5 preset is llama-only).
 if [ -n "$branch_line" ]; then
   cmd_block=$(sed -n "${branch_line},${branch_end}p" "$HOTSWAP")
+  # the pin is the venv ROOT — the script resolves bin/ under it exactly once (a /bin/bin/ was the
+  # review's Critical: the lane could never launch on a promoted machine)
+  if grep -q 'VENV/bin/bin' <<< "$cmd_block"; then
+    bad "the branch double-resolves the pin (bin/bin/) — the lane can never launch"
+  fi
   for part in '\$LA_MLX_VLM_VENV/bin/mlx_vlm.server' '\-\-model-dir "\$MODEL_DIR"' \
               '--host 127.0.0.1' '--port "\$TARGET_PORT"'; do
     if grep -q -- "$part" <<< "$cmd_block"; then
@@ -85,6 +92,47 @@ if [ -n "$branch_line" ]; then
       ok "no llama-only $absent (upstream mlx-vlm's own flags)"
     fi
   done
+  # the health gate: the console script goes through the shared binary gate (a broken
+  # interpreter passes [ -x ] and then blocks the readiness wait — review finding 7)
+  if grep -q '_require_backend_bin "mlx-vlm (\$MLX_VLM_SERVER)" "\$MLX_VLM_SERVER"' <<< "$cmd_block"; then
+    ok "the console script passes the shared binary-health gate"
+  else
+    bad "the console script bypasses _require_backend_bin"
+  fi
+  # the model id: upstream serves a custom dir under its RESOLVED PATH (model_discovery.py), so the
+  # readiness/warmup/dispatch ids are MODEL_DIR — NOT the registry alias (review finding 6: the
+  # alias would 400 and burn the 480 s readiness wait)
+  for idpart in 'wait_ready "\$TARGET_PORT" "\$LOG_FILE" "\$MODEL_NAME" "\$MLX_VLM_PID" "\$MODEL_DIR"' \
+                '_preflight_warmup "\$TARGET_PORT" "\$MODEL_DIR" "\$MODEL_NAME"' 'DISPATCH_MODEL=\$MODEL_DIR'; do
+    if grep -q -- "$idpart" <<< "$cmd_block"; then
+      ok "the model id is the served path ($idpart)"
+    else
+      bad "the model id is not the served path: missing $idpart"
+    fi
+  done
+  # the reuse/holder machinery needs the meta the other branches write (review finding 2)
+  if grep -q 'server_${TARGET_PORT}.meta' <<< "$cmd_block" && grep -q 'backend=mlx_vlm' <<< "$cmd_block"; then
+    ok "the branch writes the holder meta (reuse + reclamation work)"
+  else
+    bad "no holder meta — every invocation spawns a redundant process"
+  fi
+  # the KV advisory: never silent (review finding 9)
+  if grep -q 'KV precision' <<< "$cmd_block"; then
+    ok "a non-default KV setting is warned about, not silently ignored"
+  else
+    bad "a non-default KV setting is silently ignored"
+  fi
+  # and the other shared chains must ENUMERATE the lane (review findings 1+2)
+  if grep -qE 'rapid\|vllm\|mlx_lm\|omlx\|mlx_vlm' <<< "$(grep -n 'case "\$SERVE" in' "$HOTSWAP" >/dev/null; sed -n '/case "\$SERVE" in/,/esac/p' "$HOTSWAP")"; then
+    ok "the weight-format gate enumerates the lane"
+  else
+    bad "the weight-format gate omits mlx_vlm (a bad artifact hangs the readiness wait)"
+  fi
+  if grep -q '\[ "\$SERVE" = "mlx_vlm" \]' <<< "$(grep -m1 '\[ "\$SERVE" = "rapid" \] ||' "$HOTSWAP")"; then
+    ok "the reuse check enumerates the lane"
+  else
+    bad "the reuse check omits mlx_vlm (redundant processes; holders cannot reclaim)"
+  fi
   # and it ends on the shared readiness tail, not its own wait loop
   tail_block="$cmd_block"
   if grep -q 'wait_ready "\$TARGET_PORT"' <<< "$tail_block" && grep -q '_succeed' <<< "$tail_block"; then

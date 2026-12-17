@@ -21,6 +21,21 @@
   `serve='mlx_vlm', which is not a backend`); 4 promote tests; 15 branch checks incl. a
   position-bound refusal-exit assertion (a generic grep passed a mutation that deleted it).
   Picker ops table and registry contracts green (151).
+- Cross-family review (Gemini 3.8 Flash) held two Criticals, all actionable findings applied:
+  **the double-bin** (promote wrote the venv's `bin/` while the branch read `$PIN/bin/…` → a
+  permanent `/bin/bin/` — the lane could never launch on a promoted machine; the pin is now the
+  venv ROOT and the drill reverts it red); **the model id** (upstream serves a custom dir under its
+  RESOLVED PATH — verified in `model_discovery.py` — so the readiness/warmup/dispatch ids are the
+  dir, not the registry alias, which would have 400'd and burned the 480 s readiness wait); the
+  branch now passes the shared binary-health gate (a broken interpreter passes `[ -x ]` and then
+  blocks), writes the holder meta the reuse/reclamation machinery needs (otherwise every invocation
+  spawns a redundant process), and enumerates the lane in the weight-format gate and the reuse
+  check; `repair` is a declared op (the remedy the branch prints must exist) and the lane keeps its
+  one venv (`KEEP_ONE_BACKENDS`/`REMOVE_KEEPS_ONE`) so a promoted version cannot be removed out
+  from under the pin; a non-default KV setting is warned, never silent.
+- Tests: 23 branch checks (incl. the bin/bin/ absence, the health gate, MODEL_DIR ids, the meta
+  block, the KV advisory, the two enumeration cases); 5 promote tests (the ROOT pin, the
+  loader-validator, the unhealthy-binary refusal, REMOVE_KEEPS_ONE); resolution suite 44.
 - Known-untested: a live launch against a real promoted venv (no mlx-vlm install exists on this
   machine yet) — the branch is gated to the shared readiness machinery and the promoted-pin
   contract.

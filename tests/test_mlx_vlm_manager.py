@@ -268,7 +268,9 @@ def test_mlx_vlm_promote_dry_run_plans_the_pin_without_writing(mgr):
                       return_value={"result": "dry_run", "changed": []}) as setter:
         mgr.promote_pins("0.8.5", dry_run=True)
     assert setter.call_args.args[0] == "LA_MLX_VLM_VENV"
-    assert setter.call_args.args[1] == home_relative_pin(target / "bin", mgr.home)
+    # the pin is the venv ROOT (the launcher resolves bin/ under it — a bin/bin/ pin was the
+    # review's Critical: the lane could never launch)
+    assert setter.call_args.args[1] == home_relative_pin(target, mgr.home)
     assert setter.call_args.args[1].startswith("$HOME/"), "the pin is portable"
     assert setter.call_args.kwargs["dry_run"] is True
 
@@ -308,6 +310,32 @@ def test_mlx_vlm_promote_validate_rejects_a_mismatched_resolution(mgr):
             captured["validate"]()
 
 
-def test_mlx_vlm_version_ops_declares_promote_and_remove():
+def test_mlx_vlm_version_ops_declares_promote_remove_repair():
+    # repair: the branch's remedy names it, so it must exist; no snapshot (nothing to snapshot
+    # between identical venvs yet); keep-one pairs with KEEP_ONE_BACKENDS (the lane must keep its
+    # promoted venv — removing the only one leaves a stale pin with no target).
     mgr = get_manager_instance("mlx-vlm")
-    assert mgr.VERSION_OPS == ("promote", "remove")
+    assert mgr.VERSION_OPS == ("promote", "remove", "repair")
+    assert mgr.REMOVE_KEEPS_ONE is True
+
+
+def test_mlx_vlm_promote_validate_rejects_a_unhealthy_binary(mgr):
+    # review finding 11: the validator's OTHER refusal — a healthy resolution whose console
+    # script still cannot run (the keg-deleted interpreter shape) — must refuse too
+    target = mgr.target_for("0.8.5")
+    captured = {}
+
+    def capture_setter(name, value, *, purpose, validate=None, dry_run=False):
+        captured["validate"] = validate
+        return {name: value}
+
+    with patch.object(mgr, "validate_environment", return_value=MagicMock()), \
+         patch.object(mgr, "normalize_before_pin", return_value=None), \
+         patch.object(mgr, "resolve_target", return_value=target), \
+         patch.object(mgr, "set_live_config_var", side_effect=capture_setter):
+        mgr.promote_pins("0.8.5")
+    with patch("managers.mlx_vlm.subprocess.run",
+               return_value=MagicMock(returncode=1, stdout=f"{target}\n",
+                                      stderr="interpreter is gone")):
+        with pytest.raises(ManagerError, match="cannot run"):
+            captured["validate"]()

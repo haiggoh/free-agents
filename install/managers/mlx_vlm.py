@@ -46,7 +46,8 @@ class MlxVlmManager(BackendManager):
     VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:([a-zA-Z]+)(\d+))?$")
     PYTHON_MAX = (3, 14)  # kept with the other venv backends; never a 3.15 venv
     SUPPORTS_VENV_REMOVE = True
-    VERSION_OPS = ("promote", "remove")  # snapshot/repair: same as siblings' absence reasons
+    VERSION_OPS = ("promote", "remove", "repair")  # no snapshot: nothing to snapshot between identical venvs yet
+    REMOVE_KEEPS_ONE = True  # the promoted lane must keep its one venv (KEEP_ONE_BACKENDS pair)
 
     SERVER_MODULE = "mlx_vlm.server"
 
@@ -141,7 +142,7 @@ class MlxVlmManager(BackendManager):
         return receipt
 
     def promote_pins(self, version: str, *, dry_run: bool = False) -> dict[str, Any]:
-        """Point the mlx-vlm lane at this version: LA_MLX_VLM_VENV="<bindir>" in the LIVE
+        """Point the mlx-vlm lane at this version: LA_MLX_VLM_VENV="<venv root>" in the LIVE
         config only (the vllm-mlx LA_VENV precedent), validated by RE-LOADING the launcher's
         config in a subprocess — a pin that does not load is not a pin. Portable home-relative
         value, rollback by the base's atomic write on a failed validate."""
@@ -152,14 +153,14 @@ class MlxVlmManager(BackendManager):
             # fails with the rollback error) — the same guard the MLX siblings carry.
             self.normalize_before_pin(version)
         repo = Path(getattr(self, "_repo", None) or Path(__file__).resolve().parents[2])
-        bindir = self.resolve_target(version) / "bin"
-        expected = str(bindir)
+        root = self.resolve_target(version)
+        expected = str(root)   # the pin is the venv ROOT; the launcher resolves bin/ under it
 
         def validate() -> None:
             probe = subprocess.run(
                 ["bash", "-c", 'source "$1" >/dev/null 2>&1; la_load_config >/dev/null 2>&1; '
                  'printf "%s\\n" "$LA_MLX_VLM_VENV"; '
-                 'la_backend_bin_health "$LA_MLX_VLM_VENV/mlx_vlm.server"',
+                 'la_backend_bin_health "$LA_MLX_VLM_VENV/bin/mlx_vlm.server"',
                  "_", str(repo / "config" / "config-lib.sh")],
                 capture_output=True, text=True, cwd=repo, timeout=60)
             got = (probe.stdout.splitlines() or [""])[0]
@@ -170,7 +171,7 @@ class MlxVlmManager(BackendManager):
             if probe.returncode != 0:
                 raise ManagerError(f"promoted mlx-vlm cannot run: {probe.stderr.strip()}")
 
-        return self.set_live_config_var("LA_MLX_VLM_VENV", home_relative_pin(bindir, self.home),
+        return self.set_live_config_var("LA_MLX_VLM_VENV", home_relative_pin(root, self.home),
                                         purpose=f"promote-mlx-vlm-{version}",
                                         validate=validate, dry_run=dry_run)
 
