@@ -133,7 +133,8 @@ Runs only on a CUDA host named in T0 step 5. If none: skip, record "unverified",
 
 ### Task 8 [cloud:user-gated]: Phase 2 release gate — version 0.86.0 (no tag without user)
 
-- [ ] **Step 1–4:** Same shape as Task 3 (versions agree, `pytest -n auto`, milestone QC with mutations RED — e.g. drop the tag pin, drop the prereq check, unpin from pin-only — then stop and report). `dist/` via `scripts/package-release.sh` only.
+- [x] **Step 1–4:** Same shape as Task 3 (versions agree, `pytest -n auto`, milestone QC with mutations RED — e.g. drop the tag pin, drop the prereq check, unpin from pin-only — then stop and report). `dist/` via `scripts/package-release.sh` only.
+  (Done 2026-12-17 as **v0.87.0** — the planned 0.86.0 was taken by same-day parallel releases; full receipt in the SDD ledger: milestone QC WEAK verdict → all 7 findings closed, 11 mutations RED-verified, ship through 2 race laps, tag visible + installed copy dogfooded.)
 
 ---
 
