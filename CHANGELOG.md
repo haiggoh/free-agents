@@ -36,6 +36,20 @@
 - Tests: 76 in `tests/test_rate_limiter.py` (a deterministic torn-tail scenario + a
   race-free rejection control are new); both new guards turn RED under their mutations.
 
+### Fixed — the auto-takeover launch line fits the tty on any repo layout
+
+- The second 0.86.3 gate run failed on `test_prompt_names_project_branch_title`
+  ("launch line is 1042 bytes > 1000"): the typed Terminal line's length tracks
+  environment paths — the launcher/handoff stub paths, the repo/worktree location, and the
+  live route alias — and this branch's longer gate-worktree name pushed the fixture over
+  the 0.86.1 guard. The guard was right to refuse; the templates were too verbose for the
+  margin a real layout leaves.
+- The auto prompt templates are tightened (~60 bytes: the standing-rules sentence and the
+  watcher-arm sentence) with every load-bearing part kept — the project/branch/title head,
+  the handoff path, the arm command, and the asserted "start your lineage inbox watcher
+  with run_in_background" phrase. Measured on the failing layout: 1042 → ~982. Pathological
+  layouts still refuse loudly; the 0.86.1 incident test still passes.
+
 ## [0.86.2] — 2026-12-17 — verify-source lookup is bounded and newest-first
 
 ### Fixed — `fa_lineage.py verify-source` could hang for minutes on a short session id
