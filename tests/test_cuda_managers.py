@@ -27,6 +27,7 @@ import managers.llama_cpp  # noqa: F401,E402
 import managers.mlx_vlm  # noqa: F401,E402
 import managers.moespresso  # noqa: F401,E402
 import managers.omlx  # noqa: F401,E402
+import managers.prism  # noqa: F401,E402
 import managers.rapid_mlx  # noqa: F401,E402
 import managers.vllm_mlx  # noqa: F401,E402
 from managers._common import ManagerError  # noqa: E402
@@ -69,9 +70,9 @@ class FakeRunner:
 
 
 class CudaRegistryTest(unittest.TestCase):
-    def test_twelve_managers_registered_including_five_cuda(self):
+    def test_thirteen_managers_registered_including_five_cuda(self):
         names = managers.list_managers()
-        self.assertEqual(len(names), 12, names)
+        self.assertEqual(len(names), 13, names)
         for n in ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang", "cuda-extensa"):
             self.assertIn(n, names)
 
