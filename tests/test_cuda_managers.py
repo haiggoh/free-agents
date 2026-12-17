@@ -210,6 +210,11 @@ class CudaExtensaTest(unittest.TestCase):
     def test_registered_as_cuda_extensa(self):
         self.assertIn("cuda-extensa", managers.list_managers())
 
+    def test_default_version_pin(self):
+        # 0.87.0 mutation drill found DEFAULT_VERSION unguarded: the "drop the tag pin"
+        # mutation stayed green. House pattern (test_litellm_manager.py:87) pins it directly.
+        self.assertEqual(self.mgr.DEFAULT_VERSION, "0.7.0")
+
     def test_missing_prereqs_raise_before_clone(self):
         def no_tools(cmd, **kw):
             if cmd[0] == "nvcc":

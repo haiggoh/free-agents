@@ -144,7 +144,10 @@ else bad "NO_DFLASH opt-out did not launch cleanly: $argv $(tail -2 <<<"$out" | 
 _port_only
 
 # 8. Pin-only: extensa is a legal pin, never what a generic value resolves to.
-res=$(bash -c '. "$1/config/config-lib.sh"; la_resolve_serve extensa; for g in "" mlx auto; do la_resolve_serve "$g"; done' _ "$SCRATCH")
+# Sources config.example.sh too (la_load_config's fallback branch): without it
+# LA_DEFAULT_MLX_BACKEND is unset here and every generic resolution printed an empty
+# line — the generic half of this assertion could never fail (0.87.0 mutation drill).
+res=$(bash -c '. "$1/config/config-lib.sh"; . "$1/config/config.example.sh"; la_resolve_serve extensa; for g in "" mlx auto; do la_resolve_serve "$g"; done' _ "$SCRATCH")
 first=$(head -1 <<<"$res"); rest=$(tail -n +2 <<<"$res")
 if [ "$first" = extensa ] && ! grep -qx extensa <<<"$rest"; then ok "extensa is a pin; generic values never resolve to it"
 else bad "vocabulary wrong: pin='$first' generic='$(tr '\n' ' ' <<<"$rest")'"; fi
