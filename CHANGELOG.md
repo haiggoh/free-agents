@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.87.4] — 2026-12-17 — proxy: the 1.114.0 zero-content bridge is survived, not relayed
+
+### Fixed — sessions stuck on a silent empty answer: the session stream now carries the real one
+
+- **Symptom:** turns failing with `litellm.APIConnectionError: upstream stream ended before any
+  content (empty, unterminated)`, more often since the proxy venv moved to LiteLLM 1.114.0
+  (unpinned pipx venv, upgraded 2026-12-17 03:02). Measured then: the SAME request on the
+  OpenAI lane (no bridge adapter) is clean 8/8 — including the slowest first-token cases —
+  while the Anthropic `/v1/messages` bridge ends ~1 in 6 calls as a complete-looking EMPTY
+  message (`message_start` with usage 0, `message_delta`, `message_stop`; no text). Some of
+  those bodies even carried the real answer AND the error text: the empty message was delivered
+  to the client and the turn was already stuck before the error surfaced.
+- **Cause:** 1.114.0's bridge path (`stream_ttft_timeout` + routing rework) intermittently
+  ends a stream with no content for NVIDIA thinking models (`mistral-large-4` with
+  `reasoning_effort`), where the first token legitimately takes up to ~70 s. Our guard
+  detected that shape faithfully but the client had already received the empty message.
+- **Fix (no rollback, no pin — our code adapts to the new bridge):**
+  1. The streaming hook now BUFFERS events until the first real content (a thinking/text
+     delta, a tool call, or echoed prompt usage), so a synthesized empty message never reaches
+     the client. Inert SSE pings still pass through immediately — a slow first token keeps wire
+     activity.
+  2. When the stream ends empty (or dies before any content), it RE-DRIVES the same bridge
+     call (`litellm.anthropic_messages`, the tools/stop_sequences the request carried included)
+     and streams the real answer live, up to 2 attempts, with a depth guard that keeps a
+     rescued stream from re-rescuing. The 529 remains the floor — never a silent empty 200.
+- **Preserved:** a live stream is never re-driven; a rate limit before content still reaches the
+  client as 429 + Retry-After (skeleton chunks buffered in the meantime no longer bypass it);
+  content without a `message_start` is never duplicated by a re-drive; tool-call streams count
+  as valid completions.
+- **Tests:** `tests/test_zero_content_rescue.py` — 10 tests by outcome (red watched before
+  green); each accepted review finding pinned by a mutation that turns its test red (5 drills).
+  Legacy hook suites: `test_la_proxy_hooks` 65 OK, `test_midstream_*` OK.
+
 ## [0.87.3] — 2026-12-17 — mlx_vlm serve lane: vocabulary pin, promoted-venv launch, upstream's own flags
 
 ### Added — the mlx_vlm serve lane: a vocabulary pin that launches a promoted lane venv
