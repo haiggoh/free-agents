@@ -58,10 +58,12 @@ class FakeRunner:
     """Records commands; per-command scripted results via a handler."""
     def __init__(self, handler=None):
         self.calls = []
+        self.kwcalls = []  # 0.87.0 QC: kwargs (cwd/timeout) recorded so cwd is assertable
         self.handler = handler or (lambda cmd: FakeResult(0, "ok"))
 
     def __call__(self, cmd, **kwargs):
         self.calls.append(list(cmd))
+        self.kwcalls.append(dict(kwargs))
         return self.handler(cmd)
 
 
@@ -292,6 +294,65 @@ class CudaExtensaTest(unittest.TestCase):
             capture_output=True, text=True, timeout=180)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("dry_run", proc.stdout + proc.stderr)
+
+    def test_configure_runs_in_the_clone_dir(self):
+        # 0.87.0 QC: nothing asserted the configure.py call's cwd — dropping it left the
+        # suite green while a real build would run configure.py in the wrong directory.
+        def recorder(cmd, **kw):
+            if cmd[0] == "git":
+                src = Path(cmd[-1])
+                (src / "build").mkdir(parents=True, exist_ok=True)
+                for name in ("extensa", "extensa-test"):  # upstream's ninja builds both
+                    (src / "build" / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                return FakeResult(0, "", "")
+            if cmd[0] == "nvcc":
+                return FakeResult(0, "release 13.0", "")
+            return FakeResult(0, "ok", "")
+        runner = FakeRunner(recorder)
+        self.mgr.gpu_smoke = lambda *a, **k: None
+        with self._linux():
+            self.mgr.install_version("0.7.0", runner=runner)
+        i_cfg = next(i for i, c in enumerate(runner.calls) if "configure.py" in c)
+        i_git = next(i for i, c in enumerate(runner.calls) if c[0] == "git")
+        clone_dir = Path(runner.calls[i_git][-1])
+        self.assertEqual(runner.kwcalls[i_cfg].get("cwd"), str(clone_dir))
+
+    def test_extensa_gpu_smoke_failure_raises(self):
+        # 0.87.0 QC: gpu_smoke ignoring the returncode left the suite green — a failing
+        # extensa-test must raise, never read as a pass.
+        target = self.root / "cuda-extensa-0.7.0"
+        (target / "bin").mkdir(parents=True)
+        (target / "bin" / "extensa-test").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        runner = FakeRunner(lambda cmd: FakeResult(1, "", "segfault in draft pass"))
+        with self.assertRaises(ManagerError) as cm:
+            self.mgr.gpu_smoke(target, runner)
+        self.assertIn("extensa-test", str(cm.exception))
+
+    def test_extensa_failing_smoke_blocks_promote_and_leaves_pin_untouched(self):
+        # The vllm promote-gate shape, replicated for the fifth CUDA manager (QC 0.87.0):
+        # smoke ok during install, failing at promote -> ManagerError, live pin untouched.
+        self.mgr._build = lambda *a, **k: None
+        self.mgr.validate_environment = lambda v: {"version": v}
+        smoke = {"ok": True}
+        def maybe_bad_smoke(target, runner=None):
+            if not smoke["ok"]:
+                raise ManagerError("GPU smoke failed: no CUDA device visible")
+        self.mgr.gpu_smoke = maybe_bad_smoke
+        with self._linux():
+            self.mgr.install_version("0.7.0", cuda_version="12.8", runner=FakeRunner())
+        smoke["ok"] = False
+        with self.assertRaises(ManagerError):
+            self.mgr.promote_pins("0.7.0")
+        live_text = (self.live / "config.local.sh").read_text()
+        self.assertNotIn("cuda-extensa-0.7.0", live_text)
+
+    def test_get_available_versions_strips_v_prefix(self):
+        # 0.87.0 QC: the v-strip + tag filter had no test — the base's version_key sort
+        # would crash on raw "v0.7.0" tags, so this contract is load-bearing.
+        with mock.patch("managers._cuda._fetch_json",
+                        return_value=[{"name": "v0.7.0"}, {"name": "v0.5.0"},
+                                      {"name": "not-a-tag"}, {"name": "v0.6.0"}]):
+            self.assertEqual(self.mgr.get_available_versions(), ["0.7.0", "0.6.0", "0.5.0"])
 
 
 if __name__ == "__main__":

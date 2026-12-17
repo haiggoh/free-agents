@@ -125,6 +125,16 @@ argv="$(head -1 "$FIX/argv.log" 2>/dev/null)"
 for want in "serve $MODELS/qwen4-35b " "--dflash $MODELS/qwen4-35b-dflash2" "--host 127.0.0.1" "--port $PORT" "--idle-sleep 300" "--model-name "; do
   case "$argv" in *"$want"*) ok "argv carries '$want'" ;; *) bad "argv lacks '$want': $argv" ;; esac
 done
+# 5b. 0.87.0 QC: the plan demands the ADVERTISED id be asserted, not just the flag's presence —
+#     a wrong served id would have dispatch sending prompts for a model the server does not list.
+#     The advertised id is the Claude-facing spoof id (plan Task 5: "serves the Claude model id
+#     itself"); pinned literally — a deliberate default change updates this pin.
+mn="$(printf '%s' "$argv" | tr ' ' '\n' | grep -A1 -x -- '--model-name' | tail -1)"
+if [ "$mn" = "claude-opus-5-5" ]; then
+  ok "--model-name serves the advertised Claude id (claude-opus-5-5), not a placeholder"
+else
+  bad "--model-name serves '$mn', expected the advertised id claude-opus-5-5: $argv"
+fi
 
 # 6. Review Focus 5: reuse a healthy server even while it reports sleeping (never relaunch it).
 : > "$FIX/argv.log"
@@ -151,6 +161,15 @@ res=$(bash -c '. "$1/config/config-lib.sh"; . "$1/config/config.example.sh"; la_
 first=$(head -1 <<<"$res"); rest=$(tail -n +2 <<<"$res")
 if [ "$first" = extensa ] && ! grep -qx extensa <<<"$rest"; then ok "extensa is a pin; generic values never resolve to it"
 else bad "vocabulary wrong: pin='$first' generic='$(tr '\n' ' ' <<<"$rest")'"; fi
+
+# 9. 0.87.0 QC: LA_EXTENSA_DFLASH_DIR set but nonexistent must refuse naming the directory
+#    (the check was implemented but untested — QC finding; deleting it left the suite green).
+out=$(run env LA_EXTENSA_BIN="$EXT_BIN" LA_EXTENSA_DFLASH_DIR="$MODELS/no-such-drafter" "$SCRATCH/bin/local-llm-hotswap.sh" ext-qwen4); rc=$?
+if [ "$rc" -ne 0 ] && grep -q 'no-such-drafter' <<<"$out"; then
+  ok "LA_EXTENSA_DFLASH_DIR set-but-nonexistent refuses naming the directory"
+else
+  bad "dflash-dir refusal missing (rc=$rc): $(tail -3 <<<"$out" | tr '\n' ' ')"
+fi
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
