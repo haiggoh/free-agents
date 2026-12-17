@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.87.4] — 2026-12-17 — PrismML engine manager (M3): the registry lane for ternary/quant GGUFs
+
+### Added — PrismML engine manager (M3): the registry lane for ternary/quant GGUFs
+
+- `PrismManager` (backend `prism`) installs PrismML (upstream `PrismML-Eng/llama.cpp`, a
+  llama.cpp fork that builds q1_0/q2_0_g64/pq2_0/ptq1_0/hadamard/vision quantizations) from the
+  Atomic registry: 10 releases verified live, ALL with sha256-pinned macos-arm64 assets. The lane
+  mirrors llama.cpp's T4 manifest contract — exact-tag asset selection, approved-only, sha256
+  verified against the manifest BEFORE anything unpacks (a mismatch refuses with nothing left
+  behind), and the pin-marker reuse contract (an unmarked directory is refused, never silently
+  "validated"). `manage-backend.py --backend prism install <version>` / `list` / `remove`.
+- Scope boundary (recorded in the plan): the ENGINE half only. The MODEL half
+  (`~/.models/Ternary-Bonsai-27B-mlx-2bit` is MLX safetensors, not a GGUF PrismML reads) and the
+  serve wiring are the next units.
+- Known duplication, documented in-code: the manifest lane is copied from `llama_cpp.py` rather
+  than extracted into a shared mixin, to avoid refactoring a shipped, reviewed manager
+  mid-release. The upgrade path (a `ManifestSourceMixin`) is written down in the module docstring.
+- Tests: 7 (registration, approved-asset listing, candidate exclusion, the dry-run's pinned-asset
+  report, sha-before-unpack exercised at the TRANSPORT seam — the real `_download` runs, not a
+  mock of it — the pin-marker refusal, fork-binary validation); the sha-comparison and
+  approval-check mutations RED. Registry contracts green (13 managers; picker ops `("remove",)`).
+
+
 ## [0.87.3] — 2026-12-17 — mlx_vlm serve lane: vocabulary pin, promoted-venv launch, upstream's own flags
 
 ### Added — the mlx_vlm serve lane: a vocabulary pin that launches a promoted lane venv
