@@ -7,7 +7,16 @@ gets written from it afterwards — here or by any session). Everything download
 
 ## Step -1 — one-time Windows setup (skip what already answers)
 
-In an **admin** PowerShell on Windows:
+In an **admin** PowerShell on Windows — the easy path is the repo's bootstrap script (detects
+WSL, refuses loudly naming anything missing, installs the in-WSL CUDA toolkit, prints the
+receipt lines):
+
+```powershell
+git clone https://github.com/haiggoh/free-agents.git; cd free-agents
+powershell -ExecutionPolicy Bypass -File install\setup-wsl-cuda.ps1        # -DryRun to plan first
+```
+
+Manual equivalent, if you prefer to see each step:
 
 ```powershell
 wsl --status     # already set up? "WSL version: …" + a distro means skip to Step 0
