@@ -18,9 +18,18 @@
 - Known-untested surface, by design: the real PyPI install smoke (the install path
   pattern-matches the vllm-mlx precedent) and the `serve=mlx_vlm` config-vocabulary wiring +
   promote-pins — both recorded as the next unit in the plan.
-- Tests: 11 (registration, PyPI config/tag parsing, prerelease filtering, dry-run, pinned
-  install + receipt, no-rebuild reuse, server-module validation, precise dead-venv refusal,
-  installed listing) — red first; unpinned-install and guard-removal mutations RED.
+- Cross-family review (Gemini 3.8 Flash) held one Critical and applied all actionable findings:
+  a failed pip install now CLEANS its half-built venv (the reuse path would otherwise refuse
+  forever — the wedged venv); only COMPLETE venvs list as installed, judged on the
+  `mlx_vlm.server` console script (the wheel installs no `bin/mlx-vlm`); non-Apple-Silicon
+  hosts refuse before any venv is created (dry-run stays informational); broken symlinks
+  refuse with the remedy; receipts carry backend/version/method/installed_at and self-heal on
+  reuse; `refresh_deps=True` forces the pinned version instead of being ignored; validation
+  failures surface the captured stderr.
+- Tests: 18 — incl. the wedged-venv cleanup, the state filter (incomplete/broken venvs never
+  listed), the platform gate, the forced reinstall, receipt schema, and stderr-naming
+  validation failures. Red first; cleanup-removal, filter-removal and gate-removal mutations
+  RED.
 
 ## [0.87.0] — 2026-12-17 — extensa CUDA engine: cuda-extensa backend, hotswap branch, Qwen4 catalog pin (experimental)
 
