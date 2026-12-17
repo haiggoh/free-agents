@@ -19,6 +19,25 @@
   drafter `extensa-qwen4-35b-dflash2`. Neither appears in the Mac picker (`csl --inventory`
   lists rapid/vllm/omlx only). `docs/CUDA.md` documents the backend.
 - Not yet measured on hardware: speed figures are upstream's README, not ours.
+## [0.86.2] — 2026-12-17 — verify-source lookup is bounded and newest-first
+
+### Fixed — `fa_lineage.py verify-source` could hang for minutes on a short session id
+
+- A stand-down notice carries only the 8-character source id, so `verify-source` resolved it
+  with a glob over every `~/.claude/projects/*/` directory. That tree had grown to 7,492
+  directories (7,344 of them empty `remember-summarizer-cwd-*` project dirs left behind by the
+  remember plugin's summarizer runs): 1.4 s warm, 14.6 s cold, and over 60 s under load — a
+  stand-down check that can hang defeats its purpose.
+- The scan now visits project directories newest-first and gives up at
+  `FA_VERIFY_SOURCE_SCAN_S` (default 5 s). A timed-out scan reads `SOURCE-UNKNOWN`, which
+  already means "do NOT stand down on this notice alone". A set-but-invalid
+  `FA_VERIFY_SOURCE_SCAN_S` is reported in that `SOURCE-UNKNOWN` line, never ignored. Exact
+  full-id lookups are unchanged.
+- Verified: on the real tree an 8-character `verify-source` takes about 0.1 s; 3 new tests
+  (budget, newest-first order, invalid budget) fail on the old code or under a one-line
+  mutation of each guard; 175 lineage/takeover tests pass.
+- Not fixed here: the remember plugin still creates one empty project dir per summarizer run
+  (about 500-900 a day); a one-off cleanup removed the existing 7,344.
 
 ## [0.86.1] — 2026-12-17 — Takeover launch line fits the tty's 1024-byte limit
 
