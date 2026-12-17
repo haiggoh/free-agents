@@ -471,8 +471,12 @@ WATCH_STALL_EVERY = 3      # the stall check (dead-man, Task 6) runs every 3rd p
 
 
 def arm_command(sid: str) -> str:
-    """The exact command a successor runs with run_in_background to arm its inbox watcher."""
-    return f'python3 "{Path(__file__).resolve()}" watch {_safe_sid(sid)}'
+    """The exact command a successor runs with run_in_background to arm its inbox watcher.
+    FA_LINEAGE_BIN overrides the watcher path: the checkout-root path here used to ride in
+    the takeover's TYPED launch line, whose tty budget (1000 bytes) then measured the length
+    of the checkout path — long checkouts got their successor window refused (0.87.0)."""
+    bin_path = os.environ.get("FA_LINEAGE_BIN") or Path(__file__).resolve()
+    return f'python3 "{bin_path}" watch {_safe_sid(sid)}'
 
 
 def watch(root, sid: str, *, deadline_s: int = WATCH_DEADLINE_S, poll_s: int = WATCH_POLL_S,

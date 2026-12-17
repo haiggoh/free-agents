@@ -14,8 +14,10 @@ import json
 import os
 import pytest
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -55,12 +57,21 @@ def make_package(root_dir: Path, *, mode="reconcile", transcript=None):
 def auto_env(tmp_path, monkeypatch, sink, *, auto: "str | None" = "1", config_dir=None, launcher=None):
     empty_lef = tmp_path / "last-effort-empty.json"
     empty_lef.write_text("{}")
+    (tmp_path / "stub_redact_secret.py").write_text(
+        (REPO / "tests" / "fixtures" / "stub_redact_secret.py").read_text())
+    # 0.87.0: the arm command's watcher path is pinned too — the checkout-root path inside
+    # arm_command's output used to ride in the typed launch line (same measurement bug class
+    # as the scanner stub above).
+    (tmp_path / "fa_lineage.py").write_text((REPO / "bin" / "fa_lineage.py").read_text())
     env = {"HOME": str(tmp_path),
            "FA_TAKEOVER_DIR": str(tmp_path / "takeovers"),
            "FA_NOTIFY_SINK": str(sink),
            "FA_TAKEOVER_DETACHED_VERIFY": "0",
            "FA_TAKEOVER_LAUNCHER": launcher or str(tmp_path / "stub-launcher"),
-           "FA_SECRET_SCANNER": str(REPO / "tests" / "fixtures" / "stub_redact_secret.py"),
+           # 0.87.0: the scanner stub is COPIED into the sandbox — the checkout-root path
+           # used to ride in the typed launch line and made this suite measure the length
+           # of the checkout path (the tty guard refused at .wt/ worktrees, passed on main).
+           "FA_SECRET_SCANNER": str(tmp_path / "stub_redact_secret.py"),
            # hermetic: never read the worktree's real config/remote-last-effort.local.json
            "LA_LAST_EFFORT_FILE": str(empty_lef)}
     if auto is None:
@@ -81,6 +92,7 @@ def auto_env(tmp_path, monkeypatch, sink, *, auto: "str | None" = "1", config_di
     (ksdir / "joyia-keyswitch").write_text("#!/usr/bin/env bash\nexit 4\n")
     (ksdir / "joyia-keyswitch").chmod(0o755)
     env["FA_KEYSWITCH_BIN"] = str(ksdir / "joyia-keyswitch")
+    env["FA_LINEAGE_BIN"] = str(tmp_path / "fa_lineage.py")
 
 
 def window_records(sink: Path):
@@ -576,20 +588,35 @@ def _pkg_with_cwd(tmp_path, cwd, transcript=None):
 
 def test_prompt_names_project_branch_title(tmp_path, monkeypatch):
     import emoji_constants as ec
-    repo = tmp_path / "proj"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q", "-b", "feat-x"], cwd=repo, check=True, env=GIT_ENV)
-    pkg, root = _pkg_with_cwd(tmp_path, repo, FIX / "budget_wall_titled.jsonl")
-    sink = tmp_path / "sink.jsonl"
-    auto_env(tmp_path, monkeypatch, sink)
-    assert ft.main(["auto", pkg.takeover_id]) == 0
-    argv = win_argv(sink)
-    prompt = argv[argv.index("--prompt") + 1]
-    assert prompt.startswith('Continue proj (feat-x) — "Fix parser timeout" — ')
-    # M3 F3 ruling: the window title carries branch too (acceptance 6)
-    (win,) = [r for r in window_records(sink) if r.get("kind") == "window"]
-    assert win["window_title"] == \
-        f"{ec.SESSION_EMOJI_FREE_API_STR} takeover: proj (feat-x) — Fix parser timeout"
+    # 0.87.0: the launch line's tty budget is 1000 bytes and pytest's tmp_path root (~110
+    # chars, drifting with the run number) rode in it 3x — pin a SHORT root so this test
+    # measures the prompt, not the machine's temp-dir depth (1004 bytes here vs green on
+    # shorter checkouts: the checkout/temp path was the test state).
+    short = Path(tempfile.mkdtemp(prefix="fa-tk-"))
+    try:
+        # The arm command is baked into the package at build time — the override must be
+        # set BEFORE _pkg_with_cwd builds it, not only for the launch.
+        monkeypatch.setenv("FA_LINEAGE_BIN", str(short / "fa_lineage.py"))
+        repo = short / "proj"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "feat-x"], cwd=repo, check=True, env=GIT_ENV)
+        pkg, root = _pkg_with_cwd(short, repo, FIX / "budget_wall_titled.jsonl")
+        sink = short / "sink.jsonl"
+        auto_env(short, monkeypatch, sink)
+        assert ft.main(["auto", pkg.takeover_id]) == 0
+        argv = win_argv(sink)
+        prompt = argv[argv.index("--prompt") + 1]
+        assert prompt.startswith('Continue proj (feat-x) — "Fix parser timeout" — ')
+        # The arm command honors FA_LINEAGE_BIN: the watcher path in the prompt is the
+        # sandbox copy, never the checkout path (the tty budget must not measure the
+        # checkout's location — mutation-verified: ignoring the env fails this assert).
+        assert str(short / "fa_lineage.py") in prompt
+        # M3 F3 ruling: the window title carries branch too (acceptance 6)
+        (win,) = [r for r in window_records(sink) if r.get("kind") == "window"]
+        assert win["window_title"] == \
+            f"{ec.SESSION_EMOJI_FREE_API_STR} takeover: proj (feat-x) — Fix parser timeout"
+    finally:
+        shutil.rmtree(short, True)
 
 
 def test_window_title_is_recorded_in_sink(tmp_path, monkeypatch):
