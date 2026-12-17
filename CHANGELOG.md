@@ -4,6 +4,12 @@
 
 ### Added — mlx-vlm manager (M1-alt): a pip-based manager over upstream mlx-vlm
 
+- Registered in the three canonical places the registry contract enforces (verified by
+  tests both standalone and combined): `install/manage-backend.py`'s import list, the picker's
+  `RUNTIME_BACKENDS`/`BACKEND_VERSION_OPS` (Mac-side row, `remove` as the only per-version op —
+  promote/pin wiring arrives with the serve step), and `tests/test_cuda_managers.py`'s import
+  list (eleven → twelve managers).
+
 - `MlxVlmManager` (`install/managers/mlx_vlm.py`, backend `mlx-vlm`) installs upstream mlx-vlm
   into a versioned venv and validates its serving module (`python -m mlx_vlm.server --help` —
   the OpenAI/Anthropic-compatible server). Install pins `mlx-vlm==<version>` on the command
