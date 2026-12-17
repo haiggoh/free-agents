@@ -107,7 +107,11 @@ LA_CANONICAL_ROLES="operator reasoner validator utility"
 # `deepseek_v4`. bin/la-detect-backend.py chooses it per model; it is never the machine default.
 # extensa (plan 2026-12-15 Task 5) is a CUDA-only PIN: the engine is compiled for one model family
 # (qwen4_moe), so it must never be reachable from a generic value (not in LA_MLX_BACKENDS).
-LA_SERVE_BACKENDS="rapid vllm mlx_lm omlx moespresso llama_cpp litellm api extensa"
+# mlx_vlm (0.87.3): upstream mlx-vlm's own server (the M1-alt manager's venv) for
+# multimodal/vl registrations — NOT in LA_MLX_BACKENDS (it serves vision-language
+# models, not arbitrary MLX text models). The lane resolves its venv from the promoted
+# LA_MLX_VLM_VENV pin.
+LA_SERVE_BACKENDS="rapid vllm mlx_lm omlx moespresso mlx_vlm llama_cpp litellm api extensa"
 LA_SERVE_GENERIC="mlx auto"
 # Which backends a GENERIC value may resolve to. Narrower than LA_SERVE_BACKENDS on purpose:
 # llama_cpp, litellm and api are legal PINS but must never be the MLX default, or flipping one line would reroute
