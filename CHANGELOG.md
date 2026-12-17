@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.86.1] — 2026-12-17 — llama.cpp manifest lane: an existing install dir is trusted only if it carries its sha256 pin
+## [0.86.2] — 2026-12-17 — llama.cpp manifest lane: an existing install dir is trusted only if it carries its sha256 pin
 
 ### Fixed — `LA_LLAMACPP_SOURCE=manifest` no longer "validates" a directory it did not install
 
@@ -17,6 +17,19 @@
   refused once until its directory is removed and re-installed.
 - Tests: three new in `tests/test_llama_cpp_manager.py` (no marker, different pin, write +
   reuse); the refusal mutant turns two of them RED.
+
+## [0.86.1] — 2026-12-17 — Takeover launch line fits the tty's 1024-byte limit
+
+### Fixed — every auto-takeover window hung on an open quote
+
+- macOS terminals truncate a typed line at 1024 bytes (`MAX_CANON`). 0.85.2's longer
+  `ARM_SENTENCE` pushed the auto-successor launch line past that, so the line was cut mid-quote
+  and the new window sat waiting for a closing `'`. The `verify-source` clause is dropped from
+  the launch prompt (`standdown_text` already delivers it with the stand-down itself).
+- `_open_terminal_window` now raises a loud `RuntimeError` when the typed line would exceed
+  `TTY_LINE_MAX` (1000 bytes) instead of opening a window that hangs; Herdr launches pass argv
+  and are exempt.
+- Tests: the incident's exact line (1020 chars) must fit; an overlong line must raise.
 
 ## [0.86.0] — 2026-12-16 — Desktop broker: a second configLibrary entry routing claude-* through a local LiteLLM broker
 
