@@ -2108,6 +2108,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Refuse launcher-owned claude flags before any catalog/proxy work: a passthrough
+# copy of --model or --settings would silently override what the free lane depends on.
+if [ ${#PASSTHRU[@]} -gt 0 ]; then
+    . "$SCRIPT_DIR/fa-claude-flags.sh"
+    fa_claude_flags_check remote-session ${PASSTHRU[@]+"${PASSTHRU[@]}"} || exit $?
+fi
+
 # C0 (v0.46.0): a launch can carry its first prompt. Validation happens HERE — before any
 # catalog read or proxy work — because a prompt-less launch yields an idle session
 # (measured twice on 2026-10-25), and a bad prompt file must never cost a proxy start.
