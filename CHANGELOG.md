@@ -4,20 +4,25 @@
 
 ### Added — Atomic Chat's proven llama-server serving profile (T5)
 
-- Both llama-server launch sites (CUDA Tier B and Tier C) now serve with the flag-diff-verified
-  profile `--flash-attn auto --cont-batching --parallel 2 -kvu --n-predict 32768` (plan
-  2026-12-14 T5; every flag verified present in both the ggml-org b-builds Atomic serves and
-  brew's binary). free-agents' smarter parts keep governing: the dynamic -ngl heuristic stays
-  (a fixed `-ngl -1` OOMs the ≤8 GB tier), memguard's KV flags append after the preset so
-  machine RAM protection wins, and `--reasoning-budget` is deliberately NOT defaulted (the
-  evidence proves the flag's presence, not its per-template value semantics) — opt in via
-  `LA_LLAMA_PRESET_FLAGS`, which also replaces the default wholesale.
+- Both llama-server launch sites (CUDA Tier B and Tier C) now serve with Atomic's proven
+  profile `--flash-attn auto --cont-batching --parallel 2 -kvu` (plan 2026-12-14 T5; `-kvu` was
+  flag-diff-verified upstream, the rest are long-standing llama.cpp flags, and the full line is
+  smoke-proven on brew 1.2.0 build 13368 with a real 35B GGUF). Each launch filters the preset
+  to the launched binary's OWN `--help` vocabulary — an absent flag is dropped with a loud
+  warning, never a parse failure. free-agents' smarter parts keep governing: the dynamic -ngl
+  heuristic stays (a fixed `-ngl -1` OOMs the ≤8 GB tier), memguard's KV flags append after the
+  preset so machine RAM protection wins. `--reasoning-budget` and `--n-predict` are
+  deliberately NOT defaulted (presence-only evidence; n_predict's `-1` default already tracks
+  `-c`, and pinning a literal would silently cap completions if a tier raises it) — opt in via
+  `LA_LLAMA_PRESET_FLAGS`, which replaces the default wholesale and passes through unfiltered.
 - **Fixed en route:** llama.cpp 1.2.x (brew build 13368) rejects bare `--mlock` at arg parse —
-  the Tier-B launch could not start on current brew at all. The launch now probes the binary:
-  `--load-mode mlock` on 1.2.x, bare `--mlock` on the older managed b-build lane.
-- Tests: 14 static/position checks (red first; single-append mutation RED; sibling hotswap
-  suites green); real-binary smoke on brew 1.2.0 + a real 35B GGUF reaches model load with zero
-  invalid-argument lines.
+  the Tier-B launch could not start on current brew at all. The probe now picks the build's
+  own form: `--load-mode mlock` on 1.2.x, bare `--mlock` on the older managed b-build lane, a
+  loud warning when a build advertises neither.
+- Tests: 24 static/position checks incl. the probe's decision table executed against four stub
+  binaries (1.2.x-style, b13171-style, no-mlock, no-kvu) and a real bash-3.2 execution proof of
+  the set -u-safe empty-array expansion (red first; override-deletion and bare-expansion
+  mutations RED; sibling hotswap suites green).
 
 ## [0.86.3] — 2026-12-17 — llama.cpp manifest sha256 pin; rate-limiter race control made load-proof
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# test_hotswap_serve_presets.sh — the llama-server launches carry Atomic Chat's proven serving
-# profile as the DEFAULT (plan 2026-12-14 T5; flag-diff verified 2026-12-14: every flag exists in
-# both the ggml-org b-builds Atomic serves and brew's binary — upstream features, safe to serve
-# with). free-agents' own smarter parts keep governing: the dynamic -ngl heuristic stays (Atomic's
-# fixed -1 OOMs the <=8GB tier) and memguard's KV flags are appended AFTER the preset so machine
-# RAM protection wins any conflict. LA_LLAMA_PRESET_FLAGS replaces the default wholesale.
+# test_hotswap_serve_presets.sh — the llama-server launches serve Atomic Chat's proven profile
+# as the DEFAULT (plan 2026-12-14 T5), filtered to the launched binary's own --help vocabulary,
+# with free-agents' smarter parts governing: the dynamic -ngl heuristic stays (Atomic's fixed -1
+# OOMs the <=8GB tier), memguard's KV flags append after the preset so machine RAM protection
+# wins, --reasoning-budget and --n-predict stay opt-in (presence-only evidence; n_predict's -1
+# default already tracks -c), and LA_LLAMA_PRESET_FLAGS replaces the default wholesale.
+# The probe is exercised as a FUNCTION against stub binaries (review 0.86.4: a help-text grep
+# alone shipped an empty-array abort under bash 3.2 + set -u, and a vacuous override check).
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 HOTSWAP="bin/local-llm-hotswap.sh"
@@ -15,78 +17,162 @@ bad() { printf '  ✗ %s\n' "$1"; fail=$((fail+1)); }
 
 echo "hotswap serve presets (T5):"
 
-# 1. The default preset array exists and carries Atomic's proven flags.
-preset_line=$(grep -n '^ATOMIC_LLAMA_PRESET=' "$HOTSWAP" | head -1 | cut -d: -f1)
-if [ -n "$preset_line" ]; then
-  ok "the default preset array is defined (line $preset_line)"
+# 1. The default preset array exists and carries the intended flags (derived extent, not a
+#    fixed 3-line window: the definition may reformat — review 0.86.4 finding d3).
+preset_src=$(awk '/^ATOMIC_LLAMA_PRESET_DEFAULT=/,/^la_llama_serve_flags\(\) \{/' "$HOTSWAP" | sed '$d')
+if [ -n "$preset_src" ]; then
+  ok "the default preset array is defined"
 else
-  bad "no ATOMIC_LLAMA_PRESET definition found"
+  bad "no ATOMIC_LLAMA_PRESET_DEFAULT definition found"
 fi
-preset_block=""
-[ -n "$preset_line" ] && preset_block=$(sed -n "${preset_line},$((preset_line+2))p" "$HOTSWAP")
-for flag in '--flash-attn auto' '--cont-batching' '--parallel 2' '-kvu' '--n-predict'; do
-  if grep -q -- "$flag" <<< "$preset_block"; then
+for flag in '--flash-attn auto' '--cont-batching' '--parallel 2' '-kvu'; do
+  if grep -q -- "$flag" <<< "$preset_src"; then
     ok "preset carries $flag"
   else
     bad "preset lacks $flag"
   fi
 done
-
-# 2. The preset must NOT pin -ngl: Tier B computes it dynamically (Atomic's fixed -1 OOMs
-#    the small-VRAM tier this script exists for).
-if grep -q -- '-ngl' <<< "$preset_block"; then
-  bad "preset pins -ngl (would override the dynamic tier heuristic)"
-else
-  ok "preset leaves -ngl to the tier heuristic"
-fi
-
-# 3. --reasoning-budget stays OUT of the default: the plan's evidence proves the flag's
-#    PRESENCE, not its value semantics per model template. Opt-in only.
-if grep -q 'reasoning-budget' <<< "$preset_block"; then
-  bad "preset defaults --reasoning-budget (value semantics unproven — opt-in only)"
-else
-  ok "reasoning-budget stays opt-in, not defaulted"
-fi
-
-# 4. BOTH llama-server launch sites (CUDA Tier B and Tier C) append the preset.
-appends=$(grep -c 'LLAMA_CMD+=("${ATOMIC_LLAMA_PRESET\[@\]}")' "$HOTSWAP")
-if [ "$appends" -ge 2 ]; then
-  ok "both llama-server launch sites append the preset ($appends sites)"
-else
-  bad "preset appended at only $appends site(s) — a tier serves without it"
-fi
-
-# 5. POSITION: at every append site the preset runs BEFORE the memguard kv-flags append,
-#    so machine RAM protection wins any flag conflict.
-while IFS= read -r app_line; do
-  mg_line=$(awk -v a="$app_line" 'NR>a && /MG_KV_FLAGS/ && /LLAMA_CMD\+=/ {print NR; exit}' "$HOTSWAP")
-  if [ -n "$mg_line" ] && [ "$mg_line" -gt "$app_line" ]; then
-    ok "preset (line $app_line) precedes its memguard append (line $mg_line)"
+for absent in '-ngl' 'reasoning-budget' 'n-predict'; do
+  if grep -q -- "$absent" <<< "$preset_src"; then
+    bad "preset defaults $absent (must stay out — see the comment block)"
   else
-    bad "preset at line $app_line is not before its memguard append (found: ${mg_line:-none})"
+    ok "$absent stays out of the default"
   fi
-done < <(grep -n 'LLAMA_CMD+=("${ATOMIC_LLAMA_PRESET\[@\]}")' "$HOTSWAP" | cut -d: -f1)
+done
 
-# 6. The documented override switch exists.
-if grep -q 'LA_LLAMA_PRESET_FLAGS' "$HOTSWAP"; then
-  ok "LA_LLAMA_PRESET_FLAGS override is honoured"
+# 2. BOTH llama-server launch sites route through the probe function, and each call is bound to
+#    its launch: a LLAMA_CMD=( assembly before it and the nohup launch after it (review 0.86.4
+#    finding d2: a bare count>=2 could not tell a duplicated line from a served tier).
+calls=$(grep -c 'la_llama_serve_flags "$LLAMA_SERVER"' "$HOTSWAP")
+if [ "$calls" -eq 2 ]; then
+  ok "exactly 2 launch sites route through the probe (Tier B and Tier C)"
 else
-  bad "no LA_LLAMA_PRESET_FLAGS override"
+  bad "expected 2 probe call sites, found $calls"
+fi
+while IFS= read -r call_line; do
+  cmd_line=$(awk -v a="$call_line" 'NR>a && /LLAMA_CMD=\(/ {print NR; exit}' "$HOTSWAP")
+  nohup_line=$(awk -v a="$call_line" 'NR>a && /nohup "\$\{LLAMA_CMD\[@\]\}"/ {print NR; exit}' "$HOTSWAP")
+  if [ -n "$cmd_line" ] && [ -n "$nohup_line" ] && [ "$call_line" -lt "$cmd_line" ] && [ "$cmd_line" -lt "$nohup_line" ]; then
+    ok "probe at line $call_line feeds its launch (probe $call_line < cmd $cmd_line < nohup $nohup_line)"
+  else
+    bad "probe at line $call_line is not bound to a llama-server launch (cmd=${cmd_line:-none} nohup=${nohup_line:-none})"
+  fi
+done < <(grep -n 'la_llama_serve_flags "\$LLAMA_SERVER"' "$HOTSWAP" | cut -d: -f1)
+
+# 3. Empty-array safety is the REAL bash-3.2 idiom, proven by EXECUTION (review 0.86.4 finding
+#    a1: "${ARR[@]}" with ARR=() aborts under set -u on bash 3.2 — the machine's system bash).
+safe_idioms=$(grep -cF '"${LLAMA_SERVE_FLAGS[@]+${LLAMA_SERVE_FLAGS[@]}}"' "$HOTSWAP")
+if [ "$safe_idioms" -eq 2 ]; then
+  ok "both assemblies use the set -u-safe empty expansion"
+else
+  bad "expected 2 safe expansions, found $safe_idioms"
+fi
+if /bin/bash -uc 'A=(); X=(b "${A[@]}")' 2>/dev/null; then
+  bad "this bash accepts the bare empty expansion — the execution proof is vacuous here"
+else
+  ok "bare empty expansion really aborts under this bash (the bug class is reproducible)"
+fi
+if /bin/bash -uc 'A=(); X=(b ${A[@]+"${A[@]}"}); [ ${#X[@]} -eq 1 ]' 2>/dev/null; then
+  ok "the shipped idiom really survives set -u on this bash"
+else
+  bad "the shipped idiom fails on this bash — wrong form shipped"
 fi
 
-# 7. --mlock is PROBED, never hardcoded: llama.cpp 1.2.x consolidated it into --load-mode mlock
-#    and brew build 13368 REJECTS bare --mlock at arg parse ("error: invalid argument: --mlock",
-#    found by the real-binary smoke) — the Tier-B launch could not start at all on current brew.
-if grep -qE '^[[:space:]]*--mlock[[:space:]]*$' "$HOTSWAP"; then
-  bad "a launch array still hardcodes --mlock (rejected by llama.cpp >= 1.2.0)"
+# 4. The override is honoured AT BOTH SITES, anchored on the read that consumes it (review
+#    0.86.4 finding d1: the old check matched the COMMENT naming the variable — vacuous).
+override_reads=$(grep -c 'read -r -a LLAMA_SERVE_FLAGS <<< "\$LA_LLAMA_PRESET_FLAGS"' "$HOTSWAP")
+if [ "$override_reads" -eq 2 ]; then
+  ok "both launch sites consume LA_LLAMA_PRESET_FLAGS"
 else
-  ok "no launch array hardcodes --mlock"
+  bad "expected 2 override reads, found $override_reads"
 fi
-probes=$(grep -c "grep -q -- '--load-mode'" "$HOTSWAP")
-if [ "$probes" -ge 1 ]; then
-  ok "the load-mode/mlock probe exists ($probes)"
+if grep -q 'never silently filtered' "$HOTSWAP"; then
+  ok "the override pass-through contract is documented"
 else
-  bad "no --load-mode/--mlock probe"
+  bad "the override pass-through contract is not documented"
+fi
+
+# 5. THE PROBE'S DECISION TABLE, executed against stub binaries (review 0.86.4 finding d4).
+func_src=$(awk '/^la_llama_serve_flags\(\) \{/,/^\}/' "$HOTSWAP")
+if [ -z "$func_src" ]; then
+  bad "la_llama_serve_flags not found — the table below cannot run"
+fi
+WORK="$(mktemp -d)"
+_cleanup() { rm -rf "$WORK"; }
+trap _cleanup EXIT
+
+mkstub() { # $1 = name, stdin = help text
+  printf '#!/bin/sh\ncat <<'"'"'FAEOF'"'"'\n%s\nFAEOF\n' "$(cat)" > "$WORK/$1"
+  chmod +x "$WORK/$1"
+}
+HELP_12X='  -fa,   --flash-attn [on|off|auto]   set Flash Attention use (default: auto)
+  --cont-batching                      process consecutive batches together
+  -np,   --parallel N                  number of server slots
+  -kvu,  --kv-unified, -no-kvu         use a single unified KV buffer
+  --load-mode MODE                     mmap / mlock / mmap+mlock: mlock keeps the model in RAM'
+HELP_B13171='  -fa,   --flash-attn [on|off|auto]   set Flash Attention use (default: auto)
+  --cont-batching                      process consecutive batches together
+  -np,   --parallel N                  number of server slots
+  -kvu,  --kv-unified, -no-kvu         use a single unified KV buffer
+  --mlock                              force system to keep model in RAM'
+HELP_NOMLOCK='  -fa,   --flash-attn [on|off|auto]   set Flash Attention use (default: auto)
+  --cont-batching                      process consecutive batches together
+  -np,   --parallel N                  number of server slots
+  -kvu,  --kv-unified, -no-kvu         use a single unified KV buffer'
+HELP_NOKVU='  -fa,   --flash-attn [on|off|auto]   set Flash Attention use (default: auto)
+  --cont-batching                      process consecutive batches together
+  -np,   --parallel N                  number of server slots
+  --mlock                              force system to keep model in RAM'
+printf '%s\n' "$HELP_12X"     | mkstub stub-12x
+printf '%s\n' "$HELP_B13171"  | mkstub stub-b13171
+printf '%s\n' "$HELP_NOMLOCK" | mkstub stub-nomlock
+printf '%s\n' "$HELP_NOKVU"   | mkstub stub-nokvu
+
+flags_of() { # $1 = stub name; echoes the function's stdout; stderr to $WORK/err
+  /bin/bash -c "$preset_src"$'\n'"$func_src"$'\n'"line=\"\$(la_llama_serve_flags \"\$1\" \"\${ATOMIC_LLAMA_PRESET_DEFAULT[@]}\")\"; printf '%s' \"\$line\"" \
+    table "$WORK/$1" 2> "$WORK/err"
+}
+t() { # $1 = expected, $2 = stub, $3 = label
+  got=$(flags_of "$2")
+  if [ "$got" = "$1" ]; then
+    ok "$3"
+  else
+    bad "$3: expected [$1], got [$got]"
+  fi
+}
+t "--flash-attn auto --cont-batching --parallel 2 -kvu --load-mode mlock" stub-12x \
+  "1.2.x-style help yields the load-mode mlock pair"
+t "--flash-attn auto --cont-batching --parallel 2 -kvu --mlock" stub-b13171 \
+  "b13171-style help yields bare --mlock"
+t "--flash-attn auto --cont-batching --parallel 2 -kvu" stub-nomlock \
+  "neither mlock form yields the preset only"
+flags_of stub-nomlock > /dev/null
+if grep -q 'WITHOUT memory locking' "$WORK/err"; then
+  ok "a no-mlock build is warned about, never silently unlocked"
+else
+  bad "no warning for a build with neither mlock form"
+fi
+t "--flash-attn auto --cont-batching --parallel 2 --mlock" stub-nokvu \
+  "a build without -kvu serves the preset minus -kvu (with its own mlock form)"
+flags_of stub-nokvu > /dev/null
+if grep -q 'does not advertise -kvu' "$WORK/err"; then
+  ok "a dropped preset flag is warned about (the b13171-drift shape)"
+else
+  bad "no warning when a preset flag is absent from the binary"
+fi
+
+# 6. No launch array hardcodes mlock/load-mode flags — the probe owns that vocabulary.
+if grep -qE '^[[:space:]]*(--mlock|--load-mode)[[:space:]]*$' "$HOTSWAP"; then
+  bad "a launch array still hardcodes an mlock/load-mode flag"
+else
+  ok "no launch array hardcodes mlock vocabulary"
+fi
+
+# 7. The user-facing refusal path documents the profile and the override (docs stay in sync).
+if grep -q 'LA_LLAMA_PRESET_FLAGS' "$HOTSWAP" && grep -q 'Atomic serving profile' "$HOTSWAP"; then
+  ok "the serve=llama_cpp refusal mentions the profile and the override"
+else
+  bad "the serve=llama_cpp refusal was not updated with the profile/override"
 fi
 
 printf 'hotswap serve presets: %d passed, %d failed\n' "$pass" "$fail"
