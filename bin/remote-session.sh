@@ -33,6 +33,13 @@
 #   remote-session.sh <alias> --prompt-file <path>  # the launch's first prompt, from a file
 #   remote-session.sh <alias> --prompt <text>       # the launch's first prompt, inline
 #                             # (C0: a launch without its first prompt yields an idle session)
+#   remote-session.sh <alias> [-- claude-flags…]  # anything after the alias (or --) goes
+#                             # to claude VERBATIM (e.g. --resume <id> to continue a session,
+#                             # --continue, --fork-session). Launcher-owned flags --model,
+#                             # --settings, --permission-mode, --tools, --system-prompt(-file),
+#                             # --append-system-prompt(-file), --strict-mcp-config, --mcp-config,
+#                             # --plugin-dir, --dangerously-skip-permissions are REFUSED with a
+#                             # message before any work. Resume is folder-scoped.
 #   remote-session.sh --inventory [ALIAS ...]  # machine-readable roster for the picker (TSV);
 #                             # with aliases: only those rows, in that order (unknown alias = exit 2)
 #
