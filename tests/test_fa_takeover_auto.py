@@ -12,6 +12,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import pytest
 import re
 import subprocess
 import sys
@@ -958,6 +959,32 @@ def test_auto_prompt_arms_watcher_for_launched_sid(tmp_path, monkeypatch):
     prompt = argv[argv.index("--prompt") + 1]
     assert "start your lineage inbox watcher with run_in_background" in prompt
     assert _arm_sid(prompt) == argv[argv.index("--session-id") + 1]
+
+
+def test_incident_launch_line_fits_the_tty_1024_limit():
+    """2026-12-17: the typed Terminal line was cut at 1024 bytes (tty MAX_CANON), leaving an open
+    quote — every takeover window hung. Rebuild the incident's exact inputs."""
+    import shlex
+    import fa_lineage as fl
+    home = "/" + "h" * 14   # same length as the incident's real home dir
+    handoff = Path(home + "/.local/state/free-agents/takeovers/tk-20261217012608-4b86600a-"
+                   "cost-tracker-cost-tracker-statusline-failur/handoff.md")
+    arm = fl.arm_command("334da481-f571-499d-8e45-a9086abed0ef").replace(
+        str(Path(fl.__file__).resolve()), home + "/.claude/plugins/cache/haiggoh/free-agents/"
+        "0.86.0/bin/fa_lineage.py")
+    prompt = ft._auto_prompt("Cost-tracker statusline failure", handoff, "cost-tracker", "main",
+                             arm=arm)
+    line = ("cd " + shlex.quote(home + "/ClaudeWorkspace/cost-tracker") + " && " + shlex.join([
+        home + "/.claude/plugins/cache/haiggoh/free-agents/0.86.0/bin/launch-remote-window.sh",
+        "nvidia-mistral-large4", "--effort", "max", "--prompt", prompt]))
+    assert len(line.encode()) <= ft.TTY_LINE_MAX, len(line.encode())
+
+
+def test_overlong_launch_line_fails_loudly_not_silently(tmp_path, monkeypatch):
+    monkeypatch.setenv("FA_NOTIFY_SINK", str(tmp_path / "sink.jsonl"))
+    monkeypatch.setattr(ft, "_kit_detect", lambda env: "none")  # a typed surface, not herdr
+    with pytest.raises(RuntimeError, match="1024"):
+        ft._open_terminal_window(["/bin/launcher", "--prompt", "x" * 1100], cwd=str(tmp_path))
 
 
 def test_manual_prompt_arms_watcher(tmp_path, monkeypatch, capsys):

@@ -192,10 +192,87 @@ def test_auto_launch_from_desktop_parent_falls_back_announced(tmp_path, monkeypa
     auto_env(tmp_path, monkeypatch, sink)
     surface_env(monkeypatch)
     monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "claude-desktop-3p")
+    # hermetic: /usr/bin:/bin has no `hc`, so Herdr is genuinely undetectable here regardless
+    # of the machine's ~/.local/bin/hc (which this Mac has)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
     assert ft.main(["auto", pkg.takeover_id]) == 0
     kit = kit_lines(sink)
     assert len(kit) == 1 and kit[0]["surface"] == "terminal"
     assert "FELL_BACK desktop terminal" in capsys.readouterr().err
+
+
+def test_auto_launch_from_desktop_parent_prefers_detectable_herdr(tmp_path, monkeypatch, capsys):
+    """Desktop parent + Herdr detectable on the device -> the fallback opens a Herdr tab
+    (user 2026-12-16: Terminal only when Herdr is not installed)."""
+    pkg, _ = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    surface_env(monkeypatch)
+    make_hc(tmp_path, monkeypatch)  # hc resolvable via FA_HC_BIN; also sets HC_TERMINAL_ID
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "claude-desktop-3p")  # after make_hc
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    kit = kit_lines(sink)
+    assert len(kit) == 1, records(sink)
+    assert kit[0]["surface"] == "herdr"
+    assert "FELL_BACK desktop herdr" in capsys.readouterr().err
+
+
+def test_auto_launch_from_desktop_parent_without_herdr_falls_back_terminal(tmp_path, monkeypatch, capsys):
+    """No Herdr on the device (no FA_HC_BIN override, no hc on a pinned PATH, none under the
+    tmp HOME) -> Terminal stays the default. Not every free-agents user has Herdr installed."""
+    pkg, _ = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    surface_env(monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "claude-desktop-3p")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    kit = kit_lines(sink)
+    assert len(kit) == 1, records(sink)
+    assert kit[0]["surface"] == "terminal"
+    assert "FELL_BACK desktop terminal" in capsys.readouterr().err
+
+
+def test_auto_launch_from_desktop_parent_bad_hc_override_falls_back_terminal(tmp_path, monkeypatch, capsys):
+    """A set-but-broken FA_HC_BIN must NOT pick herdr (the kit would abort exit 2, opening
+    nothing): report it and take the Terminal route instead."""
+    pkg, _ = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    surface_env(monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "claude-desktop-3p")
+    bad = tmp_path / "not-executable-hc"
+    bad.write_text("#!/bin/sh\nexit 0\n")  # never chmod +x
+    monkeypatch.setenv("FA_HC_BIN", str(bad))
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    kit = kit_lines(sink)
+    assert len(kit) == 1, records(sink)
+    assert kit[0]["surface"] == "terminal"
+    err = capsys.readouterr().err
+    assert "FELL_BACK desktop terminal" in err
+    assert "not an executable file" in err
+
+
+def test_auto_launch_from_desktop_parent_hc_via_home_fallback(tmp_path, monkeypatch, capsys):
+    """hc found only via the ~/.local/bin fallback (a launchd-style PATH has neither): the
+    resolved bin must reach the kit (SPAWN_HC_BIN), or the kit's herdr route falls back to
+    Terminal and the tab opens in the wrong app."""
+    pkg, _ = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    surface_env(monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "claude-desktop-3p")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("HC_TERMINAL_ID", "t1")  # the kit resolves the tab id; NOT the bin
+    hc = tmp_path / "home" / ".local" / "bin" / "hc"
+    hc.parent.mkdir(parents=True)
+    hc.write_text(HC_LIVE_STUB)
+    hc.chmod(0o755)
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    kit = kit_lines(sink)
+    assert len(kit) == 1, records(sink)
+    assert kit[0]["surface"] == "herdr"
+    assert "FELL_BACK desktop herdr" in capsys.readouterr().err
 
 
 # ---- 2c: each rewired opener produces exactly one kit sink line, cwd realpath'd -------
@@ -301,6 +378,7 @@ def test_takeover_passes_realpath_cwd_to_kit(tmp_path, monkeypatch):
     sink = tmp_path / "sink.jsonl"
     auto_env(tmp_path, monkeypatch, sink)
     surface_env(monkeypatch)
+    monkeypatch.setattr(ft, "TTY_LINE_MAX", 10**6)  # pytest's long tmp path, not under test here
     assert ft.main(["auto", pkg.takeover_id]) == 0
     kit = kit_lines(sink)
     assert len(kit) == 1 and kit[0]["cwd"] == str(real)

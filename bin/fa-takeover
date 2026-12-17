@@ -83,9 +83,17 @@ RESUME_TEXT = ("⚠️ free-agents: the source session {src8} hit its budget wal
                "your inbox watcher running (re-arm if it ended): {arm}")
 
 # 0.76.0: the successor arms its inbox watcher ONCE at launch (replaces the lineage Stop hook)
+# 0.85.2: the stand-down it wakes for must be verified against the source transcript TAIL —
+# mid-transcript evidence proves the decision, never that the source can still act (incident
+# 2026-12-16, mp-0-12-tui: the source walled again after sending its stand-down).
+# 0.86.1: the verify-source rule lives in standdown_text (it arrives WITH the stand-down). It
+# was also in this sentence, which pushed the typed Terminal line past the tty's 1024-byte
+# canonical limit (MAX_CANON): the line was cut mid-quote and every takeover window hung.
 ARM_SENTENCE = (" Before anything else, start your lineage inbox watcher with run_in_background "
-                "(it wakes you if the source session sends you a delta, a stand-down or a "
-                "resume): {arm}")
+                "(wakes you on a delta, stand-down or resume): {arm}")
+
+# macOS tty canonical mode truncates a typed line at 1024 bytes; leave headroom for `cd … && `.
+TTY_LINE_MAX = 1000
 
 
 def _root() -> Path:
@@ -383,14 +391,29 @@ def _open_terminal_window(argv: list, window_title=None, cwd=None, herdr_space=N
     sink = os.environ.get("FA_NOTIFY_SINK") or None  # an EMPTY sink is unset (env -i passthrough)
     cwd_r = os.path.realpath(cwd) if cwd else None  # K5a: realpath'd before the kit sees it
     detected = _kit_detect(os.environ)
+    fb_hc = None
     if herdr_space and hc_bin:
         surface = "herdr"  # the manifest says the source lived in a Herdr tab
     elif detected == "desktop":
-        surface = "terminal"
-        print("fa-takeover: FELL_BACK desktop terminal draft-not-sent "
-              "(the Desktop draft rung is K5b)", file=sys.stderr)
+        # Desktop cannot host the successor (the draft rung is K5b): prefer a Herdr tab
+        # when Herdr is detectable on this device, else the old Terminal default (user
+        # 2026-12-16). A set-but-broken FA_HC_BIN falls back to Terminal, never aborts.
+        try:
+            fb_hc = fa_capture.resolve_hc_bin()
+        except ValueError as e:
+            print(f"fa-takeover: {e} — opening a Terminal window instead", file=sys.stderr)
+        if fb_hc:
+            surface = "herdr"
+            print("fa-takeover: FELL_BACK desktop herdr draft-not-sent "
+                  "(the Desktop draft rung is K5b)", file=sys.stderr)
+        else:
+            surface = "terminal"
+            print("fa-takeover: FELL_BACK desktop terminal draft-not-sent "
+                  "(the Desktop draft rung is K5b)", file=sys.stderr)
     else:
         surface = "auto"
+    if fb_hc and not hc_bin:
+        hc_bin = fb_hc  # the kit's herdr route needs SPAWN_HC_BIN (exported below)
     clean = {k: v for k, v in os.environ.items() if k not in SESSION_IDENTITY_VARS}
     if sink is not None:
         clean["SPAWN_SINK"] = sink
@@ -408,6 +431,11 @@ def _open_terminal_window(argv: list, window_title=None, cwd=None, herdr_space=N
             rec["window_title"] = window_title
         with open(sink, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec) + "\n")
+    typed = len(shlex.join(["cd", cwd_r or os.getcwd()]).encode()) + 4 + \
+        len(shlex.join(argv).encode())
+    if surface != "herdr" and typed > TTY_LINE_MAX:  # herdr/wezterm pass argv, not typed keys
+        raise RuntimeError(f"launch line is {typed} bytes > {TTY_LINE_MAX}: Terminal would "
+                           "truncate it at 1024 and hang on an open quote — shorten the prompt")
     args = [str(SPAWN_SH), "open", "--surface", surface,
             "--cwd", cwd_r or os.path.realpath(os.getcwd()),
             "--title", window_title or "fa-takeover"]

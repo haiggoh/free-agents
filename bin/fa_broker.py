@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+"""Broker CLI and LiteLLM callback wiring for the Increment 2 Desktop broker
+(plan 2026-12-15-increment-2-desktop-broker-PLAN, Task 1.7).
+
+Subcommands: start [--port N] [--strict-free], stop, status, render-entry --out FILE.
+
+Process control is ALWAYS by the recorded pid + procStart (ps lstart, the
+server_holders.py:63 recipe) — never by name or port band, because the
+4141-4190 band runs live sessions. State file: $FA_BROKER_STATE_DIR/state.json
+(default ~/.local/state/free-agents/broker). The broker binds 127.0.0.1 only
+and refuses any port in the forbidden band.
+
+Env vars: FA_BROKER_STATE_DIR, FA_BROKER_LITELLM_CMD (test stub), FA_BROKER_HOTSWAP
+(local-route preparation script), FA_BROKER_CATALOG, FA_BROKER_DEFAULT_ENTRY,
+FA_BROKER_PORT_MIN / FA_BROKER_PORT_MAX (forbidden band, default 4141/4190),
+FA_BROKER_HELPER (credential helper, default joyia-keyswitch-helper; a missing or failing
+helper aborts start with exit 2), FA_BROKER_STOP_GRACE_S (seconds `stop` waits after SIGTERM
+before SIGKILL, default 5; invalid aborts with exit 2), LA_API_KEYS_DIR (provider key
+directory, default ~/.api_keys).
+
+Exit codes: 0 ok, 1 refused/failed at runtime (a broker already running, the proxy died or
+survived SIGKILL), 2 usage or configuration error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import time
+from dataclasses import asdict
+from pathlib import Path
+from typing import Mapping
+
+BIN = Path(__file__).resolve().parent
+if __package__ in (None, ""):
+    sys.path.insert(0, str(BIN))
+
+from fa_broker_admission import admit, count_tokens_reply  # noqa: E402
+from fa_broker_binding import Binder  # noqa: E402
+from fa_broker_ledger import record  # noqa: E402
+from fa_broker_routes import Route, load_routes, route_name  # noqa: E402
+from fa_broker_security import check_inbound  # noqa: E402
+
+FORBIDDEN_MIN = int(os.environ.get("FA_BROKER_PORT_MIN", "4141"))
+FORBIDDEN_MAX = int(os.environ.get("FA_BROKER_PORT_MAX", "4190"))
+MAX_BODY = 64 * 1024 * 1024
+
+
+def state_dir() -> Path:
+    return Path(os.environ.get("FA_BROKER_STATE_DIR", str(Path.home() / ".local/state/free-agents/broker")))
+
+
+def proc_start(pid: int) -> str:
+    """ps lstart of a pid, locale-stable and whitespace-normalized (handover-verify.sh:107 recipe)."""
+    out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return re.sub(r"\s+", "_", out.strip())
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def free_port_outside_band() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    if FORBIDDEN_MIN <= port <= FORBIDDEN_MAX:
+        return free_port_outside_band()
+    return port
+
+
+def _prepare_local_routes(catalog: Mapping, routes: list[Route]) -> list[str]:
+    """Local (on-disk) catalog entries are landed via the hotswap script, which prints
+    SUCCESS_PORT=/DISPATCH_MODEL= without launching any claude engine. Returns warnings."""
+    warnings: list[str] = []
+    hotswap = os.environ.get("FA_BROKER_HOTSWAP")
+    for entry in catalog.get("order", []):
+        if not isinstance(entry, Mapping) or entry.get("kind") != "local":
+            continue
+        model = str(entry.get("model") or entry.get("id") or "")
+        if not hotswap or not model:
+            warnings.append(f"local entry {model!r} skipped (no FA_BROKER_HOTSWAP)")
+            continue
+        proc = subprocess.run([hotswap, model], capture_output=True, text=True, timeout=120)
+        m = re.search(r"SUCCESS_PORT=(\d+)", proc.stdout)
+        if not m:
+            warnings.append(f"local entry {model!r}: hotswap failed: {proc.stderr.strip()[:120]}")
+            continue
+        port = int(m.group(1))
+        routes.append(Route(
+            name=route_name(str(entry.get("id") or model)),
+            label=str(entry.get("display") or entry.get("id") or model),
+            kind="free",
+            upstream=f"http://127.0.0.1:{port}",
+            window=entry.get("context_window"),
+        ))
+    return warnings
+
+
+def _write_config(state: Path, routes: list[Route], paid_base_url: str) -> Path:
+    cfg = state / "config.yaml"
+    lines = ["model_list:"]
+    for r in routes:
+        lines.append(f"  - model_name: {r.name}")
+        lines.append("    litellm_params:")
+        if r.kind == "free" and r.upstream.startswith("http"):
+            # a hotswap-prepared local server: loopback Anthropic-Messages endpoint
+            lines.append("      model: anthropic/local")
+            lines.append(f"      api_base: {r.upstream}")
+            lines.append("      api_key: local-no-key")
+        elif r.kind == "free":
+            lines.append(f"      model: {r.upstream}")
+            provider = r.upstream.split("/", 1)[0].upper()
+            lines.append(f"      api_key: os.environ/{provider}_API_KEY")
+        else:
+            lines.append(f"      model: anthropic/{r.name}")
+            lines.append(f"      api_base: {paid_base_url}")
+            lines.append("      api_key: os.environ/JOYIA_DESKTOP_KEY")
+    lines += [
+        "litellm_settings:",
+        "  drop_params: true",
+        "  callbacks: [fa_broker.broker_hooks]",
+        "general_settings:",
+        "  master_key: os.environ/FA_BROKER_KEY",
+    ]
+    # LiteLLM loads callback modules relative to the config file: link (never copy) this module,
+    # so its sibling imports resolve through the REAL bin/ (same recipe as remote-session.sh:1553)
+    link = state / "fa_broker.py"
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    link.symlink_to(BIN / "fa_broker.py")
+    cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return cfg
+
+
+def _joyia_key_env() -> dict:
+    """Child env gets the JoyIA desktop key from the helper (value never printed/logged)."""
+    env = dict(os.environ)
+    helper = os.environ.get("FA_BROKER_HELPER", "joyia-keyswitch-helper")
+    try:
+        proc = subprocess.run([helper, "desktop"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"credential helper {helper!r} could not run ({exc.__class__.__name__}); set FA_BROKER_HELPER") from exc
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise RuntimeError(f"credential helper {helper!r} failed (exit {proc.returncode}) or printed nothing")
+    env["JOYIA_DESKTOP_KEY"] = proc.stdout.strip()
+    keys_dir = Path(os.environ.get("LA_API_KEYS_DIR") or Path.home() / ".api_keys")  # the repo-wide override
+    for r_provider in ("NVIDIA", "GEMINI", "GROQ", "MISTRAL"):
+        keyfile = keys_dir / r_provider.lower()
+        if keyfile.exists():
+            env[f"{r_provider}_API_KEY"] = keyfile.read_text().strip()
+    return env
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    existing = state_dir() / "state.json"
+    if existing.exists():  # M-B finding 1: a second start used to overwrite this and orphan the first proxy
+        prev = json.loads(existing.read_text(encoding="utf-8"))
+        if pid_alive(int(prev["pid"])) and proc_start(int(prev["pid"])) == prev.get("proc_start"):
+            print(f"fa-broker: already running (pid {prev['pid']}, port {prev['port']}); run `fa-broker stop` first", file=sys.stderr)
+            return 1
+    port = args.port or free_port_outside_band()
+    if FORBIDDEN_MIN <= port <= FORBIDDEN_MAX:
+        print(f"fa-broker: refusing port {port}: inside the live-session band {FORBIDDEN_MIN}-{FORBIDDEN_MAX}", file=sys.stderr)
+        return 2
+    try:  # before anything is prepared or written: a missing/failing helper must leave no half-started broker
+        child_env = _joyia_key_env()
+    except RuntimeError as exc:
+        print(f"fa-broker: {exc}", file=sys.stderr)
+        return 2
+    catalog_path = Path(args.catalog or os.environ.get("FA_BROKER_CATALOG", str(BIN.parent / "config" / "dispatch-preferences.json")))
+    default_path = Path(args.default or os.environ.get("FA_BROKER_DEFAULT_ENTRY", ""))
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    default_entry = json.loads(default_path.read_text(encoding="utf-8")) if default_path and default_path.exists() else {}
+    routes = load_routes(catalog)
+    warnings = _prepare_local_routes(catalog, routes)
+    state = state_dir()
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(state, 0o700)  # M-B finding 8: holds the broker key, the ledger and the proxy log
+    key_file = state / "broker.key"
+    existing = key_file.read_text().strip() if key_file.exists() else ""
+    if existing:
+        broker_key = existing  # reuse: an installed Desktop entry embeds this key (rotation = delete broker.key)
+    else:
+        broker_key = secrets.token_urlsafe(32)
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.write(fd, (broker_key + "\n").encode())
+        os.close(fd)
+    os.chmod(key_file, 0o600)
+    paid_base = str(default_entry.get("inferenceGatewayBaseUrl", ""))
+    cfg = _write_config(state, routes, paid_base)
+    free_routes = [r for r in routes if r.kind == "free"]
+    runtime = {
+        "routes": [asdict(r) for r in routes],
+        "strict_free": bool(args.strict_free),
+        "aux_free_route": free_routes[0].name if free_routes else None,
+        "key_file": str(key_file),
+        "ledger": str(state / "ledger.jsonl"),
+    }
+    runtime_path = state / "runtime.json"
+    fd = os.open(runtime_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.write(fd, (json.dumps(runtime, indent=2) + "\n").encode())
+    os.close(fd)
+    litellm_cmd = os.environ.get("FA_BROKER_LITELLM_CMD", "litellm")
+    argv = [litellm_cmd, "--config", str(cfg), "--port", str(port), "--host", "127.0.0.1"]
+    child_env["FA_BROKER_STATE_DIR"] = str(state)
+    child_env["FA_BROKER_KEY"] = broker_key  # LiteLLM master_key: its own auth layer in front of the hook
+    log_fd = os.open(state / "litellm.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.fchmod(log_fd, 0o600)  # a log left by an older run keeps its old mode otherwise
+    try:
+        proc = subprocess.Popen(argv, env=child_env, stdout=log_fd, stderr=log_fd)
+    finally:
+        os.close(log_fd)  # the child holds its own copy
+    try:
+        proc.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        pass  # still running half a second in: the normal case
+    else:
+        print(f"fa-broker: the proxy exited immediately (code {proc.returncode}); see {state / 'litellm.log'}", file=sys.stderr)
+        return 1
+    state_file = state / "state.json"
+    state_file.write_text(json.dumps({
+        "pid": proc.pid,
+        "port": port,
+        "proc_start": proc_start(proc.pid),
+        "key_file": str(key_file),
+        "started_at": time.time(),
+        "strict_free": bool(args.strict_free),
+        "warnings": warnings,
+    }, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"status": "started", "pid": proc.pid, "port": port, "strict_free": bool(args.strict_free)}))
+    return 0
+
+
+def _wait_dead(pid: int, seconds: float) -> bool:
+    deadline = time.time() + seconds
+    while pid_alive(pid) and time.time() < deadline:
+        time.sleep(0.1)
+    return not pid_alive(pid)
+
+
+def cmd_stop(args: argparse.Namespace) -> int:
+    try:  # an explicit override that is set but invalid aborts loudly, before anything is touched
+        grace = float(os.environ.get("FA_BROKER_STOP_GRACE_S", "5"))
+        if grace < 0:
+            raise ValueError
+    except ValueError:
+        print(f"fa-broker: FA_BROKER_STOP_GRACE_S must be a non-negative number, got {os.environ['FA_BROKER_STOP_GRACE_S']!r}", file=sys.stderr)
+        return 2
+    state_file = state_dir() / "state.json"
+    if not state_file.exists():
+        print(json.dumps({"status": "no-broker"}))
+        return 0
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    pid = int(state["pid"])
+    if not pid_alive(pid) or proc_start(pid) != state.get("proc_start"):
+        # stale state: signal NOTHING (pid may have been recycled)
+        state_file.unlink()
+        print(json.dumps({"status": "stale", "pid": pid, "signalled": False}))
+        return 0
+    os.kill(pid, signal.SIGTERM)
+    status = "stopped"
+    if not _wait_dead(pid, grace):
+        # M-B finding 2: identity was verified above, so escalating is safe; never report a survivor as stopped
+        os.kill(pid, signal.SIGKILL)
+        status = "killed"
+        if not _wait_dead(pid, 2):
+            print(f"fa-broker: pid {pid} survived SIGKILL; state kept so `stop` can be retried", file=sys.stderr)
+            return 1
+    state_file.unlink()
+    print(json.dumps({"status": status, "pid": pid, "signalled": True}))
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    state_file = state_dir() / "state.json"
+    if not state_file.exists():
+        print(json.dumps({"status": "no-broker"}))
+        return 0
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    pid = int(state["pid"])
+    running = pid_alive(pid) and proc_start(pid) == state.get("proc_start")
+    print(json.dumps({"status": "running" if running else "stale", "pid": pid, "port": state["port"]}))
+    return 0 if running else 1
+
+
+def cmd_render_entry(args: argparse.Namespace) -> int:
+    from fa_broker_entry import main as entry_main
+
+    key_file = Path(args.key_file) if args.key_file else state_dir() / "broker.key"
+    if not key_file.exists():
+        state = state_dir()
+        state.mkdir(parents=True, exist_ok=True)
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.write(fd, (secrets.token_urlsafe(32) + "\n").encode())
+        os.close(fd)
+    argv = [
+        "--catalog", args.catalog or os.environ.get("FA_BROKER_CATALOG", str(BIN.parent / "config" / "dispatch-preferences.json")),
+        "--default", args.default or os.environ.get("FA_BROKER_DEFAULT_ENTRY", ""),
+        "--base-url", args.base_url,
+        "--key-file", str(key_file),
+        "--cred-kind", args.cred_kind,
+        "--out", args.out,
+    ]
+    return entry_main(argv)
+
+
+def handle_request(headers: Mapping[str, str], body: Mapping, path: str, *, routes: dict, binder: Binder, strict_free: bool, broker_key: str, ledger_path: Path, credential_verified: bool = False) -> dict:
+    """Compose the Phase-1 modules into one decision. Returns a JSON-able dict:
+    {"action": "forward"|"refuse"|"count_tokens", "status", "body"?, "headers"?, "route", "reason"}."""
+    raw_len = len(json.dumps(body))
+    verdict = check_inbound(headers, broker_key, raw_len, MAX_BODY, credential_verified=credential_verified)
+    if verdict is not None:
+        status, text = verdict
+        record(ledger_path, ts=time.time(), session_id=headers.get("x-claude-code-session-id"), model=str(body.get("model")), route="", kind="refused", served_by="", in_tokens=None, out_tokens=None, status=status)
+        return {"action": "refuse", "status": status, "body": {"error": {"message": text}}, "route": "", "reason": "inbound"}
+    session_id = headers.get("x-claude-code-session-id")
+    model = str(body.get("model", ""))
+    decision = binder.route_for(model, session_id, body, routes, strict_free)
+    if decision.route is None:
+        record(ledger_path, ts=time.time(), session_id=session_id, model=model, route="", kind="refused", served_by="", in_tokens=None, out_tokens=None, status=decision.status or 400)
+        return {"action": "refuse", "status": decision.status or 400, "body": {"error": {"message": f"refused: {decision.reason}"}}, "route": "", "reason": decision.reason}
+    if path.split("?")[0].endswith("/count_tokens") and decision.route.kind == "free":
+        reply = count_tokens_reply(body)
+        record(ledger_path, ts=time.time(), session_id=session_id, model=model, route=decision.route.name, kind=decision.route.kind, served_by=decision.route.upstream, in_tokens=reply["input_tokens"], out_tokens=None, status=200)
+        return {"action": "count_tokens", "status": 200, "body": reply, "route": decision.route.name, "reason": decision.reason}
+    fit = admit(decision.route, body, session_id)
+    if fit is not None:
+        status, text = fit
+        record(ledger_path, ts=time.time(), session_id=session_id, model=model, route=decision.route.name, kind=decision.route.kind, served_by="", in_tokens=None, out_tokens=None, status=status)
+        return {"action": "refuse", "status": status, "body": {"error": {"message": text}}, "route": decision.route.name, "reason": "admission"}
+    # M-B finding 3: NOT recorded here. A forwarded request's row is written when the upstream has answered
+    # (BrokerHooks.async_log_success_event / async_log_failure_event, or the count_tokens front), so its status
+    # and usage are the outcome. These are the facts the later row needs; the hook stashes them in the request.
+    # No client headers are forwarded at all: LiteLLM builds its own upstream request from the deployment config
+    # (M-B finding 4's proposed fix would have FORWARDED them). The planted-key e2e test guards that.
+    ctx = {"session_id": session_id, "model": model, "route": decision.route.name, "kind": decision.route.kind, "served_by": decision.route.upstream}
+    return {"action": "forward", "status": 200, "route": decision.route.name, "reason": decision.reason, "ledger": ctx}
+
+
+def _usage_of(response) -> tuple:
+    """(input_tokens, output_tokens) from an Anthropic-shaped dict or a LiteLLM response object; None when absent."""
+    usage = response.get("usage") if isinstance(response, dict) else getattr(response, "usage", None)
+
+    def pick(*names):
+        for name in names:
+            value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+        return None
+
+    return pick("input_tokens", "prompt_tokens"), pick("output_tokens", "completion_tokens")
+
+
+try:  # litellm is only present inside the proxy venv; the CLI and tests run without it
+    from litellm.integrations.custom_logger import CustomLogger
+except Exception:  # pragma: no cover
+    CustomLogger = object  # type: ignore
+
+
+class BrokerHooks(CustomLogger):  # wired via callbacks: [fa_broker.broker_hooks] in config.yaml
+    """LiteLLM callback: every request goes through handle_request().
+
+    The runtime (routes, strict-free, key, ledger) is read lazily from runtime.json in
+    $FA_BROKER_STATE_DIR, written by `fa-broker start`; ONE Binder lives for the process so
+    session bindings persist across requests."""
+
+    def __init__(self):
+        if CustomLogger is not object:
+            super().__init__()
+        self._rt = None
+        self._binder = Binder()
+
+    def _runtime(self):
+        if self._rt is None:
+            rt = json.loads((state_dir() / "runtime.json").read_text(encoding="utf-8"))
+            routes = {r["name"]: Route(**r) for r in rt["routes"]}
+            aux = routes.get(rt["aux_free_route"]) if rt.get("aux_free_route") else None
+            self._binder = Binder(aux_free_route=aux)
+            key = Path(rt["key_file"]).read_text(encoding="utf-8").strip()
+            self._rt = (routes, bool(rt["strict_free"]), key, Path(rt["ledger"]))
+        return self._rt
+
+    async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):  # signature: litellm/proxy/utils.py:3965
+        routes, strict_free, key, ledger = self._runtime()
+        request = data.get("proxy_server_request") or {}
+        headers = {str(k).lower(): str(v) for k, v in (request.get("headers") or {}).items()}
+        body = {k: data[k] for k in ("model", "messages", "max_tokens", "stream", "tools") if k in data}
+        # LiteLLM's master_key layer (FA_BROKER_KEY) authenticated this request before the hook runs
+        result = handle_request(headers, body, str(request.get("url", "")), routes=routes, binder=self._binder,
+                                strict_free=strict_free, broker_key=key, ledger_path=ledger, credential_verified=True)
+        if result["action"] == "refuse":
+            from fastapi import HTTPException
+
+            raise HTTPException(status_code=result["status"], detail=result["body"]["error"]["message"])
+        data["model"] = result["route"]  # a bound session's paid name is rewritten to its free route
+        # read back by the outcome hooks below. For /v1/messages LiteLLM keeps ITS bookkeeping in "litellm_metadata"
+        # (litellm_pre_call_utils.py: LITELLM_METADATA_ROUTES); plain "metadata" is the provider-facing field, so a
+        # stash there would never reach the callbacks and could be forwarded upstream as the provider's `metadata`.
+        data.setdefault("litellm_metadata", {})["fa_broker"] = result["ledger"]
+        return data
+
+    def _record_outcome(self, kwargs, status, response) -> None:
+        """M-B finding 3: the ONE ledger row of a forwarded request, written once the upstream has answered."""
+        params = kwargs.get("litellm_params") or {}
+        ctx = None
+        for holder in (params.get("litellm_metadata"), params.get("metadata"), kwargs.get("litellm_metadata"), kwargs.get("metadata")):
+            if isinstance(holder, dict) and holder.get("fa_broker"):
+                ctx = holder["fa_broker"]
+                break
+        if not ctx:
+            return  # not a forwarded request of ours (a refusal was already ledgered before the call)
+        tokens_in, tokens_out = _usage_of(response)
+        record(self._runtime()[3], ts=time.time(), status=status, in_tokens=tokens_in, out_tokens=tokens_out, **ctx)
+
+    async def async_log_success_event(self, kwargs, response_obj, start_time, end_time):
+        self._record_outcome(kwargs, 200, response_obj)
+
+    async def async_log_failure_event(self, kwargs, response_obj, start_time, end_time):
+        status = getattr(kwargs.get("exception") or response_obj, "status_code", None)
+        self._record_outcome(kwargs, status if isinstance(status, int) else 500, None)
+
+
+broker_hooks = BrokerHooks()
+
+
+def _install_count_tokens_front(hooks: BrokerHooks) -> None:  # pragma: no cover - needs the litellm proxy
+    """POST /v1/messages/count_tokens never runs LiteLLM's pre-call hooks (anthropic_endpoints/
+    endpoints.py: _count_tokens goes straight to count_request_tokens), so a callback cannot answer
+    it locally. Insert a route IN FRONT of LiteLLM's own: free routes are answered here from the
+    local estimator, every other request is delegated to LiteLLM's handler unchanged."""
+    from fastapi import Depends, HTTPException, Request, Response
+    from fastapi.routing import APIRoute
+    from litellm.proxy.anthropic_endpoints.endpoints import count_tokens as litellm_count_tokens
+    from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
+    from litellm.proxy.proxy_server import app
+
+    async def count_tokens_front(request: Request, fastapi_response: Response, user_api_key_dict=Depends(user_api_key_auth)):
+        routes, strict_free, key, ledger = hooks._runtime()
+        body = await request.json()  # Starlette caches the body, so the delegate can still read it
+        headers = {k.lower(): v for k, v in request.headers.items()}
+        result = handle_request(headers, body, request.url.path, routes=routes, binder=hooks._binder,
+                                strict_free=strict_free, broker_key=key, ledger_path=ledger, credential_verified=True)
+        if result["action"] == "refuse":
+            raise HTTPException(status_code=result["status"], detail=result["body"]["error"]["message"])
+        if result["action"] == "count_tokens":
+            return result["body"]
+        # delegated to LiteLLM, whose hooks never fire for this endpoint: record the outcome here
+        try:
+            out = await litellm_count_tokens(request, fastapi_response, user_api_key_dict)
+        except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            record(ledger, ts=time.time(), status=status if isinstance(status, int) else 500, in_tokens=None, out_tokens=None, **result["ledger"])
+            raise
+        tokens = out.get("input_tokens") if isinstance(out, dict) else None
+        record(ledger, ts=time.time(), status=200, in_tokens=tokens if isinstance(tokens, int) else None, out_tokens=None, **result["ledger"])
+        return out
+
+    # `from __future__ import annotations` made these strings that FastAPI cannot resolve from this
+    # function's local imports (it then reads them as query params): bind the real classes
+    count_tokens_front.__annotations__.update(request=Request, fastapi_response=Response)
+    app.router.routes.insert(0, APIRoute("/v1/messages/count_tokens", count_tokens_front, methods=["POST"]))
+
+
+if CustomLogger is not object and os.environ.get("FA_BROKER_STATE_DIR"):  # only inside the broker's proxy process
+    # M-B finding 6: deliberately NO try/except. A front that failed to install would let count_tokens fall
+    # through to LiteLLM's own handler and reach an upstream; a failure here aborts the proxy boot instead.
+    _install_count_tokens_front(broker_hooks)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="fa-broker",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sub = ap.add_subparsers(dest="command", required=True)
+    p_start = sub.add_parser("start", help="start the broker on 127.0.0.1 (port outside 4141-4190)")
+    p_start.add_argument("--port", type=int, default=4135, help="port; default 4135 (fixed so an installed Desktop entry keeps its base-url across restarts); 0 = pick a free one outside the band")
+    p_start.add_argument("--strict-free", action="store_true", help="refuse unbound paid requests instead of sending them to JoyIA")
+    p_start.add_argument("--catalog", default=None)
+    p_start.add_argument("--default", default=None)
+    sub.add_parser("stop", help="stop the broker by its recorded pid + procStart only")
+    sub.add_parser("status", help="print broker state")
+    p_re = sub.add_parser("render-entry", help="render the configLibrary entry")
+    p_re.add_argument("--out", required=True)
+    p_re.add_argument("--base-url", default="http://127.0.0.1:4170")
+    p_re.add_argument("--cred-kind", default="static")
+    p_re.add_argument("--catalog", default=None)
+    p_re.add_argument("--default", default=None)
+    p_re.add_argument("--key-file", default=None)
+    args = ap.parse_args(argv)
+    if args.command == "start":
+        return cmd_start(args)
+    if args.command == "stop":
+        return cmd_stop(args)
+    if args.command == "status":
+        return cmd_status(args)
+    if args.command == "render-entry":
+        return cmd_render_entry(args)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
