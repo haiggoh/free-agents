@@ -40,6 +40,15 @@ Flags:
   --enable-mcp            Enable MCP tools in blind-trust auto mode (sets LA_ENABLE_MCP=1)
   --temperature VALUE     Set sampling temperature 0.0-2.0 (passed to Rapid-MLX as --default-temperature)
   --inventory             Print session-capable local models as TSV for the picker, then exit
+  [claude-flags…]         After the alias/effort, flags go to claude verbatim (a leading --
+                          is dropped): -r/--resume [id], -c/--continue, --fork-session,
+                          --session-id <uuid>, -n/--name <name>, --add-dir <dirs…>,
+                          -w/--worktree [name], --from-pr [value], --agent <agent>,
+                          -d/--debug [filter], --verbose. Refused - the launcher sets these
+                          itself: --model, --settings, --permission-mode, --tools,
+                          --system-prompt(-file), --append-system-prompt(-file),
+                          --strict-mcp-config, --mcp-config, --plugin-dir,
+                          --dangerously-skip-permissions. Resume is folder-scoped.
 
 Environment (set by csl or caller):
   LA_AUTO_MODE=1                    Enable auto mode (permission-mode=auto)
@@ -84,6 +93,7 @@ la_load_config || exit 2
 # ---- argument parsing (BEFORE any work — --help must never launch anything) ----
 ALIAS=""
 EFFORT_OVERRIDE=""
+CLAUDE_PASSTHRU=()
 DRY_RUN=0
 INVENTORY=0
 LA_TEMPERATURE=""
@@ -100,10 +110,32 @@ while [[ $# -gt 0 ]]; do
         --inventory)      INVENTORY=1; shift ;;
         --temperature)    [[ $# -ge 2 ]] || { echo "local-session.sh: --temperature needs a value (0.0-2.0)" >&2; exit 2; }
                           LA_TEMPERATURE="$2"; shift 2 ;;
-        -?*)              echo "local-session.sh: unrecognised option: $1; use --help" >&2; exit 2 ;;
-        *)                if [[ -z "$ALIAS" ]]; then ALIAS="$1"; else EFFORT_OVERRIDE="$1"; fi; shift ;;
+        --)               shift; if [[ $# -gt 0 ]]; then CLAUDE_PASSTHRU=("$@"); fi; break ;;
+        -?*)              if [[ -z "$ALIAS" ]]; then
+                              echo "local-session.sh: unrecognised option: $1; use --help" >&2; exit 2
+                          fi
+                          # After the alias, an unrecognised flag is a claude flag: forward
+                          # everything that remains (the launcher's gate vets it).
+                          CLAUDE_PASSTHRU=("$@"); break ;;
+        *)                if [[ -z "$ALIAS" ]]; then ALIAS="$1"
+                          elif [[ -z "$EFFORT_OVERRIDE" ]]; then
+                              case "$1" in
+                                  low|medium|high|xhigh|max) EFFORT_OVERRIDE="$1" ;;
+                                  *) CLAUDE_PASSTHRU=("$@"); break ;;
+                              esac
+                          else
+                              CLAUDE_PASSTHRU=("$@"); break
+                          fi
+                          shift ;;
     esac
 done
+
+# Refuse launcher-owned claude flags HERE too, so a dry run never plans a launch the
+# gate would reject (the launcher runs the same gate again at exec time).
+if [ ${#CLAUDE_PASSTHRU[@]} -gt 0 ]; then
+    . "$SCRIPT_DIR/fa-claude-flags.sh"
+    fa_claude_flags_check local-session ${CLAUDE_PASSTHRU[@]+"${CLAUDE_PASSTHRU[@]}"} || exit $?
+fi
 
 # Validate temperature if provided
 if [[ -n "$LA_TEMPERATURE" ]]; then
@@ -269,10 +301,19 @@ if [[ $DRY_RUN -eq 1 ]]; then
     echo "MCPs: $([ "${LA_ENABLE_MCP:-0}" = "1" ] && echo "ENABLED" || echo "DISABLED")"
     echo "Temperature   : ${LA_TEMPERATURE:-<model default>}"
     echo "Launcher: $SCRIPT_DIR/launch-claude-agent.sh"
+    if [ "${#CLAUDE_PASSTHRU[@]}" -gt 0 ]; then
+        printf 'claude flags :'
+        for _claude_flag in ${CLAUDE_PASSTHRU[@]+"${CLAUDE_PASSTHRU[@]}"}; do
+            printf ' %q' "$_claude_flag"
+        done
+        printf '\n'
+    else
+        echo "claude flags : (none)"
+    fi
     exit 0
 fi
 
 # Direct launch - delegate to launch-claude-agent.sh
 # LA_TEMPERATURE (exported above) reaches the launcher and hotswap through the environment; the
 # launcher takes its options only BEFORE the alias, so it is not appended to this argv.
-exec "$SCRIPT_DIR/launch-claude-agent.sh" "$ALIAS" "${LA_EFFORT[$ALIAS]}"
+exec "$SCRIPT_DIR/launch-claude-agent.sh" "$ALIAS" "${LA_EFFORT[$ALIAS]}" ${CLAUDE_PASSTHRU[@]+"${CLAUDE_PASSTHRU[@]}"}
