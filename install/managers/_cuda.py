@@ -470,7 +470,8 @@ class CudaExtensaManager(CudaBackendManager):
             shutil.rmtree(target, ignore_errors=True)
             raise ManagerError(f"extensa ninja build failed: {(r.stderr or '').strip()[-200:]}")
         (target / "bin").mkdir(exist_ok=True)
-        shutil.copy2(src / "build" / "extensa", target / "bin" / "extensa")
+        for name in ("extensa", "extensa-test"):  # extensa-test is the promote gate (gpu_smoke)
+            shutil.copy2(src / "build" / name, target / "bin" / name)
 
     def gpu_smoke(self, target: Path, runner=subprocess.run) -> None:
         r = runner([str(target / "bin" / "extensa-test")], capture_output=True, text=True, timeout=600)

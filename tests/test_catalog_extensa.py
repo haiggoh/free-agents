@@ -62,7 +62,7 @@ class ExtensaCatalogTest(unittest.TestCase):
         named = {cols[1] if cols[0] == "#missing" and len(cols) > 1 else cols[0] for cols in rows if cols}
         # Planted positive: the example catalog's MLX models DO surface (launchable or #missing,
         # depending on the machine's weights), so an empty inventory cannot pass by accident.
-        self.assertTrue(rows, "inventory emitted no rows at all")
+        self.assertIn("granite-4.2-30b", named, "a known MLX alias is missing — inventory shape changed")
         self.assertNotIn(MODEL, named)
         self.assertNotIn(DRAFTER, named)
 

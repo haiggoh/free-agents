@@ -231,7 +231,8 @@ class CudaExtensaTest(unittest.TestCase):
             if cmd[0] == "git":
                 src = Path(cmd[-1])
                 (src / "build").mkdir(parents=True, exist_ok=True)
-                (src / "build" / "extensa").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                for name in ("extensa", "extensa-test"):  # upstream's ninja builds both
+                    (src / "build" / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
                 return FakeResult(0, "", "")
             if cmd[0] == "nvcc":
                 return FakeResult(0, "release 13.0", "")
@@ -250,6 +251,8 @@ class CudaExtensaTest(unittest.TestCase):
         self.assertIn("--models=qwen4_moe", configure)
         self.assertTrue(any(c[0] == "ninja" for c in runner.calls))
         self.assertTrue((self.root / "cuda-extensa-0.7.0" / "bin" / "extensa").exists())
+        # The promote gate (gpu_smoke) runs bin/extensa-test — it must be staged too (QC 0.87.0).
+        self.assertTrue((self.root / "cuda-extensa-0.7.0" / "bin" / "extensa-test").exists())
 
     def test_gpu_smoke_runs_extensa_test_not_torch(self):
         target = self.root / "cuda-extensa-0.7.0"
