@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.87.1] — 2026-12-17 — mlx-vlm manager (M1-alt): the pip route the license gate selected
+
+### Added — mlx-vlm manager (M1-alt): a pip-based manager over upstream mlx-vlm
+
+- `MlxVlmManager` (`install/managers/mlx_vlm.py`, backend `mlx-vlm`) installs upstream mlx-vlm
+  into a versioned venv and validates its serving module (`python -m mlx_vlm.server --help` —
+  the OpenAI/Anthropic-compatible server). Install pins `mlx-vlm==<version>` on the command
+  line and writes a receipt; a complete venv is reused, never rebuilt; a venv without the
+  package refuses with the precise diagnosis.
+- **Why the pip route (the M1 license gate, checked 2026-12-17 against GitHub + PyPI APIs):**
+  Atomic Chat's PyInstaller bundle is NOT redistributable — `atomic-chat-conf` is public but
+  license-less (`license: None`, no LICENSE assets on either mlxvlm release), so its wrapper is
+  all-rights-reserved. The base project resolved to upstream mlx-vlm (MIT,
+  `Neywa-Labs/mlx-vlm`), which is the plan's M1-alt route; the bundle stays a non-shipping
+  reference channel.
+- Known-untested surface, by design: the real PyPI install smoke (the install path
+  pattern-matches the vllm-mlx precedent) and the `serve=mlx_vlm` config-vocabulary wiring +
+  promote-pins — both recorded as the next unit in the plan.
+- Tests: 11 (registration, PyPI config/tag parsing, prerelease filtering, dry-run, pinned
+  install + receipt, no-rebuild reuse, server-module validation, precise dead-venv refusal,
+  installed listing) — red first; unpinned-install and guard-removal mutations RED.
+
 ## [0.87.0] — 2026-12-17 — extensa CUDA engine: cuda-extensa backend, hotswap branch, Qwen4 catalog pin (experimental)
 
 ### Added — `cuda-extensa`: the extensa engine as a fifth CUDA backend (Linux only, experimental)
