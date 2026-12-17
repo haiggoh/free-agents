@@ -471,8 +471,12 @@ WATCH_STALL_EVERY = 3      # the stall check (dead-man, Task 6) runs every 3rd p
 
 
 def arm_command(sid: str) -> str:
-    """The exact command a successor runs with run_in_background to arm its inbox watcher."""
-    return f'python3 "{Path(__file__).resolve()}" watch {_safe_sid(sid)}'
+    """The exact command a successor runs with run_in_background to arm its inbox watcher.
+    FA_LINEAGE_BIN overrides the watcher path: the checkout-root path here used to ride in
+    the takeover's TYPED launch line, whose tty budget (1000 bytes) then measured the length
+    of the checkout path — long checkouts got their successor window refused (0.87.0)."""
+    bin_path = os.environ.get("FA_LINEAGE_BIN") or Path(__file__).resolve()
+    return f'python3 "{bin_path}" watch {_safe_sid(sid)}'
 
 
 def watch(root, sid: str, *, deadline_s: int = WATCH_DEADLINE_S, poll_s: int = WATCH_POLL_S,
@@ -511,19 +515,51 @@ def transcript_for(sid: str):
     return str(matches[-1]) if matches else None
 
 
+def _scan_budget_s() -> float:
+    """Time budget of the short-id prefix scan. FA_VERIFY_SOURCE_SCAN_S overrides the default
+    5 s; set-but-invalid raises (verify_source turns that into a loud SOURCE-UNKNOWN)."""
+    raw = os.environ.get("FA_VERIFY_SOURCE_SCAN_S")
+    if raw is None:
+        return 5.0
+    try:
+        v = float(raw)
+    except ValueError:
+        v = -1.0
+    if not v >= 0:  # also rejects nan
+        raise ValueError(f"FA_VERIFY_SOURCE_SCAN_S={raw!r} is not a number >= 0 (seconds)")
+    return v
+
+
 def _transcript_for_prefix(sid: str):
     """transcript_for first; a short id (e.g. the src8 a stand-down carries) resolves by
-    filename prefix, newest transcript wins."""
+    filename prefix. The scan is BOUNDED: project dirs newest-first, give up at the budget
+    (a stand-down check must never hang — ~/.claude/projects once held 7.5k dirs and the
+    unbounded glob took 1.4 s warm, >60 s loaded). Timed out reads as 'not found'.
+    shortcut: the first project dir (newest by mtime) holding a match wins, and a single
+    scandir call is not interruptible — upgrade if one prefix ever spans several projects."""
     tp = transcript_for(sid)
     if tp or len(sid) >= 36:
         return tp
+    _safe_sid(sid)
+    deadline = time.monotonic() + _scan_budget_s()
     home = Path(os.environ.get("HOME") or Path.home())
     try:
-        matches = sorted(home.glob(f".claude/projects/*/{_safe_sid(sid)}*.jsonl"),
-                         key=lambda p: p.stat().st_mtime)
+        with os.scandir(home / ".claude" / "projects") as it:
+            dirs = sorted((e for e in it if e.is_dir()), key=lambda e: e.stat().st_mtime,
+                          reverse=True)
     except OSError:
         return None
-    return str(matches[-1]) if matches else None
+    for d in dirs:
+        if time.monotonic() >= deadline:
+            return None
+        try:
+            with os.scandir(d.path) as it:
+                hits = [e for e in it if e.name.startswith(sid) and e.name.endswith(".jsonl")]
+        except OSError:
+            continue
+        if hits:
+            return max(hits, key=lambda e: e.stat().st_mtime).path
+    return None
 
 
 def verify_source(src_sid: str) -> str:

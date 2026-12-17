@@ -378,6 +378,7 @@ def test_takeover_passes_realpath_cwd_to_kit(tmp_path, monkeypatch):
     sink = tmp_path / "sink.jsonl"
     auto_env(tmp_path, monkeypatch, sink)
     surface_env(monkeypatch)
+    monkeypatch.setattr(ft, "TTY_LINE_MAX", 10**6)  # pytest's long tmp path, not under test here
     assert ft.main(["auto", pkg.takeover_id]) == 0
     kit = kit_lines(sink)
     assert len(kit) == 1 and kit[0]["cwd"] == str(real)

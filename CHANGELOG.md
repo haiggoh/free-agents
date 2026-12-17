@@ -33,7 +33,6 @@
 - `bin/fa-claude-flags.sh`: a value-taking flag (e.g. `--session-id`) no longer swallows
   the FOLLOWING flag as its value (`--resume --model x` now refuses `--model`), and bare
   value-taking flags terminate instead of looping (found by the M1 QC review).
-
 ## [0.86.0] — 2026-12-16 — Desktop broker: a second configLibrary entry routing claude-* through a local LiteLLM broker
 
 ### Added — `bin/fa-broker`: a local broker behind a second Desktop configLibrary entry

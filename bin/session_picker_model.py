@@ -3288,10 +3288,11 @@ class MemoryGuardScreen(Screen):
 # without adding it here leaves the picker unable to name it, and the contract test below is the
 # only guard (it caught `moespresso` missing here for three releases — 0.45.0/0.45.1/0.45.5).
 RUNTIME_BACKENDS = ("rapid-mlx", "vllm-mlx", "omlx", "llama-cpp", "litellm", "moespresso",
-                    "cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang")
-# The CUDA four (0.49.0 Task 14) cycle only on NVIDIA hardware; elsewhere the Backend manager
-# shows them as ONE dim "not applicable on this hardware" row, never silently absent.
-CUDA_BACKENDS = ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang")
+                    "mlx-vlm",
+                    "cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang", "cuda-extensa")
+# The CUDA five (0.49.0 Task 14; extensa added 0.87.0) cycle only on NVIDIA hardware; elsewhere
+# the Backend manager shows them as ONE dim "not applicable on this hardware" row, never silently absent.
+CUDA_BACKENDS = ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang", "cuda-extensa")
 MAC_ONLY_BACKENDS = tuple(b for b in RUNTIME_BACKENDS if b not in CUDA_BACKENDS)
 
 
@@ -3309,9 +3310,10 @@ def _backend_choices(hw: str) -> tuple:
 BACKEND_VERSION_OPS = {"rapid-mlx": ("snapshot", "promote", "remove", "repair"),
                        "vllm-mlx": ("snapshot", "promote", "remove", "repair"),
                        "litellm": ("remove",),
+                       "mlx-vlm": ("promote", "remove", "repair"),
                        **{b: ("snapshot", "promote", "remove", "repair") for b in CUDA_BACKENDS}}
 # Backends whose manager keeps at least one COMPLETE version (REMOVE_KEEPS_ONE).
-KEEP_ONE_BACKENDS = ("rapid-mlx", "vllm-mlx")
+KEEP_ONE_BACKENDS = ("rapid-mlx", "vllm-mlx", "mlx-vlm")
 
 
 @dataclass

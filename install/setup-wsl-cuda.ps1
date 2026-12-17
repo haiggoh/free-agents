@@ -1,0 +1,116 @@
+<#
+setup-wsl-cuda.ps1 — one-time Windows bootstrap for the extensa CUDA backend (plan Task 7).
+
+Prepares a plain Windows box for free-agents' bash installer, which cannot run in PowerShell:
+1. WSL2 itself (installs it if missing; needs admin + a reboot)
+2. the NVIDIA driver (CHECKED on Windows, never installed — get it from nvidia.com)
+3. the CUDA toolkit inside WSL (installs via NVIDIA's WSL repo if missing)
+4. the build prerequisites inside WSL (ninja-build g++ pkg-config liburing-dev libpcre2-dev git)
+
+Then it prints the receipt lines Task 7's Step 0 needs and points at the runbook. Detection
+inside WSL and the receipt proper are re-done by the repo's own bin/la-hw-detect.sh after the
+clone — this script does not duplicate it.
+
+usage (from PowerShell):
+  powershell -ExecutionPolicy Bypass -File install\setup-wsl-cuda.ps1 [-Help] [-DryRun] [-CudaPackage <name>]
+
+switches:
+  -Help             print this text and exit (never touches the system)
+  -DryRun           print every action with [DRY-RUN], change nothing, exit 0
+  -CudaPackage <n>  the apt metapackage for the in-WSL toolkit (default: cuda-toolkit-12-8;
+                    if the name is rejected, check NVIDIA's WSL guide for the current one)
+
+exit codes: 0 ready (or dry-run plan); 1 blocked (admin/reboot/driver/OS) — the refusal
+always names the exact missing thing.
+#>
+param(
+    [switch]$Help,
+    [switch]$DryRun,
+    [string]$CudaPackage = "cuda-toolkit-12-8"
+)
+
+$ErrorActionPreference = "Stop"
+
+if ($Help) {
+    Get-Content $PSCommandPath | Select-String -Pattern '^<#','^usage','^switches','^exit codes' -Context 0,0 | Out-Null
+    # print the comment-based help verbatim
+    $inHelp = $false
+    foreach ($line in Get-Content $PSCommandPath) {
+        if ($line -match '^<#') { $inHelp = $true; continue }
+        if ($line -match '^#>') { break }
+        if ($inHelp -and $line -notmatch '^#\s?$') { $line -replace '^#\s?','' | Write-Host }
+    }
+    exit 0
+}
+
+function Say($msg) { Write-Host "setup-wsl-cuda: $msg" }
+function Fail($msg) { Write-Host "setup-wsl-cuda: BLOCKED — $msg" -ForegroundColor Red; exit 1 }
+function WslBash([string]$cmd, [switch]$AsRoot) {
+    if ($AsRoot) { return wsl -u root -- bash -c $cmd }
+    return wsl -- bash -c $cmd
+}
+
+# 0. this runs on Windows only — refuse loudly anywhere else
+if ($env:OS -ne "Windows_NT") { Fail "this script runs on Windows (PowerShell); on macOS/Linux follow docs/measurements/extensa-task7-runbook.md directly" }
+
+# 1. WSL2
+$null = Get-Command wsl.exe -ErrorAction SilentlyContinue
+$wslStatus = $null
+try { wsl.exe --status *> $null; $wslOk = ($LASTEXITCODE -eq 0) } catch { $wslOk = $false }
+if (-not $wslOk) {
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $isAdmin) { Fail "WSL is not installed and this shell is not elevated — open an ADMIN PowerShell and re-run (wsl --install needs it)" }
+    if ($DryRun) { Say "[DRY-RUN] would run: wsl --install  (a REBOOT follows; re-run this script afterwards)" }
+    else {
+        Say "WSL missing — installing (this downloads WSL2 + Ubuntu; a REBOOT is required)"
+        wsl --install
+        if ($LASTEXITCODE -ne 0) { Fail "wsl --install exited $LASTEXITCODE — see the output above" }
+        Fail "WSL installed — REBOOT Windows now, then re-run this script to continue"
+    }
+    exit 1
+}
+Say "WSL present: $((wsl -l -q | Where-Object { $_.Trim() }) -join ', ')"
+
+# 2. NVIDIA driver on Windows (checked, never installed)
+$nvsmi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
+if (-not $nvsmi) { Fail "no nvidia-smi on Windows — install the NVIDIA GeForce/Studio driver from nvidia.com/drivers first (it carries the WSL GPU support); then re-run" }
+$driverLine = (nvidia-smi --query-gpu=name,driver_version --format=csv,noheader) 2>$null
+Say "GPU (Windows side): $driverLine"
+
+# 3. CUDA toolkit inside WSL
+$hasNvcc = (WslBash 'command -v nvcc >/dev/null 2>&1 && echo yes || echo no')
+if ("$hasNvcc".Trim() -ne "yes") {
+    $lines = @(
+        "wsl -u root -- bash -c 'apt-get update && apt-get install -y wget ca-certificates'",
+        "wsl -u root -- bash -c 'wget -qO /usr/share/keyrings/cuda-archive-keyring.gpg https://developer.download.nvidia.com/compute/cuda/repos/wsl-ubuntu/keyring'",
+        'wsl -u root -- bash -c ''printf "%s\n" "deb [signed-by=/usr/share/keyrings/cuda-archive-keyring.gpg] https://developer.download.nvidia.com/compute/cuda/repos/wsl-ubuntu ." > /etc/apt/sources.list.d/cuda-wsl.list''',
+        "wsl -u root -- bash -c 'apt-get update && apt-get install -y $CudaPackage'"
+    )
+    if ($DryRun) { $lines | ForEach-Object { Say "[DRY-RUN] would run: $_" } }
+    else {
+        Say "nvcc missing inside WSL — installing the CUDA toolkit ($CudaPackage, NVIDIA WSL repo)"
+        foreach ($c in $lines) { Invoke-Expression $c; if ($LASTEXITCODE -ne 0) { Fail "CUDA install step failed (exit $LASTEXITCODE): $c`nIf '$CudaPackage' does not exist, check NVIDIA's WSL guide for the current metapackage name and pass -CudaPackage <name>" } }
+    }
+} else { Say "CUDA toolkit already present inside WSL: $((WslBash 'nvcc --version | tail -1').Trim())" }
+
+# 4. build prerequisites inside WSL
+$missing = @(WslBash 'for p in ninja-build g++ pkg-config liburing-dev libpcre2-dev git; do dpkg -s $p >/dev/null 2>&1 || echo $p; done') | Where-Object { $_.Trim() }
+if ($missing.Count -gt 0) {
+    $pkgs = ($missing | ForEach-Object { $_.Trim() }) -join ' '
+    if ($DryRun) { Say "[DRY-RUN] would run: wsl -u root -- apt-get install -y $pkgs" }
+    else {
+        Say "installing missing prerequisites: $pkgs"
+        wsl -u root -- apt-get update; wsl -u root -- bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y $pkgs"
+        if ($LASTEXITCODE -ne 0) { Fail "apt-get install failed (exit $LASTEXITCODE)" }
+    }
+} else { Say "all build prerequisites present inside WSL" }
+
+# 5. receipt — the lines Task 7 Step 0 quotes
+Say "---- receipt (quote these) ----"
+Say "GPU/driver: $driverLine"
+Say "nvcc: $((WslBash 'nvcc --version 2>/dev/null | grep release || echo MISSING-INSIDE-WSL').Trim())"
+Say "prereqs: $((WslBash 'for p in ninja-build g++ pkg-config liburing-dev libpcre2-dev git; do dpkg -s $p >/dev/null 2>&1 && printf \"%s \" $p; done; echo').Trim())"
+Say "---- next ----"
+Say "clone the repo inside WSL and follow docs/measurements/extensa-task7-runbook.md from Step 1:"
+Say "  wsl -- git clone https://github.com/haiggoh/free-agents.git && wsl -- bash -c 'cd free-agents && ./install/install-backend.sh --backend cuda-extensa --extensa-version 0.7.0'"
+exit 0

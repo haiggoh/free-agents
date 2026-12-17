@@ -55,6 +55,10 @@ try:
     import managers.litellm  # noqa: F401
 except ImportError:
     pass
+try:
+    import managers.mlx_vlm  # noqa: F401
+except ImportError:
+    pass
 # CUDA backends (0.49.0 Task 14): registered managers like the Mac ones, venvs under
 # <LA_USER_STATE_DIR>/cuda-backends/<name>-<version>; no CUDA hardware needed to register.
 try:
