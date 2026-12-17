@@ -765,6 +765,45 @@ if [ "$SERVE" = "mlx_lm" ]; then
     _succeed "$TARGET_PORT" 1; exit 0
 fi
 
+# --- mlx-vlm branch (serve=mlx_vlm, 0.87.3): the M1-alt manager's LANE venv -----------------
+# Upstream mlx-vlm's own server (MIT; Atomic's PyInstaller bundle was rejected by the M1 license
+# gate). The engine is MLX-NATIVE — its CLI is --model-dir/--host/--port (server/cli.py, 0.8.x),
+# so NEITHER the Atomic llama-server serving profile NOR memguard's llama kv-flags apply here.
+# The lane resolves its venv from the promoted LA_MLX_VLM_VENV pin; an unpromoted machine refuses
+# naming the remedy, never a silent substitution to another backend (that is what a pin means).
+if [ "$SERVE" = "mlx_vlm" ]; then
+    if [ -z "${LA_MLX_VLM_VENV:-}" ]; then
+        echo "❌ $MODEL_NAME is pinned to serve=mlx_vlm, but no lane venv is promoted on this machine." >&2
+        echo "   Install + promote:  manage-backend.py --backend mlx-vlm install <version>" >&2
+        echo "                      manage-backend.py --backend mlx-vlm promote <version>" >&2
+        exit 1
+    fi
+    MLX_VLM_SERVER="$LA_MLX_VLM_VENV/bin/mlx_vlm.server"
+    if [ ! -x "$MLX_VLM_SERVER" ]; then
+        echo "❌ mlx-vlm server not found or not runnable: ${MLX_VLM_SERVER}" >&2
+        echo "   Repair with:  manage-backend.py --backend mlx-vlm repair <version>   (LA_MLX_VLM_VENV=$LA_MLX_VLM_VENV)" >&2
+        exit 1
+    fi
+    MLX_VLM_CMD=(
+        "$MLX_VLM_SERVER"
+        --model-dir "$MODEL_DIR"
+        --host 127.0.0.1
+        --port "$TARGET_PORT"
+    )
+
+    echo "🚀 Launching $MODEL_NAME via mlx-vlm (lane venv $LA_MLX_VLM_VENV) on port $TARGET_PORT..."
+    nohup "${MLX_VLM_CMD[@]}" > "$LOG_FILE" 2>&1 &
+    MLX_VLM_PID=$!
+
+    wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$MLX_VLM_PID" "$MODEL_NAME"
+    tail -n 8 "$LOG_FILE"
+    _preflight_warmup "$TARGET_PORT" "$MODEL_NAME" "$MODEL_NAME" || exit 1
+    echo "DISPATCH_MODEL=$MODEL_NAME"
+    _succeed "$TARGET_PORT" 1
+    [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
+    exit 0
+fi
+
 # --- llama.cpp / GGUF: recognised vocabulary, deliberately NOT launched from here -------------
 if [ "$SERVE" = "llama_cpp" ]; then
     echo "❌ $MODEL_NAME is registered serve=llama_cpp (GGUF). This script launches MLX backends only."
