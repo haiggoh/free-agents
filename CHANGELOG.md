@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.87.0] — 2026-12-17 — extensa CUDA engine: cuda-extensa backend, hotswap branch, Qwen4 catalog pin (experimental)
+
+### Added — `cuda-extensa`: the extensa engine as a fifth CUDA backend (Linux only, experimental)
+
+- `install/managers/_cuda.py` `CudaExtensaManager`: builds extensa `v0.7.0` from source
+  (`configure.py --models=qwen4_moe`, `ninja`), probes ninja/g++/pkg-config/liburing/libpcre2-8
+  BEFORE any clone and names the apt packages, smoke-tests with `extensa-test`, and refuses on
+  non-Linux (a `--dry-run` still plans). `install-backend.sh --backend cuda-extensa
+  [--extensa-version V]`; the installer's CUDA call is fixed to verb-first.
+- `config/config-lib.sh`: `serve=extensa` (pin-only, never in the MLX set) and the
+  `LA_EXTENSA_BIN` override/discovery.
+- `bin/local-llm-hotswap.sh` extensa branch: refuses with a named reason on a missing binary, a
+  non-`qwen4_moe` checkpoint, or a missing DFlash drafter (`LA_EXTENSA_DFLASH_DIR`, default
+  `<model>-dflash2`; `LA_EXTENSA_NO_DFLASH=1` opts out); serves on 127.0.0.1 with the spoofed
+  model name and joins the reuse-by-meta path.
+- Catalog: `extensa-qwen4-35b` (`RadixArk/Qwen4-35B-A3B-NVFP4`, 44 GB) and its download-only
+  drafter `extensa-qwen4-35b-dflash2`. Neither appears in the Mac picker (`csl --inventory`
+  lists rapid/vllm/omlx only). `docs/CUDA.md` documents the backend.
+- Not yet measured on hardware: speed figures are upstream's README, not ours.
+
 ## [0.86.1] — 2026-12-17 — Takeover launch line fits the tty's 1024-byte limit
 
 ### Fixed — every auto-takeover window hung on an open quote
