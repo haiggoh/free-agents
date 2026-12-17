@@ -72,9 +72,9 @@ MANUAL_LAUNCH_PROMPT = ("Continue {loc} — {topic} — read {handoff} first and
 # source session's title (Claude Code auto-names the successor from its first prompt, so
 # this also gives the session a readable name). The `session <8>` fallback renders
 # WITHOUT quotes (see _auto_prompt).
-AUTO_LAUNCH_PROMPT = ('Continue {loc} — {topic} — read {handoff} first and follow it exactly: '
-                      'adopt its standing rules for the whole session, write the reconciliation, '
-                      'then continue autonomously from its Next action.')
+AUTO_LAUNCH_PROMPT = ('Continue {loc} — {topic} — read {handoff}; follow it exactly: '
+                      'adopt its standing rules, write the reconciliation, continue '
+                      'autonomously from its Next action.')
 
 # 0.76.0 part B: what a stood-down successor reads when the work comes back to it
 RESUME_TEXT = ("⚠️ free-agents: the source session {src8} hit its budget wall again — YOU are the "
@@ -89,8 +89,8 @@ RESUME_TEXT = ("⚠️ free-agents: the source session {src8} hit its budget wal
 # 0.86.1: the verify-source rule lives in standdown_text (it arrives WITH the stand-down). It
 # was also in this sentence, which pushed the typed Terminal line past the tty's 1024-byte
 # canonical limit (MAX_CANON): the line was cut mid-quote and every takeover window hung.
-ARM_SENTENCE = (" Before anything else, start your lineage inbox watcher with run_in_background "
-                "(wakes you on a delta, stand-down or resume): {arm}")
+ARM_SENTENCE = (" First, start your lineage inbox watcher with run_in_background "
+                "(wakes on delta, stand-down, resume): {arm}")
 
 # macOS tty canonical mode truncates a typed line at 1024 bytes; leave headroom for `cd … && `.
 TTY_LINE_MAX = 1000

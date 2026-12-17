@@ -19,6 +19,80 @@
   drafter `extensa-qwen4-35b-dflash2`. Neither appears in the Mac picker (`csl --inventory`
   lists rapid/vllm/omlx only). `docs/CUDA.md` documents the backend.
 - Not yet measured on hardware: speed figures are upstream's README, not ours.
+## [0.86.4] — 2026-12-17 — Atomic's llama-server serving profile as the hotswap default
+
+### Added — Atomic Chat's proven llama-server serving profile (T5)
+
+- Both llama-server launch sites (CUDA Tier B and Tier C) now serve with Atomic's proven
+  profile `--flash-attn auto --cont-batching --parallel 2 -kvu` (plan 2026-12-14 T5; `-kvu` was
+  flag-diff-verified upstream, the rest are long-standing llama.cpp flags, and the full line is
+  smoke-proven on brew 1.2.0 build 13368 with a real 35B GGUF). Each launch filters the preset
+  to the launched binary's OWN `--help` vocabulary — an absent flag is dropped with a loud
+  warning, never a parse failure. free-agents' smarter parts keep governing: the dynamic -ngl
+  heuristic stays (a fixed `-ngl -1` OOMs the ≤8 GB tier), memguard's KV flags append after the
+  preset so machine RAM protection wins. `--reasoning-budget` and `--n-predict` are
+  deliberately NOT defaulted (presence-only evidence; n_predict's `-1` default already tracks
+  `-c`, and pinning a literal would silently cap completions if a tier raises it) — opt in via
+  `LA_LLAMA_PRESET_FLAGS`, which replaces the default wholesale and passes through unfiltered.
+- **Fixed en route:** llama.cpp 1.2.x (brew build 13368) rejects bare `--mlock` at arg parse —
+  the Tier-B launch could not start on current brew at all. The probe now picks the build's
+  own form: `--load-mode mlock` on 1.2.x, bare `--mlock` on the older managed b-build lane, a
+  loud warning when a build advertises neither.
+- Tests: 24 static/position checks incl. the probe's decision table executed against four stub
+  binaries (1.2.x-style, b13171-style, no-mlock, no-kvu) and a real bash-3.2 execution proof of
+  the set -u-safe empty-array expansion (red first; override-deletion and bare-expansion
+  mutations RED; sibling hotswap suites green).
+
+## [0.86.3] — 2026-12-17 — llama.cpp manifest sha256 pin; rate-limiter race control made load-proof
+
+### Fixed — `LA_LLAMACPP_SOURCE=manifest` no longer "validates" a directory it did not install
+
+- Found in review of 0.85.0: the manifest lane returned `validated` for ANY existing
+  `~/.local/llama-cpp/<version>` without re-checking what produced it, so a github-lane
+  directory (ggml-org bytes, a different sha256 than the Atomic mirror's) or a hand-made one
+  counted as the byte-parity install (probe: a shell stub printing "not the pinned bytes"
+  passed).
+- A verified manifest unpack now writes `.pinned-sha256` into the install directory. An
+  existing directory is accepted only when that marker equals the manifest's current pin;
+  no marker, or a different pin, aborts with `ManagerError` naming the directory, the pin
+  expected and the one found, and the remedy (remove it and re-run).
+- **Upgrade note:** a manifest-lane install made by 0.85.0 or later has no marker and is
+  refused once until its directory is removed and re-installed.
+
+### Fixed — the rate-limiter race control no longer false-fails under gate load
+
+- The 0.86.2 ship gate failed on `test_mutation_without_lock_overspends` with "24 not
+  greater than 40": under gate load the unlocked race manifested as a torn state write (a
+  longer document's tail left behind a shorter one), the L2 fail-safe wrote an active
+  cooldown, and grants stalled BELOW the limit — while the negative control only accepted
+  the overspend manifestation. Second historical bite (2026-12-05: "40 not greater than 40").
+- The harness now reports the L2 fail-safe per worker, and the workers replay the gate's
+  torn-tail artifact deterministically (only-unlocked by construction); the acceptance
+  takes overspend OR a torn-state fail-safe, still rejecting exactly-40-with-intact-state
+  — the one outcome that proves nothing. Mutation-checked both ways.
+- An adversarial cross-family review (Step 5 Preview) found no hole in the widened
+  acceptance; its suite-hang finding — a worker dying before reporting hung `q.get()`
+  forever — is fixed here too (bounded reap + exitcode check), as is the unreadable- and
+  empty-pin-marker handling in the manifest lane.
+- Pre-existing on main: neither the test nor `bin/rate_limiter.py` is touched by the
+  llama.cpp work this release otherwise carries.
+- Tests: 76 in `tests/test_rate_limiter.py` (a deterministic torn-tail scenario + a
+  race-free rejection control are new); both new guards turn RED under their mutations.
+
+### Fixed — the auto-takeover launch line fits the tty on any repo layout
+
+- The second 0.86.3 gate run failed on `test_prompt_names_project_branch_title`
+  ("launch line is 1042 bytes > 1000"): the typed Terminal line's length tracks
+  environment paths — the launcher/handoff stub paths, the repo/worktree location, and the
+  live route alias — and this branch's longer gate-worktree name pushed the fixture over
+  the 0.86.1 guard. The guard was right to refuse; the templates were too verbose for the
+  margin a real layout leaves.
+- The auto prompt templates are tightened (~60 bytes: the standing-rules sentence and the
+  watcher-arm sentence) with every load-bearing part kept — the project/branch/title head,
+  the handoff path, the arm command, and the asserted "start your lineage inbox watcher
+  with run_in_background" phrase. Measured on the failing layout: 1042 → ~982. Pathological
+  layouts still refuse loudly; the 0.86.1 incident test still passes.
+
 ## [0.86.2] — 2026-12-17 — verify-source lookup is bounded and newest-first
 
 ### Fixed — `fa_lineage.py verify-source` could hang for minutes on a short session id
