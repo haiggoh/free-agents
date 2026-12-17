@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.87.3] — 2026-12-17 — mlx_vlm serve lane: vocabulary pin, promoted-venv launch, upstream's own flags
+
+### Added — the mlx_vlm serve lane: a vocabulary pin that launches a promoted lane venv
+
+- `serve=mlx_vlm` is now a legal registration pin (kept verbatim, never substituted; the generic
+  values still resolve to the machine default's MLX engine), the manager gained `promote` (writing
+  the LIVE `LA_MLX_VLM_VENV` pin through the atomic live-config writer, validated by re-loading
+  the launcher's config in a subprocess — a pin that does not load is not a pin), and
+  `local-llm-hotswap.sh` gained the `SERVE=mlx_vlm` branch: it launches the promoted venv's
+  `mlx_vlm.server` console script and ends on the shared readiness tail. An unpromoted machine
+  refuses naming the promote remedy — never a silent substitution to another backend.
+- **The lane serves with UPSTREAM'S OWN flags, not llama.cpp's.** Verified against mlx-vlm 0.8.x's
+  actual parser (`server/cli.py`): the engine is MLX-native (`--model-dir`/`--host`/`--port`, plus
+  multimodal `--stt`/`--tts`/`--embedding`/`--reranker`/`--image-model`), so neither the Atomic
+  llama-server serving profile nor memguard's llama KV-precision flags apply to this lane. The
+  test asserts their ABSENCE, so a future copy-paste from the llama branch fails loudly instead
+  of dying at the server's arg parse.
+- Tests: 5 vocab assertions in the resolution suite (red first — the loader refused
+  `serve='mlx_vlm', which is not a backend`); 4 promote tests; 15 branch checks incl. a
+  position-bound refusal-exit assertion (a generic grep passed a mutation that deleted it).
+  Picker ops table and registry contracts green (151).
+- Known-untested: a live launch against a real promoted venv (no mlx-vlm install exists on this
+  machine yet) — the branch is gated to the shared readiness machinery and the promoted-pin
+  contract.
+
 ## [0.87.2] — 2026-12-17 — mlx-vlm manager (M1-alt): the pip route the license gate selected
 
 ### Added — mlx-vlm manager (M1-alt): a pip-based manager over upstream mlx-vlm
