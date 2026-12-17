@@ -3271,7 +3271,7 @@ def _backend_choices(hw: str) -> tuple:
 BACKEND_VERSION_OPS = {"rapid-mlx": ("snapshot", "promote", "remove", "repair"),
                        "vllm-mlx": ("snapshot", "promote", "remove", "repair"),
                        "litellm": ("remove",),
-                       "mlx-vlm": ("remove",),
+                       "mlx-vlm": ("promote", "remove"),
                        **{b: ("snapshot", "promote", "remove", "repair") for b in CUDA_BACKENDS}}
 # Backends whose manager keeps at least one COMPLETE version (REMOVE_KEEPS_ONE).
 KEEP_ONE_BACKENDS = ("rapid-mlx", "vllm-mlx")

@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "install"))
 import pytest
 
 from managers import get_manager, get_manager_instance, list_managers
-from managers.base import ManagerError
+from managers.base import ManagerError, home_relative_pin
 from managers.mlx_vlm import MlxVlmManager  # the import itself registers the manager
 
 
@@ -257,3 +257,57 @@ def test_mlx_vlm_incomplete_or_broken_venv_is_not_listed(mgr):
     (broken / "bin" / "python").unlink()  # the keg-deleted interpreter shape
     (broken / "bin" / "python").symlink_to("/nonexistent/interpreter")
     assert mgr.get_installed_versions() == [], "broken/incomplete venvs must not be listed"
+
+
+def test_mlx_vlm_promote_dry_run_plans_the_pin_without_writing(mgr):
+    target = mgr.target_for("0.8.5")
+    with patch.object(mgr, "validate_environment", return_value=MagicMock()), \
+         patch.object(mgr, "normalize_before_pin", return_value=None), \
+         patch.object(mgr, "resolve_target", return_value=target), \
+         patch.object(mgr, "set_live_config_var",
+                      return_value={"result": "dry_run", "changed": []}) as setter:
+        mgr.promote_pins("0.8.5", dry_run=True)
+    assert setter.call_args.args[0] == "LA_MLX_VLM_VENV"
+    assert setter.call_args.args[1] == home_relative_pin(target / "bin", mgr.home)
+    assert setter.call_args.args[1].startswith("$HOME/"), "the pin is portable"
+    assert setter.call_args.kwargs["dry_run"] is True
+
+
+def test_mlx_vlm_promote_writes_the_live_pin_with_a_loader_validator(mgr):
+    # the REAL pin carries validate(): a subprocess that re-loads the launcher's config and
+    # proves LA_MLX_VLM_VENV resolves to THIS venv's bin and the console script runs
+    target = mgr.target_for("0.8.5")
+    with patch.object(mgr, "validate_environment", return_value=MagicMock()), \
+         patch.object(mgr, "normalize_before_pin", return_value=None), \
+         patch.object(mgr, "resolve_target", return_value=target), \
+         patch.object(mgr, "set_live_config_var",
+                      return_value={"result": "promoted"}) as setter:
+        mgr.promote_pins("0.8.5")
+    assert setter.call_args.args[0] == "LA_MLX_VLM_VENV"
+    assert setter.call_args.args[1].startswith("$HOME/"), "the pin must be portable"
+    assert callable(setter.call_args.kwargs.get("validate"))
+    assert "promote-mlx-vlm-0.8.5" in setter.call_args.kwargs.get("purpose", "")
+
+
+def test_mlx_vlm_promote_validate_rejects_a_mismatched_resolution(mgr):
+    target = mgr.target_for("0.8.5")
+    captured = {}
+
+    def capture_setter(name, value, *, purpose, validate=None, dry_run=False):
+        captured["name"], captured["validate"] = name, validate
+        return {name: value}
+
+    with patch.object(mgr, "validate_environment", return_value=MagicMock()), \
+         patch.object(mgr, "normalize_before_pin", return_value=None), \
+         patch.object(mgr, "resolve_target", return_value=target), \
+         patch.object(mgr, "set_live_config_var", side_effect=capture_setter):
+        mgr.promote_pins("0.8.5")
+    with patch("managers.mlx_vlm.subprocess.run",
+               return_value=MagicMock(returncode=0, stdout="/elsewhere/bin\n", stderr="")):
+        with pytest.raises(ManagerError, match="resolves LA_MLX_VLM_VENV"):
+            captured["validate"]()
+
+
+def test_mlx_vlm_version_ops_declares_promote_and_remove():
+    mgr = get_manager_instance("mlx-vlm")
+    assert mgr.VERSION_OPS == ("promote", "remove")

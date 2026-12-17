@@ -810,6 +810,9 @@ la_load_config() {
   # Machine defaults (only set if the config file didn't).
   : "${LA_MODELS_DIR:=$HOME/.models}"
   : "${LA_VENV:=$HOME/.local-llm/bin}"
+  # 0.87.3: the mlx-vlm lane's venv pin — EMPTY until a promote (manage-backend.py --backend
+  # mlx-vlm promote <version>); the hotswap branch refuses loudly naming that remedy.
+  : "${LA_MLX_VLM_VENV:=}"
   # 0.58.0: same moved-venv rescue for a vllm-mlx LA_VENV pin (binary: $LA_VENV/vllm-mlx).
   if ! [ -x "$LA_VENV/vllm-mlx" ] &&
        _la_r="$(la_relocated_pin "$LA_VENV/vllm-mlx")"; then
