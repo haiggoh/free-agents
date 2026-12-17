@@ -1,5 +1,29 @@
 # Task 7 runbook — extensa CUDA hardware receipt (WSL2, RTX 5070 laptop)
 
+**No Claude Code needed on the laptop.** This runbook is copy-paste shell: run it manually in a
+WSL terminal, save the printed outputs into a text file, and bring that file back (the receipt doc
+gets written from it afterwards — here or by any session). Everything downloads from the internet
+(GitHub, Ubuntu apt, NVIDIA, HuggingFace) — **nothing is transferred from another machine.**
+
+## Step -1 — one-time Windows setup (skip what already answers)
+
+In an **admin** PowerShell on Windows:
+
+```powershell
+wsl --status     # already set up? "WSL version: …" + a distro means skip to Step 0
+wsl --install    # not set up: installs WSL2 + Ubuntu; REBOOT when it asks
+```
+
+After the reboot open Ubuntu, create the user, then update the NVIDIA driver **on Windows**
+(GeForce/Studio driver — it carries the WSL GPU support), and install the CUDA **toolkit** inside
+WSL per NVIDIA's WSL guide (developer.nvidia.com/cuda/wsl-download — the repo + `cuda-toolkit-12-x`
+metapackage; Ubuntu's stock `nvidia-cuda-toolkit` can be too old for a C++20 build). Then prove
+the passthrough from INSIDE WSL:
+
+```bash
+nvidia-smi       # must print the 5070 — this line goes into the receipt
+```
+
 Plan: `docs/superpowers/plans/2026-12-15-extensa-cuda-backend.md` Task 7. This runbook makes that
 step mechanical: every command is copy-paste, every receipt line is quoted output, and every
 failure has an honest recording path. No doc may say "measured" until this receipt exists —
@@ -20,12 +44,12 @@ receipt records "premise fails on this host" with the printed numbers and nothin
 valid Task-7 outcome — the plan's speed premise was authored for a named host and hardware may
 disagree.
 
-## Step 1 — install free-agents and build the engine
+## Step 1 — get free-agents, build the engine
 
 ```bash
-# free-agents 0.87.0 or newer:
-curl -LO https://github.com/haiggoh/free-agents/releases/latest/download/install-free-agents.sh
-bash install-free-agents.sh
+# the repo alone is enough for this runbook (no Claude Code / plugin install needed):
+git clone https://github.com/haiggoh/free-agents.git
+cd free-agents
 
 # prereqs (the installer refuses naming any that are missing — nothing is probed twice):
 sudo apt-get install -y ninja-build g++ pkg-config liburing-dev libpcre2-dev git
