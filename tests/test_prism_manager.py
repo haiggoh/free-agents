@@ -153,3 +153,47 @@ def test_prism_validate_runs_the_fork_binary(mgr):
 def _sha256_of(data: bytes) -> str:
     import hashlib
     return hashlib.sha256(data).hexdigest()
+
+def test_prism_extract_skips_path_traversal(mgr, tmp_path):
+    # review 0.87.4 finding 5 (Critical): a member whose post-prefix path is ABSOLUTE or carries
+    # `..` escapes target — `Path(target) / "/abs"` discards target, so a compromised tarball
+    # could overwrite arbitrary files (zip-slip)
+    archive = tmp_path / "attack.tar.gz"
+    canary_abs = tmp_path / "evil-absolute"
+    canary_dots = tmp_path / "evil-dots"
+
+    def add(tar, name, data=b"x"):
+        info = tarfile.TarInfo(name=name)
+        info.size = len(data)
+        tar.addfile(info, __import__("io").BytesIO(data))
+
+    with tarfile.open(archive, "w:gz") as tar:
+        add(tar, "llama-prism-b12368-cefef7c/bin/llama-server", b"#!/bin/sh\n")
+        add(tar, f"llama-prism-b12368-cefef7c//{canary_abs}")
+        add(tar, "llama-prism-b12368-cefef7c/../../evil-dots")
+
+    target = mgr.install_target("b12368")
+    mgr._extract_flatten(archive, target)
+    assert (target / "bin" / "llama-server").exists(), "the legitimate member still lands"
+    assert not canary_abs.exists(), "an absolute post-prefix member must be skipped"
+    assert not canary_dots.exists(), "a dot-dot member must be skipped"
+
+
+def test_prism_remove_version_removes_the_real_install_dir(mgr):
+    # review 0.87.4 finding 10 (Critical): VERSION_OPS declares "remove", but the base's
+    # default remove_version rmtrees ~/.venvs/prism-<v> — a path this backend never installs
+    # into, so `manage-backend remove prism ...` would silently no-op while the listing kept
+    # showing the version
+    target = mgr.install_target("b12368")
+    (target / "bin").mkdir(parents=True)
+    (target / "bin" / "llama-server").write_text("#!/bin/sh\n")
+    mgr.remove_version("b12368")
+    assert not target.exists(), "remove must delete the real install dir"
+    assert mgr.get_installed_versions() == [], "a removed version must no longer list"
+
+
+def test_prism_remove_version_refuses_an_absent_version(mgr):
+    from managers.base import ManagerError as _Err
+
+    with pytest.raises(_Err, match="not installed"):
+        mgr.remove_version("b99999")

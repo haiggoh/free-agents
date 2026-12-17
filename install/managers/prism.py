@@ -144,6 +144,20 @@ class PrismManager(BackendManager):
     def get_packages_to_check(self) -> list[str]:
         return []  # a binary install: nothing on PyPI to audit
 
+    def remove_version(self, version: str, *, yes: bool = False, repo: Path | None = None,
+                       home: Path | None = None, dry_run: bool = False) -> None:
+        """Remove one install directory — the real path this backend installs into
+        (~/.local/prism/<version>), NOT the base's default ~/.venvs/prism-<version> (a path
+        this backend never writes: the base's remove would report success while the directory
+        stayed on disk and kept listing — review 0.87.4 finding 10, Critical)."""
+        self.require_version(version)
+        target = self.install_target(version)
+        if not target.exists():
+            raise ManagerError(f"prism {version} is not installed ({target} does not exist)")
+        if dry_run:
+            return None
+        shutil.rmtree(target)
+
     # ---- install: the T4 manifest lane, prism constants
 
     def install_version(self, version: str, *, dry_run: bool = False, **_kw: Any) -> BackendInfo:
@@ -242,9 +256,15 @@ class PrismManager(BackendManager):
                 if not member.isfile() or not member.name.startswith(f"{prefix}/"):
                     continue
                 rel = member.name[len(prefix) + 1:]
-                if not rel or ".." in Path(rel).parts:
+                # zip-slip guard (review 0.87.4 finding 5): a member's post-prefix path may be
+                # ABSOLUTE ("<prefix>//etc/..." -> "/etc/..." — Path(target) / "/etc" DISCARDS
+                # target) or carry `..`; both are skipped, and the resolved destination must
+                # still live inside the target.
+                if not rel or rel.startswith("/") or ".." in Path(rel).parts:
                     continue
                 out = target / rel
+                if not out.resolve().is_relative_to(target.resolve()):
+                    continue
                 out.parent.mkdir(parents=True, exist_ok=True)
                 extracted = tar.extractfile(member)
                 if extracted is None:

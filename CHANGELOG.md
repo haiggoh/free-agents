@@ -17,6 +17,15 @@
 - Known duplication, documented in-code: the manifest lane is copied from `llama_cpp.py` rather
   than extracted into a shared mixin, to avoid refactoring a shipped, reviewed manager
   mid-release. The upgrade path (a `ManifestSourceMixin`) is written down in the module docstring.
+- Cross-family review (Gemini 3.8 Flash) held two CRITICALS, both applied on the branch: **tar
+  path traversal (zip-slip)** — a member whose post-prefix path is ABSOLUTE or carries `..` no
+  longer escapes the install directory (resolved-destination containment check), and
+  **`remove_version`** — the declared `remove` op now removes the REAL install directory
+  (`~/.local/prism/<version>`) instead of the base's default `~/.venvs/prism-<version>` path,
+  which this backend never writes (a removal that reported success while leaving the install
+  in place and listing). Five Highs (candidate-release shadowing, pin-marker-before-validate
+  poisoning, dropped dylib symlinks, `__MACOSX`/`./` flatten breakage, zero `_extract_flatten`
+  coverage) are the recorded follow-up round.
 - Tests: 7 (registration, approved-asset listing, candidate exclusion, the dry-run's pinned-asset
   report, sha-before-unpack exercised at the TRANSPORT seam — the real `_download` runs, not a
   mock of it — the pin-marker refusal, fork-binary validation); the sha-comparison and
