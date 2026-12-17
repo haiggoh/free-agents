@@ -691,6 +691,33 @@ def test_manifest_lane_refuses_an_existing_dir_pinned_to_a_different_sha(mgr):
         _manifest_reinstall(mgr, _manifest_fixture())  # manifest pins "a"*64
 
 
+def test_manifest_lane_refuses_an_empty_marker_without_claiming_no_marker(mgr):
+    # review 0.86.3 finding 6: an empty marker file used to report "found no marker",
+    # sending the user hunting for a file that exists.
+    from managers.base import ManagerError
+    target = mgr.home / ".local" / "llama-cpp" / "b13171"
+    _stub_server(target)
+    (target / ".pinned-sha256").write_text("   \n")
+    with pytest.raises(ManagerError, match="empty marker"):
+        _manifest_reinstall(mgr, _manifest_fixture())
+
+
+def test_manifest_lane_refuses_on_an_unreadable_marker_as_manager_error(mgr):
+    # review 0.86.3 finding 6: read_text() on an unreadable marker raised a raw OSError;
+    # callers matching ManagerError (the documented refusal contract) missed it.
+    from managers.base import ManagerError
+    target = mgr.home / ".local" / "llama-cpp" / "b13171"
+    _stub_server(target)
+    marker = target / ".pinned-sha256"
+    marker.write_text("a" * 64 + "\n")
+    marker.chmod(0o000)
+    try:
+        with pytest.raises(ManagerError, match="cannot read"):
+            _manifest_reinstall(mgr, _manifest_fixture())
+    finally:
+        marker.chmod(0o644)
+
+
 def test_manifest_install_writes_the_pin_and_a_second_install_reuses_it(mgr, tmp_path):
     from install.managers import llama_cpp as lc
     tar = _nested_tarball(tmp_path / "asset.tar.gz", build="b13171")

@@ -3,8 +3,11 @@
 
 The property that matters is INTER-PROCESS: N separate processes sharing one state file must
 never take more slots than the window allows. The race test freezes the clock (no refill) so
-the expected total is exact, and widens the read->write window so a missing lock is caught
-reliably rather than by luck. The mutation check proves the test can fail.
+the expected total is exact, and widens the read->write window. A missing lock can show TWO
+ways -- lost updates (overspend) or a torn state write whose L2 fail-safe stalls grants --
+and only the torn-tail arm is deterministic; the overspend arms still need the scheduler to
+cooperate (that gap false-failed the 2026-12-05 and 0.86.2 gates). The mutation check proves
+the test can fail.
 """
 import contextlib
 import importlib.util
@@ -44,8 +47,9 @@ def _worker(path, attempts, disable_lock, out, delay=0.0, start=None, torn_tail=
         # 0.86.2 ship gate: a writer preempted between ftruncate and os.write left a
         # LONGER document's tail behind a shorter one; the next reader failed to parse
         # ("Extra data") and the L2 fail-safe stalled every further grant. Replay that
-        # leftover ahead of this worker's first read -- a leftover can only exist
-        # unlocked, because under the lock two writers cannot interleave.
+        # leftover ahead of every read this worker makes -- a leftover can only exist
+        # unlocked, because under the lock two writers cannot interleave. All four
+        # workers replay it, so the stall (total < 40) is deterministic.
         def torn_read(fd, now):
             os.lseek(fd, 0, os.SEEK_END)
             os.write(fd, b'  {"t": 9999999.0, "o": "ghost"}')
@@ -69,6 +73,20 @@ def _race_shown(total, torn):
     return total > 40 or torn
 
 
+def _collect_results(procs, q, timeout=300.0):
+    """Reap the workers and their reports, failing fast when one dies without reporting
+    (a BrokenBarrierError or an OSError in a hook used to hang the parent's q.get()
+    forever -- review 0.86.3)."""
+    for p in procs:
+        p.join(timeout=timeout)
+    dead = [p for p in procs if p.exitcode not in (0, None)]
+    if dead:
+        raise AssertionError(
+            f"{len(dead)} of {len(procs)} race workers died without reporting "
+            f"(exitcodes {[p.exitcode for p in dead]})")
+    return [q.get(timeout=timeout) for _ in procs]
+
+
 def _run(disable_lock, stagger=0.0, torn_tail=False):
     """Returns (grants_total, saw_fail_safe) -- the two ways the missing lock manifests."""
     with tempfile.TemporaryDirectory() as d:
@@ -82,9 +100,7 @@ def _run(disable_lock, stagger=0.0, torn_tail=False):
                  for i in range(4)]
         for p in procs:
             p.start()
-        for p in procs:
-            p.join()
-        results = [q.get() for _ in procs]
+        results = _collect_results(procs, q)
         return sum(got for got, _torn in results), any(torn for _got, torn in results)
 
 
@@ -221,6 +237,16 @@ class SlidingWindowTests(unittest.TestCase):
         # mutation check for the widened acceptance: a locked run shows no overspend and
         # no fail-safe, and the acceptance must still say no.
         self.assertFalse(_race_shown(*_run(disable_lock=False)))
+
+    def test_worker_crash_fails_the_run_not_hangs_it(self):
+        # review 0.86.3: a worker that raised before out.put (BrokenBarrierError, an
+        # OSError in a hook) left the parent's q.get() hanging forever. The reap must
+        # fail the run fast instead.
+        q = mp.Queue()
+        p = mp.Process(target=os._exit, args=(1,))
+        p.start()
+        with self.assertRaises(AssertionError):
+            _collect_results([p], q, timeout=5.0)
 
     def test_race_harness_overlaps_even_when_worker_starts_stagger(self):
         """0.70.1: under a loaded parallel gate the spawned workers started so far apart that

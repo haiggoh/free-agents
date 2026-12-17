@@ -308,7 +308,7 @@ class LlamaCppManager(BackendManager):
             server = target / "llama-server"
             if server.exists():
                 server.chmod(0o755)
-            if expected_sha256 is not None:  # the proof an existing dir came from this pin
+            if expected_sha256 is not None:  # install-time provenance, not a re-hash of today's bytes
                 (target / PIN_MARKER).write_text(expected_sha256.lower() + "\n")
         except Exception:
             shutil.rmtree(target, ignore_errors=True)
@@ -426,11 +426,18 @@ class LlamaCppManager(BackendManager):
             # An existing dir may hold github-lane (ggml-org) bytes; only the pin marker proves
             # it is this manifest's asset. Unmarked/mismatched: refuse, never silently "validate".
             marker = target / PIN_MARKER
-            pinned = marker.read_text().strip().lower() if marker.is_file() else ""
+            try:
+                pinned = marker.read_text().strip().lower() if marker.is_file() else None
+            except OSError as exc:
+                raise ManagerError(
+                    f"{target}: cannot read its {PIN_MARKER} ({exc}) - remove it and re-run "
+                    f"to get the pinned bytes")
             if pinned != asset["sha256"].lower():
+                state = ("no marker" if pinned is None
+                         else "an empty marker" if not pinned else f"found {pinned}")
                 raise ManagerError(
                     f"{target} was not installed from this manifest's sha256 pin "
-                    f"({asset['sha256']}; found {pinned or 'no marker'}) - remove it and re-run "
+                    f"({asset['sha256']}; {state}) - remove it and re-run "
                     f"to get the pinned bytes")
             return self.validate_environment(version)
         self._download_extract_flatten(url, target, version=version, expected_sha256=asset["sha256"])

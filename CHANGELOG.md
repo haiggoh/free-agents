@@ -23,10 +23,14 @@
   longer document's tail left behind a shorter one), the L2 fail-safe wrote an active
   cooldown, and grants stalled BELOW the limit — while the negative control only accepted
   the overspend manifestation. Second historical bite (2026-12-05: "40 not greater than 40").
-- The harness now reports the L2 fail-safe per worker and can replay the gate's torn-tail
-  artifact deterministically (only-unlocked by construction); the acceptance takes
-  overspend OR a torn-state fail-safe, still rejecting exactly-40-with-intact-state — the
-  one outcome that proves nothing. Mutation-checked both ways.
+- The harness now reports the L2 fail-safe per worker, and the workers replay the gate's
+  torn-tail artifact deterministically (only-unlocked by construction); the acceptance
+  takes overspend OR a torn-state fail-safe, still rejecting exactly-40-with-intact-state
+  — the one outcome that proves nothing. Mutation-checked both ways.
+- An adversarial cross-family review (Step 5 Preview) found no hole in the widened
+  acceptance; its suite-hang finding — a worker dying before reporting hung `q.get()`
+  forever — is fixed here too (bounded reap + exitcode check), as is the unreadable- and
+  empty-pin-marker handling in the manifest lane.
 - Pre-existing on main: neither the test nor `bin/rate_limiter.py` is touched by the
   llama.cpp work this release otherwise carries.
 - Tests: 76 in `tests/test_rate_limiter.py` (a deterministic torn-tail scenario + a
