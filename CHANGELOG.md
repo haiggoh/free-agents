@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.87.1] — 2026-12-17 — mlx-vlm manager (M1-alt): the pip route the license gate selected
+## [0.87.2] — 2026-12-17 — mlx-vlm manager (M1-alt): the pip route the license gate selected
 
 ### Added — mlx-vlm manager (M1-alt): a pip-based manager over upstream mlx-vlm
 
