@@ -58,6 +58,15 @@ class RemoteSessionTests(unittest.TestCase):
                     'bin/session-fallbacks.py', 'bin/fa_tls.py',   # 0.54.0: anthropic-route.py imports it
                     'bin/fa_pre_trust.py',   # 0.59.0: pre-trust helper under test
                     'bin/la-result-envelope.py',   # obs 0226: --result-file envelope post-processor
+                    # remote-session.sh sources the claude-flag gate at its launch path; a
+                    # missing copy here is exit 127 inside a launched subprocess (2026-12-18:
+                    # ~60 tests red, it looked like contention until the isolated re-run).
+                    # tests/test_launcher_fixture_deps.py now watches this list.
+                    'bin/fa-claude-flags.sh',
+                    # found by the same barrier: sourced by remote-session.sh, never copied,
+                    # never exercised — two more silent exit-127s waiting for a path to hit
+                    'bin/la-git-credential-env.sh',
+                    'bin/la-scrub-inherited-session.sh',
                     # 0.63.3 R1-A: effort_resolve.py resolves the config dir through
                     # session_menu_state.config_dir() — the fixture root must carry it.
                     'bin/session_menu_state.py'):
