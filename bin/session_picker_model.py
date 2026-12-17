@@ -1571,6 +1571,46 @@ class HomeScreen(Screen):
 
 
 @dataclass
+@dataclass
+class ResumeOffer:
+    """The confirm question csl shows before a resume launch. The last model is a
+    HINT, never a requirement: when it cannot be launched from csl, the question
+    offers only Pick / Cancel and never raises."""
+    question: str
+    detail: str
+    choices: list
+    lane: str | None = None
+    alias: str | None = None
+    effort: str | None = None
+
+
+def resume_offer(info: dict, launchable: Callable[[str, str], bool]) -> ResumeOffer:
+    title = info.get("title") or f"session {str(info.get('session_id') or '')[:8]}"
+    display = info.get("display") or "the last model"
+    effort = info.get("effort") or None
+    kind = info.get("kind") or "unknown"
+    lane = info.get("lane")
+    alias = info.get("model_alias") or None
+    question = f'↻ Resume "{title}"'
+    try:
+        can = bool(alias) and kind != "paid" and bool(launchable(lane, alias))
+    except Exception:
+        can = False                        # a probe failure is never a crash
+    if can:
+        detail = f"last ran on {display} @ {effort}" if effort else f"last ran on {display}"
+        choices = [("relaunch", f"Relaunch on {display} @ {effort}" if effort
+                    else f"Relaunch on {display}"),
+                   ("pick", "Pick another model…"), ("cancel", "Cancel")]
+    else:
+        paid = " (paid)" if kind == "paid" else ""
+        detail = f"last ran on {display}{paid} — not available in csl"
+        choices = [("pick", "Pick a model…"), ("cancel", "Cancel")]
+        alias = None                       # never preselect an unlaunchable model
+    return ResumeOffer(question=question, detail=detail, choices=choices,
+                       lane=lane, alias=alias, effort=effort)
+
+
+@dataclass
 class LaunchRequest:
     lane: str
     argv: list

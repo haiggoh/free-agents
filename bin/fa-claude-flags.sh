@@ -69,6 +69,13 @@ fa_claude_flags_check() {
     return 0
 }
 
+fa_claude_flags_value_take() {
+    # PUBLIC wrapper for callers that walk their own argv (csl's flag loop):
+    # prints 2 when the next arg is this flag's value, else 1.
+    _fa_flags_consume_value "$1"
+}
+
+
 fa_claude_flags_resume_intent() {
     local i=1 n=$# a
     while [ "$i" -le "$n" ]; do
