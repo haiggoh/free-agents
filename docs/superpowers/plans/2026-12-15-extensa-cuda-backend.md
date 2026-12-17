@@ -124,7 +124,7 @@ T0 `cloud:spec` (needs cross-worktree judgment; expires when its answers are wri
 
 ### Task 7 [cloud:hardware]: Hardware receipt — the speed premise
 
-Runs only on a CUDA host named in T0 step 5. If none: skip, record "unverified", and Phase 2 ships labelled **experimental, speed per upstream**.
+Runs only on a CUDA host named in T0 step 5. If none: skip, record "unverified", and Phase 2 ships labelled **experimental, speed per upstream**. Runbook (self-contained, WSL2 RTX 5070): `docs/measurements/extensa-task7-runbook.md`.
 
 - [ ] **Step 1:** On the host: `manage-backend.py --backend cuda-extensa install 0.7.0` → promote gated by `extensa-test` `127/127`.
 - [ ] **Step 2:** Launch through free-agents (not by hand); one real generation; capture `/metrics`; compare tok/s with upstream's `tools/bench_ab.py` method (paired A/B/B/A, `--aa` noise floor first).

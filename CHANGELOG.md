@@ -31,6 +31,27 @@
   validation failures. Red first; cleanup-removal, filter-removal and gate-removal mutations
   RED.
 
+## [0.87.1] — 2026-12-17 — csl menu suite: hermetic picker-venv gate + the 0.75.1 shown-by-default contract
+
+### Fixed — the csl menu suite was red outside venv-equipped environments, and 7 filter checks still tested the pre-0.75.1 contract
+
+- The runtime gate (3a957ac7) requires a picker venv; the suite's sandboxed HOME has none and
+  `LA_PICKER_VENV` was neither provided nor scrubbed, so bare `csl` and `csl remote` bailed with
+  "free-agents needs: picker" before dispatching (2 checks). The suite now provisions a stub
+  picker venv in its sandbox and exports `LA_PICKER_VENV`, so a caller's environment can no
+  longer decide the result.
+- 0.75.1 (309a9b1b) flipped the local-capable filter default to SHOWN; the suite still expected
+  HIDDEN (7 checks). Re-derived: the default-state checks assert SHOWN, the child-env check
+  inverted to `CSL_LOCAL_CAPABLE=0` (the only non-vacuous direction once the default shows the
+  classified model), and the section-8 `--dry-run` picks swapped to the new roster order.
+- Three "after f" checks had gone silently vacuous: a captured menu session contains every
+  render, and with SHOWN-by-default they matched the pre-toggle render. They now assert the
+  filtered render's unique count and label plus the exit nav token (`LOCAL_CAPABLE=0`).
+- Adds an `l`-toggle witness (the menu advertises both `f` and `l` for the same toggle) and
+  records the stub's probe-fidelity limit.
+- 78 → 79 checks; red 9 → green 0; mutation-drilled both directions (broken stub → exactly the
+  2 gate checks red; flipped default → exactly the 6 default-state checks red).
+
 ## [0.87.0] — 2026-12-17 — extensa CUDA engine: cuda-extensa backend, hotswap branch, Qwen4 catalog pin (experimental)
 
 ### Added — `cuda-extensa`: the extensa engine as a fifth CUDA backend (Linux only, experimental)
