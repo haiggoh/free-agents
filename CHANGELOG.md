@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.86.2] — 2026-12-17 — llama.cpp manifest lane: an existing install dir is trusted only if it carries its sha256 pin
+## [0.86.3] — 2026-12-17 — llama.cpp manifest sha256 pin; rate-limiter race control made load-proof
 
 ### Fixed — `LA_LLAMACPP_SOURCE=manifest` no longer "validates" a directory it did not install
 
@@ -15,8 +15,22 @@
   expected and the one found, and the remedy (remove it and re-run).
 - **Upgrade note:** a manifest-lane install made by 0.85.0 or later has no marker and is
   refused once until its directory is removed and re-installed.
-- Tests: three new in `tests/test_llama_cpp_manager.py` (no marker, different pin, write +
-  reuse); the refusal mutant turns two of them RED.
+
+### Fixed — the rate-limiter race control no longer false-fails under gate load
+
+- The 0.86.2 ship gate failed on `test_mutation_without_lock_overspends` with "24 not
+  greater than 40": under gate load the unlocked race manifested as a torn state write (a
+  longer document's tail left behind a shorter one), the L2 fail-safe wrote an active
+  cooldown, and grants stalled BELOW the limit — while the negative control only accepted
+  the overspend manifestation. Second historical bite (2026-12-05: "40 not greater than 40").
+- The harness now reports the L2 fail-safe per worker and can replay the gate's torn-tail
+  artifact deterministically (only-unlocked by construction); the acceptance takes
+  overspend OR a torn-state fail-safe, still rejecting exactly-40-with-intact-state — the
+  one outcome that proves nothing. Mutation-checked both ways.
+- Pre-existing on main: neither the test nor `bin/rate_limiter.py` is touched by the
+  llama.cpp work this release otherwise carries.
+- Tests: 76 in `tests/test_rate_limiter.py` (a deterministic torn-tail scenario + a
+  race-free rejection control are new); both new guards turn RED under their mutations.
 
 ## [0.86.2] — 2026-12-17 — verify-source lookup is bounded and newest-first
 
