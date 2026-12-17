@@ -774,6 +774,19 @@ if [ "$SERVE" = "llama_cpp" ]; then
     exit 3
 fi
 
+# --- Atomic Chat's proven llama-server serving profile (plan 2026-12-14 T5) ------------------
+# Flag-diff verified 2026-12-14: --flash-attn / --cont-batching / -kvu / --n-predict exist in
+# BOTH the ggml-org b-builds Atomic serves and brew's binary — upstream features, safe to serve
+# with. -ngl stays with each tier's own logic (Tier B computes it dynamically; Atomic's fixed -1
+# OOMs the <=8GB tier). memguard's KV flags append AFTER the preset so machine RAM protection
+# wins any conflict. --reasoning-budget is deliberately NOT defaulted: the plan's evidence
+# proves the flag's PRESENCE, not its value semantics per model template — opt in via
+# LA_LLAMA_PRESET_FLAGS. --n-predict mirrors the tiers' -c 32768, like Atomic's <ctx>.
+ATOMIC_LLAMA_PRESET=(--flash-attn auto --cont-batching --parallel 2 -kvu --n-predict 32768)
+if [ -n "${LA_LLAMA_PRESET_FLAGS:-}" ]; then   # explicit override replaces the default wholesale
+    read -r -a ATOMIC_LLAMA_PRESET <<< "$LA_LLAMA_PRESET_FLAGS"
+fi
+
 # --- CUDA Tier A (VRAM >= 16GB): vLLM fully resident --------------------------------------
 if [ "$CUDA_TIER" = "A" ]; then
     echo "🎮 CUDA Tier A detected (VRAM >= 16GB) — launching vLLM fully VRAM-resident."
@@ -956,6 +969,15 @@ if [ "$CUDA_TIER" = "B" ]; then
             echo "   Back to the backend default with:  session_menu_state.py kv-set $MODEL_NAME auto" >&2
             exit 1
         fi
+        # 1.2.x consolidated --mlock into --load-mode mlock (brew 13368 rejects bare --mlock);
+        # older builds — the managed b-build lane — only know --mlock. Probe, never guess.
+        help_out="$("$LLAMA_SERVER" --help 2>&1 || true)"
+        MLOCK_FLAGS=()
+        if grep -q -- '--load-mode' <<< "$help_out"; then
+            MLOCK_FLAGS=(--load-mode mlock)
+        elif grep -q -- '--mlock' <<< "$help_out"; then
+            MLOCK_FLAGS=(--mlock)
+        fi
         LLAMA_CMD=(
             "$LLAMA_SERVER"
             -m "$MODEL_DIR"
@@ -963,8 +985,9 @@ if [ "$CUDA_TIER" = "B" ]; then
             --port "$TARGET_PORT"
             -c 32768
             -ngl "$NGL"
-            --mlock
+            "${MLOCK_FLAGS[@]}"
         )
+        LLAMA_CMD+=("${ATOMIC_LLAMA_PRESET[@]}")
         # shellcheck disable=SC2206  # our module's fixed flag spellings; no spaces inside a value
         [ -n "$MG_KV_FLAGS" ] && LLAMA_CMD+=($MG_KV_FLAGS)
 
@@ -1004,6 +1027,7 @@ if [ "$CUDA_TIER" = "C" ] || [ "$LA_HARDWARE" = "cpu-only" ]; then
         --port "$TARGET_PORT"
         -c 32768
     )
+    LLAMA_CMD+=("${ATOMIC_LLAMA_PRESET[@]}")
     # shellcheck disable=SC2206  # our module's fixed flag spellings; no spaces inside a value
     [ -n "$MG_KV_FLAGS" ] && LLAMA_CMD+=($MG_KV_FLAGS)
 
