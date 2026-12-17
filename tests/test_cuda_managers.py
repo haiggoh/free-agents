@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/test_cuda_managers.py — the four registered CUDA managers (plan Task 14).
+"""tests/test_cuda_managers.py — the registered CUDA managers (plan Task 14; five since Task 4).
 
 No CUDA hardware here: every test stubs the command runner and pip. Covers: side-by-side
 versioned venvs, the GPU smoke GATING promote (a failed smoke leaves the live pin untouched),
@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,10 +66,10 @@ class FakeRunner:
 
 
 class CudaRegistryTest(unittest.TestCase):
-    def test_ten_managers_registered_including_four_cuda(self):
+    def test_eleven_managers_registered_including_five_cuda(self):
         names = managers.list_managers()
-        self.assertEqual(len(names), 10, names)
-        for n in ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang"):
+        self.assertEqual(len(names), 11, names)
+        for n in ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang", "cuda-extensa"):
             self.assertIn(n, names)
 
 
@@ -170,6 +171,119 @@ class CudaManagerTest(unittest.TestCase):
         self.assertIn("--only-binary flashinfer-python", flat.replace("--only-binary", "--only-binary"))
         self.assertIn("flashinfer", str(ctx.exception).lower())
         self.assertFalse((self.root / "cuda-sglang-1.0.0").exists())  # cleaned up
+
+
+class CudaExtensaTest(unittest.TestCase):
+    """Plan Task 4: the fifth CUDA manager — extensa (github.com/dialectmaterial/extensa),
+    a C++20 source build: configure.py --models=qwen4_moe + ninja, compiled for ONE model
+    family. Promote is gated by upstream's extensa-test binary, NOT the torch smoke (extensa
+    is not a torch package). No CUDA hardware here: every runner is stubbed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.home = base / "home"
+        self.state = base / "state"
+        self.live = base / "live"
+        self.home.mkdir()
+        self.live.mkdir()
+        (self.live / "config.local.sh").write_text("# live\n", encoding="utf-8")
+        os.environ["LA_USER_STATE_DIR"] = str(self.state)
+        os.environ["LA_LIVE_CONFIG_DIR"] = str(self.live)
+        self.addCleanup(os.environ.pop, "LA_USER_STATE_DIR", None)
+        self.addCleanup(os.environ.pop, "LA_LIVE_CONFIG_DIR", None)
+        self.root = self.state / "cuda-backends"
+        try:
+            self.mgr = managers.get_manager_instance("cuda-extensa", self.home)
+        except Exception as exc:
+            self.fail(f"cuda-extensa manager not registered (Task 4 unimplemented?): {exc}")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _linux(self):
+        # The build path is Linux-only; these tests patch the platform system the guard
+        # reads (platform.system, not sys.platform) so the build logic is exercised on
+        # this darwin host. The refusal test below runs UNPATCHED.
+        return mock.patch("managers._cuda.platform.system", return_value="Linux")
+
+    def test_registered_as_cuda_extensa(self):
+        self.assertIn("cuda-extensa", managers.list_managers())
+
+    def test_missing_prereqs_raise_before_clone(self):
+        def no_tools(cmd, **kw):
+            if cmd[0] == "nvcc":
+                return FakeResult(0, "release 13.0", "")  # CUDA detection passes
+            return FakeResult(1, "", "not found")
+        runner = FakeRunner(no_tools)
+        with self._linux():
+            with self.assertRaises(ManagerError) as cm:
+                self.mgr.install_version("0.7.0", runner=runner)
+        msg = str(cm.exception)
+        for name in ("ninja-build", "libpcre2-dev", "liburing-dev", "g++"):
+            self.assertIn(name, msg)
+        self.assertFalse(any(c[0] == "git" for c in runner.calls),
+                         "cloned before the prerequisite check")
+        self.assertFalse((self.root / "cuda-extensa-0.7.0").exists())
+
+    def test_build_argv_pins_tag_and_models_flag(self):
+        def recorder(cmd, **kw):
+            if cmd[0] == "git":
+                src = Path(cmd[-1])
+                (src / "build").mkdir(parents=True, exist_ok=True)
+                (src / "build" / "extensa").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                return FakeResult(0, "", "")
+            if cmd[0] == "nvcc":
+                return FakeResult(0, "release 13.0", "")
+            return FakeResult(0, "ok", "")
+        runner = FakeRunner(recorder)
+        self.mgr.gpu_smoke = lambda *a, **k: None
+        with self._linux():
+            info = self.mgr.install_version("0.7.0", runner=runner)
+        self.assertEqual(info.status, "complete")
+        git_call = next(c for c in runner.calls if c[0] == "git")
+        self.assertIn("--branch", git_call)
+        self.assertEqual(git_call[git_call.index("--branch") + 1], "v0.7.0")
+        self.assertIn("https://github.com/dialectmaterial/extensa.git", git_call)
+        self.assertIn("--depth", git_call)  # shallow, like every source build here
+        configure = next(c for c in runner.calls if any("configure.py" in a for a in c))
+        self.assertIn("--models=qwen4_moe", configure)
+        self.assertTrue(any(c[0] == "ninja" for c in runner.calls))
+        self.assertTrue((self.root / "cuda-extensa-0.7.0" / "bin" / "extensa").exists())
+
+    def test_gpu_smoke_runs_extensa_test_not_torch(self):
+        target = self.root / "cuda-extensa-0.7.0"
+        (target / "bin").mkdir(parents=True)
+        (target / "bin" / "extensa-test").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        runner = FakeRunner()
+        self.mgr.gpu_smoke(target, runner)
+        argv = " ".join(runner.calls[0])
+        self.assertIn("extensa-test", argv)
+        self.assertNotIn("torch", argv)
+
+    def test_refuses_on_non_linux(self):
+        if sys.platform == "linux":
+            self.skipTest("refusal is only observable on a non-Linux host")
+        with self.assertRaises(ManagerError) as cm:
+            self.mgr.install_version("0.7.0", runner=FakeRunner())
+        self.assertIn("Linux", str(cm.exception))
+
+    def test_dry_run_plans_on_non_linux(self):
+        # A dry run plans and builds nothing, so it must answer on the user's Mac too —
+        # only a REAL build is Linux/WSL2-only. (install-backend.sh --dry-run verifies this.)
+        info = self.mgr.install_version("0.7.0", dry_run=True, runner=FakeRunner())
+        self.assertEqual(info.status, "dry_run")
+
+    def test_installer_route_dry_runs_end_to_end(self):
+        # The installer's legacy name (vllm-cuda) must survive the wrapper's alias map and
+        # reach the manager as a clean dry run — the route install-backend.sh uses (Task 4
+        # Step 4 verifies it by running; this pins the contract it depends on).
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "install" / "manage-cuda-backend.py"),
+             "install", "vllm-cuda", "0.7.0", "--dry-run"],
+            capture_output=True, text=True, timeout=180)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("dry_run", proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":

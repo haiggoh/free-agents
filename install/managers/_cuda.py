@@ -1,10 +1,11 @@
 """_cuda.py — shared base for the registered CUDA backend managers (0.49.0 Task 14).
 
-CUDA users choose among FOUR backends like Mac users do: cuda-vllm, cuda-llama-cpp (a real
+CUDA users choose among FIVE backends like Mac users do: cuda-vllm, cuda-llama-cpp (a real
 CUDA llama-server build), cuda-exllamav2 (TabbyAPI, git repo theroyallab/tabbyAPI — verified via
 GitHub REST, it is NOT a PyPI package), cuda-sglang (PyPI sglang + pre-built flashinfer-python
 wheel; never source-build flashinfer — pip runs with --only-binary so a missing wheel FAILS
-instead of compiling for 20 minutes).
+instead of compiling for 20 minutes), and cuda-extensa (a C++20 source build — configure.py +
+ninja — compiled for ONE model family; promote gated by upstream's extensa-test binary).
 
 Layout: VERSIONED side-by-side dirs at <LA_USER_STATE_DIR>/cuda-backends/<name>-<version>
 (the legacy unversioned <name> dir is listed as "legacy", removable, never auto-deleted).
@@ -18,6 +19,7 @@ it. No CUDA hardware here: every test stubs the runners.
 from __future__ import annotations
 
 import os
+import platform
 import re
 import subprocess
 import venv
@@ -391,3 +393,96 @@ class CudaSGLangManager(CudaBackendManager):
             tail = (r.stderr or r.stdout or "").strip().splitlines()[-1:]
             raise ManagerError("sglang/flashinfer install failed (no pre-built flashinfer wheel "
                                f"for this torch/CUDA pair?): {tail[0] if tail else 'no output'}")
+
+
+@register_manager
+class CudaExtensaManager(CudaBackendManager):
+    """extensa (github.com/dialectmaterial/extensa) — a CUDA inference engine compiled for ONE
+    model family at configure time (--models=qwen4_moe, i.e. Qwen4-35B-A3B). Source build:
+    configure.py + ninja (upstream's documented path — NOT cmake, NOT pip); the promote gate is
+    upstream's own extensa-test binary (127 kernel/parity tests), because extensa is not a torch
+    package and the base torch smoke cannot apply. Builds only on Linux/WSL2 (upstream targets
+    Linux x86_64). Prerequisites are checked BEFORE any clone and the refusal names the apt
+    packages (Review Focus 4: fail before the 46 GB clone, not after)."""
+
+    BACKEND_NAME = "cuda-extensa"
+    VENV_PREFIX = "cuda-extensa"
+    PIN_VAR = "LA_EXTENSA_BIN"
+    SERVE = "extensa"
+    PACKAGE = ""          # no pip package: pure C++20 source build
+    BINARY = "extensa"
+    GIT_REPO = "https://github.com/dialectmaterial/extensa.git"
+    DEFAULT_VERSION = "0.7.0"
+
+    # (probe command, apt package name) — the refusal message lists the apt line
+    PREREQ_CHECKS = (
+        ("ninja", "ninja-build"),
+        ("g++", "g++"),
+        ("pkg-config", "pkg-config"),
+    )
+    PREREQ_LIBS = (
+        ("liburing", "liburing-dev"),
+        ("libpcre2-8", "libpcre2-dev"),
+    )
+
+    def install_version(self, version: str, **kwargs) -> Any:
+        # A dry run plans and builds nothing, so it answers on any host; only a REAL build
+        # is Linux/WSL2-only — refuse naming the platform, never a cryptic later error.
+        if platform.system() != "Linux" and not kwargs.get("dry_run"):
+            raise ManagerError(
+                f"cuda-extensa builds only on Linux/WSL2 (upstream targets Linux x86_64); "
+                f"this host is {platform.system()}")
+        return super().install_version(version, **kwargs)
+
+    def _check_prereqs(self, runner) -> None:
+        missing: list[str] = []
+        for cmd, pkg in self.PREREQ_CHECKS:
+            r = runner([cmd, "--version"], capture_output=True, text=True, timeout=15)
+            if r.returncode != 0:
+                missing.append(pkg)
+        for lib, pkg in self.PREREQ_LIBS:
+            r = runner(["pkg-config", "--exists", lib], capture_output=True, text=True, timeout=15)
+            if r.returncode != 0:
+                missing.append(pkg)
+        if missing:
+            raise ManagerError(
+                "cuda-extensa build prerequisites missing: " + ", ".join(missing)
+                + " — install BEFORE building (Debian/Ubuntu: sudo apt-get install "
+                + " ".join(missing) + ")")
+
+    def _build(self, target: Path, version: str, index_url: str, runner) -> None:
+        import shutil
+        self._check_prereqs(runner)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        src = target / "src"
+        r = runner(["git", "clone", "--depth", "1", "--branch", f"v{version}",
+                    self.GIT_REPO, str(src)], capture_output=True, text=True, timeout=600)
+        if r.returncode != 0:
+            shutil.rmtree(target, ignore_errors=True)
+            raise ManagerError(f"clone of extensa v{version} failed: {(r.stderr or '').strip()[-200:]}")
+        r = runner(["python3", "configure.py", "--models=qwen4_moe"],
+                   capture_output=True, text=True, timeout=600, cwd=str(src))
+        if r.returncode != 0:
+            shutil.rmtree(target, ignore_errors=True)
+            raise ManagerError(f"extensa configure failed: {(r.stderr or '').strip()[-200:]}")
+        r = runner(["ninja", "-C", str(src)], capture_output=True, text=True, timeout=3600)
+        if r.returncode != 0:
+            shutil.rmtree(target, ignore_errors=True)
+            raise ManagerError(f"extensa ninja build failed: {(r.stderr or '').strip()[-200:]}")
+        (target / "bin").mkdir(exist_ok=True)
+        shutil.copy2(src / "build" / "extensa", target / "bin" / "extensa")
+
+    def gpu_smoke(self, target: Path, runner=subprocess.run) -> None:
+        r = runner([str(target / "bin" / "extensa-test")], capture_output=True, text=True, timeout=600)
+        if r.returncode != 0:
+            tail = (r.stderr or r.stdout or "").strip().splitlines()[-1:]
+            raise ManagerError(f"extensa-test failed in {target}: {tail[0] if tail else 'no output'}")
+
+    def get_available_versions(self, include_prereleases: bool = False) -> list[str]:
+        # Upstream tags are v-prefixed (v0.5.0..v0.7.0) but installed dirs and the CLI are bare
+        # (0.7.0) — strip here; the base's tag sort would crash on "v0.7.0" (version_key regex).
+        owner_repo = self.GIT_REPO.removeprefix("https://github.com/").removesuffix(".git")
+        tags = [t["name"] for t in _fetch_json(
+            f"https://api.github.com/repos/{owner_repo}/tags?per_page=100")]
+        names = [t.removeprefix("v") for t in tags if re.fullmatch(r"v\d+\.\d+\.\d+", t)]
+        return sorted(names, key=self.version_key, reverse=True)
