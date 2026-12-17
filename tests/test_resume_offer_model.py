@@ -5,6 +5,7 @@ csl pre-check runs csl as a subprocess against a copied bin farm whose
 session-picker is a stub — if the picker ever starts, the stub leaves a marker
 and the test fails.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -128,3 +129,129 @@ def test_csl_wrong_folder(tmp_path):
     assert "run csl from there" in r.stderr, r.stderr[-600:]
     assert "/tmp/proj-a" in r.stderr, r.stderr[-600:]
     assert not marker.exists(), "csl started the picker despite the wrong-folder id"
+
+def _fixture_in(workdir):
+    """The local fixture, its records' cwd rewritten to `workdir` (a real path —
+    macOS /tmp is a symlink, and resolve() compares against os.getcwd())."""
+    return FIXTURE.read_text().replace("/tmp/proj-a", str(workdir))
+
+
+def _csl_farm(tmp_path):
+    """bin/ copy with session-picker replaced by a stub that DUMPS the resume env
+    vars csl exports, plus recorders standing in for the launchers."""
+    repo = BIN.parent
+    farm = tmp_path / "bin"
+    shutil.copytree(BIN, farm)
+    for extra in ("config", "lib", "hooks"):
+        src = repo / extra
+        if src.is_dir() and not (tmp_path / extra).exists():
+            (tmp_path / extra).symlink_to(src, target_is_directory=True)
+    picker = farm / "session-picker"
+    picker.write_text(
+        "#!/usr/bin/env bash\n"
+        "{ printf 'ARGS %s\\n' \"$*\"; } >>\"$DUMP\"\n"
+        "printf 'CSL_CLAUDE_ARGS %s\\n' \"${CSL_CLAUDE_ARGS:-}\" >>\"$DUMP\"\n"
+        "printf 'CSL_RESUME_INFO %s\\n' \"${CSL_RESUME_INFO:-}\" >>\"$DUMP\"\n"
+        "exit 0\n")
+    picker.chmod(0o755)
+    return farm / "csl"
+
+
+def test_csl_exports_resume_env(tmp_path):
+    # M2 finding 1: the csl HOP was uninstrumented — hand-set env vars in the picker
+    # tests meant dropping either export stayed green. A stub picker now dumps them.
+    csl = _csl_farm(tmp_path)
+    workdir = tmp_path / "folder-a"
+    workdir.mkdir(parents=True, exist_ok=True)
+    projects = tmp_path / "projects"
+    slug = projects / "slug-a"
+    slug.mkdir(parents=True)
+    sid = str(uuid.uuid4())
+    (slug / f"{sid}.jsonl").write_text(_fixture_in(workdir))
+    workdir = tmp_path / "folder-a"
+    workdir.mkdir(parents=True, exist_ok=True)
+    dump = tmp_path / "dump.txt"
+    env = {**os.environ, "FA_RESUME_PROJECTS_ROOT": str(projects), "DUMP": str(dump)}
+    r = subprocess.run(["bash", str(csl), "--resume", sid],
+                       capture_output=True, text=True, timeout=120, env=env, cwd=workdir)
+    assert r.returncode == 0, (r.stdout[-600:], r.stderr[-600:])
+    out = dump.read_text()
+    args_line = next(l for l in out.splitlines() if l.startswith("ARGS"))
+    info_line = next(l for l in out.splitlines() if l.startswith("CSL_RESUME_INFO"))
+    ca_line = next(l for l in out.splitlines() if l.startswith("CSL_CLAUDE_ARGS"))
+    assert ca_line == f'CSL_CLAUDE_ARGS ["--resume", "{sid}"]', ca_line
+    info = json.loads(info_line[len("CSL_RESUME_INFO "):])
+    assert info["session_id"] == sid, info
+    assert info["model_alias"] == "qwen-3.8-operator", info
+    assert info["kind"] == "local", info
+
+
+def test_csl_exports_continue_env(tmp_path):
+    # M2 finding 1b: the csl --continue branch was uninstrumented — deleting it
+    # stayed green. The stub dumps the newest-in-cwd resolution.
+    csl = _csl_farm(tmp_path)
+    workdir = tmp_path / "folder-a"
+    workdir.mkdir(parents=True, exist_ok=True)
+    projects = tmp_path / "projects"
+    slug = projects / "slug-a"
+    slug.mkdir(parents=True)
+    sid = str(uuid.uuid4())
+    (slug / f"{sid}.jsonl").write_text(_fixture_in(workdir))
+    other = projects / "slug-b"
+    other.mkdir(parents=True)
+    newer = str(uuid.uuid4())
+    (other / f"{newer}.jsonl").write_text(
+        (Path(__file__).resolve().parent / "fixtures" / "resume" / "remote_new.jsonl")
+        .read_text().replace("/tmp/proj-a", str(workdir / "other")))
+    import time as _t
+    _t.sleep(0.05)                                     # strictly newer mtime for slug-b
+    os.utime(other / f"{newer}.jsonl", (10 ** 9, 10 ** 9))
+    dump = tmp_path / "dump.txt"
+    env = {**os.environ, "FA_RESUME_PROJECTS_ROOT": str(projects), "DUMP": str(dump)}
+    r = subprocess.run(["bash", str(csl), "--continue"],
+                       capture_output=True, text=True, timeout=120, env=env, cwd=workdir)
+    assert r.returncode == 0, (r.stdout[-600:], r.stderr[-600:])
+    info_line = next(l for l in dump.read_text().splitlines() if l.startswith("CSL_RESUME_INFO"))
+    info = json.loads(info_line[len("CSL_RESUME_INFO "):])
+    assert info["session_id"] == sid, f"--continue must resolve the CURRENT folder's newest: {info}"
+    assert info["model_alias"] == "nvidia-mistral-large4" or info["kind"] == "local"
+
+
+def test_csl_exports_name_with_space(tmp_path):
+    # M2 finding 1c: the JSON env var must carry a name WITH A SPACE intact
+    csl = _csl_farm(tmp_path)
+    workdir = tmp_path / "folder-a"
+    workdir.mkdir(parents=True, exist_ok=True)
+    projects = tmp_path / "projects"
+    slug = projects / "slug-a"
+    slug.mkdir(parents=True)
+    sid = str(uuid.uuid4())
+    (slug / f"{sid}.jsonl").write_text(_fixture_in(workdir))
+    workdir = tmp_path / "folder-a"
+    workdir.mkdir(parents=True, exist_ok=True)
+    dump = tmp_path / "dump.txt"
+    env = {**os.environ, "FA_RESUME_PROJECTS_ROOT": str(projects), "DUMP": str(dump)}
+    r = subprocess.run(["bash", str(csl), "--name", "my restart", "--resume", sid],
+                       capture_output=True, text=True, timeout=120, env=env, cwd=workdir)
+    assert r.returncode == 0, (r.stdout[-600:], r.stderr[-600:])
+    ca_line = next(l for l in dump.read_text().splitlines() if l.startswith("CSL_CLAUDE_ARGS"))
+    parsed = json.loads(ca_line[len("CSL_CLAUDE_ARGS "):])
+    assert parsed == ["--name", "my restart", "--resume", sid], parsed
+
+
+def test_csl_picker_launch_local_shape(tmp_path):
+    # M2 premortem #6: the local relaunch command is `csl --picker-launch <alias>
+    # <effort> --resume <id>` — pin the argv the launcher receives.
+    csl = _csl_farm(tmp_path)
+    dump = tmp_path / "dump.txt"
+    sid = str(uuid.uuid4())
+    rec = tmp_path / "RECORD-ARGV"
+    env = {**os.environ, "CSL_LAUNCHER": str(rec), "DUMP": str(dump)}
+    rec.write_text('#!/usr/bin/env bash\nprintf "LAUNCHER %s\\n" "$*" >>"$DUMP"\nexit 0\n')
+    rec.chmod(0o755)
+    r = subprocess.run(
+        ["bash", str(csl), "--picker-launch", "qwen-3.8-operator", "high", "--resume", sid],
+        capture_output=True, text=True, timeout=120, env=env)
+    assert r.returncode == 0, (r.stdout[-600:], r.stderr[-600:])
+    line = next(l for l in dump.read_text().splitlines() if l.startswith("LAUNCHER"))
+    assert line == f"LAUNCHER qwen-3.8-operator high --resume {sid}", line

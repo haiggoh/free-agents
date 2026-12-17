@@ -1,5 +1,39 @@
 # Changelog
 
+## [Unreleased] — Resume a session on a free model, and claude flag passthrough
+
+### Added — `csl` resume flow
+
+- Direct launch takes claude flags: `csl <alias> [effort] --resume <id>` (also
+  `--continue`, `--fork-session`, `--session-id`, `-n/--name`, `--add-dir`, `-w/--worktree`,
+  `--from-pr`, `--agent`, `-d/--debug`, `--verbose`, or after a literal `--`). The flags go
+  to `claude` verbatim; the flags the launchers set themselves (`--model`, `--settings`,
+  `--permission-mode`, `--tools`, `--system-prompt(-file)`, `--append-system-prompt(-file)`,
+  `--strict-mcp-config`, `--mcp-config`, `--plugin-dir`, `--dangerously-skip-permissions`)
+  are refused with a message naming the flag, on every route through `csl`,
+  `remote-session.sh`, `local-session.sh` or `launch-claude-agent.sh` — never silently
+  overriding the free lane's spoof model id.
+- Menu launch: `csl --resume <id>` (or `--continue`) asks first, in the picker's confirm
+  idiom: *↻ Resume "<title>" · last ran on <model> @ <effort>* → Relaunch (default) /
+  Pick another model / Cancel. The last model is a hint, never a requirement — a paid,
+  retired, missing, keyless or unknown model degrades to Pick / Cancel instead of failing.
+  The resume flags apply to exactly one launch; a second pick from the same picker starts
+  a plain new session.
+- `bin/fa_resume.py`: resolves a session id (or `--continue`) into its transcript, title,
+  last model, lane and folder. A session id from another folder is refused **before the
+  menu opens**, with the folder to run `csl` from. Paid vs free is decided by the session
+  identity marker, never by `message.model` (free sessions write a `claude-*` spoof there).
+- The identity marker gains a `model_alias` field (additive, schema stays V1): from now on
+  the launcher alias is recorded directly for both lanes, so a relaunch can preselect the
+  same model. Older remote markers fall back to a unique (provider, model id) catalog
+  match; ambiguity preselects nothing.
+
+### Fixed
+
+- `bin/fa-claude-flags.sh`: a value-taking flag (e.g. `--session-id`) no longer swallows
+  the FOLLOWING flag as its value (`--resume --model x` now refuses `--model`), and bare
+  value-taking flags terminate instead of looping (found by the M1 QC review).
+
 ## [0.86.0] — 2026-12-16 — Desktop broker: a second configLibrary entry routing claude-* through a local LiteLLM broker
 
 ### Added — `bin/fa-broker`: a local broker behind a second Desktop configLibrary entry

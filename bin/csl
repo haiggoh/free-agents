@@ -117,6 +117,19 @@ Flags:
   --inventory  Print session-capable local models as TSV for the picker, then exit
   --enable-mcp               Enable MCPs in blind-trust mode
 
+Resume / claude flags:
+  csl --resume <id>          Resume a session (menu asks first: Relaunch on the last model,
+  csl --continue             Pick another, or Cancel; Esc cancels)
+  csl <alias> [effort] --resume <id>   Direct launch, resumed
+  csl --fork-session|--session-id <uuid>|-n/--name <name>|--add-dir <dirs…>|-w/--worktree [name]|--from-pr [value]|--agent <agent>|-d/--debug [filter]|--verbose
+  Forwarded to claude verbatim. Refused - the launcher sets these itself, a passthrough
+  copy would silently override the free lane: --model, --settings, --permission-mode,
+  --tools, --system-prompt(-file), --append-system-prompt(-file), --strict-mcp-config,
+  --mcp-config, --plugin-dir, --dangerously-skip-permissions.
+  Resume is folder-scoped: an id from another folder is refused with the folder to run
+  csl from. A paid or unavailable last model never blocks the resume - the question
+  offers Pick / Cancel instead.
+
 Subcommands:
   roles              Show which on-disk model fills each role (operator, reasoner, etc.)
   setup-remote       Install / set up remote API keys (csl setup-remote [providers])

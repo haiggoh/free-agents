@@ -190,6 +190,26 @@ so it does not need the picker venv.
 
 To **offload** from your normal session without a full remote session, no proxy is needed:
 
+### Resume a session
+
+```bash
+csl --resume <session-id>          # menu asks first: Relaunch on the last model, Pick another, Cancel
+csl --continue                     # same, for the newest session in the current folder
+csl <alias> [effort] --resume <id> # direct launch, resumed
+```
+
+The picker first shows which model the session **last ran on** (read from the session's
+own identity marker) and whether it can be relaunched. A paid or unavailable model never
+blocks the resume: the question degrades to *Pick a model…* / *Cancel*, and the
+conversation continues on whichever model you pick. Claude flags after the alias go to
+`claude` verbatim (`--resume`, `--continue`, `--fork-session`, `--session-id`, `-n/--name`,
+`--add-dir`, `-w/--worktree`, `--from-pr`, `--agent`, `-d/--debug`, `--verbose`); the flags
+the launcher sets itself (`--model`, `--settings`, `--permission-mode`, `--tools`,
+`--system-prompt(-file)`, `--append-system-prompt(-file)`, `--strict-mcp-config`,
+`--mcp-config`, `--plugin-dir`, `--dangerously-skip-permissions`) are refused with a
+message naming the flag. Resume is folder-scoped: run `csl` from the session's own folder
+(a wrong-folder id is refused, naming the folder to run it from).
+
 ```bash
 "$FA/bin/librarian-dispatch.py" --provider nvidia \
   --model nvidia/nemotron-3-ultra-550b-a55b --prompt "Summarise this diff: …"

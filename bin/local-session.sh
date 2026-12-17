@@ -40,6 +40,15 @@ Flags:
   --enable-mcp            Enable MCP tools in blind-trust auto mode (sets LA_ENABLE_MCP=1)
   --temperature VALUE     Set sampling temperature 0.0-2.0 (passed to Rapid-MLX as --default-temperature)
   --inventory             Print session-capable local models as TSV for the picker, then exit
+  [claude-flags…]         After the alias/effort, flags go to claude verbatim (a leading --
+                          is dropped): -r/--resume [id], -c/--continue, --fork-session,
+                          --session-id <uuid>, -n/--name <name>, --add-dir <dirs…>,
+                          -w/--worktree [name], --from-pr [value], --agent <agent>,
+                          -d/--debug [filter], --verbose. Refused - the launcher sets these
+                          itself: --model, --settings, --permission-mode, --tools,
+                          --system-prompt(-file), --append-system-prompt(-file),
+                          --strict-mcp-config, --mcp-config, --plugin-dir,
+                          --dangerously-skip-permissions. Resume is folder-scoped.
 
 Environment (set by csl or caller):
   LA_AUTO_MODE=1                    Enable auto mode (permission-mode=auto)

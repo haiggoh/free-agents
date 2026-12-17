@@ -80,10 +80,13 @@ class ResumePickerTests(PilotCase):
             await pilot.pause()
             time.sleep(0.05)
         launches = self.launches()
+        launches = self.launches()
         assert launches, "nothing launched after Relaunch"
-        assert "--resume" in launches[-1]["argv"], launches[-1]
-        assert SID in launches[-1]["argv"], launches[-1]
-        assert "nvidia-a" in launches[-1]["argv"], launches[-1]
+        argv = launches[-1]["argv"]
+        # exact: effort rides the relaunch (a drop-effort mutation must fail here)
+        assert "--effort" in argv and argv[argv.index("--effort") + 1] == "max", argv
+        assert argv[argv.index("--effort") + 2] == "nvidia-a", argv
+        assert "--resume" in argv and argv[argv.index("--resume") + 1] == SID, argv
 
     def test_pick_preselects(self):
         self._arm()
@@ -99,6 +102,9 @@ class ResumePickerTests(PilotCase):
             await pilot.pause()
             time.sleep(0.05)
         assert isinstance(app.screen_model, self.m.RemoteScreen), type(app.screen_model).__name__
+        banner = " ".join(app.state_notices)
+        assert '↻ Resuming "Fix the resume flow"' in banner, app.state_notices
+        assert "last ran on NVIDIA A @ max" in banner, app.state_notices
         rows = app.screen.query_one("#rows")
         assert rows.highlighted is not None, "no preselected row after Pick"
         option = rows.get_option_at_index(rows.highlighted)
@@ -110,14 +116,48 @@ class ResumePickerTests(PilotCase):
 
     async def _scenario_escape(self, app, pilot, h):
         await h.settle()
+        self.exited = False
         await pilot.press("escape")
+        for _ in range(20):
+            if not app.is_running:
+                self.exited = True
+                break
+            await pilot.pause()
+            time.sleep(0.05)
+        # spec §3: "Cancel exits csl with nothing launched" — and the resume args
+        # must not survive into any later launch (the escape-then-pick leak).
+        assert self.exited, "Cancel must exit the picker"
+        assert self.launches() == [], "Escape must not launch anything"
+        assert "CSL_CLAUDE_ARGS" not in os.environ, "resume args must not survive Cancel"
+
+    def test_back_to_home_keeps_resume(self):
+        self._arm()
+        self.run_picker(self._scenario_back_home)
+
+    async def _scenario_back_home(self, app, pilot, h):
+        await h.settle()
+        await pilot.press("down")                        # panel: Pick
+        await pilot.press("enter")
+        for _ in range(40):
+            if isinstance(app.screen_model, self.m.RemoteScreen):
+                break
+            await pilot.pause()
+            time.sleep(0.05)
+        await pilot.press("b")                           # back to Home
         for _ in range(20):
             if isinstance(app.screen_model, self.m.HomeScreen):
                 break
             await pilot.pause()
             time.sleep(0.05)
-        assert isinstance(app.screen_model, self.m.HomeScreen), type(app.screen_model).__name__
-        assert self.launches() == [], "Escape must not launch anything"
+        banner = " ".join(app.state_notices)
+        assert '↻ Resuming "Fix the resume flow"' in banner, app.state_notices
+        # background --models/--inventory prefetch calls are legitimate; what must
+        # NOT happen is a SESSION launch (with or without the resume args) on `b`
+        for rec in self.launches():
+            argv = rec.get("argv") or []
+            if "--models" in argv or "--inventory" in argv:
+                continue
+            assert False, f"b launched a session: {argv}"
 
     def test_second_launch_is_plain(self):
         self._arm()

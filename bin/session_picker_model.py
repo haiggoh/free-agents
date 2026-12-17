@@ -1571,7 +1571,6 @@ class HomeScreen(Screen):
 
 
 @dataclass
-@dataclass
 class ResumeOffer:
     """The confirm question csl shows before a resume launch. The last model is a
     HINT, never a requirement: when it cannot be launched from csl, the question

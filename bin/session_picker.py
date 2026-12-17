@@ -1491,9 +1491,18 @@ class Picker(PointerShapeMixin, App):
         return False
 
     def _resume_answer(self, offer, answer):
-        if not answer:
-            return                          # Escape = Cancel: nothing launched
         cid = answer[0] if isinstance(answer, (tuple, list)) else answer
+        if not answer or cid == "cancel":
+            # Cancel exits csl with nothing launched (spec §3). Clear the resume
+            # state first: a leftover CSL_CLAUDE_ARGS would otherwise append
+            # --resume <old-id> to the next launch from this process.
+            os.environ.pop("CSL_CLAUDE_ARGS", None)
+            os.environ.pop("CSL_RESUME_INFO", None)
+            os.environ.pop("CSL_RESUME_BANNER", None)
+            self.state_notices = [n for n in self.state_notices
+                                  if not n.startswith("↻")]
+            self.exit()
+            return
         if cid == "relaunch" and offer.alias:
             self._resume_launch(offer)
         else:                               # Pick: open the session's lane with the
