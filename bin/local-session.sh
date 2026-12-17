@@ -84,6 +84,7 @@ la_load_config || exit 2
 # ---- argument parsing (BEFORE any work — --help must never launch anything) ----
 ALIAS=""
 EFFORT_OVERRIDE=""
+CLAUDE_PASSTHRU=()
 DRY_RUN=0
 INVENTORY=0
 LA_TEMPERATURE=""
@@ -100,8 +101,23 @@ while [[ $# -gt 0 ]]; do
         --inventory)      INVENTORY=1; shift ;;
         --temperature)    [[ $# -ge 2 ]] || { echo "local-session.sh: --temperature needs a value (0.0-2.0)" >&2; exit 2; }
                           LA_TEMPERATURE="$2"; shift 2 ;;
-        -?*)              echo "local-session.sh: unrecognised option: $1; use --help" >&2; exit 2 ;;
-        *)                if [[ -z "$ALIAS" ]]; then ALIAS="$1"; else EFFORT_OVERRIDE="$1"; fi; shift ;;
+        --)               shift; if [[ $# -gt 0 ]]; then CLAUDE_PASSTHRU=("$@"); fi; break ;;
+        -?*)              if [[ -z "$ALIAS" ]]; then
+                              echo "local-session.sh: unrecognised option: $1; use --help" >&2; exit 2
+                          fi
+                          # After the alias, an unrecognised flag is a claude flag: forward
+                          # everything that remains (the launcher's gate vets it).
+                          CLAUDE_PASSTHRU=("$@"); break ;;
+        *)                if [[ -z "$ALIAS" ]]; then ALIAS="$1"
+                          elif [[ -z "$EFFORT_OVERRIDE" ]]; then
+                              case "$1" in
+                                  low|medium|high|xhigh|max) EFFORT_OVERRIDE="$1" ;;
+                                  *) CLAUDE_PASSTHRU=("$@"); break ;;
+                              esac
+                          else
+                              CLAUDE_PASSTHRU=("$@"); break
+                          fi
+                          shift ;;
     esac
 done
 
@@ -269,10 +285,19 @@ if [[ $DRY_RUN -eq 1 ]]; then
     echo "MCPs: $([ "${LA_ENABLE_MCP:-0}" = "1" ] && echo "ENABLED" || echo "DISABLED")"
     echo "Temperature   : ${LA_TEMPERATURE:-<model default>}"
     echo "Launcher: $SCRIPT_DIR/launch-claude-agent.sh"
+    if [ "${#CLAUDE_PASSTHRU[@]}" -gt 0 ]; then
+        printf 'claude flags :'
+        for _claude_flag in ${CLAUDE_PASSTHRU[@]+"${CLAUDE_PASSTHRU[@]}"}; do
+            printf ' %q' "$_claude_flag"
+        done
+        printf '\n'
+    else
+        echo "claude flags : (none)"
+    fi
     exit 0
 fi
 
 # Direct launch - delegate to launch-claude-agent.sh
 # LA_TEMPERATURE (exported above) reaches the launcher and hotswap through the environment; the
 # launcher takes its options only BEFORE the alias, so it is not appended to this argv.
-exec "$SCRIPT_DIR/launch-claude-agent.sh" "$ALIAS" "${LA_EFFORT[$ALIAS]}"
+exec "$SCRIPT_DIR/launch-claude-agent.sh" "$ALIAS" "${LA_EFFORT[$ALIAS]}" ${CLAUDE_PASSTHRU[@]+"${CLAUDE_PASSTHRU[@]}"}
