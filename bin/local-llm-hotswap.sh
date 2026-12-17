@@ -362,7 +362,7 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
         CURRENT_IDS=$(curl -s --max-time 4 "http://localhost:$port/v1/models" | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]*"' | sed -E 's/.*:[[:space:]]*"([^"]*)"/\1/')
         CURRENT_MODEL=$(printf '%s\n' "$CURRENT_IDS" | head -n 1)
 
-        if [ "$SERVE" = "rapid" ] || [ "$SERVE" = "omlx" ] || [ "$SERVE" = "moespresso" ]; then
+        if [ "$SERVE" = "rapid" ] || [ "$SERVE" = "omlx" ] || [ "$SERVE" = "moespresso" ] || [ "$SERVE" = "extensa" ]; then
             _meta="$CONFIG_DIR/server_${port}.meta"
             _listener_pid=$(lsof -t -i ":$port" -sTCP:LISTEN 2>/dev/null | head -1)
             _meta_backend=$(awk -F= '$1=="backend"{print substr($0,index($0,"=")+1)}' "$_meta" 2>/dev/null)
@@ -1015,6 +1015,67 @@ if [ "$CUDA_TIER" = "C" ] || [ "$LA_HARDWARE" = "cpu-only" ]; then
     tail -n 8 "$LOG_FILE"
     _preflight_warmup "$TARGET_PORT" "$MODEL_DIR" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$MODEL_DIR"
+    _succeed "$TARGET_PORT" 1
+    [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
+    exit 0
+fi
+
+# --- extensa branch (serve=extensa, CUDA-only, PIN-only; plan 2026-12-15 Task 5) ---------------
+#     upstream github.com/dialectmaterial/extensa is compiled for ONE model family (qwen4_moe), so a
+#     wrong architecture is refused here rather than crashing the engine; its DFlash2 drafter is the
+#     speed premise, so a missing drafter refuses unless LA_EXTENSA_NO_DFLASH=1. --model-name serves
+#     the spoof id directly (no symlink farm). A server that idle-sleeps (--idle-sleep) still answers
+#     /v1/models and keeps its pid, so the shared reuse check above treats it as alive.
+if [ "$SERVE" = "extensa" ]; then
+    if [ -z "${LA_EXTENSA_BIN:-}" ] || ! la_backend_bin_health "$LA_EXTENSA_BIN" 2>/dev/null; then
+        echo "❌ extensa (cuda-extensa) not found or not runnable: ${LA_EXTENSA_BIN:-<none discovered>}" >&2
+        echo "   $MODEL_NAME is pinned to serve=extensa — a CUDA-only engine (Linux/WSL2; no GPU here, or not built)." >&2
+        echo "   Install:  install/install-backend.sh --backend cuda-extensa   (or manage-backend.py --backend cuda-extensa install <version>)" >&2
+        exit 1
+    fi
+    _require_backend_bin "extensa ($LA_EXTENSA_BIN)" "$LA_EXTENSA_BIN"
+    EXT_ARCH=$(grep -oE '"model_type"[[:space:]]*:[[:space:]]*"[^"]*"' "$MODEL_DIR/config.json" 2>/dev/null \
+               | head -1 | sed -E 's/.*"([^"]*)"$/\1/')
+    if [ "$EXT_ARCH" != "qwen4_moe" ]; then
+        echo "❌ $MODEL_NAME is pinned to serve=extensa, but its architecture is '${EXT_ARCH:-unknown}'." >&2
+        echo "   extensa is compiled for qwen4_moe only (Qwen4-35B-A3B); pick another backend for this model." >&2
+        exit 1
+    fi
+    if [ -n "${LA_EXTENSA_DFLASH_DIR:-}" ] && [ ! -d "$LA_EXTENSA_DFLASH_DIR" ]; then
+        echo "❌ LA_EXTENSA_DFLASH_DIR is set to $LA_EXTENSA_DFLASH_DIR, but that directory does not exist." >&2
+        exit 1
+    fi
+    EXT_DRAFT="${LA_EXTENSA_DFLASH_DIR:-${MODEL_DIR%/}-dflash2}"
+    EXT_CMD=("$LA_EXTENSA_BIN" serve "$MODEL_DIR" --host 127.0.0.1 --port "$TARGET_PORT"
+             --idle-sleep 300 --model-name "$SPOOF_PRIMARY")
+    if [ -d "$EXT_DRAFT" ]; then
+        EXT_CMD+=(--dflash "$EXT_DRAFT")
+    elif [ "${LA_EXTENSA_NO_DFLASH:-0}" != "1" ]; then
+        echo "❌ $MODEL_NAME: the DFlash2 drafter is missing ($EXT_DRAFT)." >&2
+        echo "   Download RadixArk/Qwen4-35B-A3B-Dflash2 next to the model, or set LA_EXTENSA_DFLASH_DIR." >&2
+        echo "   To run WITHOUT speculative decoding (slower, loses the speed premise): LA_EXTENSA_NO_DFLASH=1" >&2
+        exit 1
+    fi
+    EXT_META="$CONFIG_DIR/server_${TARGET_PORT}.meta"
+    echo "🚀 Launching $MODEL_NAME via extensa (cuda-extensa) on port $TARGET_PORT (served as $SPOOF_PRIMARY)..."
+    nohup "${EXT_CMD[@]}" > "$LOG_FILE" 2>&1 &
+    EXT_PID=$!
+    {
+        echo "backend=extensa"
+        echo "alias=$MODEL_NAME"
+        echo "model_dir=$MODEL_DIR"
+        echo "served_id=$SPOOF_PRIMARY"
+        echo "spec_config_sha256=$RAPID_SPEC_CONFIG_SHA256"
+        echo "pid=$EXT_PID"
+        echo "kv_dtype=$MG_KV"
+        echo "kv_dtype_saved=$MG_KV"
+        [ -n "${LA_TEMPERATURE:-}" ] && echo "temperature=$LA_TEMPERATURE"
+    } > "$EXT_META.tmp.$$"
+    mv -f "$EXT_META.tmp.$$" "$EXT_META"
+    wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$EXT_PID" "$SPOOF_PRIMARY"
+    tail -n 8 "$LOG_FILE"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
+    echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
     _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0
