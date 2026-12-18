@@ -11,6 +11,10 @@ import argparse, copy, json, sys
 
 
 def merge(base, rerun):
+    for name, row in (("base", base), ("rerun", rerun)):
+        if not isinstance(row.get("suite"), dict):
+            raise ValueError(f"{name} row has no suite (alias={row.get('alias')!r} "
+                             f"status={row.get('status')!r}): nothing to splice")
     b_suite, r_suite = base["suite"], rerun["suite"]
     if b_suite["suite_sha"] != r_suite["suite_sha"]:
         raise ValueError(f"suite_sha differs: base {b_suite['suite_sha']} vs rerun {r_suite['suite_sha']}")

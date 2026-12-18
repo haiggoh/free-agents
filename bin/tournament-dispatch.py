@@ -542,11 +542,14 @@ def main():
     ap.add_argument("--rerun-timeout", type=int, help="per-request timeout seconds for a --tasks re-run")
     a = ap.parse_args()
     rerun = None
-    if a.tasks:
+    if a.tasks is not None:
         if not (a.suite and a.rerun_max_tokens and a.rerun_timeout):
             sys.exit("tournament-dispatch: --tasks needs --suite, --rerun-max-tokens and --rerun-timeout "
                      "(without a bigger budget it would just repeat the same cut-off)")
-        rerun = dict(tasks=set(a.tasks.split(",")), max_tokens=a.rerun_max_tokens, timeout_s=a.rerun_timeout)
+        ids = [t.strip() for t in a.tasks.split(",") if t.strip()]
+        if not ids:
+            sys.exit(f"tournament-dispatch: --tasks has no task ids ({a.tasks!r})")
+        rerun = dict(tasks=set(ids), max_tokens=a.rerun_max_tokens, timeout_s=a.rerun_timeout)
 
     # R3.6: the tournament holds the scratch port for its whole run (`run`); a SIGKILLed
     # tournament leaves a dead holder that the next reclaim drops, stopping the server via

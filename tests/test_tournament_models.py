@@ -227,3 +227,25 @@ def test_main_passes_the_rerun_flags_through(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", ["tournament-dispatch.py", "--only", "qwen4-35b-a3b-ad4", "--suite", "--tasks", "code-02"])
     with pytest.raises(SystemExit):   # --tasks without an explicit bigger budget would silently repeat the same cut-off
         td.main()
+
+
+def test_main_tasks_without_suite_exits_naming_it(monkeypatch, tmp_path):
+    import sys
+    monkeypatch.setitem(sys.modules, "server_holders", __import__("types").SimpleNamespace(add=lambda *a: "h", release=lambda *a: None))
+    monkeypatch.setattr(td, "HOME", str(tmp_path)); monkeypatch.setattr(td, "free_ram_gb", lambda: 99.0)
+    monkeypatch.setattr(td, "run_one", lambda *a, **k: pytest.fail("run_one must not be reached without --suite"))
+    monkeypatch.setattr(sys, "argv", ["tournament-dispatch.py", "--only", "qwen4-35b-a3b-ad4", "--tasks", "code-02,reason-03",
+                                      "--rerun-max-tokens", "49152", "--rerun-timeout", "3600"])
+    with pytest.raises(SystemExit, match="suite"):   # a targeted rerun without --suite silently runs no suite at all
+        td.main()
+
+
+def test_main_tasks_empty_string_exits_naming_it(monkeypatch, tmp_path):
+    import sys
+    monkeypatch.setitem(sys.modules, "server_holders", __import__("types").SimpleNamespace(add=lambda *a: "h", release=lambda *a: None))
+    monkeypatch.setattr(td, "HOME", str(tmp_path)); monkeypatch.setattr(td, "free_ram_gb", lambda: 99.0)
+    monkeypatch.setattr(td, "run_one", lambda *a, **k: pytest.fail("run_one must not be reached for an empty --tasks"))
+    monkeypatch.setattr(sys, "argv", ["tournament-dispatch.py", "--only", "qwen4-35b-a3b-ad4", "--suite", "--tasks", "",
+                                      "--rerun-max-tokens", "49152", "--rerun-timeout", "3600"])
+    with pytest.raises(SystemExit, match="tasks"):   # --tasks "" is falsy: without this it runs the FULL suite at the default budget
+        td.main()
