@@ -67,6 +67,10 @@ class RemoteSessionTests(unittest.TestCase):
                     # never exercised — two more silent exit-127s waiting for a path to hit
                     'bin/la-git-credential-env.sh',
                     'bin/la-scrub-inherited-session.sh',
+                    # resume passthrough (0.88.0): remote-session.sh sources the flag
+                    # gate before any work, and csl shells out to fa_resume.py — a
+                    # flag-carrying launch aborts in the fixture without them.
+                    'bin/fa-claude-flags.sh', 'bin/fa_resume.py',
                     # 0.63.3 R1-A: effort_resolve.py resolves the config dir through
                     # session_menu_state.config_dir() — the fixture root must carry it.
                     'bin/session_menu_state.py'):

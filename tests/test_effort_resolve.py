@@ -104,7 +104,8 @@ class DeliveryTests(unittest.TestCase):
                     'bin/launch-claude-agent.sh', 'bin/last-effort.py',
                     'bin/effort_resolve.py', 'config/remote-agents.sh',
                     'config/emoji.sh', 'config/dispatch-preferences.json',
-                    'bin/session-fallbacks.py', 'config/broken-nvidia-models.json'):
+                    'bin/session-fallbacks.py', 'config/broken-nvidia-models.json',
+                    'bin/fa-claude-flags.sh', 'bin/fa_resume.py'):
             shutil.copy2(REPO / rel, self.root / rel)
         (self.root / 'keys/nvidia').write_text('fixture-not-a-real-key')
         self.cfgdir = self.root / 'menu'
