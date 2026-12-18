@@ -659,12 +659,14 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         # 2026-11-16T08:00:00Z) — same rule, chain is now three fallbacks.
         # 2026-12-08 T6-1: nvidia-nemotron-3-ultra is EXCLUDED (ri-picked-up-92, user decision
         # 2026-12-07) — removed from session_fallbacks in prefs, so the chain is two fallbacks.
-        # 2026-12-18 (0.88.2): Mistral Large 4 is retired too (410 EOL 2026-12-15T09:00:00Z).
-        self.assertEqual(models, ['nvidia_nim/stepfun-ai/step-5-preview'])
+        # 2026-12-18 (0.88.2): Mistral Large 4 is retired too (410 EOL 2026-12-15T09:00:00Z);
+        # qwen/qwen4-35b-a3b appended as the LAST NVIDIA member (user decision 2026-12-18).
+        self.assertEqual(models, ['nvidia_nim/stepfun-ai/step-5-preview',
+                                  'nvidia_nim/qwen/qwen4-35b-a3b'])
         # Every spoofed id AND the generic "*" key (measured: a "claude-*" key does not match a
         # subagent id such as claude-haiku-9) list the chain in order.
-        self.assertIn('"*": ["la-fallback-1"]', block)
-        self.assertIn('"claude-opus-5-5": ["la-fallback-1"]', block)
+        self.assertIn('"*": ["la-fallback-1", "la-fallback-2"]', block)
+        self.assertIn('"claude-opus-5-5": ["la-fallback-1", "la-fallback-2"]', block)
         self.assertNotIn('"claude-*":', block)
         # A throttled model fails over at once instead of retrying itself three times.
         self.assertIn('    RateLimitErrorRetries: 0\n', text)
@@ -682,7 +684,8 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         text, _ = self._write_cfg()
         models, _ = self._fallbacks(text)
         self.assertEqual(models, ['nvidia_nim/z-ai/glm-5.3-flash',
-                                  'nvidia_nim/stepfun-ai/step-5-preview'])
+                                  'nvidia_nim/stepfun-ai/step-5-preview',
+                                  'nvidia_nim/qwen/qwen4-35b-a3b'])
 
     def test_pid_record_matches_across_locales(self):
         """0.88.2: a proxy launched from a German-locale Terminal stored 'Fr._18_Dez._01:44:06_2026_';

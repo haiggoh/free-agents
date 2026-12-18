@@ -73,17 +73,22 @@ class CliListTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             return r.stdout
 
-    def test_list_hides_glm_full_but_shows_flash_and_le_chonk(self):
+    def test_list_hides_glm_full_and_le_chonk_but_shows_flash(self):
         out = self.run_list()
         self.assertNotIn("nvidia-glm53-full", out,
                          "retired GLM full (both aliases share the prefix) must be hidden by default")
         self.assertRegex(out, r"(?m)^\s*\d+\s+nvidia-glm53\b(?!-)",
                          "GLM 5.3 Flash (exact alias) must stay visible")
-        self.assertIn("nvidia-mistral-large4", out, "Le Chonk must stay visible and lead")
+        # 2026-12-18: NVIDIA retired mistral-large-4 (410 EOL 2026-12-15T09:00:00Z) —
+        # Le Chonk is hidden by default too now, same mechanism
+        self.assertNotIn("nvidia-mistral-large4", out,
+                         "retired Le Chonk must be hidden by default")
 
     def test_show_broken_reveals_glm_full(self):
         out = self.run_list(args=("--show-broken", "--list"))
         self.assertIn("nvidia-glm53-full", out, "--show-broken must reveal the retired rows")
+        self.assertIn("nvidia-mistral-large4", out,
+                      "--show-broken must reveal Le Chonk too (retired 2026-12-18)")
 
     def test_mutation_empty_broken_list_reveals_glm_full(self):
         # planted positive for the guard: with an empty broken file the rows must reappear,

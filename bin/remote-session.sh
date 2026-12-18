@@ -1888,13 +1888,20 @@ swap_model() { # swap_model <port> <alias> [force]
     _is_our_proxy "$(cat "$pidf" 2>/dev/null)" "$port" || {
         echo "remote-session: --swap-model: pid ${pid:-<none>} on :$port is not one of our proxies; refusing." >&2
         return 2; }
-    # HEALTHY REFUSAL: a log written inside the window means the proxy answered something
-    # recently — a swap would drop an in-flight turn. Refuse unless --force.
-    local log_age
+    # HEALTHY REFUSAL (0.88.2): ALIVE only when the log was written inside the window AND
+    # the LAST claude session POST ("POST /v1/messages?beta=true HTTP/1.1" <code>) answered
+    # 200. Every proxy start truncates the log (_spawn_proxy_on) and the swap's own probe
+    # posts to plain /v1/messages, so a fresh log alone misreads a just-swapped idle proxy
+    # (no session line) and a 429 retry loop (last line 429) as alive; both must swap.
+    local log_age last_post code
     log_age=$(( $(date +%s) - $(stat -f %m "$log") ))
     if [[ "$log_age" -le "$LA_SWAP_HEALTHY_WINDOW" && "$force" != "force" ]]; then
-        echo "remote-session: --swap-model: :$port was active ${log_age}s ago (<${LA_SWAP_HEALTHY_WINDOW}s window) — the session looks ALIVE; refusing. --force overrides." >&2
-        return 2
+        last_post="$(grep 'POST /v1/messages?beta=true HTTP/1\.1"' "$log" 2>/dev/null | tail -n 1)"
+        code="$(printf '%s\n' "$last_post" | sed -n -E 's/.*HTTP\/1\.1"[[:space:]]+([0-9]{3}).*/\1/p')"
+        if [[ "$code" == "200" ]]; then
+            echo "remote-session: --swap-model: :$port was active ${log_age}s ago (<${LA_SWAP_HEALTHY_WINDOW}s window) and its last session POST answered 200 — the session looks ALIVE; refusing. --force overrides." >&2
+            return 2
+        fi
     fi
     entry="$(_entry_for "$alias")"
     [[ -n "$entry" ]] || { echo "remote-session: --swap-model: unknown remote alias: $alias" >&2; return 2; }

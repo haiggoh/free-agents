@@ -34,7 +34,10 @@ tier_of() { printf '%s\n' "$inv" | awk -F'\t' -v a="$1" '$1==a {print $4; exit}'
 def="$("$RS" --list 2>&1)"
 ! printf '%s\n' "$def" | grep -q 'LLM7 (choose model)';  check $? "--list hides the paid llm7 row by default"
 ! printf '%s\n' "$def" | grep -q 'Mistral Large 4  ';     check $? "--list still hides the paid_only row by default"
-printf '%s\n' "$def" | grep -q 'Mistral Large 4 (Le Chonk)'; check $? "--list keeps free rows"
+# 2026-12-18: Le Chonk (nvidia-mistral-large4) is RETIRED (NVIDIA 410 EOL 2026-12-15) and
+# hidden via broken-nvidia-models.json — a retired row no longer rides the default list;
+# --show-broken reveals it. The free/no-paid-label check below runs against that reveal.
+! printf '%s\n' "$def" | grep -q 'Mistral Large 4 (Le Chonk)'; check $? "--list hides the retired Le Chonk row by default (broken-nvidia-models.json)"
 printf '%s\n' "$def" | grep -q 'paid models hidden — pass --show-paid-only'; check $? "--list trailer says paid rows are hidden"
 
 all="$("$RS" --list --show-paid-only 2>&1)"
@@ -43,8 +46,11 @@ row="$(printf '%s\n' "$all" | grep 'LLM7 (choose model)')"
 case "$row" in *"$LABEL"*) check 0 "llm7 row carries the paid label" ;; *) check 1 "llm7 row carries the paid label" ;; esac
 row="$(printf '%s\n' "$all" | grep 'mistral-large-4 ')"
 case "$row" in *"$LABEL"*) check 0 "paid_only row carries the paid label" ;; *) check 1 "paid_only row carries the paid label" ;; esac
-row="$(printf '%s\n' "$all" | grep 'Mistral Large 4 (Le Chonk)')"
-case "$row" in *"$LABEL"*) check 1 "free row carries NO paid label" ;; *) check 0 "free row carries NO paid label" ;; esac
+row=""
+broken="$("$RS" --list --show-broken 2>&1)"
+row="$(printf '%s\n' "$broken" | grep 'Mistral Large 4 (Le Chonk)')"
+[ -n "$row" ];                                  check $? "--show-broken reveals the retired Le Chonk row"
+case "$row" in *"$LABEL"*) check 1 "broken free row carries NO paid label" ;; *) check 0 "broken free row carries NO paid label" ;; esac
 
 # The paid set comes from the generated roster (LA_PAID_PROVIDERS), so remote-session.sh needs no
 # registry module at runtime: sandboxes that copy only a few bin/ files must keep working.
