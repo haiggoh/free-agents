@@ -1,6 +1,31 @@
 # Changelog
 
 ## [0.88.3] — 2026-12-18 — PrismML hardening: the review's five Highs + mediums
+
+### Fixed — the PrismML manager no longer carries the five review findings
+
+- **A candidate release can no longer shadow the approved one** (review High #1): a
+  manifest listing a candidate release with the same build number first no longer makes
+  `install_version` fail for a version the listing offers — the first release whose
+  macos-arm64 asset is approved wins, not the first release that matches.
+- **A failed validation cleans the install** (High #2 — the wedge): validation now runs
+  inside the try that removes the target, so a venv whose binary cannot run never leaves a
+  valid-looking `.pinned-sha256` marker behind that the reuse path would then trust forever.
+- **Bundled dylib symlinks survive** (High #6) and **each member keeps its own mode** (Medium
+  #8): macOS bundles' `libggml-*.dylib → libggml.dylib` symlinks are extracted (their target
+  must stay inside the install — absolute link targets are an escape vector and are skipped),
+  and `llama-cli`/`llama-bench`/… stay executable instead of dropping to the umask default.
+- **The layout flattener tolerates macOS packaging** (High #7): `__MACOSX` metadata and a
+  leading `./` are normalized away before the single-nested-dir check; members stream instead
+  of being read whole.
+- **Interrupted downloads and unconstrained releases** (Mediums #3/#4): a truncated stream
+  (`http.client.IncompleteRead` — neither URLError nor OSError) cleans its `.part` file and
+  wraps in ManagerError; a release with no `min_core_version` is unconstrained rather than
+  dropped (the empty-gate path crashed on `int("")`); the dead `fnmatch` import removed (#16).
+- Tests: 7 new (candidate-shadows, validation-cleanup, symlinks incl. the escape guard,
+  `__MACOSX`/`./` tolerance, exec bits, truncated-read cleanup, the unconstrained gate) —
+  red-first; the candidate-pick and the cleanup mutations each turn them red; contract trio
+  green (146).
 ## [0.88.2] — 2026-12-18 — Session fallover: two more 410 retirements, a swap-health fix, and the qwen4 tail
 
 ### Fixed — `--swap-model` health check reads the log content, not just its mtime
