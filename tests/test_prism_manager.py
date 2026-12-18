@@ -353,3 +353,91 @@ def test_prism_an_unconstrained_release_survives_a_core_gate(mgr):
     del manifest["releases"][0]["min_core_version"]
     with patch.object(mgr, "fetch_manifest", return_value=manifest):
         assert mgr.get_manifest_versions(core_version="0.26.0") == ["b12368"]
+
+
+def _hardlink_member(tar, name, linkname):
+    info = tarfile.TarInfo(name=name)
+    info.type = tarfile.LNKTYPE
+    info.linkname = linkname
+    tar.addfile(info)
+
+
+def test_prism_extract_links_hardlinks_to_the_flattened_source(mgr, tmp_path):
+    # review 0.88.3 finding 4 (Medium): a hardlink member's linkname carries the tar's
+    # PREFIX while the on-disk layout is flattened — matching the raw linkname drops the
+    # hardlink silently
+    archive = tmp_path / "hard.tar.gz"
+    prefix = "llama-prism-b12368-cefef7c"
+    with tarfile.open(archive, "w:gz") as tar:
+        _member(tar, f"{prefix}/bin/libggml.dylib", b"dylib-bytes")
+        _hardlink_member(tar, f"{prefix}/bin/libggml-base.dylib", f"{prefix}/bin/libggml.dylib")
+    target = mgr.install_target("b12368")
+    mgr._extract_flatten(archive, target)
+    linked = target / "bin" / "libggml-base.dylib"
+    assert linked.exists(), "the hardlink must resolve to the FLATTENED source"
+    assert linked.read_bytes() == b"dylib-bytes"
+
+
+def test_prism_extract_keeps_data_files_non_executable(mgr, tmp_path):
+    # review finding 5(ii): the exec-bits claim must anchor against a chmod-everything
+    # mutation — a 0o644 member must NOT become executable
+    archive = tmp_path / "mixed.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        _member(tar, "llama-prism-b12368-cefef7c/bin/llama-server", b"#!/bin/sh\n", mode=0o755)
+        _member(tar, "llama-prism-b12368-cefef7c/README.md", b"docs\n", mode=0o644)
+    target = mgr.install_target("b12368")
+    mgr._extract_flatten(archive, target)
+    assert os.access(target / "bin" / "llama-server", os.X_OK)
+    assert not os.access(target / "README.md", os.X_OK), \
+        "a 0o644 data member must keep the tar's mode, not be chmod +x"
+
+
+def test_prism_extract_resolves_a_symlink_to_symlink_chain(mgr, tmp_path):
+    # review finding 5(iii): libC → libB → libA chains must resolve with every link inside
+    prefix = "llama-prism-b12368-cefef7c"
+    archive = tmp_path / "chain.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        _member(tar, f"{prefix}/bin/libA.dylib", b"real-bytes")
+        _symlink_member(tar, f"{prefix}/bin/libB.dylib", "libA.dylib")
+        _symlink_member(tar, f"{prefix}/bin/libC.dylib", "libB.dylib")   # symlink to a symlink
+    target = mgr.install_target("b12368")
+    mgr._extract_flatten(archive, target)
+    assert (target / "bin" / "libC.dylib").is_symlink()
+    assert (target / "bin" / "libC.dylib").read_text() == "real-bytes", \
+        "the chain must resolve through to the real file"
+
+
+def test_prism_install_prefers_the_newest_approved_of_two_same_build_releases(mgr):
+    # review finding 1 (Low): within one build, "first approved in list order" can install the
+    # OLDER approved commit — the selection should prefer the newest published
+    tag_old = "prism-b12368-aaaa1111"
+    tag_new = "prism-b12368-bbbb2222"
+    manifest = {"download_base": "https://example.invalid/prism", "releases": [
+        {"tag": tag_old, "published_at": "2026-12-01T00:00:00Z",
+         "assets": [{"backend": "macos-arm64", "name": f"llama-{tag_old}-bin-macos-arm64.tar.gz",
+                     "size": 1, "sha256": "a" * 64, "validation": "approved"}]},
+        {"tag": tag_new, "published_at": "2026-12-09T00:00:00Z",
+         "assets": [{"backend": "macos-arm64", "name": f"llama-{tag_new}-bin-macos-arm64.tar.gz",
+                     "size": 1, "sha256": "b" * 64, "validation": "approved"}]},
+    ]}
+    seen = []
+
+    def fake_download(url, dest, expected_sha256=None):
+        seen.append(url)
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        Path(dest).write_bytes(b"prism-bytes")
+
+    with patch.object(mgr, "fetch_manifest", return_value=manifest), \
+         patch.object(mgr, "_download", side_effect=fake_download), \
+         patch.object(mgr, "_extract_flatten",
+                      side_effect=lambda a, t: _fake_extract(a, t)), \
+         patch.object(mgr, "validate_environment", return_value=MagicMock()):
+        mgr.install_version("b12368")
+    assert seen and "bbbb2222" in seen[0], f"the NEWEST approved release must win: {seen}"
+
+
+def _fake_extract(archive, target):
+    Path(target).mkdir(parents=True, exist_ok=True)
+    (target / "bin").mkdir(exist_ok=True)
+    (target / "bin" / "llama-server").write_text("#!/bin/sh\n")
+    return True

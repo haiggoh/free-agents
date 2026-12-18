@@ -22,6 +22,13 @@
   (`http.client.IncompleteRead` — neither URLError nor OSError) cleans its `.part` file and
   wraps in ManagerError; a release with no `min_core_version` is unconstrained rather than
   dropped (the empty-gate path crashed on `int("")`); the dead `fnmatch` import removed (#16).
+- **Second review pass (Step 5 Preview, pre-ship) applied on the branch:** hardlink members
+  are now linked to the FLATTENED source in a deferred pass (the raw prefix-bearing linkname
+  made every hardlink a silent drop — llama.cpp bundles hardlink their dylibs), same-build
+  approved releases resolve newest-first by their published timestamp (list order could
+  install the older commit), and an interrupt (`BaseException`, e.g. Ctrl-C) also cleans the
+  install; 4 new tests (hardlink resolution, a 0o644 member staying non-exec, a
+  symlink-to-symlink chain, the newest-approved pick), both new guards mutation-drilled.
 - Tests: 7 new (candidate-shadows, validation-cleanup, symlinks incl. the escape guard,
   `__MACOSX`/`./` tolerance, exec bits, truncated-read cleanup, the unconstrained gate) —
   red-first; the candidate-pick and the cleanup mutations each turn them red; contract trio

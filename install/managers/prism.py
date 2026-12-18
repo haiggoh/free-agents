@@ -176,8 +176,11 @@ class PrismManager(BackendManager):
                    if re.fullmatch(rf"prism-{re.escape(version)}-[0-9a-f]+",
                                    str(r.get("tag", "")))]
         # a candidate release with the same build number must not shadow the approved one
-        # (review 0.87.4 finding 1): the FIRST approved asset wins, not the first release
-        release = next((r for r in matches if self._approved_macos_asset(r) is not None), None)
+        # (review 0.87.4 finding 1), and among several approved ones the NEWEST published
+        # wins (finding 1 of the 0.88.3 round: "first in list order" can pick the older commit)
+        release = next(iter(sorted(
+            (r for r in matches if self._approved_macos_asset(r) is not None),
+            key=lambda r: str(r.get("published_at", "")), reverse=True)), None)
         if release is None:
             newest = manifest["releases"][0].get("tag", "?") if manifest["releases"] else "?"
             raise ManagerError(f"PrismML {version!r} is not in the pinned manifest "
@@ -218,9 +221,13 @@ class PrismManager(BackendManager):
             self._extract_flatten(download, target)
             receipt = self.validate_environment(version)   # BEFORE the marker, so a failed
             (target / PIN_MARKER).write_text(expected_sha256 + "\n")  # validation cleans up
-        except Exception:
+        except BaseException:
             # a failed install leaves nothing behind: no half-built dir, and never a marker
-            # on bytes whose binary could not run (review 0.87.4 finding 2 — the wedge)
+            # on bytes whose binary could not run (review 0.87.4 finding 2 — the wedge).
+            # BaseException (not just Exception) so an interrupt also cleans — Ctrl-C mid-
+            # extract otherwise leaves an unmarked dir; rmtree swallows OSErrors (an
+            # unreadable subdir may survive; the retry then fails closed on the missing
+            # marker, so the worst case is a loud retry, never a silent wedge).
             shutil.rmtree(target, ignore_errors=True)
             raise
         finally:
@@ -278,6 +285,7 @@ class PrismManager(BackendManager):
                     f"unexpected PrismML archive layout for {archive.name}: expected exactly "
                     f"one nested dir, found {nested}")
             prefix = nested[0]
+            pending: list[tuple[Any, str, str]] = []
             for name, member in named:
                 if not name.startswith(f"{prefix}/"):
                     continue
@@ -300,10 +308,11 @@ class PrismManager(BackendManager):
                         continue
                     out.symlink_to(link)
                 elif member.islnk():
-                    src_file = target / member.linkname
-                    if src_file.exists() and src_file.resolve().is_relative_to(inside):
-                        out.parent.mkdir(parents=True, exist_ok=True)
-                        os.link(src_file, out)
+                    # the tar's linkname carries the PREFIX; the on-disk layout is flattened,
+                    # so strip it before resolving (0.88.3 finding 4 — the old raw match made
+                    # every hardlink a silent drop). The link is DEFERRED to the second pass:
+                    # its source may appear later in the member order.
+                    pending.append((out, rel, member.linkname))
                 elif member.isfile():
                     out.parent.mkdir(parents=True, exist_ok=True)
                     extracted = tar.extractfile(member)
@@ -312,6 +321,22 @@ class PrismManager(BackendManager):
                     with open(out, "wb") as fh:            # streamed, not read() whole
                         shutil.copyfileobj(extracted, fh)
                     out.chmod(member.mode & 0o777)         # the tar's mode, not the umask
+        for out, rel, linkname in pending:
+            # the deferred hardlinks: the source (prefix-stripped) must exist inside the
+            # install and the destination must stay contained
+            src_rel = linkname
+            if src_rel.startswith(f"{prefix}/"):
+                src_rel = src_rel[len(prefix) + 1:]
+            elif src_rel.startswith(prefix):
+                src_rel = src_rel[len(prefix):].lstrip("/")
+            src_file = target / src_rel
+            if not src_rel or src_rel.startswith("/") or ".." in Path(src_rel).parts:
+                continue
+            if not (src_file.exists() and src_file.resolve().is_relative_to(inside)):
+                continue
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if not out.exists():
+                os.link(src_file, out)
         for server in (target / "llama-server", target / "bin" / "llama-server"):
             if server.exists():
                 server.chmod(0o755)
