@@ -189,12 +189,17 @@ def _run_task(port, model_id, task, timeout_s, max_tokens, ask=None, api_base=No
     return "", calls, out_tokens, finish  # never stopped calling tools
 
 
-def run_suite(port, model_id, tasks_path, timeout_s=300, max_tokens=4096, ask=None, api_base=None, api_key=None):
+def run_suite(port, model_id, tasks_path, timeout_s=300, max_tokens=4096, ask=None, api_base=None, api_key=None, only=None):
     """The one suite, any transport: a local port (default), a remote OpenAI-compatible api_base + api_key,
     or ask(prompt, max_tokens, timeout_s) -> text (e.g. dispatch_ask: the real dispatch path, stateless —
     tool tasks are then `skipped-needs-tools` and left out of by_category, never scored 0)."""
     with open(tasks_path) as f:
         tasks = json.load(f)
+    if only is not None:  # a targeted re-run: same suite file and sha, a subset of its tasks
+        unknown = set(only) - {t["id"] for t in tasks}
+        if unknown:
+            sys.exit(f"tournament_suite: unknown task id(s) {sorted(unknown)} in {tasks_path}")
+        tasks = [t for t in tasks if t["id"] in only]
     rows = []
     for t in tasks:
         t0, raw, calls, toks, finish = time.monotonic(), "", [], 0, None

@@ -409,3 +409,13 @@ def test_suite_run_fails_loudly_on_unknown_entry_and_missing_key_file(tmp_path):
     with pytest.raises(SystemExit, match="no-such-key"):
         sr.main(["--via", "endpoint", "--api-base", "http://x/v1", "--model", "m", "--alias", "a",
                  "--key-file", str(tmp_path / "no-such-key")])
+
+
+def test_run_suite_only_runs_the_named_task_ids(server, tmp_path):
+    tasks = [{"id": f"r{i}", "category": "reason", "prompt": f"p{i}", "grader": {"type": "exact", "expected": "42"}} for i in (1, 2, 3)]
+    p = tmp_path / "tasks.json"; p.write_text(json.dumps(tasks))
+    res = ts.run_suite(server, "m", str(p), only={"r2"})
+    assert [r["id"] for r in res["tasks"]] == ["r2"] and [b["messages"][-1]["content"] for b in Fake.seen] == ["p2"]
+    assert res["suite_sha"] == ts.suite_sha(str(p))           # same suite identity, a subset of its tasks
+    with pytest.raises(SystemExit, match="r9"):                # a typo must not silently run nothing
+        ts.run_suite(server, "m", str(p), only={"r9"})

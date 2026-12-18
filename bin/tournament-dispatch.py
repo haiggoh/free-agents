@@ -444,7 +444,7 @@ SUITE_TASKS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "c
                            "tournament-suite", "tasks.json")
 
 
-def run_one(m, operator_port, scratch_port, suite=False, perf_runs=3):
+def run_one(m, operator_port, scratch_port, suite=False, perf_runs=3, rerun=None):
     res = {"alias": m["alias"], "dir": m["dir"], "role": m["role"],
            "tool_parser": m["tool_parser"], "reasoning_parser": m.get("reasoning_parser")}
     mdir = f"{MODELS_DIR}/{m['dir']}"
@@ -492,7 +492,11 @@ def run_one(m, operator_port, scratch_port, suite=False, perf_runs=3):
         model_id = expect_id if expect_id in ids else ids[0]
         res.update(probe_model(m["alias"], scratch_port, model_id,
                                is_reasoner=bool(m.get("reasoning_parser"))))
-        if suite:  # Stage B while the server is still up; a thinking run needs room to finish thinking
+        if suite and rerun:  # targeted re-run of budget cut-offs: named tasks only, the bigger budget, no perf
+            res["suite"] = tournament_suite.run_suite(scratch_port, model_id, SUITE_TASKS, max_tokens=rerun["max_tokens"],
+                                                      timeout_s=rerun["timeout_s"], only=rerun["tasks"])
+            res["rerun_budget"] = {"max_tokens": rerun["max_tokens"], "timeout_s": rerun["timeout_s"]}
+        elif suite:  # Stage B while the server is still up; a thinking run needs room to finish thinking
             res["suite"] = tournament_suite.run_suite(
                 scratch_port, model_id, SUITE_TASKS,
                 max_tokens=16384 if m.get("thinking") == "true" else 4096,
@@ -532,7 +536,17 @@ def main():
                     help="also run Stage B: the frozen graded task set + perf probe (results dir gets -suite)")
     ap.add_argument("--perf-runs", type=int, default=3,
                     help="with --suite: repeat the perf probe N times per model, report median + range (default 3)")
+    ap.add_argument("--tasks", help="with --suite: re-run ONLY these comma-separated task ids (budget cut-offs); "
+                    "needs --rerun-max-tokens and --rerun-timeout, skips the perf probe")
+    ap.add_argument("--rerun-max-tokens", type=int, help="max_tokens for a --tasks re-run (the original cut-off was 16384)")
+    ap.add_argument("--rerun-timeout", type=int, help="per-request timeout seconds for a --tasks re-run")
     a = ap.parse_args()
+    rerun = None
+    if a.tasks:
+        if not (a.suite and a.rerun_max_tokens and a.rerun_timeout):
+            sys.exit("tournament-dispatch: --tasks needs --suite, --rerun-max-tokens and --rerun-timeout "
+                     "(without a bigger budget it would just repeat the same cut-off)")
+        rerun = dict(tasks=set(a.tasks.split(",")), max_tokens=a.rerun_max_tokens, timeout_s=a.rerun_timeout)
 
     # R3.6: the tournament holds the scratch port for its whole run (`run`); a SIGKILLed
     # tournament leaves a dead holder that the next reclaim drops, stopping the server via
@@ -558,7 +572,7 @@ def main():
     results = []
     for m in sel:
         print(f"\n--- {m['alias']} ({m['role']}) ---", flush=True)
-        r = run_one(m, a.operator_port, a.scratch_port, suite=a.suite, perf_runs=a.perf_runs)
+        r = run_one(m, a.operator_port, a.scratch_port, suite=a.suite, perf_runs=a.perf_runs, rerun=rerun)
         r["verdict"] = verdict(r)
         print(f"  => {r['verdict']}", flush=True)
         results.append(r)

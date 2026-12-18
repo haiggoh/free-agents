@@ -76,7 +76,7 @@ def test_run_one_with_suite_runs_suite_and_perf_then_kills(monkeypatch, tmp_path
     monkeypatch.setattr(td, "launch_rapid", lambda m, port: (P(), str(tmp_path / "log")))
     monkeypatch.setattr(td, "wait_ready", lambda *a: ["al"])
     monkeypatch.setattr(td, "probe_model", lambda *a, **k: {"hello": {}})
-    def fake_suite(port, model_id, tasks_path, max_tokens, timeout_s):
+    def fake_suite(port, model_id, tasks_path, max_tokens, timeout_s, only=None):
         calls["suite"] = (port, model_id, os.path.basename(tasks_path), max_tokens, timeout_s)
         assert not killed[1:], "suite must run while the server is still up"
         return {"suite_sha": "s", "tasks": [], "by_category": {"code": 1.0}}
@@ -175,7 +175,7 @@ def test_main_suite_flag_reaches_run_one_and_results_are_written(monkeypatch, tm
         add=lambda *a: "h", release=lambda *a: None))
     monkeypatch.setattr(td, "HOME", str(tmp_path))
     monkeypatch.setattr(td, "free_ram_gb", lambda: 99.0)
-    def fake_run_one(m, op, sc, suite=False, perf_runs=3):
+    def fake_run_one(m, op, sc, suite=False, perf_runs=3, rerun=None):
         seen.setdefault("calls", []).append((m["alias"], sc, suite, perf_runs))
         return {"alias": m["alias"], "role": m["role"], "status": "tested",
                 "suite": {"suite_sha": "s", "tasks": [], "by_category": {"code": 1.0}}}
@@ -188,3 +188,42 @@ def test_main_suite_flag_reaches_run_one_and_results_are_written(monkeypatch, tm
     assert len(outdirs) == 1
     assert json.loads((outdirs[0] / "results.json").read_text())[0]["suite"]["suite_sha"] == "s"
     assert (outdirs[0] / "results.md").exists()
+
+
+def test_targeted_rerun_runs_only_the_named_tasks_with_the_bigger_budget_and_skips_perf(monkeypatch, tmp_path):
+    seen = {}
+    (tmp_path / "m").mkdir()
+    monkeypatch.setattr(td, "MODELS_DIR", str(tmp_path))
+    for name, fn in [("models_up", lambda port: []), ("dir_size_gb", lambda p: 1.0), ("free_ram_gb", lambda: 100.0),
+                     ("kill_port", lambda port: None), ("write_server_meta", lambda *a: None),
+                     ("wait_ready", lambda *a: ["al"]), ("probe_model", lambda *a, **k: {})]:
+        monkeypatch.setattr(td, name, fn)
+    monkeypatch.setattr(td.time, "sleep", lambda s: None)
+    class P: pid = 1
+    monkeypatch.setattr(td, "launch_rapid", lambda m, port: (P(), "x"))
+    def fake_suite(port, model_id, tasks_path, max_tokens, timeout_s, only=None):
+        seen["suite"] = (max_tokens, timeout_s, only)
+        return {"suite_sha": "s", "tasks": [], "by_category": {}}
+    monkeypatch.setattr(td.tournament_suite, "run_suite", fake_suite)
+    monkeypatch.setattr(td.tournament_suite, "perf_probe_repeated", lambda *a, **k: pytest.fail("perf re-run on a targeted rerun"))
+    m = dict(alias="al", dir="m", serve="rapid", tool_parser=None, role="r", thinking="true")
+    res = td.run_one(m, 8000, 8021, suite=True, rerun=dict(tasks={"code-02"}, max_tokens=49152, timeout_s=3600))
+    assert seen["suite"] == (49152, 3600, {"code-02"}) and res["rerun_budget"] == {"max_tokens": 49152, "timeout_s": 3600}
+    assert "perf" not in res
+
+
+def test_main_passes_the_rerun_flags_through(monkeypatch, tmp_path):
+    import sys, types
+    seen = {}
+    monkeypatch.setitem(sys.modules, "server_holders", types.SimpleNamespace(add=lambda *a: "h", release=lambda *a: None))
+    monkeypatch.setattr(td, "HOME", str(tmp_path)); monkeypatch.setattr(td, "free_ram_gb", lambda: 99.0)
+    def fake_run_one(m, op, sc, suite=False, perf_runs=3, rerun=None):
+        seen["rerun"] = rerun; return {"alias": m["alias"], "role": m["role"], "status": "tested"}
+    monkeypatch.setattr(td, "run_one", fake_run_one)
+    monkeypatch.setattr(sys, "argv", ["tournament-dispatch.py", "--only", "qwen4-35b-a3b-ad4", "--suite", "--tasks", "code-02,reason-03",
+                                      "--rerun-max-tokens", "49152", "--rerun-timeout", "3600"])
+    td.main()
+    assert seen["rerun"] == {"tasks": {"code-02", "reason-03"}, "max_tokens": 49152, "timeout_s": 3600}
+    monkeypatch.setattr(sys, "argv", ["tournament-dispatch.py", "--only", "qwen4-35b-a3b-ad4", "--suite", "--tasks", "code-02"])
+    with pytest.raises(SystemExit):   # --tasks without an explicit bigger budget would silently repeat the same cut-off
+        td.main()
