@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] — Resume a session on a free model, and claude flag passthrough
+## [0.88.0] — 2026-12-18 — csl resume + claude flag passthrough
 
 ### Added — `csl` resume flow
 
