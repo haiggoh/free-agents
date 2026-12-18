@@ -2,9 +2,6 @@
 
 ## [0.88.1] — 2026-12-18 — PrismML engine manager (M3): the registry lane for ternary/quant GGUFs
 
-- (release notes go here)
-
-## [0.87.4] — 2026-12-17 — PrismML engine manager (M3): the registry lane for ternary/quant GGUFs
 
 ### Added — PrismML engine manager (M3): the registry lane for ternary/quant GGUFs
 
