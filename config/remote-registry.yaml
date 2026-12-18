@@ -582,7 +582,7 @@ entries:
   - alias: nvidia-qwen4
     provider: nvidia
     model_id: qwen/qwen4-35b-a3b
-    display: Qwen4 35B-A3B (NVIDIA)
+    display: Alibaba Qwen4 35B-A3B
     tier: unknown
     notes: >-
       session_fallbacks tail (0.88.2, user decision 2026-12-18): the penultimate choice before falling over to local since it is the same model but running it remotely is preferred. Probed 2026-12-18: HTTP 200 in 0.6 s. Session capability unverified until the tournament.

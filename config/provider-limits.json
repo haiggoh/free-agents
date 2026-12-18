@@ -4940,6 +4940,14 @@
       "source": "roster alias",
       "reason": "no catalog entry fetched for this provider and no HF value; filter treats unknown context as shown-tagged"
     },
+    "nvidia:qwen/qwen4-35b-a3b": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": false,
+      "source": "direct POST /v1/chat/completions 2026-12-18 (this session, via the shared rate limiter)",
+      "reason": "live probe (HTTP 200 in 0.6 s) but context/max_output/released unverified until the session tournament; broken=false because the probe answered"
+    },
     "nvidia:moonshotai/kimi-k2.6": {
       "context": null,
       "max_output": null,

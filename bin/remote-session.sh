@@ -1073,7 +1073,11 @@ _owner_alive() { # _owner_alive "<pid> <start>" -> 0 only if THAT process (not a
     # Hours after a session ends macOS may reuse its pid for an unrelated process; the start time
     # tells them apart. An owner line without a start time (pid only) falls back to kill -0.
     [[ "$start" == "$1" || -z "$start" ]] && return 0
-    [[ "$(_proc_start "$pid")" == "$start" ]]
+    # 0.88.2: compare DIGITS ONLY (_start_key), never the raw lstart text — _proc_start writes
+    # the C locale, but an owner record can come from a German-locale launcher ("Fr._18_Dez_…").
+    # A byte compare there read a LIVE owner as dead, and the allocator then reclaimed its port
+    # (tests/remote/test_dead_launcher_reclaim.py, red on the 0.88.2 base).
+    [[ "$(_start_key "$(_proc_start "$pid")")" == "$(_start_key "$start")" ]]
 }
 
 stop_proxy() { # stop_proxy [<port>] [--force]

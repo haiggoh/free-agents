@@ -189,7 +189,7 @@
       "order": [
         "nvidia-glm-5.3-flash"
       ],
-      "evidence": "ri-picked-up-92 QC incident + user decision 2026-12-08: GLM 5.3 Flash runs full tool-using review sessions (e.g. /code-review:code-review); Mistral Large 4 stays overall #2 for balance — QC puts GLM first; 2026-12-18: Mistral Large 4 dropped — retired by NVIDIA (410 EOL 2026-12-15T09:00:00Z)"
+      "evidence": "ri-picked-up-92 QC incident + user decision 2026-12-08: GLM 5.3 Flash runs full tool-using review sessions (e.g. /code-review:code-review) — QC puts GLM first; 2026-12-18: Mistral Large 4 dropped from the ladder — retired by NVIDIA (410 EOL 2026-12-15T09:00:00Z), so no '#2 for balance' role remains"
     }
   },
   "exclusions": [
