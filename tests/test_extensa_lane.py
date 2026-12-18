@@ -16,12 +16,19 @@ import re
 import socket
 import subprocess
 import sys
+
+import pytest
 import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ALIAS, MODEL = "extensa-qwen4-35b", "extensa-qwen4"
+
+# Wall-clock assertions (fail-over "within <5s>") hold on an idle box but flake in a
+# loaded shared gate: measured 2026-12-18 in the v0.88.0 ship, the fail-over path took
+# 5.04s against its 5s cap under twelve xdist workers at load 26 (3.9s standalone).
+pytestmark = pytest.mark.load_sensitive
 
 _loader = importlib.machinery.SourceFileLoader("free_agent_tool_extensa", str(ROOT / "bin" / "free-agent-tool.py"))
 _spec = importlib.util.spec_from_loader("free_agent_tool_extensa", _loader)
