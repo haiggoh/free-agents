@@ -125,8 +125,12 @@ def test_every_toggleable_model_is_tested_with_and_without_thinking():
 def test_field_thinking_and_parser_assignments_are_pinned():
     field = [m for m in td.MODELS if m.get("field") == "qwen"]
     assert "qwen3-next-80b-think" in {m["alias"] for m in field if m["thinking"] == "true"}
-    # one parser for the whole field (a TEST CANDIDATE, see the registry comment); empty = tool calls untested
-    assert {m.get("rapid_parser") for m in field} == {"qwen3_coder_xml"}
+    # qwen3_coder_xml for the whole field (a TEST CANDIDATE) EXCEPT the Qwen3-Next Thinking checkpoint: it writes
+    # <tool_call>{json}</tool_call>, which Rapid's own help assigns to `qwen3` (measured 2026-12-17: under
+    # qwen3_coder_xml all four of its tool tasks recorded ZERO calls — a parser failure, not a model score)
+    got = {m["alias"]: m.get("rapid_parser") for m in field}
+    assert got.pop("qwen3-next-80b-think") == "qwen3"
+    assert set(got.values()) == {"qwen3_coder_xml"}     # empty = tool calls untested
 
 
 def test_frozen_task_file_path_resolves():

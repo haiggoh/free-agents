@@ -106,7 +106,7 @@ MODELS = [
     # family-tournament.md). Every model runs NON-thinking once, and every model whose template
     # has an enable_thinking switch ALSO runs thinking (see NO_TOGGLE in tests/test_tournament_models.py). rapid_parser qwen3_coder_xml is a TEST CANDIDATE for all of them.
     *[dict(serve="rapid", field="qwen", tool_parser=None, reasoning_parser=None,
-           rapid_parser="qwen3_coder_xml", **e) for e in (
+           **{"rapid_parser": "qwen3_coder_xml", **e}) for e in (
         dict(alias="qwen-3.6-27b-think", dir="Qwen3.6-27B-UD-MLX-4bit", thinking="true",
              role="Qwen3.6 27B dense, thinking mode (registered as qwen-3.6-thinking)"),
         dict(alias="qwen36-35b-a3b", dir="Qwen3.6-35B-A3B-4bit", thinking="false",
@@ -154,6 +154,7 @@ MODELS = [
              rapid_mem_gb=72, role="Qwen3-Coder-Next 80B-A3B (2026-02) coding-agent specialist"),
         dict(alias="qwen3-next-80b-think", dir="Qwen3-Next-80B-A3B-Thinking-4bit", thinking="true",
              large=True, rapid_mem_gb=72,
+             rapid_parser="qwen3",  # it writes <tool_call>{json}</tool_call>; qwen3_coder_xml recorded 0 calls (2026-12-17)
              role="Qwen3-Next 80B-A3B Thinking (2025-09) — the large, older reasoner"),
     )],
 ]
