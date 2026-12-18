@@ -74,6 +74,7 @@ MAX_BODY = 64 * 1024 * 1024
 # Fixed, so an installed Desktop entry (which pins the base-url) keeps working across restarts; outside the 4141-4190 band.
 DEFAULT_PORT = 4135
 _KEY_RE = re.compile(r"[A-Za-z0-9_-]{32,}")
+_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class ConfigError(RuntimeError):
@@ -190,8 +191,18 @@ def _joyia_key_env() -> dict:
     return env
 
 
+def _env_explicit(name: str):
+    """None when unset, else the value. A variable that is SET but empty aborts: "" is falsy, so it used to fall back silently."""
+    if name not in os.environ:
+        return None
+    value = os.environ[name]
+    if not value.strip():
+        raise ConfigError(f"{name} is set but empty; unset it or give it a value")
+    return value
+
+
 def config_library() -> Path:
-    override = os.environ.get("FA_BROKER_CONFIG_LIBRARY")
+    override = _env_explicit("FA_BROKER_CONFIG_LIBRARY")
     return Path(override) if override else Path.home() / "Library/Application Support/Claude-3p/configLibrary"
 
 
@@ -210,16 +221,55 @@ def pick_port(requested) -> int:
 
 
 def port_in_use(port: int) -> bool:
+    """True if something listens on the port OR holds it bound without listening (connect() alone misses the latter)."""
     with socket.socket() as probe:
         probe.settimeout(1)
-        return probe.connect_ex(("127.0.0.1", port)) == 0
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            return True
+    with socket.socket() as probe:
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return True
+    return False
+
+
+class StateError(RuntimeError):
+    """state.json exists but cannot be used. The file is never deleted behind the user's back."""
+
+
+def read_state(state_file: Path) -> dict:
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        int(state["pid"])
+        state["port"]
+        return state
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StateError(f"{state_file} is unreadable ({exc.__class__.__name__}); look for a stray broker with `ps`, then delete the file") from exc
+
+
+def write_state(state_file: Path, state: dict) -> None:
+    """Temp file + os.replace, so a concurrent reader never sees a torn file. Mode 600."""
+    tmp = state_file.with_name(state_file.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (json.dumps(state, indent=2) + "\n").encode())
+    finally:
+        os.close(fd)
+    os.replace(tmp, state_file)
+
+
+def status_word(state: dict, alive: bool) -> str:
+    if not alive:
+        return "stale"
+    return "starting" if state.get("ready", True) is False else "running"  # no flag = a record from before it existed
 
 
 def recorded_port() -> int:
     """The port of the broker recorded in state.json (even a stale one), else the default."""
     try:
-        return int(json.loads((state_dir() / "state.json").read_text(encoding="utf-8"))["port"])
-    except (OSError, ValueError, KeyError, TypeError):
+        return int(read_state(state_dir() / "state.json")["port"])
+    except StateError:
         return DEFAULT_PORT
 
 
@@ -233,16 +283,21 @@ def _discover_default_entry() -> Path:
         entries = []
     if not entries:
         raise ConfigError(f"no Default entry found in {lib}; pass --default FILE or set FA_BROKER_DEFAULT_ENTRY to Desktop's Default entry file")
-    return lib / f"{entries[0]['id']}.json"
+    entry_id = str(entries[0]["id"])
+    if not _ID_RE.fullmatch(entry_id):  # the id becomes a file name: an absolute path or ".." would escape the directory
+        raise ConfigError(f"invalid entry id {entry_id!r} in {lib / '_meta.json'}")
+    return lib / f"{entry_id}.json"
 
 
 def load_default_entry(flag):
     """(path, entry). --default > FA_BROKER_DEFAULT_ENTRY > the Default entry in Desktop's configLibrary.
     An explicit value that is unusable aborts naming it; it never falls through to discovery."""
-    if flag:
+    if flag is not None:
+        if not flag.strip():
+            raise ConfigError("--default is empty; pass Desktop's Default entry file or omit the flag")
         path, label = Path(flag), f"--default {flag}"
-    elif os.environ.get("FA_BROKER_DEFAULT_ENTRY"):
-        value = os.environ["FA_BROKER_DEFAULT_ENTRY"]
+    elif "FA_BROKER_DEFAULT_ENTRY" in os.environ:
+        value = _env_explicit("FA_BROKER_DEFAULT_ENTRY")
         path, label = Path(value), f"FA_BROKER_DEFAULT_ENTRY={value}"
     else:
         path = _discover_default_entry()
@@ -305,11 +360,24 @@ def _abort_child(proc, state_file: Path) -> None:
     if proc.poll() is None:
         proc.kill()  # our own just-spawned child, never anything found by name
         proc.wait()
-    state_file.unlink(missing_ok=True)
+    try:
+        if read_state(state_file).get("pid") == proc.pid:
+            state_file.unlink(missing_ok=True)  # only OUR record: an interleaved stop+start may have written a newer broker's
+    except StateError:
+        pass  # gone or unreadable: nothing of ours to remove
+
+
+def _catalog_path(flag) -> Path:
+    if flag is not None:
+        if not flag.strip():
+            raise ConfigError("--catalog is empty; pass a catalog file or omit the flag")
+        return Path(flag)
+    value = _env_explicit("FA_BROKER_CATALOG")
+    return Path(value) if value is not None else BIN.parent / "config" / "dispatch-preferences.json"
 
 
 def _load_catalog(flag) -> dict:
-    path = Path(flag or os.environ.get("FA_BROKER_CATALOG") or BIN.parent / "config" / "dispatch-preferences.json")
+    path = _catalog_path(flag)
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -326,7 +394,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         return 2
     existing = state_dir() / "state.json"
     if existing.exists():  # M-B finding 1: a second start used to overwrite this and orphan the first proxy
-        prev = json.loads(existing.read_text(encoding="utf-8"))
+        try:
+            prev = read_state(existing)
+        except StateError as exc:  # cannot tell whether a broker is alive: refuse rather than risk an orphan
+            print(f"fa-broker: {exc}", file=sys.stderr)
+            return 1
         if pid_alive(int(prev["pid"])) and proc_start(int(prev["pid"])) == prev.get("proc_start"):
             print(f"fa-broker: already running (pid {prev['pid']}, port {prev['port']}); run `fa-broker stop` first", file=sys.stderr)
             return 1
@@ -365,14 +437,17 @@ def cmd_start(args: argparse.Namespace) -> int:
     argv = [litellm_cmd, "--config", str(cfg), "--port", str(port), "--host", "127.0.0.1"]
     child_env["FA_BROKER_STATE_DIR"] = str(state)
     child_env["FA_BROKER_KEY"] = broker_key  # LiteLLM master_key: its own auth layer in front of the hook
+    if port_in_use(port):  # again, right before the spawn: preparing local routes can take minutes
+        print(f"fa-broker: port {port} is already in use; stop what holds it or pass --port N", file=sys.stderr)
+        return 1
     log_fd = os.open(state / "litellm.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     os.fchmod(log_fd, 0o600)  # a log left by an older run keeps its old mode otherwise
     try:
         proc = subprocess.Popen(argv, env=child_env, stdout=log_fd, stderr=log_fd)
     finally:
         os.close(log_fd)  # the child holds its own copy
-    state_file = state / "state.json"  # written BEFORE the wait: an interrupt then leaves a pid `stop` can find
-    state_file.write_text(json.dumps({
+    state_file = state / "state.json"  # written BEFORE the wait: if this CLI is killed outright, `stop` can still find the pid
+    record_ = {
         "pid": proc.pid,
         "port": port,
         "proc_start": proc_start(proc.pid),
@@ -380,9 +455,15 @@ def cmd_start(args: argparse.Namespace) -> int:
         "started_at": time.time(),
         "strict_free": bool(args.strict_free),
         "warnings": warnings,
-    }, indent=2) + "\n", encoding="utf-8")
+        "ready": False,  # `status` says "starting" until the proxy answers
+    }
+    write_state(state_file, record_)
     try:
         why = wait_ready(proc, port, ready_s)
+    except KeyboardInterrupt:  # M-C F4: Ctrl-C is a clean abort, not a traceback
+        _abort_child(proc, state_file)
+        print("fa-broker: interrupted while waiting for the proxy; the proxy this start spawned was stopped", file=sys.stderr)
+        return 1
     except BaseException:
         _abort_child(proc, state_file)
         raise
@@ -390,6 +471,8 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(f"fa-broker: start failed ({why}); see {state / 'litellm.log'}", file=sys.stderr)
         _abort_child(proc, state_file)
         return 1
+    record_["ready"] = True
+    write_state(state_file, record_)
     print(json.dumps({"status": "started", "pid": proc.pid, "port": port, "strict_free": bool(args.strict_free)}))
     return 0
 
@@ -413,7 +496,11 @@ def cmd_stop(args: argparse.Namespace) -> int:
     if not state_file.exists():
         print(json.dumps({"status": "no-broker"}))
         return 0
-    state = json.loads(state_file.read_text(encoding="utf-8"))
+    try:
+        state = read_state(state_file)
+    except StateError as exc:
+        print(f"fa-broker: {exc}", file=sys.stderr)
+        return 1
     pid = int(state["pid"])
     if not pid_alive(pid) or proc_start(pid) != state.get("proc_start"):
         # stale state: signal NOTHING (pid may have been recycled)
@@ -439,11 +526,16 @@ def cmd_status(args: argparse.Namespace) -> int:
     if not state_file.exists():
         print(json.dumps({"status": "no-broker"}))
         return 0
-    state = json.loads(state_file.read_text(encoding="utf-8"))
+    try:
+        state = read_state(state_file)
+    except StateError as exc:
+        print(json.dumps({"status": "unreadable"}))
+        print(f"fa-broker: {exc}", file=sys.stderr)
+        return 1
     pid = int(state["pid"])
-    running = pid_alive(pid) and proc_start(pid) == state.get("proc_start")
-    print(json.dumps({"status": "running" if running else "stale", "pid": pid, "port": state["port"]}))
-    return 0 if running else 1
+    word = status_word(state, pid_alive(pid) and proc_start(pid) == state.get("proc_start"))
+    print(json.dumps({"status": word, "pid": pid, "port": state["port"]}))
+    return 0 if word == "running" else 1
 
 
 def cmd_render_entry(args: argparse.Namespace) -> int:
@@ -453,12 +545,12 @@ def cmd_render_entry(args: argparse.Namespace) -> int:
         default_path, _ = load_default_entry(args.default)
         state = ensure_state_dir()
         key_file = Path(args.key_file) if args.key_file else load_or_create_key(state)[0]
+        catalog = _catalog_path(args.catalog)
     except RuntimeError as exc:  # includes ConfigError
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
-    catalog = args.catalog or os.environ.get("FA_BROKER_CATALOG") or str(BIN.parent / "config" / "dispatch-preferences.json")
     return entry_main([
-        "--catalog", catalog,
+        "--catalog", str(catalog),
         "--default", str(default_path),
         "--base-url", args.base_url or f"http://127.0.0.1:{recorded_port()}",
         "--key-file", str(key_file),

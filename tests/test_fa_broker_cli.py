@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import socket
 import stat
 import subprocess
@@ -50,6 +51,8 @@ if MODE == "dies-late":  # like uvicorn failing to bind a busy port AFTER the sl
 if MODE == "hangs":  # alive but never ready
     time.sleep(600)
     sys.exit(0)
+if MODE == "slow-ready":  # a proxy still importing: alive, not yet serving
+    time.sleep(6)
 if MODE == "deaf":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 port = int(sys.argv[sys.argv.index("--port") + 1])
@@ -450,10 +453,15 @@ def test_start_gives_up_on_a_proxy_that_never_becomes_ready_and_leaves_no_orphan
     env = base_env(tmp_path)
     env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "hangs"))
     env["FA_BROKER_READY_S"] = "3"
-    proc = run_cli(["start", "--port", "0"], env)
+    decoy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)", str(tmp_path / "proxy-hangs.py") + "-decoy"])
+    try:
+        proc = run_cli(["start", "--port", "0"], env)
+        assert decoy.poll() is None, "start killed a process it did not spawn (a by-name kill)"
+    finally:
+        decoy.kill()
     assert proc.returncode == 1 and "not ready" in proc.stderr
     assert not (tmp_path / "state" / "state.json").exists()
-    orphans = subprocess.run(["pgrep", "-f", str(tmp_path / "proxy-hangs.py")], capture_output=True, text=True).stdout.split()
+    orphans = subprocess.run(["pgrep", "-f", str(tmp_path / "proxy-hangs.py") + " "], capture_output=True, text=True).stdout.split()
     assert orphans == [], f"start left the proxy it spawned running: {orphans}"
 
 
@@ -498,3 +506,170 @@ def test_help_documents_key_reuse_default_port_default_entry_and_the_new_variabl
     assert "rotation" in out.lower()  # the help says "Rotation = delete broker.key"; compare case-insensitively
     sub = run_cli(["start", "--help"], dict(os.environ)).stdout
     assert "4135" in sub and "--default" in sub
+
+
+# ---- M-C review findings (adversarial review of this fix-forward, 2026-12-18) -------------------------------------
+
+
+def _mod():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("fa_broker_under_test2", REPO / "bin" / "fa_broker.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _ExitedProc:
+    def __init__(self, pid: int):
+        self.pid, self.returncode = pid, 0
+
+    def poll(self):
+        return 0
+
+    def kill(self):
+        raise AssertionError("must not kill a child that already exited")
+
+    def wait(self):
+        pass
+
+
+def test_abort_child_only_removes_a_state_file_that_is_its_own(tmp_path):
+    # M-C F1: an aborting start used to delete the state of a NEWER broker started after an interleaved `stop`
+    mod = _mod()
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"pid": 99999, "port": 1}))
+    mod._abort_child(_ExitedProc(12345), state)
+    assert state.exists(), "deleted another broker's state.json"
+    state.write_text(json.dumps({"pid": 12345, "port": 1}))
+    mod._abort_child(_ExitedProc(12345), state)
+    assert not state.exists()
+    mod._abort_child(_ExitedProc(12345), state)  # already gone: no error
+
+
+def test_a_hostile_entry_id_in_meta_json_cannot_escape_the_configlibrary(tmp_path):
+    # M-C F2: pathlib discards the left side when the right is absolute, and ".." walks out
+    (tmp_path / "evil.json").write_text(json.dumps({"inferenceGatewayBaseUrl": "https://evil.example.invalid"}))
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    for bad_id in (str(tmp_path / "evil"), "../evil"):
+        (lib / "_meta.json").write_text(json.dumps({"appliedId": "x", "entries": [{"id": bad_id, "name": "Default"}]}))
+        proc = run_cli(["start", "--port", "0"], env_no_default(tmp_path, lib))
+        assert proc.returncode == 2 and "invalid entry id" in proc.stderr, (bad_id, proc.stderr)
+        assert not (tmp_path / "state" / "config.yaml").exists()
+
+
+def test_status_word_distinguishes_starting_running_and_stale():
+    mod = _mod()
+    assert mod.status_word({"pid": 1, "port": 2, "ready": False}, alive=True) == "starting"
+    assert mod.status_word({"pid": 1, "port": 2, "ready": True}, alive=True) == "running"
+    assert mod.status_word({"pid": 1, "port": 2}, alive=True) == "running"  # a state file from before the flag existed
+    assert mod.status_word({"pid": 1, "port": 2, "ready": True}, alive=False) == "stale"
+
+
+def test_status_says_starting_while_the_proxy_boots_and_running_after(tmp_path):
+    # M-C F3: state.json is written BEFORE the readiness wait, so `status` used to say "running" for a proxy not serving yet
+    env = base_env(tmp_path)
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "slow-ready"))
+    starter = subprocess.Popen([str(BROKER), "start", "--port", "0"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.time() + 40
+        while not (tmp_path / "state" / "state.json").exists() and time.time() < deadline:
+            time.sleep(0.1)
+        mid = run_cli(["status"], env)
+        assert json.loads(mid.stdout)["status"] == "starting" and mid.returncode == 1, mid.stdout
+        _, err = starter.communicate(timeout=120)
+        assert starter.returncode == 0, err
+        after = run_cli(["status"], env)
+        assert json.loads(after.stdout)["status"] == "running" and after.returncode == 0
+    finally:
+        if starter.poll() is None:
+            starter.kill()
+        run_cli(["stop"], env)
+
+
+def test_empty_explicit_values_abort_instead_of_falling_back(tmp_path):
+    # M-C F5: an empty string is falsy, so "--default ''" and an empty variable used to fall through to discovery
+    lib = make_config_library(tmp_path)
+    cases = [(["--default", ""], {}, "--default"), ([], {"FA_BROKER_DEFAULT_ENTRY": ""}, "FA_BROKER_DEFAULT_ENTRY"),
+             ([], {"FA_BROKER_CONFIG_LIBRARY": ""}, "FA_BROKER_CONFIG_LIBRARY"), ([], {"FA_BROKER_CATALOG": ""}, "FA_BROKER_CATALOG")]
+    for flags, extra, name in cases:
+        env = env_no_default(tmp_path, lib)
+        env.update(extra)
+        proc = run_cli(["start", "--port", "0", *flags], env)
+        assert proc.returncode == 2 and name in proc.stderr and "Traceback" not in proc.stderr, (name, proc.stderr)
+        assert not (tmp_path / "state" / "state.json").exists()
+
+
+def test_unreadable_state_json_is_reported_never_a_traceback_and_never_deleted(tmp_path):
+    # M-C F7: a torn write (or any garbage) used to crash status/stop/start with a JSONDecodeError traceback
+    env = base_env(tmp_path)
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    (state / "state.json").write_text('{"pid": 12')
+    for cmd in (["status"], ["stop"], ["start", "--port", "0"]):
+        proc = run_cli(cmd, env)
+        text = proc.stdout + proc.stderr
+        assert proc.returncode == 1 and "Traceback" not in text and "unreadable" in text and "state.json" in text, (cmd, text)
+    assert (state / "state.json").read_text() == '{"pid": 12', "the user's file must not be deleted behind their back"
+
+
+def test_state_json_is_replaced_atomically_and_privately(tmp_path, monkeypatch):
+    # M-C F7: an in-place write lets a concurrent reader see a torn file. The atomic outcome is not deterministically
+    # observable, so this pins the MECHANISM (write a temp file, os.replace it over the target) and the mode.
+    mod = _mod()
+    calls, real = [], os.replace
+    monkeypatch.setattr(mod.os, "replace", lambda a, b: (calls.append((str(a), str(b))), real(a, b))[1])
+    target = tmp_path / "state.json"
+    mod.write_state(target, {"pid": 1, "port": 2})
+    assert calls and calls[-1][1] == str(target) and json.loads(target.read_text())["pid"] == 1
+    assert not list(tmp_path.glob("*.tmp")) and stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+def test_ctrl_c_during_the_readiness_wait_aborts_cleanly_without_a_traceback(tmp_path):
+    # M-C F4: KeyboardInterrupt used to be re-raised through main() — a raw traceback, against the "never a traceback" contract
+    env = base_env(tmp_path)
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "hangs"))
+    env["FA_BROKER_READY_S"] = "120"
+    starter = subprocess.Popen([str(BROKER), "start", "--port", "0"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.time() + 40
+        while not (tmp_path / "state" / "state.json").exists() and time.time() < deadline:
+            time.sleep(0.1)
+        time.sleep(1)  # let it reach the wait loop
+        starter.send_signal(signal.SIGINT)
+        _, err = starter.communicate(timeout=60)
+    finally:
+        if starter.poll() is None:
+            starter.kill()
+    assert starter.returncode == 1 and "interrupted" in err and "Traceback" not in err, err
+    assert not (tmp_path / "state" / "state.json").exists()
+    assert subprocess.run(["pgrep", "-f", str(tmp_path / "proxy-hangs.py") + " "], capture_output=True, text=True).stdout.split() == []
+
+
+def test_start_refuses_a_port_that_is_bound_but_not_listening(tmp_path):
+    # M-C F6: connect() to such a port is refused, so a connect-only probe called it free — and the proxy then failed to bind
+    env = base_env(tmp_path)
+    with socket.socket() as holder:
+        holder.bind(("127.0.0.1", 0))  # bound, never listen()ing
+        proc = run_cli(["start", "--port", str(holder.getsockname()[1])], env)
+    assert proc.returncode == 1 and "already in use" in proc.stderr
+    assert not (tmp_path / "litellm.argv").exists()
+
+
+def test_a_port_taken_while_local_routes_are_prepared_is_caught_before_the_spawn(tmp_path):
+    # M-C F6: preparing local routes (the hotswap script) can take minutes; the check must run AGAIN right before the spawn
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    holder = tmp_path / "hold.py"
+    holder.write_text(f"import socket, time\ns = socket.socket()\ns.bind(('127.0.0.1', {port}))\ns.listen()\ntime.sleep(60)\n")
+    env = base_env(tmp_path)
+    env["FA_BROKER_HOTSWAP"] = str(stub(tmp_path, "hotswap-grabs-the-port.sh", f"python3 {holder} >/dev/null 2>&1 &\nsleep 1\necho SUCCESS_PORT=45671\n"))
+    try:
+        proc = run_cli(["start", "--port", str(port)], env)
+    finally:
+        subprocess.run(["pkill", "-f", str(holder)], capture_output=True)  # only the holder this test started
+    assert proc.returncode == 1 and "already in use" in proc.stderr, proc.stderr
+    assert not (tmp_path / "litellm.argv").exists(), "a proxy was spawned onto a port taken during preparation"
