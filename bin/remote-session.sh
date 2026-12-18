@@ -1019,7 +1019,8 @@ _is_our_proxy() { # _is_our_proxy <"pid [start]"> <port> — 0.50.0 F5: a stored
     pid="${content%% *}"; start="${content#* }"
     [[ -n "$pid" && -n "$port" ]] || return 1
     kill -0 "$pid" 2>/dev/null || return 1
-    if [[ "$start" != "$content" && -n "$start" ]] && [[ "$(_proc_start "$pid")" != "$start" ]]; then
+    if [[ "$start" != "$content" && -n "$start" ]] \
+            && [[ "$(_start_key "$(_proc_start "$pid")")" != "$(_start_key "$start")" ]]; then
         return 1
     fi
     cmd="$(ps -o command= -p "$pid" 2>/dev/null)" || return 1
@@ -1048,7 +1049,13 @@ stop_one_proxy() { # stop_one_proxy <port> — the EXIT-trap teardown: only the 
 }
 
 _proc_start() { # _proc_start <pid> -> the process's start time, compact; empty if it is gone
-    ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_'
+    LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_'
+}
+
+_start_key() { # _start_key <lstart record> -> its digits only (day, time, year): locale-free.
+    # 0.88.2: records written before the LC_ALL=C above carry the LAUNCH shell's locale
+    # ("Fr._18_Dez._01:44:06_2026_"); a C-locale caller must still match them.
+    local -a w; read -ra w <<< "${1//[!0-9:]/ }"; echo "${w[*]}"
 }
 
 _write_pidf() { # _write_pidf <pidfile> <pid> — 0.50.0 F5: store "pid start" so a recycled

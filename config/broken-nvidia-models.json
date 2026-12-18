@@ -81,6 +81,22 @@
       "status": "broken",
       "failure_mode": "end_of_life",
       "evidence": "2026-11-17 free-agent-tool.py dispatch fall-over ladder: the nvidia attempt failed [model_eol] HTTP 410 with the end-of-life message (fell over to Step 5 Preview, which answered). Live catalog check 2026-11-18 (remote-session.sh --models nvidia-mistral-large4, GET only): no deepseek rows listed at all. Use Step 5 Preview or Nemotron 3 Ultra for reasoning/validator dispatches."
+    },
+    {
+      "model_id": "mistralai/mistral-large-4-1t-a52b",
+      "alias": "nvidia-mistral-large4",
+      "reason": "HTTP 410 Gone: NVIDIA retired the model — \"reached its end of life on 2026-12-15T09:00:00Z and is no longer available\" (410 detail, direct probe 2026-12-18).",
+      "status": "broken",
+      "failure_mode": "end_of_life",
+      "evidence": "2026-12-18: every free-session proxy learned the 410 on its first request; the sessions lived on GLM 5.3 Flash / Step 5 Preview until both 429'd together (10:14-10:25) and all 11 died. Direct POST /v1/chat/completions 2026-12-18 10:3x CET: HTTP 410 with the EOL detail. Mistral's native API answers 403 tier_not_allowed for mistral-large-4-0 on this key."
+    },
+    {
+      "model_id": "nvidia/nemotron-3-super-120b-a12b",
+      "alias": "nvidia-nemotron3",
+      "reason": "HTTP 410 Gone: NVIDIA retired the model — \"reached its end of life on 2026-10-03T09:00:00Z\" (410 detail, direct probe 2026-12-18).",
+      "status": "broken",
+      "failure_mode": "end_of_life",
+      "evidence": "Found 2026-12-18 while choosing a rescue model: a direct POST answered 410 in 0.15 s; the roster still listed it as a launchable session model."
     }
   ]
 }

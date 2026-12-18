@@ -659,12 +659,12 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         # 2026-11-16T08:00:00Z) — same rule, chain is now three fallbacks.
         # 2026-12-08 T6-1: nvidia-nemotron-3-ultra is EXCLUDED (ri-picked-up-92, user decision
         # 2026-12-07) — removed from session_fallbacks in prefs, so the chain is two fallbacks.
-        self.assertEqual(models, ['nvidia_nim/mistralai/mistral-large-4-1t-a52b',
-                                  'nvidia_nim/stepfun-ai/step-5-preview'])
+        # 2026-12-18 (0.88.2): Mistral Large 4 is retired too (410 EOL 2026-12-15T09:00:00Z).
+        self.assertEqual(models, ['nvidia_nim/stepfun-ai/step-5-preview'])
         # Every spoofed id AND the generic "*" key (measured: a "claude-*" key does not match a
         # subagent id such as claude-haiku-9) list the chain in order.
-        self.assertIn('"*": ["la-fallback-1", "la-fallback-2"]', block)
-        self.assertIn('"claude-opus-5-5": ["la-fallback-1", "la-fallback-2"]', block)
+        self.assertIn('"*": ["la-fallback-1"]', block)
+        self.assertIn('"claude-opus-5-5": ["la-fallback-1"]', block)
         self.assertNotIn('"claude-*":', block)
         # A throttled model fails over at once instead of retrying itself three times.
         self.assertIn('    RateLimitErrorRetries: 0\n', text)
@@ -673,18 +673,47 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
 
     def test_fallbacks_reuse_the_model_specific_params(self):
         text, _ = self._write_cfg(model='z-ai/glm-5.3-flash')
-        step5 = text.split('  - model_name: "la-fallback-2"\n', 1)[1].split('  - model_name:', 1)[0]
+        step5 = text.split('  - model_name: "la-fallback-1"\n', 1)[1].split('  - model_name:', 1)[0]
         self.assertIn('stepfun-ai/step-5-preview', step5)
-        mistral = text.split('  - model_name: "la-fallback-1"\n', 1)[1].split('  - model_name:', 1)[0]
-        self.assertIn('mistralai/mistral-large-4-1t-a52b', mistral)   # 2026-10-31: Le Chonk leads
-        self.assertIn('      api_key: os.environ/NVIDIA_API_KEY\n', mistral)
+        self.assertIn('      api_key: os.environ/NVIDIA_API_KEY\n', step5)
+        self.assertNotIn('mistral-large-4-1t-a52b', text)   # retired 2026-12-15
 
     def test_session_on_ultra_falls_back_to_the_others_in_order(self):
         text, _ = self._write_cfg()
         models, _ = self._fallbacks(text)
-        self.assertEqual(models, ['nvidia_nim/mistralai/mistral-large-4-1t-a52b',
-                                  'nvidia_nim/z-ai/glm-5.3-flash',
+        self.assertEqual(models, ['nvidia_nim/z-ai/glm-5.3-flash',
                                   'nvidia_nim/stepfun-ai/step-5-preview'])
+
+    def test_pid_record_matches_across_locales(self):
+        """0.88.2: a proxy launched from a German-locale Terminal stored 'Fr._18_Dez._01:44:06_2026_';
+        --swap-model from a C-locale shell compared it to 'Fri_Dec_18_01:44:06_2026' and refused
+        all 11 stranded sessions as 'not one of our proxies'. The record must match either way,
+        and new records are written in the C locale (what handover-verify.sh and others read)."""
+        if subprocess.run(['sh', '-c', 'locale -a | grep -q "^de_DE.UTF-8$"']).returncode:
+            self.skipTest('de_DE.UTF-8 locale not installed')
+        port = '4999'
+        proc = subprocess.Popen(['bash', '-c', f'exec -a "litellm --config proxy-{port}.yaml" sleep 30'])
+        self.addCleanup(proc.kill)
+        time.sleep(0.3)
+        german = subprocess.run(['ps', '-o', 'lstart=', '-p', str(proc.pid)], text=True, capture_output=True,
+                                env=dict(os.environ, LC_ALL='de_DE.UTF-8')).stdout
+        record = f"{proc.pid} {'_'.join(german.split())}_"
+        lib = str(self.root / 'bin/library.sh')
+        for lc in ('C', 'de_DE.UTF-8'):
+            r = subprocess.run(['bash', '-c', 'source "$1"; _is_our_proxy "$2" "$3"', 'x', lib, record, port],
+                               env=dict(self.env, LC_ALL=lc), text=True, capture_output=True)
+            self.assertEqual(r.returncode, 0, f'LC_ALL={lc}: German record refused; {r.stderr}')
+        # a recycled pid (same number, other start) is still refused
+        r = subprocess.run(['bash', '-c', 'source "$1"; _is_our_proxy "$2" "$3"', 'x', lib,
+                            f'{proc.pid} Mo._1_Jan._00:00:00_2001_', port],
+                           env=dict(self.env, LC_ALL='C'), text=True, capture_output=True)
+        self.assertNotEqual(r.returncode, 0)
+        # QC 2026-12-18 (mutation MISSED): a German-locale launcher must still WRITE the C form
+        c_form = subprocess.run(['ps', '-o', 'lstart=', '-p', str(proc.pid)], text=True, capture_output=True,
+                                env=dict(os.environ, LC_ALL='C')).stdout
+        r = subprocess.run(['bash', '-c', 'source "$1"; _proc_start "$2"', 'x', lib, str(proc.pid)],
+                           env=dict(self.env, LC_ALL='de_DE.UTF-8'), text=True, capture_output=True)
+        self.assertEqual(r.stdout.strip(), '_'.join(c_form.split()) + '_')   # ps's newline -> '_'
 
     def test_fallbacks_off_and_override_and_other_providers(self):
         text, _ = self._write_cfg({'LA_REMOTE_FALLBACKS': 'off'}, model='z-ai/glm-5.3-flash')

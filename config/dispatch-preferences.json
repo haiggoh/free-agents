@@ -21,42 +21,6 @@
       "note": "Strong all-rounder; fast. Leads stateless dispatches while its daily quota lasts (user 2026-10-31: superior and faster for that shape); free quota runs out fast in a full session, so use it for dispatch."
     },
     {
-      "id": "nvidia-mistral-large4",
-      "kind": "remote",
-      "provider": "nvidia",
-      "model": "mistralai/mistral-large-4-1t-a52b",
-      "display": "Mistral Large 4 (Le Chonk, NVIDIA)",
-      "alternates": [
-        {
-          "provider": "mistral",
-          "model": "mistral-large-4-0",
-          "smoke_tested": false
-        },
-        {
-          "provider": "openrouter",
-          "model": "mistralai/mistral-large-4-0",
-          "smoke_tested": true
-        },
-        {
-          "provider": "kilo",
-          "model": "mistralai/mistral-large-4-0",
-          "smoke_tested": false
-        }
-      ],
-      "reasoning_effort": "high",
-      "max_tokens": 128000,
-      "smoke_tested": true,
-      "family": "mistral",
-      "roles": [
-        "operator",
-        "reasoner",
-        "validator",
-        "utility"
-      ],
-      "capabilities": {"tool_sessions": true},
-      "note": "TOP PICK for full SESSIONS (user 2026-10-29): 1.05T total / 52B active granular MoE, multimodal, 1M context, NVFP4 on NIM; faster and more responsive than GLM Flash in full sessions (user 2026-10-31). Second for dispatches (after Gemini). Fills the gap left by GLM 5.3 full (NVIDIA 410 EOL 2026-10-28T08:00:00Z; removed from this file 2026-10-31)."
-    },
-    {
       "id": "nvidia-glm-5.3-flash",
       "kind": "remote",
       "provider": "nvidia",
@@ -93,7 +57,9 @@
         "reasoner",
         "validator"
       ],
-      "capabilities": {"tool_sessions": true},
+      "capabilities": {
+        "tool_sessions": true
+      },
       "note": "Fast thinking model; the full-session workhorse."
     },
     {
@@ -220,8 +186,10 @@
   ],
   "task_exceptions": {
     "validator": {
-      "order": ["nvidia-glm-5.3-flash", "nvidia-mistral-large4"],
-      "evidence": "ri-picked-up-92 QC incident + user decision 2026-12-08: GLM 5.3 Flash runs full tool-using review sessions (e.g. /code-review:code-review); Mistral Large 4 stays overall #2 for balance — QC puts GLM first"
+      "order": [
+        "nvidia-glm-5.3-flash"
+      ],
+      "evidence": "ri-picked-up-92 QC incident + user decision 2026-12-08: GLM 5.3 Flash runs full tool-using review sessions (e.g. /code-review:code-review); Mistral Large 4 stays overall #2 for balance — QC puts GLM first; 2026-12-18: Mistral Large 4 dropped — retired by NVIDIA (410 EOL 2026-12-15T09:00:00Z)"
     }
   },
   "exclusions": [
@@ -233,12 +201,8 @@
   ],
   "session_fallbacks": {
     "description": "Fallback chain for a FREE SESSION's proxy (bin/remote-session.sh), used when the session's own model is throttled upstream: the proxy answers from the next model here, same port, no restart. Same provider only (a session would drain another provider's free quota). The session's own model is skipped. LA_REMOTE_FALLBACKS=off disables; LA_REMOTE_FALLBACKS=provider:model,... overrides.",
-    "maintainer_note": "Order set 2026-10-31: Mistral Large 4 (Le Chonk) first, then GLM 5.3 Flash, Step 5 Preview, Nemotron 3 Ultra last (least capable, least likely to be throttled). z-ai/glm-5.3 removed 2026-10-31 — retired by NVIDIA (410 EOL 2026-10-28T08:00:00Z); deepseek-ai/deepseek-v4.1-flash removed 2026-11-18 — retired by NVIDIA (410 EOL 2026-11-16T08:00:00Z). A retired id must never be in a fallback chain.",
+    "maintainer_note": "Order set 2026-10-31: Mistral Large 4 (Le Chonk) first, then GLM 5.3 Flash, Step 5 Preview, Nemotron 3 Ultra last (least capable, least likely to be throttled). z-ai/glm-5.3 removed 2026-10-31 — retired by NVIDIA (410 EOL 2026-10-28T08:00:00Z); deepseek-ai/deepseek-v4.1-flash removed 2026-11-18 — retired by NVIDIA (410 EOL 2026-11-16T08:00:00Z). A retired id must never be in a fallback chain. mistralai/mistral-large-4-1t-a52b removed 2026-12-18 — retired by NVIDIA (410 EOL 2026-12-15T09:00:00Z); GLM 5.3 Flash leads. No cross-provider tail (user 2026-12-18: Gemini cannot carry a full session; local Qwen4 as the last resort is planned for 0.89.0).",
     "order": [
-      {
-        "provider": "nvidia",
-        "model": "mistralai/mistral-large-4-1t-a52b"
-      },
       {
         "provider": "nvidia",
         "model": "z-ai/glm-5.3-flash"
