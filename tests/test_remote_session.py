@@ -58,6 +58,10 @@ class RemoteSessionTests(unittest.TestCase):
                     'bin/session-fallbacks.py', 'bin/fa_tls.py',   # 0.54.0: anthropic-route.py imports it
                     'bin/fa_pre_trust.py',   # 0.59.0: pre-trust helper under test
                     'bin/la-result-envelope.py',   # obs 0226: --result-file envelope post-processor
+                    # resume passthrough (0.88.0): remote-session.sh sources the flag
+                    # gate before any work, and csl shells out to fa_resume.py — a
+                    # flag-carrying launch aborts in the fixture without them.
+                    'bin/fa-claude-flags.sh', 'bin/fa_resume.py',
                     # 0.63.3 R1-A: effort_resolve.py resolves the config dir through
                     # session_menu_state.config_dir() — the fixture root must carry it.
                     'bin/session_menu_state.py'):
