@@ -1,5 +1,6 @@
 # Changelog
 
+## [0.88.3] — 2026-12-18 — PrismML hardening: the review's five Highs + mediums
 ## [0.88.2] — 2026-12-18 — Session fallover: two more 410 retirements, a swap-health fix, and the qwen4 tail
 
 ### Fixed — `--swap-model` health check reads the log content, not just its mtime
