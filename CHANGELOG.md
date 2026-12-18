@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.88.2] — 2026-12-18 — Session fallover: two more 410 retirements, a swap-health fix, and the qwen4 tail
+
+### Fixed — `--swap-model` health check reads the log content, not just its mtime
+
+- A session is ALIVE only when the proxy log was written inside `LA_SWAP_HEALTHY_WINDOW` **and** the last `"POST /v1/messages?beta=true HTTP/1.1"` line answered **200**. Every proxy start truncates its own log and the swap's own probe posts to plain `/v1/messages`, so a just-swapped idle proxy (startup + probe lines only) and a dead session in a 429 retry loop both read as ALIVE and every following swap refused without `--force`; both now swap. RED-first tests; two mutations (drop the code check, drop the beta marker) each turn them red.
+- `_owner_alive` compared `_proc_start`'s C-locale output byte-for-byte against the recorded start time, while an owner record can be written from a German-locale launcher: a LIVE owner then read as dead and the port allocator reclaimed a live session's port. It now compares `_start_key` digits only — the same locale-free comparison `_is_our_proxy` already used (red on the pre-branch baseline, mutation-proved).
+
+### Changed — session roster after two more retirements, and the qwen4 tail
+
+- `google/gemma-4-31b-it` and `meta/muse-glimmer-30b`: NVIDIA answers HTTP 410 — "reached its end of life on 2026-11-24T09:00:00Z and is no longer available" (direct probes 2026-12-18 through the shared rate limiter). Entries in `config/broken-nvidia-models.json` (end_of_life) and RETIRED notes in the roster; the generated registry artifacts regenerate and pass `--check`.
+- `config/session-preferences.json` leads GLM 5.3 Flash after the Mistral Large 4 retirement (410 EOL 2026-12-15T09:00:00Z); the picker's short note for `nvidia-mistral-large4` is marked RETIRED.
+- `qwen/qwen4-35b-a3b` (roster alias `nvidia-qwen4`) joins `session_fallbacks.order` as the LAST NVIDIA member — user decision 2026-12-18, the penultimate choice before falling over to local since it is the same model but running it remotely is preferred; probed 2026-12-18 (HTTP 200 in 0.6 s), session capability unverified until the tournament. Session chains: GLM session → [step-5-preview, qwen4]; Ultra session → [glm-5.3-flash, step-5-preview, qwen4].
+- `lib/spawn` and `lib/tls` re-vendored from run-to-completion 1.17.10 — the vendored copy had drifted from upstream, which failed `.rtc/pre-flight.sh`'s door-kit check (rc=3) and turned `tests/test_rtc_hooks.sh`'s 15 subtests red.
+- Cross-family review dispatch (Step 5 Preview, avoid-family zhipu) over the branch diff: five findings, three verified false positives against the real code, one filed upstream (`lib/spawn/spawn.sh` sed guard — vendored code is never hand-edited), one applied (a stale "Mistral stays #2 for balance" clause in the dispatch-preferences evidence).
+
+### Known pre-existing, recorded rather than fixed here
+
+- `tests/test_venv_health.py`'s mlx-vlm manager reports a dead venv as `incomplete` where the test pins `broken` — red on the pre-branch baseline too; the module is `load_sensitive`-marked and the ship gate deselects it. Out of this release's scope (a manager defect, not the fallover work).
+
 ## [0.88.1] — 2026-12-18 — PrismML engine manager (M3): the registry lane for ternary/quant GGUFs
 
 
