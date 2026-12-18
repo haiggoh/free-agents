@@ -473,7 +473,7 @@
       "model_id": "meta/muse-glimmer-30b",
       "display": "Meta Muse Glimmer 30B",
       "tier": "unknown",
-      "notes": "RESTORED 2026-10-13: earlier 'empty' verdicts were the probe max_tokens=24 artifact; fixed probe (512 budget) answers OK. Occasional HTTP 500 historically (1/5).",
+      "notes": "⚠️ RETIRED: NVIDIA returns 410 Gone — \"reached its end of life on 2026-11-24T09:00:00Z and is no longer available\" (direct probe 2026-12-18). Hidden via broken-nvidia-models.json. Was: RESTORED 2026-10-13 — earlier 'empty' verdicts were the probe max_tokens=24 artifact; fixed probe (512 budget) answers OK. Occasional HTTP 500 historically (1/5).",
       "autocompact_default": "-"
     },
     {
@@ -482,7 +482,16 @@
       "model_id": "google/gemma-4-31b-it",
       "display": "Google Gemma 4 31B IT",
       "tier": "unknown",
-      "notes": "RESTORED 2026-10-13: the 2026-10-11 timeouts were transient capacity; fixed probe answers OK.",
+      "notes": "⚠️ RETIRED: NVIDIA returns 410 Gone — \"reached its end of life on 2026-11-24T09:00:00Z and is no longer available\" (direct probe 2026-12-18). Hidden via broken-nvidia-models.json. Was: RESTORED 2026-10-13 — the 2026-10-11 timeouts were transient capacity; fixed probe answers OK.",
+      "autocompact_default": "-"
+    },
+    {
+      "alias": "nvidia-qwen4",
+      "provider": "nvidia",
+      "model_id": "qwen/qwen4-35b-a3b",
+      "display": "Qwen4 35B-A3B (NVIDIA)",
+      "tier": "unknown",
+      "notes": "session_fallbacks tail (0.88.2, user decision 2026-12-18): the penultimate choice before falling over to local since it is the same model but running it remotely is preferred. Probed 2026-12-18: HTTP 200 in 0.6 s. Session capability unverified until the tournament.",
       "autocompact_default": "-"
     },
     {

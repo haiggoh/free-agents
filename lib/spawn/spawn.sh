@@ -245,8 +245,17 @@ end tell"
     sink_line terminal "$_script" "$@" || { printf '%s\n' "FAILED sink-unwritable $SPAWN_SINK"; exit 1; }
     printf '%s\n' "SPAWNED terminal sink"; exit 0
   fi
-  _wid=$(osascript -e "$_script" 2>/dev/null)
-  if [ -n "$_wid" ]; then printf '%s\n' "SPAWNED terminal $_wid"; exit 0; fi
+  _oerr=$(mktemp "${TMPDIR:-/tmp}/spawn-osa.XXXXXX")
+  _wid=$(osascript -e "$_script" 2>"$_oerr")
+  if [ -n "$_wid" ]; then rm -f "$_oerr"; printf '%s\n' "SPAWNED terminal $_wid"; exit 0; fi
+  if grep -q -- '-1743' "$_oerr"; then   # a known, fixable Automation denial: name it and the fix
+    rm -f "$_oerr"
+    echo "spawn: macOS blocked control of Terminal.app (-1743): ${__CFBundleIdentifier:-the app running this command} is not allowed to control Terminal." >&2
+    echo "  fix: System Settings > Privacy & Security > Automation: under that app, turn on Terminal, then run this again." >&2
+    printf '%s\n' "FAILED terminal automation-denied"; exit 1
+  fi
+  [ -s "$_oerr" ] && sed 's/^/spawn: osascript: /' "$_oerr" >&2
+  rm -f "$_oerr"
   printf '%s\n' "FAILED terminal osascript-failed"; exit 1
 }
 
