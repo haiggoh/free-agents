@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import stat
 import subprocess
 import sys
@@ -36,6 +37,46 @@ def stub(tmp: Path, name: str, body: str) -> Path:
     return p
 
 
+_PROXY_STUB = '''#!/usr/bin/env python3
+# stand-in for `litellm --config C --port N --host H`: records argv, then behaves per MODE
+import http.server, signal, sys, time
+MODE = @MODE@
+open(@ARGV_OUT@, "w").write(" ".join(sys.argv[1:]) + "\\n")
+if MODE == "dies-now":
+    sys.exit(3)
+if MODE == "dies-late":  # like uvicorn failing to bind a busy port AFTER the slow import
+    time.sleep(2)
+    sys.exit(1)
+if MODE == "hangs":  # alive but never ready
+    time.sleep(600)
+    sys.exit(0)
+if MODE == "deaf":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+port = int(sys.argv[sys.argv.index("--port") + 1])
+
+
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, *a):
+        pass
+
+
+http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
+'''
+
+
+def proxy_stub(tmp: Path, mode: str = "serve") -> Path:
+    """A fake proxy that really serves /health/liveliness on --port (start now waits for readiness)."""
+    p = tmp / f"proxy-{mode}.py"
+    p.write_text(_PROXY_STUB.replace("@MODE@", repr(mode)).replace("@ARGV_OUT@", repr(str(tmp / "litellm.argv"))))
+    p.chmod(0o755)
+    return p
+
+
 def base_env(tmp: Path) -> dict:
     env = dict(os.environ)
     env["FA_BROKER_STATE_DIR"] = str(tmp / "state")
@@ -44,7 +85,7 @@ def base_env(tmp: Path) -> dict:
     (tmp / "keys").mkdir(exist_ok=True)
     env["LA_API_KEYS_DIR"] = str(tmp / "keys")
     # stub litellm: records its argv, then sleeps like a real proxy
-    env["FA_BROKER_LITELLM_CMD"] = str(stub(tmp, "stub-litellm.sh", 'echo "$@" > "%s/litellm.argv"\nexec sleep 300\n' % tmp))
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp, "serve"))
     # stub hotswap: records args, prints the contract lines, spawns nothing
     hs = tmp / "stub-hotswap.sh"
     hs.write_text('#!/usr/bin/env bash\necho "$@" >> "%s/hotswap.argv"\necho SUCCESS_PORT=45671\necho DISPATCH_MODEL=claude-stub-1\n' % tmp)
@@ -191,7 +232,7 @@ def test_second_start_refuses_and_leaves_the_first_broker_alive(tmp_path):
 def test_stop_escalates_to_sigkill_when_sigterm_is_ignored(tmp_path):
     # M-B finding 2: stop used to give up after SIGTERM, delete the state and report success
     env = base_env(tmp_path)
-    env["FA_BROKER_LITELLM_CMD"] = str(stub(tmp_path, "deaf.sh", "trap '' TERM\nwhile true; do sleep 1; done\n"))
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "deaf"))
     env["FA_BROKER_STOP_GRACE_S"] = "1"
     assert run_cli(["start", "--port", "0"], env).returncode == 0
     pid = state_of(tmp_path)["pid"]
@@ -235,7 +276,7 @@ def test_state_files_are_private(tmp_path):
 
 def test_start_fails_when_the_proxy_dies_immediately(tmp_path):
     env = base_env(tmp_path)
-    env["FA_BROKER_LITELLM_CMD"] = str(stub(tmp_path, "dies.sh", "exit 3\n"))
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "dies-now"))
     proc = run_cli(["start", "--port", "0"], env)
     assert proc.returncode == 1 and "exited" in proc.stderr
     assert not (tmp_path / "state" / "state.json").exists()
@@ -274,14 +315,186 @@ def test_start_reuses_the_existing_broker_key(tmp_path):
         run_cli(["stop"], env)
 
 
-def test_start_default_port_is_fixed_not_ephemeral(tmp_path):
-    # The rendered entry pins the base-url — an ephemeral default port would
-    # break it on every restart the same way a re-minted key would.
-    env = base_env(tmp_path)
-    assert run_cli(["start"], env).returncode == 0
+def test_default_port_is_fixed_and_outside_the_live_band():
+    # tested through the module, never by binding 4135 here (a real broker on this machine may hold it)
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("fa_broker_under_test", REPO / "bin" / "fa_broker.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    assert mod.DEFAULT_PORT == 4135 and not (4141 <= mod.DEFAULT_PORT <= 4190)
+    assert mod.pick_port(None) == 4135  # no --port: the fixed port, so an installed entry keeps its base-url
+    ephemeral = mod.pick_port(0)  # --port 0: a free one outside the band
+    assert ephemeral != 4135 and not (4141 <= ephemeral <= 4190)
+    assert mod.pick_port(5555) == 5555
+
+
+# ---- fix-forward batch (0.86.1): defects found by the adversarial review of 0.86.0 -------------------------------
+
+
+def make_config_library(tmp: Path, *, name: str = "Default", base: str = "https://gw.example.invalid") -> Path:
+    lib = tmp / "configLibrary"
+    lib.mkdir(exist_ok=True)
+    entry = json.loads((REPO / "tests" / "fixtures" / "default_entry.sample.json").read_text())
+    entry["inferenceGatewayBaseUrl"] = base
+    (lib / "abc.json").write_text(json.dumps(entry))
+    (lib / "_meta.json").write_text(json.dumps({"appliedId": "abc", "entries": [{"id": "abc", "name": name}]}))
+    return lib
+
+
+def env_no_default(tmp: Path, lib: Path | None = None) -> dict:
+    """base_env WITHOUT the Default-entry variable — what a user following the README has."""
+    env = base_env(tmp)
+    env.pop("FA_BROKER_DEFAULT_ENTRY")
+    env["FA_BROKER_CONFIG_LIBRARY"] = str(lib or (tmp / "no-such-library"))
+    return env
+
+
+def test_start_without_a_default_flag_discovers_the_configlibrary_default(tmp_path):
+    # D1: the documented `fa-broker start` died with IsADirectoryError (Path("") == ".") unless an undocumented variable was set
+    env = env_no_default(tmp_path, make_config_library(tmp_path))
+    proc = run_cli(["start", "--port", "0"], env)
+    assert proc.returncode == 0, proc.stderr
     try:
-        state = json.loads((tmp_path / "state" / "state.json").read_text())
-        assert state["port"] == 4135, state["port"]
-        assert not (4141 <= state["port"] <= 4190)
+        cfg = (tmp_path / "state" / "config.yaml").read_text()
+        assert "api_base: https://gw.example.invalid" in cfg
+        assert not re.search(r"api_base:\s*$", cfg, re.M), "an empty api_base would default to api.anthropic.com"
     finally:
         run_cli(["stop"], env)
+
+
+def test_start_with_no_default_entry_anywhere_exits_2_naming_the_flag_and_the_variable(tmp_path):
+    proc = run_cli(["start", "--port", "0"], env_no_default(tmp_path))
+    assert proc.returncode == 2 and "Traceback" not in proc.stderr
+    assert "--default" in proc.stderr and "FA_BROKER_DEFAULT_ENTRY" in proc.stderr
+    assert not (tmp_path / "state" / "state.json").exists()
+
+
+def test_an_explicit_default_that_is_unusable_fails_loudly_and_never_falls_back(tmp_path):
+    lib = make_config_library(tmp_path)  # a perfectly good discoverable Default exists — it must NOT be used instead
+    garbage = tmp_path / "garbage.json"
+    garbage.write_text("not json")
+    for bad in (tmp_path / "missing.json", tmp_path, garbage):  # missing, a directory, not JSON
+        env = env_no_default(tmp_path, lib)
+        env["FA_BROKER_DEFAULT_ENTRY"] = str(bad)
+        proc = run_cli(["start", "--port", "0"], env)
+        assert proc.returncode == 2 and "Traceback" not in proc.stderr and "FA_BROKER_DEFAULT_ENTRY" in proc.stderr, (bad, proc.stderr)
+    proc = run_cli(["start", "--port", "0", "--default", str(garbage)], env_no_default(tmp_path, lib))
+    assert proc.returncode == 2 and "--default" in proc.stderr
+    assert not (tmp_path / "state" / "state.json").exists()
+
+
+def test_a_default_entry_without_a_usable_gateway_url_is_refused(tmp_path):
+    # D7: with no inferenceGatewayBaseUrl the paid routes got an empty api_base, i.e. api.anthropic.com — with the JoyIA key
+    for i, url in enumerate((None, "", "ftp://x.invalid", "http://gw.example.invalid")):  # missing, empty, wrong scheme, cleartext non-loopback
+        entry = json.loads((REPO / "tests" / "fixtures" / "default_entry.sample.json").read_text())
+        entry.pop("inferenceGatewayBaseUrl")
+        if url is not None:
+            entry["inferenceGatewayBaseUrl"] = url
+        f = tmp_path / f"entry{i}.json"
+        f.write_text(json.dumps(entry))
+        env = base_env(tmp_path)
+        env["FA_BROKER_DEFAULT_ENTRY"] = str(f)
+        proc = run_cli(["start", "--port", "0"], env)
+        assert proc.returncode == 2 and "inferenceGatewayBaseUrl" in proc.stderr and "api.anthropic.com" in proc.stderr, (url, proc.stderr)
+        assert not (tmp_path / "state" / "config.yaml").exists(), f"config written for {url!r}"
+
+
+def test_render_entry_with_only_out_works_and_points_at_the_default_port(tmp_path):
+    # D5/D6: render-entry defaulted to port 4170 while start listens on 4135, and created the state dir with the default umask
+    env = env_no_default(tmp_path, make_config_library(tmp_path))
+    out = tmp_path / "entry.json"
+    proc = run_cli(["render-entry", "--out", str(out)], env)
+    assert proc.returncode == 0, proc.stderr
+    entry = json.loads(out.read_text())
+    assert entry["inferenceGatewayBaseUrl"] == "http://127.0.0.1:4135"
+    state = tmp_path / "state"
+    assert stat.S_IMODE(state.stat().st_mode) == 0o700 and stat.S_IMODE((state / "broker.key").stat().st_mode) == 0o600
+    assert entry["inferenceGatewayApiKey"] == (state / "broker.key").read_text().strip()
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+
+
+def test_render_entry_follows_the_running_brokers_port(tmp_path):
+    env = env_no_default(tmp_path, make_config_library(tmp_path))
+    assert run_cli(["start", "--port", "0"], env).returncode == 0
+    try:
+        out = tmp_path / "e.json"
+        assert run_cli(["render-entry", "--out", str(out)], env).returncode == 0
+        assert json.loads(out.read_text())["inferenceGatewayBaseUrl"] == f"http://127.0.0.1:{state_of(tmp_path)['port']}"
+    finally:
+        run_cli(["stop"], env)
+
+
+def test_start_fails_when_the_proxy_dies_after_the_old_half_second_window(tmp_path):
+    # D2, verified with the real LiteLLM: it logs the bind error AFTER "Application startup complete"
+    env = base_env(tmp_path)
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "dies-late"))
+    proc = run_cli(["start", "--port", "0"], env)
+    assert proc.returncode == 1 and "exited" in proc.stderr and "started" not in proc.stdout
+    assert not (tmp_path / "state" / "state.json").exists()
+
+
+def test_start_refuses_a_port_already_in_use_without_spawning_a_proxy(tmp_path):
+    env = base_env(tmp_path)
+    with socket.socket() as holder:
+        holder.bind(("127.0.0.1", 0))
+        holder.listen()
+        proc = run_cli(["start", "--port", str(holder.getsockname()[1])], env)
+    assert proc.returncode == 1 and "already in use" in proc.stderr
+    assert not (tmp_path / "litellm.argv").exists(), "a proxy was spawned onto a busy port"
+    assert not (tmp_path / "state" / "state.json").exists()
+
+
+def test_start_gives_up_on_a_proxy_that_never_becomes_ready_and_leaves_no_orphan(tmp_path):
+    env = base_env(tmp_path)
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "hangs"))
+    env["FA_BROKER_READY_S"] = "3"
+    proc = run_cli(["start", "--port", "0"], env)
+    assert proc.returncode == 1 and "not ready" in proc.stderr
+    assert not (tmp_path / "state" / "state.json").exists()
+    orphans = subprocess.run(["pgrep", "-f", str(tmp_path / "proxy-hangs.py")], capture_output=True, text=True).stdout.split()
+    assert orphans == [], f"start left the proxy it spawned running: {orphans}"
+
+
+def test_invalid_ready_wait_fails_loudly(tmp_path):
+    env = base_env(tmp_path)
+    env["FA_BROKER_READY_S"] = "soon"
+    proc = run_cli(["start", "--port", "0"], env)
+    assert proc.returncode == 2 and "FA_BROKER_READY_S" in proc.stderr
+    assert not (tmp_path / "litellm.argv").exists()
+
+
+def test_a_malformed_reused_key_is_refused_never_overwritten_and_a_padded_valid_one_is_reused(tmp_path):
+    # D3: any broker.key content used to be reused silently as the broker credential (a 3-character key worked)
+    env = base_env(tmp_path)
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    key = state / "broker.key"
+    for bad in ("abc\n", "has spaces inside, padded to be long enough 0123456789\n", "x" * 31 + "\n"):
+        key.write_text(bad)
+        key.chmod(0o600)
+        proc = run_cli(["start", "--port", "0"], env)
+        assert proc.returncode == 2 and "broker.key" in proc.stderr and "Traceback" not in proc.stderr, (bad, proc.stderr)
+        assert key.read_text() == bad, "a malformed key must be refused, not silently replaced"
+    good = "A" * 43
+    key.write_text(f"  {good}  \n")
+    assert run_cli(["start", "--port", "0"], env).returncode == 0
+    assert run_cli(["stop"], env).returncode == 0
+    assert key.read_text().strip() == good
+    key.write_text("")  # an empty file counts as absent: a fresh key is minted
+    assert run_cli(["start", "--port", "0"], env).returncode == 0
+    try:
+        assert re.fullmatch(r"[A-Za-z0-9_-]{32,}", key.read_text().strip())
+    finally:
+        run_cli(["stop"], env)
+
+
+def test_help_documents_key_reuse_default_port_default_entry_and_the_new_variables():
+    out = run_cli(["--help"], dict(os.environ)).stdout
+    for word in ("broker.key", "4135", "configLibrary", "FA_BROKER_READY_S", "FA_BROKER_CONFIG_LIBRARY",
+                 "FA_BROKER_DEFAULT_ENTRY", "api.anthropic.com"):
+        assert word in out, word
+    assert "rotation" in out.lower()  # the help says "Rotation = delete broker.key"; compare case-insensitively
+    sub = run_cli(["start", "--help"], dict(os.environ)).stdout
+    assert "4135" in sub and "--default" in sub

@@ -80,6 +80,7 @@ def _make_broker(tmp_path_factory, strict: bool):
     (tmp / "keys").mkdir()
     env = dict(os.environ, FA_BROKER_STATE_DIR=str(tmp / "state"), FA_BROKER_LITELLM_CMD=LITELLM,
                FA_BROKER_HOTSWAP=str(hotswap), FA_BROKER_HELPER=str(helper), LA_API_KEYS_DIR=str(tmp / "keys"),
+               FA_BROKER_READY_S=os.environ.get("FA_E2E_READY_S", "150"),
                FA_BROKER_CATALOG=str(tmp / "catalog.json"), FA_BROKER_DEFAULT_ENTRY=str(tmp / "default.json"))
     cli = str(REPO / "bin" / "fa-broker")
     def wait_ready(port: int) -> None:
@@ -94,7 +95,7 @@ def _make_broker(tmp_path_factory, strict: bool):
 
     def start_broker(d: dict | None = None) -> dict:
         start = subprocess.run([cli, "start", "--port", "0", *(["--strict-free"] if strict else [])],
-                               env=env, capture_output=True, text=True, timeout=120)
+                               env=env, capture_output=True, text=True, timeout=float(os.environ.get("FA_E2E_READY_S", "150")) + 90)
         assert start.returncode == 0, start.stderr
         state = json.loads((tmp / "state" / "state.json").read_text())
         d = d if d is not None else {}
