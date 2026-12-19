@@ -428,7 +428,13 @@ def test_code_grader_still_grades_when_the_running_python_lacks_pytest(monkeypat
     t = {"id": "c-x", "category": "code", "grader": {"type": "pytest", "entry": "solution.py",
          "tests": "from solution import f\n\ndef test_ok():\n    assert f() == 1\n"}}
     monkeypatch.delenv("FA_PYTEST_PYTHON", raising=False)
-    monkeypatch.setattr(ts.sys, "executable", "/opt/homebrew/bin/python3")   # measured: no pytest module
+    # A stub interpreter that CANNOT run pytest, built here — not a measured fact about some installed python3
+    # (the Homebrew python3 on this machine gained pytest 9.1.1; the old premise stopped holding and the
+    # mutant "drop the PATH fallback" then survived, found by an independent mutation rerun 2026-12-19).
+    stub = tmp_path / "python-without-pytest"
+    stub.write_text("#!/bin/sh\necho 'No module named pytest' >&2\nexit 1\n")
+    stub.chmod(0o755)
+    monkeypatch.setattr(ts.sys, "executable", str(stub))
     score, status = ts.grade(t, "```python\ndef f():\n    return 1\n```\n")
     assert score == 1.0 and status == "ok", (score, status)
 
