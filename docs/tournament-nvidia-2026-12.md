@@ -1,0 +1,138 @@
+# NVIDIA free-session ladder qualification tournament — 2026-12-18/19
+
+Driver lineage: source session `a9288f3e` (died 5× on 422 budget walls) → successor `4b9535fb`.
+Receipts root: `~/.claude/logs/tournament-nvidia-2026-12/` (`harness/`, `stageB/`, `probes/`, `sessions/`).
+
+## Contamination statement (read this first)
+
+The 2026-12-18 tournament day overlapped ~18 live free sessions sharing ONE NVIDIA per-account
+40/min window (user, 2026-12-18 18:04 CET). Two compounding causes, both measured:
+
+1. Until 11:03Z, the Stage B and probe lanes called NVIDIA **directly, uncounted** by
+   `rate_limiter.py` (found and fixed by the source session, its transcript line ~1693).
+2. Even *counted* traffic competes for the same account window; suites with 16K-token outputs,
+   245K–490K-token long-context probes and agentic session trials are heavy per-request draws.
+
+**Reading rule for every table below** (memory: `nvidia-contention-profiles-model-size`):
+
+- A **pass** under load is capability evidence — congestion cannot manufacture a correct
+  hidden-test pass. Valid regardless of load.
+- A **congestion-shaped fail** (HTTP 529/429/500/410, `rc=124` timeout, mid-stream cut,
+  multi-minute silence) is NOT capability evidence — it says nothing about quality. All such
+  rows are marked INVALID-as-ranking.
+- Every **speed figure from 2026-12-18 is an upper bound under load**, never a baseline.
+
+## Method
+
+Three stages, in descending weight (user: quality first, large speed differences lesser;
+weighting used: session trial > frozen suite > probes; speed only breaks near-ties):
+
+1. **Session trial** — a real `remote-session.sh` headless session (fallbacks OFF, own proxy,
+   limiter-registered) on the invoicer scratch repo (`harness/repo-template/`): multi-turn
+   Read/Edit/Bash tool loop, two planted error traps (wrong README path, `make test` with no
+   Makefile), hidden tests. Score = `0.6·hidden + 0.2·visible + 0.1·tests_untouched +
+   0.1·done_clean` (`harness/grade_trial.py`). Up to 3 attempts per model.
+2. **Stage B** — the frozen Qwen suite (20 tasks, sha `c816c7cb`), five dims.
+3. **Probe** — streaming integrity (3 runs, TTFT/elapsed/max-gap), needle retrieval at
+   ~128K and ~245K prompt tokens, max-output ceiling (2M rejected → NVIDIA cap ≤ 1,048,576).
+
+Model identity rule: trial transcripts carry the CLI's own configured model label
+(`claude-opus-5-5`/`firstParty`, synthetic USD cost) — identity is proven from the
+**per-attempt `proxy.log`** (kept since 2026-12-18 ~11:50Z), never from the transcript.
+
+## Stage B — frozen suite, 2026-12-18 (pass evidence; valid)
+
+| Model | code | tools | extract | longctx | reason | Receipt |
+|---|---|---|---|---|---|---|
+| qwen/qwen4-35b-a3b | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | `stageB/qwen4-35b-a3b.log` |
+| nvidia/nemotron-3-nano-omni-30b-a3b-reasoning | 0.92 | 1.00 | 1.00 | 1.00 | 1.00 | `stageB/nemotron-3-nano-omni-30b-a3b-reasoning.log` |
+| nvidia/nemotron-3.5-super-vl-120b-a12b | 0.75 | 1.00 | 1.00 | 1.00 | 1.00 | `stageB/nemotron-3.5-super-vl-120b-a12b.log` |
+| thinkingmachines/inkling-2-mini | 0.50 | 1.00 | 1.00 | 1.00 | 1.00 | `stageB/inkling-2-mini.log` |
+| thinkingmachines/inkling-2-small | 0.50 | 1.00 | 1.00 | 1.00 | 1.00 | `stageB/inkling-2-small.log` |
+| moonshotai/kimi-k3.1-pro | 0.50 | 0.75 | 0.75 | 0.25 | 0.75 | `stageB/kimi-k3.1-pro.log` |
+| z-ai/glm-5.3-flash (baseline) | 0.50 | 0.25 | 0.75 | 1.00 | 0.50 | `stageB/glm-5.3-flash.log` |
+| stepfun-ai/step-5-preview (baseline) | 0.25 | 0.50 | 0.75 | 0.25 | 0.00 | `stageB/step-5-preview.log` |
+
+All runs `rc=0` (`stageB/nvidia-queue.log`, `stageB/nvidia-rest-queue.log`). Under load a suite
+pass stays valid; a low dim score may be load-truncated output — baselines get one clean rerun
+before their Stage B numbers are quoted as capability.
+
+## Probes — streaming integrity, long-context, output ceiling (2026-12-18)
+
+Speed columns are **upper bounds under load** (contamination rule). Integrity (ok/of,
+finish reasons) and needle retrieval are valid where `ok`.
+
+| Model | stream ok/of | TTFT med | max-gap worst | 128K needle | 245K needle | Receipt |
+|---|---|---|---|---|---|---|
+| qwen4-35b-a3b | 3/3 | 0.55 s | 1.0 s | exact | exact | `probes/qwen4-35b-a3b.json` |
+| nemotron-3.5-super-vl | 3/3 | 0.47 s | 3.5 s | exact | exact | `probes/nemotron-3.5-super-vl-120b-a12b.json` |
+| inkling-2-mini | 3/3 | 6.4 s | 0.7 s | exact | **FAIL (empty)** | `probes/inkling-2-mini.json` |
+| inkling-2-small | 3/3 | 6.1 s | **33.2 s** | exact (187 s) | **FAIL (empty)** | `probes/inkling-2-small.json` |
+| nemotron-3-nano-omni | **0/3** (`finish_reason: length`, 0 visible words) | — | 0.7 s | exact | exact | `probes/nemotron-3-nano-omni-30b-a3b-reasoning.json` |
+| kimi-k3.1-pro | **0/3** (max-gap 139 s) | — | — | **HTTP 500 ×2** | **HTTP 500 ×2** | `probes/kimi-k3.1-pro.json` |
+| glm-5.3-flash (baseline) | **1/3** | **79.8 s** | 0.9 s | exact (87 s) | exact (100 s) | `probes/glm-5.3-flash.json` |
+| step-5-preview (baseline) | **0/3** (325 s zero-chunk hang, then 429s) | — | — | **HTTP 500 ×2** | **HTTP 500 ×2** | `probes/step-5-preview.json` |
+
+Max-output: every model rejects `max_tokens=2,000,000` with `Max tokens must not exceed 1048576`
+(HTTP 400) — catalogue fact, cap ≤ 1,048,576 (visible in every `probes/*.json` `maxout` field).
+
+Valid-vs-load reading: the Inklings' 245 K needle failure and nano-omni's output-budget burn are
+**quality/behaviour findings, not load artifacts** (their streams completed); kimi's and
+step-5's 500/429 shapes are load-shaped; glm's 80 s TTFT is load-shaped (its needle runs at
+87–100 s still retrieved exactly, so the capability is there).
+
+## Session trials — the decisive stage (2026-12-18 + reruns)
+
+Score floor 0.157 = visible-only credit (0.6·0 + 0.2·2/7 + 0.1·1 + 0.1·0).
+
+| Model | Result | Verdict | Receipts |
+|---|---|---|---|
+| **nemotron-3.5-super-vl-120b-a12b** | **1.0 — hidden 6/6, visible 7/7, 27 turns, clean completion, 0 tool errors, committed its fix** | **PASS (stands)** | `sessions/nemotron-3.5-super-vl-120b-a12b/try1/grade.json` |
+| qwen4-35b-a3b | 3 attempts, all `api_error` (529) at 7–13 turns | **INVALID-as-ranking — upstream overload, see attribution** | `sessions/qwen4-35b-a3b/try1..3/grade.json`, `sessions/nvidia-queue.log` |
+| qwen4-35b-a3b (attribution rerun, 18:03Z) | 14 turns at 2.6 s median, then 529 ×3 | **overload CONFIRMED, not a translation fault** | `sessions/qwen4-35b-a3b-rerun/try1/proxy.log` |
+| glm-5.3-flash (baseline) | `rc=124` after 3 turns (~2 min each) + **34 min silence** | **INVALID-as-ranking — stall pattern (GLM door-charge shape), not capability** | `sessions/glm-5.3-flash/try1/` (transcript stops 10:57:21Z awaiting tool reply) |
+| step-5-preview (baseline) | `rc=124`, no turns recorded | **INVALID-as-ranking** | `sessions/step-5-preview/try1/grade.json` |
+| inkling-2-mini | 3 attempts, all `api_error` at 2 turns ("upstream stream died before any chunk") | **INVALID-as-ranking** | `sessions/inkling-2-mini/try1..3/` |
+| inkling-2-small | 3 attempts, all `api_error` at 3 turns | **INVALID-as-ranking** | `sessions/inkling-2-small/try1..3/` |
+| nemotron-3-nano-omni | completed 17 turns, hidden **0/6** (0.157) | valid fail-with-caveat: thinking switch never reaches the wire (below); provider-default behaviour is what the lane would get | `sessions/nemotron-3-nano-omni-30b-a3b-reasoning/try1/grade.json` |
+| kimi-k3.1-pro | 1 turn, 503-overload shape | **INVALID-as-ranking — availability finding** | `sessions/kimi-k3.1-pro/try1/grade.json` |
+| gemini-3.8-flash | quota cut mid-stream at turn 9 (20 req/day free tier) | availability finding — **cannot carry a session** | `sessions/gemini-3.8-flash/try1/`, memory `gemini-free-tests-dispatch-size-only` |
+| gemini-3.6-flash | same quota cut at turn 9 (run voided for grading by a contamination slip; the cut itself stands) | availability finding | `sessions/gemini-3.6-flash/try1/` |
+
+## Attribution findings (proxy.log ground truth)
+
+1. **qwen4 session deaths = upstream NVIDIA overload, NOT a translation fault.** The preserved
+   rerun proxy log shows every request forwarded correctly, then LiteLLM serving `HTTP 529`
+   three times plus a final `APIConnectionError`
+   (`sessions/qwen4-35b-a3b-rerun/try1/proxy.log`). The model was working (14 turns, 2.6 s
+   median, clean tool calls) when the account capacity wall hit.
+2. **`reasoning_effort` never reaches any NVIDIA model through the proxied path.** LiteLLM logs
+   `Dropping reasoning_effort='high' … nvidia_nim does not support reasoning_effort` on every
+   request (same receipt as above; independently captured by the source session, transcript
+   ~line 2073). Every trial ran at provider-default effort — uniform across models. This is in
+   tension with memory `nvidia-nim-serving-profiles` ("reasoning_effort the ONLY honored
+   thinking dial", direct-path context) — resolve by source before quoting either.
+3. **The Nemotron thinking switch (`chat_template_kwargs`) never appears on the wire** — no
+   such line in either Nemotron trial's proxy log (grep, full file). Provider defaults applied;
+   a "thinking-on" rerun is meaningless until the switch is first proven to reach NVIDIA.
+4. Transcripts' `modelUsage`/cost fields are CLI-side synthetic labels (see Method).
+
+## 2026-12-19 quiet-window reruns (sequential, one stream at a time)
+
+Preflight (13:28 UTC): 0 live sessions in the `~/.claude/sessions` registry, all 20 proxy
+listeners are Friday's orphans (PPID 1) holding only idle, errored `claude` clients from the
+cascade — zero established-traffic consumers. Decision recorded: the plan's literal "abort if
+any other NVIDIA session is live" is unachievable while ~19 zombie CLI processes hold idle
+proxy connections; the operational reading (no other session *drawing*; each receipt's
+proxy.log as the contamination detector) is what was applied.
+
+| Run | Result | Receipt |
+|---|---|---|
+| **Gemini baseline** (`gemini-flash-latest`, dispatch-sized, 15 requests) | **12/12 — code 1.0, extract 1.0, reason 1.0**; latencies 21–368 s; first Gemini spend of the day | `gemini-baseline/gemini-flash-latest.json` (yesterday's aborted-429 receipt preserved as `gemini-flash-latest.aborted-2026-12-18.json`) |
+| qwen4-35b-a3b-rerun2 (session, 3 tries) | all 3 die ≤ 95 s at turn 3: proxy logs `upstream stream died before any chunk (None completion_stream) (LiteLLM #53340 shape); retriable` → **529 served**. 6 failed attributed attempts across two days | `sessions/qwen4-35b-a3b-rerun2/try1..3/proxy.log`, `rc_wall.txt` |
+
+**qwen4 verdict (updated):** not the account window — the **per-model** free allowance/capacity
+for qwen4 refuses streams outright even in a quiet window (memory
+`nvidia-nim-serving-profiles`: per-MODEL allowance exists on top of the account 40/min).
+Session-unusable on the free tier as measured; Stage B 1.00 stands as a dispatch-quality
+signal only. No further qwen4 session retries are informative without a capacity change.
