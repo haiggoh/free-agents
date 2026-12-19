@@ -17,6 +17,28 @@
   exactly the 16 new lines. Short commands and herdr/wezterm are unchanged.
 - **Verified:** `door-kit check --against` is clean; `tests/test_launch_remote_window.sh` 26/0.
 
+### Also in this release — picker shows NVIDIA's `vlm` chat models; session ladder drops Nemotron 3 Ultra
+
+### Fixed
+
+- **Kimi K3.1 Pro and Qwen 4 no longer vanish from the NVIDIA model list.** NVIDIA tags them
+  `model_type: "vlm"` (with `supports_tools: true`); `remote-catalog-parse.py` only accepted
+  chat-like types, so they were dropped without any error. A `vlm` row now counts as a chat
+  candidate when it says `supports_tools: true`, and an explicit `supports_tools: false` now
+  excludes a row (it used to slip through).
+
+### Changed
+
+- **Nemotron 3 Ultra is off the full-session ladder** (`config/session-preferences.json`; user
+  decision, not strong enough). The order is now GLM 5.3 Flash, then Step 5 Preview;
+  motion-pipeline's model menu follows this order.
+
+### Added — Kimi K3.1 Pro and Inkling 2 Small are listed in the picker
+
+- **Two roster entries** (`config/remote-registry.yaml` + regenerated json/sh, `config/provider-limits.json`
+  facts entry). Kimi K3.1 Pro is unqualified (two probes timed out while the shared limiter was
+  crowded: inconclusive); Inkling 2 Small answered a tool call in 11.3 s.
+
 ## [0.88.3] — 2026-12-18 — PrismML hardening: the review's five Highs + mediums
 
 ### Fixed — the PrismML manager no longer carries the five review findings
