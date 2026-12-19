@@ -14,6 +14,7 @@ Shapes understood (all measured against live catalogs, 2026-10-18):
   Mistral rows type "base" + capabilities completion_chat/function_calling
   OpenRouter/Kilo supported_parameters    "tools" in the list = tool-capable
   Hugging Face router providers[]         any provider supports_tools = tool-capable
+  NVIDIA row supports_tools bool          the tool signal; model_type vlm counts as chat only with it
 
 One unusable row (an id we cannot safely pass on, e.g. OpenRouter's "~openai/..."
 aliases) is skipped; it never blanks the whole list.
@@ -33,6 +34,8 @@ def _tools(row, caps):
         return caps["function_calling"]
     if "tools_calling" in row:
         return row["tools_calling"]
+    if isinstance(row.get("supports_tools"), bool):   # NVIDIA's newer rows
+        return row["supports_tools"]
     providers = row.get("providers")
     if isinstance(providers, list) and providers:
         return any(isinstance(p, dict) and p.get("supports_tools") is True for p in providers)
@@ -79,8 +82,10 @@ def candidates(payload):
                 or row.get("tools_calling") is False:
             continue
         # Mistral labels every chat model type "base"; its capability flag is the real signal.
-        if caps.get("completion_chat") is not True and \
-                row.get("model_type", row.get("type", "chat")) not in CHAT_TYPES:
+        # NVIDIA tags Kimi K3.1 Pro / Qwen 4 "vlm" yet serves chat+tools: accept vlm only with it.
+        kind = row.get("model_type", row.get("type", "chat"))
+        if caps.get("completion_chat") is not True and kind not in CHAT_TYPES \
+                and not (kind == "vlm" and row.get("supports_tools") is True):
             continue
         tools = _tools(row, caps)
         if tools is False:
