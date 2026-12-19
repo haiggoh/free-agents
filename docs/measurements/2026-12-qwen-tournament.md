@@ -32,12 +32,24 @@ Rows in measured order. The five 1.000 entries are TIED AT THE CEILING — this 
 
 ## Verified findings
 
-- THINKING MODE (user's open question, answered): helps ornith-1.5 (0.958->1.000, all 20 ok) and qwen-agentworld (0.900->0.933);
-  neutral kat-coder-rapid (0.983 both) and qwen4-ad4 (1.000 both, ceiling); HURTS qwen38-27b (1.000->0.950), kat-6bit-xl
-  (0.983->0.950), qwen36-35b-a3b (0.950->0.850), qwen36-text (0.933->0.850), ternary-bonsai (0.992->0.900). These hold AFTER the
-  49K-token rerun, so they are not token-cap artifacts. Think entries decode FASTER (MTP on) yet score lower.
-- The 80B's tool score (0.62) is a genuine broken tool loop: all 4 tool tasks still truncated at 49K, up to 51K tokens
-  emitted, 3 of them repeating identical calls — not budget, not parser (the qwen3 parser fix is in).
+- THINKING MODE (user's open question) — PARTLY answered; CORRECTED 2026-12-19 after an adversarial review of the first pass
+  (which said "HURTS ... not token-cap artifacts"; that did not survive the raw rows). On this 20-task suite, one run each at
+  temperature 0, a difference of one task is 0.05, i.e. noise-level. What the rows support: thinking did not make any model
+  score higher except possibly ornith-1.5 (0.958->1.000, one task) and qwen-agentworld (0.900->0.933); it was neutral for
+  kat-coder-rapid and qwen4-ad4 (ceiling); kat-6bit-xl's plain and think rows each have exactly ONE wrong answer (different tasks).
+  The five lower think scores (qwen38-27b 1.000->0.950, qwen36-35b-a3b 0.950->0.850, qwen36-text 0.933->0.850, ternary-bonsai
+  0.992->0.900, and 27b-think 0.900) are NOT wrong answers: every lost point is a task still `truncated` at the 49,152-token
+  rerun budget (3x the first cap) — the model had not finished — or a Rapid 504 (`runtime-error`, an infrastructure failure).
+  So the finding is "these thinking runs do not terminate within 49K tokens on some code/reason tasks" (an operational cost),
+  NOT "thinking lowers answer quality"; whether they would finish and be right with an unbounded budget is unmeasured.
+- Speed (tok/s) is NOT comparable across entries here: the perf probe's 1-minute load average ranged 2-4 (later entries) to
+  14-33 (early entries, which overlapped parallel test suites), e.g. qwen36-35b-a3b plain 74 tok/s at load ~28 vs its think twin
+  156 at load ~4. The earlier "think decodes faster (MTP on)" is unsupported: only the qwen38-27b entries use a draft model.
+  agentworld plain 118 vs think 166 at equal low load (~3, tight ranges) is a real, unexplained gap.
+- The 80B's tool score (0.62) is a genuine broken tool loop, not the parser (the qwen3 parser fix is in): 3 of its 4 tool tasks are
+  truncated (386, 34 and 378 recorded calls with only 2, 2 and 4 DISTINCT calls — identical-call loops, up to ~55K tokens); tools-02
+  passed (ok, 21K tokens). tools-03 is marked `truncated` at only 4,005 tokens: that is a context/limit stop from the looping
+  history, not the max_tokens cap.
 - 3 tasks are Rapid gateway 504s at 1800 s (27b-think code-03+reason-03, bonsai reason-04): runtime-error, UNPROVEN.
 - 2 entries never loaded (agents-a1-kimi, plain+thinking): Rapid refuses the architecture (recorded FAILED_to_start).
 - Ceiling: 5 entries at 1.000 — the differentiating instrument is the harder suite (user-approved next step), not this run.

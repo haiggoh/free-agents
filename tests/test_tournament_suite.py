@@ -437,3 +437,30 @@ def test_fa_pytest_python_explicit_override_invalid_aborts_loudly(monkeypatch, t
     monkeypatch.setenv("FA_PYTEST_PYTHON", str(tmp_path / "no-such-python"))
     with pytest.raises(SystemExit, match="FA_PYTEST_PYTHON"):
         ts._pytest_cmd()
+
+
+# --- the FROZEN v2 suite (frozen 2026-12-19 by the takeover session; pinned here by the source session's review) ---
+TASKS_V2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "tournament-suite", "tasks-v2.json")
+FROZEN_SHA_V2 = "b95a7b17d408c2ff6ccca8c1a3e58e57535d9b6de82b7edb5d2d1222dc23976b"
+# Reason keys RECOMPUTED BY HAND by the reviewer (not read from the file): deck ops -> 8; cart rules -> 7423 (assumes the
+# handling fee is taxed — the prompt never defines "the taxed base"); DAG best path with one doubling -> 19; stack checksum -> 296.
+V2_REASON_KEYS = {"reason-01": "8", "reason-02": "7423", "reason-03": "19", "reason-04": "296"}
+
+
+def test_frozen_v2_task_file_shape_and_sha():
+    tasks = json.load(open(TASKS_V2))
+    assert ts.suite_sha(TASKS_V2) == FROZEN_SHA_V2
+    assert len({t["id"] for t in tasks}) == 20
+    cats = {}
+    for t in tasks:
+        cats[t["category"]] = cats.get(t["category"], 0) + 1
+    assert cats == {c: 4 for c in ("code", "tools", "extract", "longctx", "reason")}
+    assert ts.suite_sha(TASKS) == FROZEN_SHA          # v1 must stay exactly as frozen: v2 is a NEW file, never an edit
+
+
+def test_v2_reason_keys_match_the_independently_recomputed_answers():
+    by = {t["id"]: t for t in json.load(open(TASKS_V2))}
+    for tid, key in V2_REASON_KEYS.items():
+        t = by[tid]
+        assert t["grader"]["expected"] == key, tid
+        assert ts.grade(t, f"ANSWER: {key}") == (1.0, "ok") and ts.grade(t, "ANSWER: 0")[0] == 0.0, tid
