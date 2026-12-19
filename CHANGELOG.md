@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.88.4] — 2026-12-19 — takeover windows no longer hang on a >1024-byte launch line (spawn kit 1.18.1)
+
+### Fixed — a takeover successor now actually starts when its launch command is long
+
+- **Root cause (measured 2026-12-16):** the spawn kit typed the whole command into the new
+  Terminal window; the terminal's input line holds 1024 bytes (macOS MAX_CANON), so the
+  1061-byte takeover command was cut mid-quote and the window hung with the successor never
+  started (`launch.json` outcome `NOT_STARTED`, `verify.log` `DELIVERED: no`). 900 bytes reach
+  a fresh shell, 1100 never do.
+- **Fix (vendored from run-to-completion 1.18.1, the source of truth):** commands over 700
+  bytes are written to a private 0700 script and only a short `. '<script>'; rm -f '<script>'`
+  is typed; sourcing keeps the `cd`. An unwritable script fails with
+  `FAILED terminal trampoline-unwritable` instead of falling back to the long line.
+- **Scope:** `lib/spawn/spawn.sh` plus its `door-kit.json` manifest only — the vendored diff is
+  exactly the 16 new lines. Short commands and herdr/wezterm are unchanged.
+- **Verified:** `door-kit check --against` is clean; `tests/test_launch_remote_window.sh` 26/0.
+
 ## [0.88.3] — 2026-12-18 — PrismML hardening: the review's five Highs + mediums
 
 ### Fixed — the PrismML manager no longer carries the five review findings

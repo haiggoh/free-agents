@@ -202,8 +202,24 @@ term_app_for() {  # 2026-12-14: spawn in the parent's OWN terminal app — TERM_
   esac
 }
 
+# 2026-12-16: a tty line buffer holds 1024 bytes (MAX_CANON on macOS). `do script` / `write text` hand the
+# shell the WHOLE line before its line editor is up, so a longer line was cut mid-quote and never ran — the
+# takeover window of session 135bfb18 hung with its 1061-byte launch line cut at byte 1024 (NOT_STARTED).
+# A long command is written to a private script and only `. <script>` is typed (sourced, so the cd sticks).
+SPAWN_LONG_CMD_BYTES=${SPAWN_LONG_CMD_BYTES:-700}
+
+trampoline() {  # trampoline — rewrites _inner to the short line to TYPE when it is long; FAILED + exit 1 if it cannot
+  _n=$(LC_ALL=C; printf '%s' "${#_inner}")   # builtin byte count: wc/tr are absent from a minimal PATH
+  [ "$_n" -le "$SPAWN_LONG_CMD_BYTES" ] && return 0
+  _tdir=${SPAWN_TRAMPOLINE_DIR:-${TMPDIR:-/tmp}}
+  _tf=$(umask 077; mktemp "${_tdir%/}/spawn-cmd.XXXXXX" 2>/dev/null) && printf '%s\n' "$_inner" > "$_tf" \
+    || { printf '%s\n' "FAILED terminal trampoline-unwritable"; exit 1; }
+  _inner=". $(sh_quote "$_tf"); rm -f $(sh_quote "$_tf")"
+}
+
 open_terminal() {
   _inner=$(build_inner "$@")
+  trampoline
   _esc=$(printf '%s' "$_inner" | as_escape)
   _app=$(term_app_for)
   if [ -z "$_app" ]; then
