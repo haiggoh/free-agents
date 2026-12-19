@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased] — Picker shows NVIDIA's `vlm` chat models; session ladder drops Nemotron 3 Ultra
+
+### Fixed
+
+- **Kimi K3.1 Pro and Qwen 4 no longer vanish from the NVIDIA model list.** NVIDIA tags them
+  `model_type: "vlm"` (with `supports_tools: true`); `remote-catalog-parse.py` only accepted
+  chat-like types, so they were dropped without any error. A `vlm` row now counts as a chat
+  candidate when it says `supports_tools: true`, and an explicit `supports_tools: false` now
+  excludes a row (it used to slip through).
+
+### Changed
+
+- **Nemotron 3 Ultra is off the full-session ladder** (`config/session-preferences.json`; user
+  decision, not strong enough). The order is now GLM 5.3 Flash, then Step 5 Preview;
+  motion-pipeline's model menu follows this order.
+
 ## [0.88.3] — 2026-12-18 — PrismML hardening: the review's five Highs + mediums
 
 ### Fixed — the PrismML manager no longer carries the five review findings
