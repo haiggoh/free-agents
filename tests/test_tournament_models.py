@@ -80,6 +80,7 @@ def test_run_one_with_suite_runs_suite_and_perf_then_kills(monkeypatch, tmp_path
         calls["suite"] = (port, model_id, os.path.basename(tasks_path), max_tokens, timeout_s)
         assert not killed[1:], "suite must run while the server is still up"
         return {"suite_sha": "s", "tasks": [], "by_category": {"code": 1.0}}
+    # unchanged: fake_suite already takes tasks_path positionally
     monkeypatch.setattr(td.tournament_suite, "run_suite", fake_suite)
     monkeypatch.setattr(td.tournament_suite, "perf_probe_repeated",
                         lambda port, mid, pid, runs: calls.setdefault("perf", (port, mid, pid, runs)) and [])
@@ -175,7 +176,7 @@ def test_main_suite_flag_reaches_run_one_and_results_are_written(monkeypatch, tm
         add=lambda *a: "h", release=lambda *a: None))
     monkeypatch.setattr(td, "HOME", str(tmp_path))
     monkeypatch.setattr(td, "free_ram_gb", lambda: 99.0)
-    def fake_run_one(m, op, sc, suite=False, perf_runs=3, rerun=None):
+    def fake_run_one(m, op, sc, suite=False, perf_runs=3, rerun=None, tasks_path=None):
         seen.setdefault("calls", []).append((m["alias"], sc, suite, perf_runs))
         return {"alias": m["alias"], "role": m["role"], "status": "tested",
                 "suite": {"suite_sha": "s", "tasks": [], "by_category": {"code": 1.0}}}
@@ -217,7 +218,7 @@ def test_main_passes_the_rerun_flags_through(monkeypatch, tmp_path):
     seen = {}
     monkeypatch.setitem(sys.modules, "server_holders", types.SimpleNamespace(add=lambda *a: "h", release=lambda *a: None))
     monkeypatch.setattr(td, "HOME", str(tmp_path)); monkeypatch.setattr(td, "free_ram_gb", lambda: 99.0)
-    def fake_run_one(m, op, sc, suite=False, perf_runs=3, rerun=None):
+    def fake_run_one(m, op, sc, suite=False, perf_runs=3, rerun=None, tasks_path=None):
         seen["rerun"] = rerun; return {"alias": m["alias"], "role": m["role"], "status": "tested"}
     monkeypatch.setattr(td, "run_one", fake_run_one)
     monkeypatch.setattr(sys, "argv", ["tournament-dispatch.py", "--only", "qwen4-35b-a3b-ad4", "--suite", "--tasks", "code-02,reason-03",
@@ -249,3 +250,30 @@ def test_main_tasks_empty_string_exits_naming_it(monkeypatch, tmp_path):
                                       "--rerun-max-tokens", "49152", "--rerun-timeout", "3600"])
     with pytest.raises(SystemExit, match="tasks"):   # --tasks "" is falsy: without this it runs the FULL suite at the default budget
         td.main()
+
+
+def test_main_tasks_file_reaches_run_one_and_missing_file_aborts(monkeypatch, tmp_path):
+    """Suite v2 runs from its own frozen file without replacing v1's tasks.json."""
+    import sys, types
+    seen = {}
+    (tmp_path / "v2.json").write_text("[]")
+    monkeypatch.setitem(sys.modules, "server_holders", types.SimpleNamespace(add=lambda *a: "h", release=lambda *a: None))
+    monkeypatch.setattr(td, "HOME", str(tmp_path)); monkeypatch.setattr(td, "free_ram_gb", lambda: 99.0)
+    def fake_run_one(m, op, sc, suite=False, perf_runs=3, rerun=None, tasks_path=None):
+        seen["path"] = tasks_path
+        return {"alias": m["alias"], "role": m["role"], "status": "tested"}
+    monkeypatch.setattr(td, "run_one", fake_run_one)
+    monkeypatch.setattr(sys, "argv", ["tournament-dispatch.py", "--only", "qwen4-35b-a3b-ad4", "--suite",
+                                      "--tasks-file", str(tmp_path / "v2.json")])
+    td.main()
+    assert seen["path"] == str(tmp_path / "v2.json")
+    monkeypatch.setattr(sys, "argv", ["tournament-dispatch.py", "--only", "x", "--suite",
+                                      "--tasks-file", str(tmp_path / "absent.json")])
+    with pytest.raises(SystemExit, match="absent.json"):   # a set-but-missing suite file must abort loudly
+        td.main()
+
+
+def test_run_one_default_tasks_path_is_the_frozen_suite():
+    import inspect
+    sig = inspect.signature(td.run_one)
+    assert sig.parameters["tasks_path"].default == td.SUITE_TASKS

@@ -1,0 +1,743 @@
+[
+ {
+  "id": "code-01",
+  "category": "code",
+  "difficulty": "medium",
+  "prompt": "Write a Python 3.11 module named solution.py that defines decode_compact(s: str) -> str.\n\nGrammar:\n- A backslash escapes the next character; that escaped character is emitted literally and is not treated as a count.\n- An unescaped maximal run of decimal digits followed by a non-digit C means repeat C that many times. The count is the integer value of the entire digit run and must be at least 1.\n- Any other non-digit character is emitted once.\n- Raise ValueError for a zero or malformed count, for digits with no following character, or for a trailing backslash.\n\nExamples: a\\2b decodes to a2b; 12x decodes to x repeated 12 times.\n\nReply with only one Python code block containing the complete solution.py.",
+  "grader": {
+   "type": "pytest",
+   "entry": "solution.py",
+   "tests": "import pytest\nfrom solution import decode_compact\n\ndef test_single_and_multichar_counts():\n    assert decode_compact('a3b') == 'abbb'\n    assert decode_compact('12x') == 'x' * 12\n    assert decode_compact('2a3b') == 'aabbb'\n\ndef test_escape_prevents_count_use():\n    assert decode_compact('a' + chr(92) + '2b') == 'a2b'\n\ndef test_escape_backslash_emits_one_backslash():\n    assert decode_compact('a' + chr(92) + chr(92) + 'b') == 'a' + chr(92) + 'b'\n\ndef test_escaped_digit_is_literal():\n    assert decode_compact(chr(92) + '3') == '3'\n\ndef test_zero_count_is_invalid():\n    with pytest.raises(ValueError):\n        decode_compact('0a')\n\ndef test_digits_without_repeat_target_is_invalid():\n    with pytest.raises(ValueError):\n        decode_compact('3')\n\ndef test_trailing_backslash_is_invalid():\n    with pytest.raises(ValueError):\n        decode_compact('a' + chr(92))\n"
+  }
+ },
+ {
+  "id": "code-02",
+  "category": "code",
+  "difficulty": "medium",
+  "prompt": "Write a Python 3.11 module named solution.py that defines parse_csv_line(line: str) -> list[str].\n\nRules:\n- Fields are separated by commas; an empty input line contains one empty field.\n- If a field begins with a double quote, it is a quoted field and must end with a closing double quote immediately followed by a comma or end of line.\n- Inside a quoted field, two consecutive double quotes represent one literal double quote.\n- Spaces are literal and are not trimmed.\n- A double quote appearing anywhere else is invalid.\n- Raise ValueError on malformed quoting.\n\nReply with only one Python code block containing the complete solution.py.",
+  "grader": {
+   "type": "pytest",
+   "entry": "solution.py",
+   "tests": "import pytest\nfrom solution import parse_csv_line\n\ndef test_basic_fields():\n    assert parse_csv_line('a,b,c') == ['a', 'b', 'c']\n\ndef test_quoted_comma():\n    assert parse_csv_line('a,\"b,c\",d') == ['a', 'b,c', 'd']\n\ndef test_escaped_quote():\n    assert parse_csv_line('\"d\"\"e\"') == ['d\"e']\n\ndef test_empty_fields():\n    assert parse_csv_line('') == ['']\n    assert parse_csv_line(',') == ['', '']\n    assert parse_csv_line('\"\",x') == ['', 'x']\n\ndef test_spaces_preserved():\n    assert parse_csv_line(' , ') == [' ', ' ']\n\ndef test_invalid_unquoted_quote():\n    with pytest.raises(ValueError):\n        parse_csv_line('a\"b')\n\ndef test_invalid_trailing_after_quote():\n    with pytest.raises(ValueError):\n        parse_csv_line('\"a\"x')\n"
+  }
+ },
+ {
+  "id": "code-03",
+  "category": "code",
+  "difficulty": "medium",
+  "prompt": "Write a Python 3.11 module named solution.py that defines extract_tags(text: str) -> list[str].\n\nRules:\n- HTML-like comments begin with <!-- and end with -->. Comments do not nest. Any angle-bracket material inside a comment must be ignored.\n- Valid tags are of the exact form <name>, where name is 1 to 12 characters and each character is a lowercase ASCII letter or digit.\n- Return all valid tag names in order of occurrence outside comments.\n- The escape &lt; is not a tag marker.\n- Raise ValueError for an unclosed comment or for an angle bracket that is not &lt; or a valid full tag.\n\nReply with only one Python code block containing the complete solution.py.",
+  "grader": {
+   "type": "pytest",
+   "entry": "solution.py",
+   "tests": "import pytest\nfrom solution import extract_tags\n\ndef test_basic_tags():\n    assert extract_tags('abc<tag2>def<tag3>') == ['tag2', 'tag3']\n\ndef test_comments_are_ignored():\n    assert extract_tags('a<!-- <bad> --><good><tag2>') == ['good', 'tag2']\n\ndef test_html_escape_is_not_a_tag():\n    assert extract_tags('&lt;nope&gt;<yes>') == ['yes']\n\ndef test_unclosed_comment_is_invalid():\n    with pytest.raises(ValueError):\n        extract_tags('open<!-- never closed<tag>')\n\ndef test_uppercase_tag_is_invalid():\n    with pytest.raises(ValueError):\n        extract_tags('<Nope>')\n\ndef test_incomplete_tag_is_invalid():\n    with pytest.raises(ValueError):\n        extract_tags('<tag')\n"
+  }
+ },
+ {
+  "id": "code-04",
+  "category": "code",
+  "difficulty": "hard",
+  "prompt": "Write a Python 3.11 module named solution.py that defines parse_iso_duration(s: str) -> int.\n\nParse a restricted ISO-8601 duration into total seconds using these fixed conversions: 1 year = 365 days, 1 month = 30 days, 1 week = 7 days.\n\nRules:\n- The string must start with P.\n- Component order must be years Y, months M, weeks W, days D, then optional time marker T, then hours H, minutes M, seconds S.\n- Each component may appear at most once.\n- At least one component is required.\n- Component values are non-negative integers; zero is allowed.\n- The T marker is allowed only when followed by at least one of H, M, or S.\n- Raise ValueError for malformed, unordered, empty, fractional, or negative durations.\n\nReply with only one Python code block containing the complete solution.py.",
+  "grader": {
+   "type": "pytest",
+   "entry": "solution.py",
+   "tests": "import pytest\nfrom solution import parse_iso_duration\n\ndef test_simple_components():\n    assert parse_iso_duration('P1D') == 86400\n    assert parse_iso_duration('PT1H30M') == 5400\n    assert parse_iso_duration('P1W') == 604800\n    assert parse_iso_duration('PT0S') == 0\n\ndef test_fixed_month_and_year_conversions():\n    assert parse_iso_duration('P1M') == 2592000\n    assert parse_iso_duration('P1Y2M3DT4H5M6S') == 36993906\n\ndef test_time_marker_rules():\n    assert parse_iso_duration('PT2M') == 120\n    with pytest.raises(ValueError):\n        parse_iso_duration('P1S')\n\ndef test_empty_duration_is_invalid():\n    with pytest.raises(ValueError):\n        parse_iso_duration('P')\n    with pytest.raises(ValueError):\n        parse_iso_duration('PT')\n\ndef test_missing_time_marker_is_invalid():\n    with pytest.raises(ValueError):\n        parse_iso_duration('P1D1H')\n"
+  }
+ },
+ {
+  "id": "tools-01",
+  "category": "tools",
+  "difficulty": "medium",
+  "prompt": "Recover the current on-call operator code. Call get_user_profile with username 'svc-backup', use the returned team_id to call get_team_roster, and use the same team_id to call get_team_floor. The answer is the two-digit floor followed by a hyphen and the digits from the on-call badge. Do not repeat calls.\n\nEnd your reply with a final line of the form FINAL: <answer>.",
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_user_profile",
+     "description": "Look up a service user profile by username.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "username": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "username"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "get_team_roster",
+     "description": "Get the current on-call roster for a team id.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "team_id": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "team_id"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "get_team_floor",
+     "description": "Get the building floor for a team id.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "team_id": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "team_id"
+      ]
+     }
+    }
+   }
+  ],
+  "tool_results": [
+   {
+    "name": "get_user_profile",
+    "args": {
+     "username": "svc-backup"
+    },
+    "result": {
+     "user_id": 5501,
+     "team_id": 17,
+     "username": "svc-backup"
+    }
+   },
+   {
+    "name": "get_team_roster",
+    "args": {
+     "team_id": 17
+    },
+    "result": {
+     "team_id": 17,
+     "on_call": {
+      "name": "Nadia Ruiz",
+      "badge": "B-2291"
+     }
+    }
+   },
+   {
+    "name": "get_team_floor",
+    "args": {
+     "team_id": 17
+    },
+    "result": {
+     "team_id": 17,
+     "floor": "04"
+    }
+   }
+  ],
+  "grader": {
+   "type": "tool_chain",
+   "expected_calls": [
+    {
+     "name": "get_user_profile",
+     "args": {
+      "username": "svc-backup"
+     }
+    },
+    {
+     "name": "get_team_roster",
+     "args": {
+      "team_id": 17
+     }
+    },
+    {
+     "name": "get_team_floor",
+     "args": {
+      "team_id": 17
+     }
+    }
+   ],
+   "order": "sequential",
+   "max_calls": 3,
+   "final_answer_exact": "04-2291",
+   "final_answer_contains": [
+    "04-2291"
+   ]
+  }
+ },
+ {
+  "id": "tools-02",
+  "category": "tools",
+  "difficulty": "medium",
+  "prompt": "Compute the total number of promised units for SKUs W1, W2, and W3. Call lookup_balance once for each SKU, in any order. For each balance: if hold_flag is true, the SKU contributes 0. Otherwise it contributes max(0, on_hand - reserved). Do not repeat calls.\n\nEnd your reply with a final line of the form FINAL: <answer>.",
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "lookup_balance",
+     "description": "Look up inventory balance for a SKU.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "sku": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "sku"
+      ]
+     }
+    }
+   }
+  ],
+  "tool_results": [
+   {
+    "name": "lookup_balance",
+    "args": {
+     "sku": "W1"
+    },
+    "result": {
+     "sku": "W1",
+     "on_hand": 10,
+     "reserved": 4,
+     "hold_flag": false
+    }
+   },
+   {
+    "name": "lookup_balance",
+    "args": {
+     "sku": "W2"
+    },
+    "result": {
+     "sku": "W2",
+     "on_hand": 7,
+     "reserved": 7,
+     "hold_flag": false
+    }
+   },
+   {
+    "name": "lookup_balance",
+    "args": {
+     "sku": "W3"
+    },
+    "result": {
+     "sku": "W3",
+     "on_hand": 5,
+     "reserved": 1,
+     "hold_flag": true
+    }
+   }
+  ],
+  "grader": {
+   "type": "tool_chain",
+   "expected_calls": [
+    {
+     "name": "lookup_balance",
+     "args": {
+      "sku": "W1"
+     }
+    },
+    {
+     "name": "lookup_balance",
+     "args": {
+      "sku": "W2"
+     }
+    },
+    {
+     "name": "lookup_balance",
+     "args": {
+      "sku": "W3"
+     }
+    }
+   ],
+   "order": "any",
+   "max_calls": 3,
+   "final_answer_exact": "6",
+   "final_answer_contains": [
+    "6"
+   ]
+  }
+ },
+ {
+  "id": "tools-03",
+  "category": "tools",
+  "difficulty": "hard",
+  "prompt": "Activate signed batch jb-7712. Call run_lifecycle_job with job_id 'jb-7712'. If it returns STARTED, you may poll it at most once more with the same arguments. If it returns DONE, call submit_signing_token with the returned token and report that token. Do not issue any call after DONE. Do not exceed 3 total calls.\n\nEnd your reply with a final line of the form FINAL: <answer>.",
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "run_lifecycle_job",
+     "description": "Start or poll a lifecycle batch job.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "job_id": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "job_id"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "submit_signing_token",
+     "description": "Submit a returned lifecycle signing token.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "token": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "token"
+      ]
+     }
+    }
+   }
+  ],
+  "tool_results": [
+   {
+    "name": "run_lifecycle_job",
+    "args": {
+     "job_id": "jb-7712"
+    },
+    "result": {
+     "status": "STARTED",
+     "attempt": 1
+    }
+   },
+   {
+    "name": "run_lifecycle_job",
+    "args": {
+     "job_id": "jb-7712"
+    },
+    "result": {
+     "status": "DONE",
+     "token": "TK-445"
+    }
+   },
+   {
+    "name": "submit_signing_token",
+    "args": {
+     "token": "TK-445"
+    },
+    "result": {
+     "ack": true
+    }
+   }
+  ],
+  "grader": {
+   "type": "tool_chain",
+   "expected_calls": [
+    {
+     "name": "run_lifecycle_job",
+     "args": {
+      "job_id": "jb-7712"
+     }
+    },
+    {
+     "name": "run_lifecycle_job",
+     "args": {
+      "job_id": "jb-7712"
+     }
+    },
+    {
+     "name": "submit_signing_token",
+     "args": {
+      "token": "TK-445"
+     }
+    }
+   ],
+   "order": "sequential",
+   "max_calls": 3,
+   "final_answer_exact": "TK-445",
+   "final_answer_contains": [
+    "TK-445"
+   ]
+  }
+ },
+ {
+  "id": "tools-04",
+  "category": "tools",
+  "difficulty": "hard",
+  "prompt": "Recover the release signing fingerprint for rel-88. Call get_release for release_id 'rel-88', use region to call ledger_page without page, then call ledger_page again with that page, then call resolve_hsm with the returned ledger_ref, then call verify_release with the fingerprint and release_id. Report the fingerprint from resolve_hsm only if verify_release returns VERIFIED. Do not repeat calls.\n\nEnd your reply with a final line of the form FINAL: <answer>.",
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_release",
+     "description": "Get release metadata.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "release_id": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "release_id"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "ledger_page",
+     "description": "Get a ledger page for a region.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "region": {
+        "type": "string"
+       },
+       "page": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "region"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "resolve_hsm",
+     "description": "Resolve an HSM fingerprint by ledger reference.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "ledger_ref": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "ledger_ref"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "verify_release",
+     "description": "Verify a release fingerprint.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "fingerprint": {
+        "type": "string"
+       },
+       "release_id": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "fingerprint",
+       "release_id"
+      ]
+     }
+    }
+   }
+  ],
+  "tool_results": [
+   {
+    "name": "get_release",
+    "args": {
+     "release_id": "rel-88"
+    },
+    "result": {
+     "release_id": "rel-88",
+     "region": "eu-central",
+     "signer": "ci-bot"
+    }
+   },
+   {
+    "name": "ledger_page",
+    "args": {
+     "region": "eu-central"
+    },
+    "result": {
+     "page": "L-77",
+     "next_cursor": "unused"
+    }
+   },
+   {
+    "name": "ledger_page",
+    "args": {
+     "region": "eu-central",
+     "page": "L-77"
+    },
+    "result": {
+     "ledger_ref": "LR-9912"
+    }
+   },
+   {
+    "name": "resolve_hsm",
+    "args": {
+     "ledger_ref": "LR-9912"
+    },
+    "result": {
+     "fingerprint": "FPR-77431"
+    }
+   },
+   {
+    "name": "verify_release",
+    "args": {
+     "fingerprint": "FPR-77431",
+     "release_id": "rel-88"
+    },
+    "result": {
+     "status": "VERIFIED"
+    }
+   }
+  ],
+  "grader": {
+   "type": "tool_chain",
+   "expected_calls": [
+    {
+     "name": "get_release",
+     "args": {
+      "release_id": "rel-88"
+     }
+    },
+    {
+     "name": "ledger_page",
+     "args": {
+      "region": "eu-central"
+     }
+    },
+    {
+     "name": "ledger_page",
+     "args": {
+      "region": "eu-central",
+      "page": "L-77"
+     }
+    },
+    {
+     "name": "resolve_hsm",
+     "args": {
+      "ledger_ref": "LR-9912"
+     }
+    },
+    {
+     "name": "verify_release",
+     "args": {
+      "fingerprint": "FPR-77431",
+      "release_id": "rel-88"
+     }
+    }
+   ],
+   "order": "sequential",
+   "max_calls": 5,
+   "final_answer_exact": "FPR-77431",
+   "final_answer_contains": [
+    "FPR-77431"
+   ]
+  }
+ },
+ {
+  "id": "extract-01",
+  "category": "extract",
+  "difficulty": "easy",
+  "prompt": "Extract the confirmed event details from the thread below. Use only the final confirmed message and ignore superseded or canceled proposals.\n\nEmail 1, Feb 5 09:12: We will hold the briefing in Auditorium A on Feb 6 2024 at 09:00 for 60 minutes. Title: Quarterly Compliance Briefing.\nEmail 2, Feb 5 10:41: Auditorium A has an HVAC failure. Move the briefing to Room B2 on Feb 6 at 10:30 for 45 minutes. Proposal only.\nEmail 3, Feb 5 11:03: Confirmed. Friday Feb 6 2024 10:30 in Room B2, duration 45. Title is now Quarterly Security Briefing. Auditorium A is canceled.\n\nReply with only a JSON object with keys: meeting_title, date, time, room, duration_minutes. Use date format YYYY-MM-DD and time format HH:MM in 24h.",
+  "grader": {
+   "type": "json_exact",
+   "expected": {
+    "meeting_title": "Quarterly Security Briefing",
+    "date": "2024-02-06",
+    "time": "10:30",
+    "room": "Room B2",
+    "duration_minutes": 45
+   }
+  }
+ },
+ {
+  "id": "extract-02",
+  "category": "extract",
+  "difficulty": "medium",
+  "prompt": "Extract the final purchase order details from the memorandum below. Earlier quantities and prices are superseded by the final vendor agreement.\n\nMEMO PO-55672 dated 2024-05-02: initially ordered 40 heavy-duty racks at 18.00 each. Revision 1 changed the order to 45 racks at 17.50 each. Final vendor call on 2024-05-10 agreed 52 racks at 16.00 each from Northline Components, vendor ID VEN-220. Shipping fee is 125.00. Tax rate is 0.0625. Tracking number has not been assigned by the carrier and must be null.\n\nReply with only a JSON object with keys: po_number, vendor, item, shipping_fee, tax_rate, tracking_number. vendor has keys name and id. item has keys description, quantity, and unit_price.",
+  "grader": {
+   "type": "json_exact",
+   "expected": {
+    "po_number": "PO-55672",
+    "vendor": {
+     "name": "Northline Components",
+     "id": "VEN-220"
+    },
+    "item": {
+     "quantity": 52,
+     "unit_price": 16.0
+    },
+    "shipping_fee": 125.0,
+    "tax_rate": 0.0625,
+    "tracking_number": null
+   }
+  }
+ },
+ {
+  "id": "extract-03",
+  "category": "extract",
+  "difficulty": "medium",
+  "prompt": "Extract the final state of incident INC-7120 from the triage log below. Later status corrections supersede earlier severity and status entries.\n\n[09:58] Initial severity SEV-3.\n[10:02] Escalated to SEV-2 due to elevated payment latency.\n[10:09] Escalated to SEV-1 after checkout failures were confirmed.\n[10:30] Post-incident review determined the impact was non-financial and permanently downgraded final severity to SEV-2.\n[10:38] Rollback completed to payments-api v9.4.1.\n[10:44] Status changed to RESOLVED.\n[11:00] Final status changed to CLOSED.\n[11:05] Post-mortem published at https://postmortem.internal/INC-7120.\n\nReply with only a JSON object with keys: incident_id, service, region, final_severity, rollback_version, status, post_mortem_url. Use service payments-api and region eu-west-2.",
+  "grader": {
+   "type": "json_exact",
+   "expected": {
+    "incident_id": "INC-7120",
+    "service": "payments-api",
+    "region": "eu-west-2",
+    "final_severity": "SEV-2",
+    "rollback_version": "v9.4.1",
+    "status": "CLOSED",
+    "post_mortem_url": "https://postmortem.internal/INC-7120"
+   }
+  }
+ },
+ {
+  "id": "extract-04",
+  "category": "extract",
+  "difficulty": "hard",
+  "prompt": "Extract the effective release gate state from the audit summary below. Apply the policy exactly, including the stricter EU requirement.\n\nRelease TR-204, route EU.\nTest pass rate: 0.985.\nSecurity scan result: CLEAR.\nSBOM present: true.\nPolicy: A release passes only if test_pass_rate is at least 0.98 AND security_scan is CLEAR AND SBOM is present. For EU route, security_scan must be STRICT_CLEAR; CLEAR is insufficient. A missing SBOM blocks release regardless of tests.\n\nReply with only a JSON object with keys: release_id, route, test_pass_rate, security_scan, sbom_present, required_security_level, release_gate, block_reason.",
+  "grader": {
+   "type": "json_exact",
+   "expected": {
+    "release_id": "TR-204",
+    "route": "EU",
+    "test_pass_rate": 0.985,
+    "security_scan": "CLEAR",
+    "sbom_present": true,
+    "required_security_level": "STRICT_CLEAR",
+    "release_gate": "BLOCKED",
+    "block_reason": "SECURITY_LEVEL"
+   }
+  }
+ },
+ {
+  "id": "longctx-01",
+  "category": "longctx",
+  "difficulty": "medium",
+  "grader": {
+   "type": "exact",
+   "expected": "6405"
+  },
+  "generate": {
+   "ctx_tokens": 8192,
+   "seed": 11,
+   "needles": [
+    "Harbor archive vault code was rotated to 6405 on 2024-03-02.",
+    "An expired rotation note lists 1123, which no longer applies."
+   ],
+   "question": "What is the current vault code for the Harbor archive?"
+  }
+ },
+ {
+  "id": "longctx-02",
+  "category": "longctx",
+  "difficulty": "medium",
+  "grader": {
+   "type": "exact",
+   "expected": "Raman"
+  },
+  "generate": {
+   "ctx_tokens": 16384,
+   "seed": 12,
+   "needles": [
+    "Ticket QX-100 was reassigned from the Cinder team to the Anand team.",
+    "The Anand team's on-call lead this week is Priya Raman."
+   ],
+   "question": "Who is the on-call lead this week for the team that now owns ticket QX-100?"
+  }
+ },
+ {
+  "id": "longctx-03",
+  "category": "longctx",
+  "difficulty": "hard",
+  "grader": {
+   "type": "exact",
+   "expected": "249"
+  },
+  "generate": {
+   "ctx_tokens": 32768,
+   "seed": 13,
+   "needles": [
+    "Batch A approved quantity is 88.",
+    "Batch B approved quantity is 41.",
+    "Batch C approved quantity is 77.",
+    "Batch D approved quantity is 43."
+   ],
+   "question": "What is the total approved quantity across batches A, B, C and D?"
+  }
+ },
+ {
+  "id": "longctx-04",
+  "category": "longctx",
+  "difficulty": "hard",
+  "grader": {
+   "type": "exact",
+   "expected": "30"
+  },
+  "generate": {
+   "ctx_tokens": 16384,
+   "seed": 14,
+   "needles": [
+    "Cluster FJORD runs in peak_hour mode every weekday between 09:00 and 17:00 UTC.",
+    "Rule R-22 doubles the default TTL from 15 to 30 minutes only when peak_hour is true.",
+    "The current time is 11:20 UTC on a Wednesday."
+   ],
+   "question": "What is the effective TTL in minutes for cluster FJORD right now?"
+  }
+ },
+ {
+  "id": "reason-01",
+  "category": "reason",
+  "difficulty": "easy",
+  "prompt": "A deck has nine cards arranged from top to bottom as 1 2 3 4 5 6 7 8 9. Apply these operations in order:\n1. Move the top three cards to the bottom, preserving their order.\n2. Reverse the cards currently in positions 2 through 6, counting from the top.\n3. Remove card 7 from wherever it is.\n4. Cut exactly two cards from the top to the bottom, preserving their order.\nWhat is the top card?\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
+  "grader": {
+   "type": "exact",
+   "expected": "8"
+  }
+ },
+ {
+  "id": "reason-02",
+  "category": "reason",
+  "difficulty": "medium",
+  "prompt": "An order is priced in whole cents:\n- 3 units at 1999 cents each\n- 2 units at 950 cents each\n- shipping is 599 cents\n\nApply rules in this exact order:\n1. AUTO10: if the merchandise subtotal is at least 5000 cents, subtract 10 percent of that subtotal, rounded down to the nearest cent.\n2. SHIPFREE: set shipping to 0 but add a handling fee of 249 cents.\n3. LOYALTY5: subtract 500 cents after discounts and before tax.\n4. Tax: add 8.25 percent of the taxed base, rounded half up to the nearest cent.\n\nWhat is the final total in cents?\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
+  "grader": {
+   "type": "exact",
+   "expected": "7423"
+  }
+ },
+ {
+  "id": "reason-03",
+  "category": "reason",
+  "difficulty": "hard",
+  "prompt": "Consider a pebble-collection game on this directed acyclic graph. A path must start at Vertex 1 and end at Vertex 7. Vertex values are:\n1: 3, edges to 2 and 3\n2: -2, edges to 4 and 5\n3: 4, edges to 5 and 6\n4: 6, edge to 7\n5: -1, edge to 7\n6: 2, edge to 7\n7: 5, sink\n\nA path score is the sum of vertex values visited. On any path, you may double the value of at most ONE positive vertex you visit, including the final vertex. Negative vertices cannot be doubled. You may also choose to double nothing.\n\nSpecial gate rule: if a path visits Vertex 3, then Vertex 4 is quarantined and cannot be visited.\n\nWhat is the maximum possible path score?\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
+  "grader": {
+   "type": "exact",
+   "expected": "19"
+  }
+ },
+ {
+  "id": "reason-04",
+  "category": "reason",
+  "difficulty": "hard",
+  "prompt": "A pallet stack is shown from bottom to top as 20 14 31 7 12. Commands are processed in order. PICK x removes one occurrence of x if present. PLACE x pushes x onto the top. SWAP_TOP swaps the top two pallets. A PICK for an absent pallet is ignored and does not stop later commands.\n\nCommands:\n1. PICK 12\n2. PICK 99\n3. PLACE 12\n4. PICK 14\n5. SWAP_TOP\n6. PLACE 7\n\nCompute the checksum: sum over each pallet from the top of value times its 1-based position from the top, plus 3 times the final stack depth.\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
+  "grader": {
+   "type": "exact",
+   "expected": "296"
+  }
+ }
+]

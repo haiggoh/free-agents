@@ -6,7 +6,7 @@ config/tournament-suite/tasks.json (its sha256 is the suite identity carried by 
 change a task and every model must re-run). Graders: pytest | json_exact | exact | contains |
 tool_chain. Thinking output (<think>…</think>, or a bare leading …</think>) is stripped first.
 """
-import hashlib, json, os, random, re, subprocess, sys, tempfile, threading, time
+import hashlib, json, os, random, re, shutil, subprocess, sys, tempfile, threading, time
 import urllib.error, urllib.request
 
 THINK_RE = re.compile(r"<think>.*?</think>", re.S)
@@ -22,6 +22,22 @@ def strip_think(text):
     if "</think>" in text:  # template opened <think> in the prompt; only the close is in the output
         text = text.rsplit("</think>", 1)[1]
     return text.strip()
+
+
+def _pytest_cmd():
+    """Command list that runs pytest, for the code graders. FA_PYTEST_PYTHON (an interpreter with
+    pytest importable) overrides — set-but-invalid aborts loudly. Falls back to the PATH pytest
+    binary, else [sys.executable, "-m", "pytest"]. Measured 2026-12-18: a bare python3 running the
+    suite made every code task score 0.0 'wrong' — a harness fault reading as a model failure."""
+    env = os.environ.get("FA_PYTEST_PYTHON")
+    if env:
+        if not (os.path.isfile(env) and os.access(env, os.X_OK)):
+            sys.exit(f"tournament_suite: FA_PYTEST_PYTHON is set but not an executable file: {env!r}")
+        return [env, "-m", "pytest"]
+    w = shutil.which("pytest")
+    if w:
+        return [w]
+    return [sys.executable, "-m", "pytest"]
 
 
 def _code(text):
@@ -69,7 +85,7 @@ def _grade_pytest(g, text):
         with open(os.path.join(d, "test_hidden.py"), "w") as f:
             f.write(g["tests"])
         try:
-            r = subprocess.run([sys.executable, "-m", "pytest", "-q", "--tb=no", "-p", "no:cacheprovider",
+            r = subprocess.run([*_pytest_cmd(), "-q", "--tb=no", "-p", "no:cacheprovider",
                                 "test_hidden.py"], cwd=d, capture_output=True, text=True, timeout=120)
         except subprocess.TimeoutExpired:
             return 0.0, "timeout"

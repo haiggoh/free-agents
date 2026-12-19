@@ -444,7 +444,7 @@ SUITE_TASKS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "c
                            "tournament-suite", "tasks.json")
 
 
-def run_one(m, operator_port, scratch_port, suite=False, perf_runs=3, rerun=None):
+def run_one(m, operator_port, scratch_port, suite=False, perf_runs=3, rerun=None, tasks_path=SUITE_TASKS):
     res = {"alias": m["alias"], "dir": m["dir"], "role": m["role"],
            "tool_parser": m["tool_parser"], "reasoning_parser": m.get("reasoning_parser")}
     mdir = f"{MODELS_DIR}/{m['dir']}"
@@ -493,12 +493,12 @@ def run_one(m, operator_port, scratch_port, suite=False, perf_runs=3, rerun=None
         res.update(probe_model(m["alias"], scratch_port, model_id,
                                is_reasoner=bool(m.get("reasoning_parser"))))
         if suite and rerun:  # targeted re-run of budget cut-offs: named tasks only, the bigger budget, no perf
-            res["suite"] = tournament_suite.run_suite(scratch_port, model_id, SUITE_TASKS, max_tokens=rerun["max_tokens"],
+            res["suite"] = tournament_suite.run_suite(scratch_port, model_id, tasks_path, max_tokens=rerun["max_tokens"],
                                                       timeout_s=rerun["timeout_s"], only=rerun["tasks"])
             res["rerun_budget"] = {"max_tokens": rerun["max_tokens"], "timeout_s": rerun["timeout_s"]}
         elif suite:  # Stage B while the server is still up; a thinking run needs room to finish thinking
             res["suite"] = tournament_suite.run_suite(
-                scratch_port, model_id, SUITE_TASKS,
+                scratch_port, model_id, tasks_path,
                 max_tokens=16384 if m.get("thinking") == "true" else 4096,
                 timeout_s=1200 if m.get("thinking") == "true" else 300)  # 16K tokens at ~15 tok/s must fit
             res["perf"] = tournament_suite.perf_probe_repeated(scratch_port, model_id, p.pid, runs=perf_runs)
@@ -540,7 +540,14 @@ def main():
                     "needs --rerun-max-tokens and --rerun-timeout, skips the perf probe")
     ap.add_argument("--rerun-max-tokens", type=int, help="max_tokens for a --tasks re-run (the original cut-off was 16384)")
     ap.add_argument("--rerun-timeout", type=int, help="per-request timeout seconds for a --tasks re-run")
+    ap.add_argument("--tasks-file", help="run the suite from THIS frozen tasks file instead of the default "
+                    "config/tournament-suite/tasks.json (e.g. suite v2); its sha256 becomes the run's suite identity")
     a = ap.parse_args()
+    tasks_path = SUITE_TASKS
+    if a.tasks_file:
+        if not os.path.isfile(a.tasks_file):
+            sys.exit(f"tournament-dispatch: --tasks-file does not exist: {a.tasks_file}")
+        tasks_path = a.tasks_file
     rerun = None
     if a.tasks is not None:
         if not (a.suite and a.rerun_max_tokens and a.rerun_timeout):
@@ -575,7 +582,8 @@ def main():
     results = []
     for m in sel:
         print(f"\n--- {m['alias']} ({m['role']}) ---", flush=True)
-        r = run_one(m, a.operator_port, a.scratch_port, suite=a.suite, perf_runs=a.perf_runs, rerun=rerun)
+        r = run_one(m, a.operator_port, a.scratch_port, suite=a.suite, perf_runs=a.perf_runs, rerun=rerun,
+                    tasks_path=tasks_path)
         r["verdict"] = verdict(r)
         print(f"  => {r['verdict']}", flush=True)
         results.append(r)

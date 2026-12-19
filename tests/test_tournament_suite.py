@@ -419,3 +419,21 @@ def test_run_suite_only_runs_the_named_task_ids(server, tmp_path):
     assert res["suite_sha"] == ts.suite_sha(str(p))           # same suite identity, a subset of its tasks
     with pytest.raises(SystemExit, match="r9"):                # a typo must not silently run nothing
         ts.run_suite(server, "m", str(p), only={"r9"})
+
+
+def test_code_grader_still_grades_when_the_running_python_lacks_pytest(monkeypatch, tmp_path):
+    """Measured: _grade_pytest shells out to sys.executable -m pytest; under a bare python3 without
+    pytest every code task silently scored 0.0 'wrong' — a harness fault reading as a model one.
+    The grader must resolve a command that can actually run pytest."""
+    t = {"id": "c-x", "category": "code", "grader": {"type": "pytest", "entry": "solution.py",
+         "tests": "from solution import f\n\ndef test_ok():\n    assert f() == 1\n"}}
+    monkeypatch.delenv("FA_PYTEST_PYTHON", raising=False)
+    monkeypatch.setattr(ts.sys, "executable", "/opt/homebrew/bin/python3")   # measured: no pytest module
+    score, status = ts.grade(t, "```python\ndef f():\n    return 1\n```\n")
+    assert score == 1.0 and status == "ok", (score, status)
+
+
+def test_fa_pytest_python_explicit_override_invalid_aborts_loudly(monkeypatch, tmp_path):
+    monkeypatch.setenv("FA_PYTEST_PYTHON", str(tmp_path / "no-such-python"))
+    with pytest.raises(SystemExit, match="FA_PYTEST_PYTHON"):
+        ts._pytest_cmd()
