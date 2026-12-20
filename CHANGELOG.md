@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed — session fallback ladder
+- **Inkling 2 Small joins the full-session ladder as the THIRD fallback**, below GLM 5.3 Flash and
+  Step 5 Preview, never above (user 2026-12-19: too slow to lead, worth having as a further fallback).
+  Evidence basis is one 11 s tool-call probe under a crowded limiter — single-probe, not a session
+  test; the config description carries that caveat. `tests/test_session_preferences_sync.py` pins the
+  exact placement (drop and promote mutations both go red).
+
 ## [0.90.0] — 2026-12-20 — Desktop broker: the paid lane (per-request key, rotate-and-retry)
 
 ### Added — the Desktop broker's PAID LANE (opt-in; nothing changes until the broker entry is applied)
