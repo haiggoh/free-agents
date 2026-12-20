@@ -20,9 +20,9 @@ into install/managers/mixins/ and have both managers use it.
 
 from __future__ import annotations
 
-import fnmatch
 import json
 import os
+import http.client
 import re
 import shutil
 import tarfile
@@ -76,14 +76,22 @@ class PrismManager(BackendManager):
             raise ManagerError("the PrismML manifest has no releases object")
         return manifest
 
-    def _manifest_platform_asset(self, release: dict, tag: str) -> dict:
+    @staticmethod
+    def _approved_macos_asset(release: dict) -> dict | None:
         # the release's pinned binary is its EXACT llama-prism-<build>-bin-macos-arm64 asset; a
         # stray pattern-match asset from another build never substitutes. The registry tags are
         # prism-<build>-<commit>, so the pattern's prism- prefix is stripped from the tag first.
+        tag = str(release.get("tag", ""))
         wanted = PLATFORM_ASSET_PATTERN.replace("*", tag.removeprefix("prism-"))
         asset = next((a for a in release.get("assets", [])
                       if isinstance(a, dict) and a.get("name") == wanted), None)
         if asset is None or asset.get("validation") != "approved" or not asset.get("sha256"):
+            return None
+        return asset
+
+    def _manifest_platform_asset(self, release: dict, tag: str) -> dict:
+        asset = self._approved_macos_asset(release)
+        if asset is None:
             raise ManagerError(
                 f"no approved sha256-pinned macOS-ARM64 asset for {tag or 'release'} "
                 f"in the PrismML manifest")
@@ -110,10 +118,11 @@ class PrismManager(BackendManager):
                 continue
             if not asset:
                 continue
-            gate = str(release.get("min_core_version", ""))
-            if core_version is not None:
+            gate = str(release.get("min_core_version", "") or "")
+            if core_version is not None and gate:
+                # an empty/missing gate is UNCONSTRAINED — never a hidden release
                 if not gate_re.fullmatch(gate):
-                    continue
+                    continue  # a MALFORMED gate hides the release (fail closed)
                 gate_key = [int(p) for p in gate.split(".")]
                 core_key = [int(p) for p in core_version.split(".")]
                 width = max(len(gate_key), len(core_key))
@@ -163,9 +172,15 @@ class PrismManager(BackendManager):
     def install_version(self, version: str, *, dry_run: bool = False, **_kw: Any) -> BackendInfo:
         self.require_version(version)
         manifest = self.fetch_manifest()
-        release = next((r for r in manifest["releases"]
-                        if re.fullmatch(rf"prism-{re.escape(version)}-[0-9a-f]+",
-                                        str(r.get("tag", "")))), None)
+        matches = [r for r in manifest["releases"]
+                   if re.fullmatch(rf"prism-{re.escape(version)}-[0-9a-f]+",
+                                   str(r.get("tag", "")))]
+        # a candidate release with the same build number must not shadow the approved one
+        # (review 0.87.4 finding 1), and among several approved ones the NEWEST published
+        # wins (finding 1 of the 0.88.3 round: "first in list order" can pick the older commit)
+        release = next(iter(sorted(
+            (r for r in matches if self._approved_macos_asset(r) is not None),
+            key=lambda r: str(r.get("published_at", "")), reverse=True)), None)
         if release is None:
             newest = manifest["releases"][0].get("tag", "?") if manifest["releases"] else "?"
             raise ManagerError(f"PrismML {version!r} is not in the pinned manifest "
@@ -204,13 +219,20 @@ class PrismManager(BackendManager):
         self._download(url, download, expected_sha256)
         try:
             self._extract_flatten(download, target)
-            (target / PIN_MARKER).write_text(expected_sha256 + "\n")
-        except Exception:
+            receipt = self.validate_environment(version)   # BEFORE the marker, so a failed
+            (target / PIN_MARKER).write_text(expected_sha256 + "\n")  # validation cleans up
+        except BaseException:
+            # a failed install leaves nothing behind: no half-built dir, and never a marker
+            # on bytes whose binary could not run (review 0.87.4 finding 2 — the wedge).
+            # BaseException (not just Exception) so an interrupt also cleans — Ctrl-C mid-
+            # extract otherwise leaves an unmarked dir; rmtree swallows OSErrors (an
+            # unreadable subdir may survive; the retry then fails closed on the missing
+            # marker, so the worst case is a loud retry, never a silent wedge).
             shutil.rmtree(target, ignore_errors=True)
             raise
         finally:
             download.unlink(missing_ok=True)
-        return self.validate_environment(version)
+        return receipt
 
     def _download(self, url: str, dest: Path, expected_sha256: str) -> None:
         """Fetch url and verify sha256 BEFORE anything unpacks; a mismatch leaves nothing."""
@@ -229,7 +251,7 @@ class PrismManager(BackendManager):
                         break
                     digest.update(chunk)
                     handle.write(chunk)
-        except (urllib.error.URLError, OSError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
             tmp.unlink(missing_ok=True)
             raise ManagerError(f"could not download {url}: {exc}") from exc
         if digest.hexdigest().lower() != expected_sha256:
@@ -242,20 +264,32 @@ class PrismManager(BackendManager):
 
     def _extract_flatten(self, archive: Path, target: Path) -> None:
         """Unpack the tarball and flatten the single nested llama-prism-*/ dir so the engine
-        binaries land at target/ root (the llama.cpp lane's convention)."""
+        binaries land under target (the llama.cpp lane's convention). macOS quirks are
+        normalized away (__MACOSX metadata, ./ prefixes), symlinks are preserved when their
+        target stays inside the install, and each member carries its own mode (review 0.87.4
+        findings 6-8)."""
         target.mkdir(parents=True, exist_ok=True)
+        inside = target.resolve()
         with tarfile.open(archive) as tar:
-            members = tar.getnames()
-            nested = sorted({m.split("/")[0] for m in members if "/" in m})
+            named: list[tuple[str, Any]] = []
+            for member in tar.getmembers():
+                name = member.name
+                while name.startswith("./"):
+                    name = name[2:]                       # a leading ./ must not read as a dir
+                if name == "__MACOSX" or name.startswith("__MACOSX/"):
+                    continue                              # AppleDouble metadata: not the bundle
+                named.append((name, member))
+            nested = sorted({n.split("/")[0] for n, _m in named if "/" in n})
             if len(nested) != 1:
                 raise ManagerError(
                     f"unexpected PrismML archive layout for {archive.name}: expected exactly "
                     f"one nested dir, found {nested}")
             prefix = nested[0]
-            for member in tar.getmembers():
-                if not member.isfile() or not member.name.startswith(f"{prefix}/"):
+            pending: list[tuple[Any, str, str]] = []
+            for name, member in named:
+                if not name.startswith(f"{prefix}/"):
                     continue
-                rel = member.name[len(prefix) + 1:]
+                rel = name[len(prefix) + 1:]
                 # zip-slip guard (review 0.87.4 finding 5): a member's post-prefix path may be
                 # ABSOLUTE ("<prefix>//etc/..." -> "/etc/..." — Path(target) / "/etc" DISCARDS
                 # target) or carry `..`; both are skipped, and the resolved destination must
@@ -263,13 +297,46 @@ class PrismManager(BackendManager):
                 if not rel or rel.startswith("/") or ".." in Path(rel).parts:
                     continue
                 out = target / rel
-                if not out.resolve().is_relative_to(target.resolve()):
+                if not out.resolve().is_relative_to(inside):
                     continue
-                out.parent.mkdir(parents=True, exist_ok=True)
-                extracted = tar.extractfile(member)
-                if extracted is None:
-                    continue
-                out.write_bytes(extracted.read())
+                if member.issym():
+                    link = member.linkname                   # dylib symlinks: preserved when
+                    if link.startswith("/"):                 # they stay inside the install
+                        continue                            # (an absolute target is an escape)
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    if not (out.parent / link).resolve().is_relative_to(inside):
+                        continue
+                    out.symlink_to(link)
+                elif member.islnk():
+                    # the tar's linkname carries the PREFIX; the on-disk layout is flattened,
+                    # so strip it before resolving (0.88.3 finding 4 — the old raw match made
+                    # every hardlink a silent drop). The link is DEFERRED to the second pass:
+                    # its source may appear later in the member order.
+                    pending.append((out, rel, member.linkname))
+                elif member.isfile():
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    extracted = tar.extractfile(member)
+                    if extracted is None:
+                        continue
+                    with open(out, "wb") as fh:            # streamed, not read() whole
+                        shutil.copyfileobj(extracted, fh)
+                    out.chmod(member.mode & 0o777)         # the tar's mode, not the umask
+        for out, rel, linkname in pending:
+            # the deferred hardlinks: the source (prefix-stripped) must exist inside the
+            # install and the destination must stay contained
+            src_rel = linkname
+            if src_rel.startswith(f"{prefix}/"):
+                src_rel = src_rel[len(prefix) + 1:]
+            elif src_rel.startswith(prefix):
+                src_rel = src_rel[len(prefix):].lstrip("/")
+            src_file = target / src_rel
+            if not src_rel or src_rel.startswith("/") or ".." in Path(src_rel).parts:
+                continue
+            if not (src_file.exists() and src_file.resolve().is_relative_to(inside)):
+                continue
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if not out.exists():
+                os.link(src_file, out)
         for server in (target / "llama-server", target / "bin" / "llama-server"):
             if server.exists():
                 server.chmod(0o755)

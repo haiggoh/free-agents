@@ -433,7 +433,10 @@ def _open_terminal_window(argv: list, window_title=None, cwd=None, herdr_space=N
             fh.write(json.dumps(rec) + "\n")
     typed = len(shlex.join(["cd", cwd_r or os.getcwd()]).encode()) + 4 + \
         len(shlex.join(argv).encode())
-    if surface != "herdr" and typed > TTY_LINE_MAX:  # herdr/wezterm pass argv, not typed keys
+    # A TERMINAL limit (typed keys). `auto` may now pick Herdr (argv, no limit) and the kit (>= 1.18.1)
+    # trampolines long terminal commands through a private script itself, so only an explicit
+    # terminal request is refused here — refusing `auto` would reject launches the kit can carry
+    if surface == "terminal" and typed > TTY_LINE_MAX:
         raise RuntimeError(f"launch line is {typed} bytes > {TTY_LINE_MAX}: Terminal would "
                            "truncate it at 1024 and hang on an open quote — shorten the prompt")
     args = [str(SPAWN_SH), "open", "--surface", surface,
