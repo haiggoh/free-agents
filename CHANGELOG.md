@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.90.0] — 2026-12-20 — Desktop broker: the paid lane (per-request key, rotate-and-retry)
+
+### Added — the Desktop broker's PAID LANE (opt-in; nothing changes until the broker entry is applied)
+
+The broker (0.86.0) existed but was never applied in Desktop; its paid path went through LiteLLM, which
+(measured by probe P-B1, 2026-12-20) dropped `x-claude-code-session-id`, `x-app` and two more headers of Default's
+wire, fixed the JoyIA key at process start (defect D8: after the first keyswitch flip every paid request used a
+dead key), and cannot retry. Paid models now go through the broker's own passthrough, `bin/fa_broker_paid.py`:
+
+- **Default's wire, byte-faithful.** Every client header is forwarded except credentials, host, `x-forwarded-*`
+  and hop-by-hop; exactly ONE credential is added, in the scheme the request arrived with; the body and the
+  streamed answer are untouched. `accept-encoding` is pinned to `identity` so the ledger can read token usage.
+- **The JoyIA key is fetched per request** (`FA_BROKER_KEY_TTL_S`, default 60, range 5-300, invalid aborts
+  `start`), so a keyswitch flip reaches RUNNING Desktop sessions within the TTL — no restart, no new session
+  (fixes D8). Last good key serves up to 10 minutes if the helper fails, then 503. The key is no longer in
+  LiteLLM's environment or config at all.
+- **Rotate and retry**: a 422 "Budget has been exceeded" runs `joyia-keyswitch refused --app desktop`
+  (keyswitch 0.6.1) under one lock and retries ONCE; Desktop never sees the wall. Concurrent refusals rotate once.
+  When keyswitch cannot rotate (exit 3/4/1/timeout), on a second refusal, or on a non-budget 422, the ORIGINAL
+  answer is returned byte-identical, so StopFailure -> takeover still works.
+- A paid `count_tokens` goes to JoyIA and degrades to the local estimate on any failure (Desktop asks ~60x/run).
+- Ledger: new validated `retry` field; paid rows now carry usage read from the stream by a byte-faithful tap;
+  one row per request, written when the answer is out.
+
+### Tests
+- `tests/test_fa_broker_paid.py` (26, no HTTP library: injected sender) and 7 new e2e cases in
+  `tests/test_broker_e2e.py` against a real LiteLLM and fake gateways (wire, rotation without restart, no
+  credential leak, rotate-and-retry, concurrent refusals, keyswitch exit 4, count_tokens degrade). Each e2e
+  case sets its own state (they pass serially and under xdist). 16 mutations killed (14 unit-level, 2 e2e); one equivalent mutant
+  (a refused-again 422 streamed instead of buffered) is documented in the plan log.
+- Broker suite: 136 passed (unit + e2e). `tests/test_broker_e2e.py` is `load_sensitive`: run it explicitly before a ship.
+
+### Not done / not verified
+- **Not exercised against the real JoyIA gateway or inside Desktop** (that is the attended step C6: it restarts
+  Desktop once). *Assumed* until then: a budget refusal arrives as HTTP 422 before the first byte and costs $0.
+- Ledger token usage is `null` if the gateway ever compresses despite `identity`; `served_by` for paid rows is
+  still the route name (unchanged).
+- The keep-alive LaunchAgent for the broker is not part of this release (user approved it conditionally;
+  options are written in the plan).
+
 ## [0.89.0] — 2026-12-20 — launch surface: Herdr first (kit 1.19.0)
 
 ### Changed — a takeover successor opens as a Herdr tab whenever Herdr is installed
