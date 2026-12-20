@@ -478,8 +478,11 @@ def _log_429_event(fn):
         info = fn(self, *args, **kwargs)
         try:
             log = Path(str(self.path) + ".429.jsonl")
-            if log.exists() and log.stat().st_size > EVENT_LOG_MAX_BYTES:
-                os.replace(log, str(log) + ".1")
+            try:
+                if log.stat().st_size > EVENT_LOG_MAX_BYTES:
+                    os.replace(log, str(log) + ".1")
+            except OSError:
+                pass  # absent, or another process rotated first: append regardless
             line = json.dumps({"ts": self._clock(), "kind": info.get("kind", ""),
                                "model": info.get("model", ""), "pause": info.get("pause"),
                                "in_window": info.get("in_window"),
@@ -487,7 +490,7 @@ def _log_429_event(fn):
                                "owner": _owner()})
             with open(log, "a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
-        except OSError:
+        except Exception:  # noqa: BLE001 - best effort: a log failure must never reach the 429 path
             pass
         return info
     return wrapper

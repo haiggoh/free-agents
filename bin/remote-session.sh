@@ -1644,7 +1644,7 @@ _spawn_proxy_on() { # _spawn_proxy_on <port> <cfg> <log> <prov> -> background pi
     # the 0.88.2 swap healthy check reads "only startup lines" off it.
     if [[ -s "$log" ]]; then
         cat "$log" >> "$log.1" 2>/dev/null \
-            && tail -n 20000 "$log.1" > "$log.1.tmp" 2>/dev/null && mv -f "$log.1.tmp" "$log.1"
+            && tail -n 20000 "$log.1" > "$log.1.tmp.$$" 2>/dev/null && mv -f "$log.1.tmp.$$" "$log.1"
     fi
     local -a cmd=()
     if [[ -n "${LA_LITELLM_CMD:-}" ]]; then
@@ -1792,6 +1792,7 @@ start_proxy() { # start_proxy <provider> <model> <thinking> [effort] [temperatur
     _prepare_runtime_dir || return 1
     port="$(free_port)" || return 1
     cfg="$RUNDIR/proxy-$port.yaml"; log="$RUNDIR/proxy-$port.log"; pidf="$RUNDIR/proxy-$port.pid"
+    rm -f "$RUNDIR/proxy-$port.label"   # 0.89.0: a reused port must not inherit the last session's swap label
     _decide_native_route "$prov" "$model"
     write_proxy_config "$cfg" "$prov" "$model" "$thinking" "$effort" "$temperature" || return 1
     # 0.40.0: the hooks fast-fail a cooling model to this chain instead of queueing; with no

@@ -391,6 +391,18 @@ class SwapModelTests(unittest.TestCase):
         self.assertIn("GLM 5.3", label)                        # the roster's readable name
         self.assertNotIn("nvidia-", label)                     # never the provider alias
 
+    def test_a_fresh_session_on_a_reused_port_drops_the_previous_sessions_label(self):
+        """QC finding 2026-12-20: the label outlived its session, so a NEW session on a reused
+        port was titled with the previous session's swapped model (the label wins in the hook)."""
+        env = dict(self.env, LA_REMOTE_PROXY_PORT_MIN='47150', LA_REMOTE_PROXY_PORT_MAX='47150')
+        self.rundir.mkdir(exist_ok=True)
+        label = self.rundir / 'proxy-47150.label'
+        label.write_text('Previous Session Model')
+        r = sh(self.root, 'port="$(start_proxy nvidia nvidia/nemotron-3-ultra-550b-a55b false)" && echo "PORT=$port"', env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PORT=47150", r.stdout)
+        self.assertFalse(label.exists(), "a fresh launch must not inherit the old swap label")
+
     def test_a_reverted_swap_leaves_no_label(self):
         port, _ = self.start_old_session()
         self.age_log(port)

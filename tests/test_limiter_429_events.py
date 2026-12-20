@@ -68,6 +68,29 @@ class Events429Tests(unittest.TestCase):
                 info = b.note_429(model="m")
                 self.assertIn("pause", info)
 
+    def test_a_lost_rotation_race_still_writes_the_event(self):
+        """QC 2026-12-20: a second process finds the log already renamed (FileNotFoundError);
+        the append must still run."""
+        from unittest import mock
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__):
+                b = self.limiter(cls)
+                log = Path(os.path.join(self.tmp.name, cls.__name__ + ".429.jsonl"))
+                log.write_text("x" * 1_100_000)
+                with mock.patch.object(rl.os, "replace", side_effect=FileNotFoundError):
+                    b.note_429(model="m")
+                self.assertIn('"model": "m"', log.read_text().splitlines()[-1])
+
+    def test_any_logging_failure_never_breaks_the_429_path(self):
+        from unittest import mock
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__):
+                b = self.limiter(cls)
+                Path(os.path.join(self.tmp.name, cls.__name__ + ".429.jsonl")).write_text("seed\n")
+                with mock.patch.object(rl, "EVENT_LOG_MAX_BYTES", "not-a-number"):  # TypeError, wrapper only
+                    info = b.note_429(model="m")
+                self.assertIn("pause", info)
+
 
 if __name__ == "__main__":
     unittest.main()
