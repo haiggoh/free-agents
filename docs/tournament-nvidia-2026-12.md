@@ -136,3 +136,14 @@ for qwen4 refuses streams outright even in a quiet window (memory
 `nvidia-nim-serving-profiles`: per-MODEL allowance exists on top of the account 40/min).
 Session-unusable on the free tier as measured; Stage B 1.00 stands as a dispatch-quality
 signal only. No further qwen4 session retries are informative without a capacity change.
+
+| Run | Result | Receipt |
+|---|---|---|
+| glm-5.3-flash-rerun (session, try1 only — script stops on non-api_error exits) | **rc=124 again, REPRODUCED in the quiet window: 3 upstream calls, all `200 OK`, zero errors — but 266.9 s median per model turn; 5 turns of real tool work (Read 9, Bash 5, Skill 2) in the whole 40-min envelope, then timeout. Not congestion: the account answered every time.** | `sessions/glm-5.3-flash-rerun/try1/grade.json` (+`proxy.log`, `rc_wall.txt`) |
+
+**GLM verdict (updated):** GLM 5.3 Flash cannot finish a session task in the trial envelope
+(40 min / 80 turns) even with zero contention — intrinsic per-turn latency (~4.4 min/turn, the
+door-charge shape from memory `nvidia-nim-serving-profiles`), not a load artifact. Its suite
+and needle capability are real; its session-carrier capability is the weak point. Combined
+with nemotron-3.5-super-vl's clean 1.0 pass (27 turns in 5.5 min), the quality-first ranking
+for the **session** chain changes: see Recommended ladder order.
