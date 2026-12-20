@@ -461,7 +461,11 @@ def test_consult_stub_parses_the_spool_format(tmp_path, monkeypatch):
     stubdir = tmp_path / "stub-bin"
     stubdir.mkdir()
     (stubdir / "joyia-keyswitch").write_text(
-        "#!/usr/bin/env python3\n"
+        # the interpreter RUNNING the tests, not `env python3`: under PATH=/usr/bin:/bin that is Apple's CLT
+        # shim, whose startup stretches past the hook's 5 s consult limit when a gate runs 12 workers at
+        # load ~30; a timed-out consult fails open and creates a takeover package (failed 2 gate runs,
+        # passed solo, 2026-12-20). The stub tests the spool FORMAT, not the interpreter lookup
+        "#!" + sys.executable + "\n"
         "import json, sys\n"
         "text = open(sys.argv[-1], encoding='utf-8').read()\n"
         "if text.startswith('#fa-endpoint'):\n"
