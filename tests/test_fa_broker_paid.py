@@ -170,8 +170,9 @@ def test_credentials_never_leave_and_exactly_one_is_added_under_the_scheme_it_ar
     for kept in ("anthropic-beta", "x-app", "x-claude-code-session-id", "accept-encoding"):
         assert kept in low, f"{kept} must survive: the paid wire is Default's wire except host and credential"
     assert "BROKER-KEY" not in json.dumps(out) and "PLANTED-BROKER" not in json.dumps(out)
+    assert low["accept-encoding"] == "identity", "a compressed stream would hide its usage from the ledger tap"
     out2 = fbp.upstream_headers({"x-api-key": "BROKER-KEY"}, "PAID-KEY")
-    assert {k.lower(): v for k, v in out2.items()} == {"x-api-key": "PAID-KEY"}
+    assert {k.lower(): v for k, v in out2.items()} == {"x-api-key": "PAID-KEY", "accept-encoding": "identity"}
 
 
 def test_a_paid_request_streams_through_byte_identical_and_unrotated():

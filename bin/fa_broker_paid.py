@@ -100,6 +100,11 @@ def upstream_headers(inbound: Mapping[str, str], key: str) -> dict:
     bearer = any(str(k).lower() == "authorization" and str(v).lower().startswith("bearer ")
                  for k, v in inbound.items())
     out = {k: v for k, v in scrub_upstream_headers(inbound).items() if str(k).lower() not in _HOP_BY_HOP}
+    # httpx would add `gzip, deflate` itself: a compressed stream hides its usage from the ledger tap, and the
+    # shipped LiteLLM path sent none either. Identity is always acceptable to the client.
+    for k in [k for k in out if str(k).lower() == "accept-encoding"]:
+        del out[k]
+    out["accept-encoding"] = "identity"
     if bearer:
         out["authorization"] = f"Bearer {key}"
     else:
