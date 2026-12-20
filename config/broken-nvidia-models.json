@@ -72,7 +72,7 @@
       "reason": "HTTP 410 Gone: NVIDIA retired the model — \"reached its end of life on 2026-10-28T08:00:00Z\" (session error quoted by the user, 2026-10-31). Live catalog check 2026-10-31 (remote-session.sh --models nvidia-mistral-large4, GET only): z-ai/glm-5.3 no longer listed; only z-ai/glm-5.3-flash remains.",
       "status": "broken",
       "failure_mode": "end_of_life",
-      "evidence": "410 detail 2026-10-31; catalog GET 2026-10-31 confirms absence. Use nvidia-mistral-large4 (Mistral Large 4, Le Chonk) or nvidia-glm53 (Flash). The former nvidia-glm53-full-thinking alias was removed with the 2026-11-02 one-entry-per-model dedup."
+      "evidence": "410 detail 2026-10-31; catalog GET 2026-10-31 confirms absence. Use nvidia-glm53 (Flash) or nvidia-step5-preview (Mistral Large 4 was retired 2026-12-15). The former nvidia-glm53-full-thinking alias was removed with the 2026-11-02 one-entry-per-model dedup."
     },
     {
       "model_id": "deepseek-ai/deepseek-v4.1-flash",
