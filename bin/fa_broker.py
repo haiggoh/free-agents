@@ -29,7 +29,8 @@ $FA_BROKER_STATE_DIR (default ~/.local/state/free-agents/broker).
 Env vars: FA_BROKER_STATE_DIR, FA_BROKER_LITELLM_CMD (test stub), FA_BROKER_HOTSWAP
 (local-route preparation script), FA_BROKER_CATALOG, FA_BROKER_DEFAULT_ENTRY,
 FA_BROKER_CONFIG_LIBRARY, FA_BROKER_PORT_MIN / FA_BROKER_PORT_MAX (forbidden band, default
-4141/4190), FA_BROKER_HELPER (credential helper, default joyia-keyswitch-helper; a missing
+4141/4190), FA_BROKER_KEY_TTL_S (paid-lane key cache, default 60, 5-300; invalid aborts with exit 2), FA_BROKER_KEYSWITCH
+(joyia-keyswitch for rotate-and-retry; set but not executable aborts with exit 2), FA_BROKER_HELPER (credential helper, default joyia-keyswitch-helper; a missing
 or failing helper aborts start with exit 2), FA_BROKER_READY_S (seconds start waits for the
 proxy, default 180; invalid aborts with exit 2), FA_BROKER_STOP_GRACE_S (seconds stop waits
 after SIGTERM before SIGKILL, default 5; invalid aborts with exit 2), LA_API_KEYS_DIR
