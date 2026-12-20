@@ -442,9 +442,10 @@ def test_no_launch_time_name(tmp_path, monkeypatch):
     assert ft.main(["auto", pkg.takeover_id]) == 0
     argv = win_argv(sink)
     assert not any(a in ("-n", "--name") for a in argv)
-    r = subprocess.run(["git", "-C", str(REPO), "diff", "--quiet", "origin/main", "--",
-                        "hooks/session-title-prefix.py"], capture_output=True)
-    assert r.returncode == 0, "hooks/session-title-prefix.py must stay byte-identical to origin/main"
+    # 0.92.0: a "title hook byte-identical to origin/main" assertion used to live here. It was
+    # the takeover PR's own scope guard: it can never fail on main and it fails every later
+    # branch that legitimately edits the hook (0.92.0 added the swap relabel). The behaviour
+    # it protected, no launch-time name, is the argv assertion above.
 
 
 # --- D11: launch.json records the ACTUAL model from the successor's marker ----------
