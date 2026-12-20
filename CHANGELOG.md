@@ -1,5 +1,6 @@
 # Changelog
 
+## [0.88.4] — 2026-12-19 — the serve=prism lane: vocabulary pin + the hotswap branch
 ## [0.88.3] — 2026-12-18 — PrismML hardening: the review's five Highs + mediums
 
 ### Fixed — the PrismML manager no longer carries the five review findings
