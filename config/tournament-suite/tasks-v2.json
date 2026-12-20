@@ -640,7 +640,7 @@
     "Harbor archive vault code was rotated to 6405 on 2024-03-02.",
     "An expired rotation note lists 1123, which no longer applies."
    ],
-   "question": "What is the current vault code for the Harbor archive?"
+   "question": "What is the current vault code for the Harbor archive?\n\nEnd your reply with a final line of the form ANSWER: <answer>."
   }
  },
  {
@@ -649,16 +649,18 @@
   "difficulty": "medium",
   "grader": {
    "type": "exact",
-   "expected": "Raman"
+   "expected": "4272"
   },
   "generate": {
    "ctx_tokens": 16384,
-   "seed": 12,
+   "seed": 22,
    "needles": [
-    "Ticket QX-100 was reassigned from the Cinder team to the Anand team.",
-    "The Anand team's on-call lead this week is Priya Raman."
+    "Shard Alder reported 1284 dropped packets in this week's report.",
+    "Shard Birch reported 937 dropped packets in this week's report.",
+    "Shard Dogwood reported 500 dropped packets in last month's report, which is archived.",
+    "Shard Cedar reported 2051 dropped packets in this week's report."
    ],
-   "question": "Who is the on-call lead this week for the team that now owns ticket QX-100?"
+   "question": "What is the total number of dropped packets reported in this week's report by the three shards Alder, Birch and Cedar?\n\nEnd your reply with a final line of the form ANSWER: <answer>."
   }
  },
  {
@@ -678,7 +680,7 @@
     "Batch C approved quantity is 77.",
     "Batch D approved quantity is 43."
    ],
-   "question": "What is the total approved quantity across batches A, B, C and D?"
+   "question": "What is the total approved quantity across batches A, B, C and D?\n\nEnd your reply with a final line of the form ANSWER: <answer>."
   }
  },
  {
@@ -697,7 +699,7 @@
     "Rule R-22 doubles the default TTL from 15 to 30 minutes only when peak_hour is true.",
     "The current time is 11:20 UTC on a Wednesday."
    ],
-   "question": "What is the effective TTL in minutes for cluster FJORD right now?"
+   "question": "What is the effective TTL in minutes for cluster FJORD right now?\n\nEnd your reply with a final line of the form ANSWER: <answer>."
   }
  },
  {
@@ -714,7 +716,7 @@
   "id": "reason-02",
   "category": "reason",
   "difficulty": "medium",
-  "prompt": "An order is priced in whole cents:\n- 3 units at 1999 cents each\n- 2 units at 950 cents each\n- shipping is 599 cents\n\nApply rules in this exact order:\n1. AUTO10: if the merchandise subtotal is at least 5000 cents, subtract 10 percent of that subtotal, rounded down to the nearest cent.\n2. SHIPFREE: set shipping to 0 but add a handling fee of 249 cents.\n3. LOYALTY5: subtract 500 cents after discounts and before tax.\n4. Tax: add 8.25 percent of the taxed base, rounded half up to the nearest cent.\n\nWhat is the final total in cents?\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
+  "prompt": "An order is priced in whole cents:\n- 3 units at 1999 cents each\n- 2 units at 950 cents each\n- shipping is 599 cents\n\nApply rules in this exact order:\n1. AUTO10: if the merchandise subtotal is at least 5000 cents, subtract 10 percent of that subtotal, rounded down to the nearest cent.\n2. SHIPFREE: set shipping to 0 but add a handling fee of 249 cents.\n3. LOYALTY5: subtract 500 cents after discounts and before tax.\n4. Tax: add 8.25 percent of the running total after steps 1-3 (everything charged so far: the discounted merchandise plus the handling fee, minus the loyalty credit), rounded half up to the nearest cent.\n\nWhat is the final total in cents?\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
   "grader": {
    "type": "exact",
    "expected": "7423"
@@ -724,10 +726,10 @@
   "id": "reason-03",
   "category": "reason",
   "difficulty": "hard",
-  "prompt": "Consider a pebble-collection game on this directed acyclic graph. A path must start at Vertex 1 and end at Vertex 7. Vertex values are:\n1: 3, edges to 2 and 3\n2: -2, edges to 4 and 5\n3: 4, edges to 5 and 6\n4: 6, edge to 7\n5: -1, edge to 7\n6: 2, edge to 7\n7: 5, sink\n\nA path score is the sum of vertex values visited. On any path, you may double the value of at most ONE positive vertex you visit, including the final vertex. Negative vertices cannot be doubled. You may also choose to double nothing.\n\nSpecial gate rule: if a path visits Vertex 3, then Vertex 4 is quarantined and cannot be visited.\n\nWhat is the maximum possible path score?\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
+  "prompt": "Seven jobs each have a start time, an end time and a reward:\nA: start 3, end 5, reward 8\nB: start 3, end 6, reward 8\nC: start 5, end 8, reward 7\nD: start 7, end 10, reward 5\nE: start 8, end 11, reward 9\nF: start 9, end 12, reward 7\nG: start 12, end 14, reward 3\n\nYou choose a set of jobs and do them in time order. Rules:\n1. Two chosen jobs may not overlap; a job may start exactly when the previous chosen job ends.\n2. Switching cost: if a chosen job starts less than 2 time units after the previous chosen job ended, subtract 3 from the total for that job (a job that starts exactly when the previous one ends has a gap of 0). The first chosen job has no switching cost.\n3. You may double the reward of at most one chosen job, or double none.\n\nWhat is the maximum possible total (rewards, after any doubling, minus switching costs)?\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
   "grader": {
    "type": "exact",
-   "expected": "19"
+   "expected": "27"
   }
  },
  {

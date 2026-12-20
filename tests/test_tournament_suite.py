@@ -447,10 +447,11 @@ def test_fa_pytest_python_explicit_override_invalid_aborts_loudly(monkeypatch, t
 
 # --- the FROZEN v2 suite (frozen 2026-12-19 by the takeover session; pinned here by the source session's review) ---
 TASKS_V2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "tournament-suite", "tasks-v2.json")
-FROZEN_SHA_V2 = "b95a7b17d408c2ff6ccca8c1a3e58e57535d9b6de82b7edb5d2d1222dc23976b"
-# Reason keys RECOMPUTED BY HAND by the reviewer (not read from the file): deck ops -> 8; cart rules -> 7423 (assumes the
-# handling fee is taxed — the prompt never defines "the taxed base"); DAG best path with one doubling -> 19; stack checksum -> 296.
-V2_REASON_KEYS = {"reason-01": "8", "reason-02": "7423", "reason-03": "19", "reason-04": "296"}
+FROZEN_SHA_V2 = "19d43bdb56c3b829ad0425e35095aac4e742de508de426326c007f573b437520"   # 2026-12-20: was b95a7b17 (see below)
+# Reason keys computed independently of the file (the first two by the reviewer by hand, the others by brute force in the
+# tests below): deck ops -> 8; cart rules -> 7423 (the prompt NOW defines the tax base: the running total after steps 1-3);
+# job selection (replaced reason-03, the v1-duplicate DAG whose gate rule was inert) -> 27; stack checksum -> 296.
+V2_REASON_KEYS = {"reason-01": "8", "reason-02": "7423", "reason-03": "27", "reason-04": "296"}
 
 
 def test_frozen_v2_task_file_shape_and_sha():
@@ -470,3 +471,103 @@ def test_v2_reason_keys_match_the_independently_recomputed_answers():
         t = by[tid]
         assert t["grader"]["expected"] == key, tid
         assert ts.grade(t, f"ANSWER: {key}") == (1.0, "ok") and ts.grade(t, "ANSWER: 0")[0] == 0.0, tid
+
+
+# --- the 2026-12-20 v2 fixes: each guard below failed on the b95a7b17 file (see the commit message) -------------------------
+def _v2():
+    return {t["id"]: t for t in json.load(open(TASKS_V2))}
+
+
+def _rendered(t):
+    return t.get("prompt") or ts.build_longctx_prompt(t["generate"])
+
+
+def test_every_exact_graded_task_asks_for_an_answer_line():
+    # `exact` reads only an `ANSWER:` line. All four v2 longctx prompts never asked for one, so a correct reply scored
+    # parse-error: the whole category could not have measured anything.
+    for path in (TASKS_V2, TASKS):
+        for t in json.load(open(path)):
+            if t["grader"]["type"] == "exact":
+                assert "ANSWER:" in _rendered(t), (os.path.basename(path), t["id"])
+
+
+def test_v2_reason_02_defines_its_tax_base_and_the_key_follows_it():
+    t = _v2()["reason-02"]
+    assert "taxed base" not in t["prompt"] and "running total after steps 1-3" in t["prompt"]
+    merch = 3 * 1999 + 2 * 950                                            # 7897
+    after_auto10 = merch - (merch * 10 // 100 if merch >= 5000 else 0)    # 10 percent rounded DOWN
+    running = after_auto10 + 249 - 500                                    # SHIPFREE: shipping 0, handling 249; LOYALTY5
+    tax = (running * 825 + 5000) // 10000                                 # 8.25 percent, rounded half up
+    assert str(running + tax) == t["grader"]["expected"] == "7423"
+
+
+def _best_job_total(jobs, penalty=True, double=True, touching_ok=True, gap=2):
+    import itertools
+    best = 0
+    for r in range(len(jobs) + 1):
+        for sub in itertools.combinations(sorted(jobs, key=lambda j: j[1]), r):
+            ok, total = True, 0
+            for k, (s, e, w) in enumerate(sub):
+                if k:
+                    pe = sub[k - 1][1]
+                    if (s < pe) if touching_ok else (s <= pe):
+                        ok = False
+                        break
+                    if penalty and s - pe < gap:
+                        total -= 3
+                total += w
+            if ok:
+                best = max(best, total + (max((w for _s, _e, w in sub), default=0) if double else 0))
+    return best
+
+
+def test_v2_reason_03_key_is_brute_forced_from_its_own_prompt_and_every_rule_matters():
+    import re
+    t = _v2()["reason-03"]
+    jobs = [(int(s), int(e), int(w)) for s, e, w in
+            re.findall(r"^[A-G]: start (\d+), end (\d+), reward (\d+)$", t["prompt"], re.M)]
+    assert len(jobs) == 7
+    key = _best_job_total(jobs)
+    assert str(key) == t["grader"]["expected"] == "27"
+    # each rule is load-bearing: ignoring or loosening any one gives a DIFFERENT answer (the old gate rule was inert)
+    variants = {_best_job_total(jobs, penalty=False), _best_job_total(jobs, double=False),
+                _best_job_total(jobs, touching_ok=False), _best_job_total(jobs, gap=1)}
+    assert key not in variants and len(variants) == 4
+
+
+def test_v2_longctx_02_key_is_the_sum_of_this_weeks_needles_and_the_decoy_would_change_it():
+    import re
+    t = _v2()["longctx-02"]
+    needles = t["generate"]["needles"]
+    this_week = [int(re.search(r"reported (\d+) dropped", n).group(1)) for n in needles if "this week's report" in n]
+    everything = [int(re.search(r"reported (\d+) dropped", n).group(1)) for n in needles]
+    assert len(this_week) == 3 and str(sum(this_week)) == t["grader"]["expected"] == "4272"
+    assert sum(everything) != sum(this_week)                               # the archived-report decoy is a real trap
+
+
+def test_v2_is_not_a_near_duplicate_of_v1():
+    import re
+    def toks(x):
+        return set(re.findall(r"[a-z0-9]+", x.lower()))
+    def text(t):   # whole-prompt similarity is dominated by shared filler words, so compare what the task is ABOUT
+        g = t.get("generate")
+        return (" ".join(g["needles"]) + " " + g["question"]) if g else t["prompt"]
+    v1 = json.load(open(TASKS))
+    for a in json.load(open(TASKS_V2)):
+        for b in (b for b in v1 if b["category"] == a["category"]):
+            A, B = toks(text(a)), toks(text(b))
+            assert len(A & B) / len(A | B) < 0.5, (a["id"], b["id"])      # was 0.66 (longctx-02) and 0.57 (reason-03)
+
+
+def test_v2_graders_take_their_own_key_and_refuse_a_wrong_answer():
+    for t in json.load(open(TASKS_V2)):
+        g = t["grader"]
+        if g["type"] == "exact":
+            assert ts.grade(t, f"ANSWER: {g['expected']}") == (1.0, "ok") and ts.grade(t, "ANSWER: nope")[0] == 0.0, t["id"]
+        elif g["type"] == "contains":
+            assert ts.grade(t, " ".join(g["expected"]))[0] == 1.0 and ts.grade(t, "nothing relevant")[0] == 0.0, t["id"]
+        elif g["type"] == "json_exact":
+            assert ts.grade(t, json.dumps(g["expected"]))[0] == 1.0 and ts.grade(t, "{}")[0] < 1.0, t["id"]
+        elif g["type"] == "tool_chain":
+            ok_text = " ".join(g.get("final_answer_contains", []))
+            assert ts.grade(t, ok_text, g["expected_calls"])[0] == 1.0 and ts.grade(t, "", [])[0] == 0.0, t["id"]
