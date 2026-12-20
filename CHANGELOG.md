@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.91.3] — 2026-12-20 — the serve=prism lane: vocabulary pin + the hotswap branch
+## [0.92.1] — 2026-12-21 — the serve=prism lane: vocabulary pin + the hotswap branch
 
 ### Added — the PrismML engine's serve lane (plan M3, final third)
 
@@ -16,6 +16,7 @@
   "serve='prism', which is not a backend") + 17 branch checks; both guards mutation-drilled
   red (the first -kvu drill "passed" spuriously — the drill's own comment self-matched the
   assertion's substring; re-drilled clean).
+
 ## [Unreleased]
 
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
