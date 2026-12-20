@@ -19,11 +19,11 @@ Rows in measured order. The five 1.000 entries are TIED AT THE CEILING — this 
 | 12 | kat-6bit-xl-think | 0.95 | 1.0 | 1.0 | 1.0 | 1.0 | 0.75 | 77.1 | 12.5 | 12.7 | 150.0 | wrong=1 |
 | 13 | qwen38-27b-think | 0.95 | 0.75 | 1.0 | 1.0 | 1.0 | 1.0 | 31.6 | 47.4 | 16.3 | 2788.0 | truncated=1 |
 | 14 | qwen36-35b-a3b | 0.95 | 1.0 | 0.75 | 1.0 | 1.0 | 1.0 | 74.5 | 208.0 | 8.0 | 155.0 | wrong=1 |
-| 15 | qwen-agentworld-think | 0.933 | 0.9167 | 0.75 | 1.0 | 1.0 | 1.0 | 165.8 | 28.8 | 8.3 | 524.0 | wrong=2 |
-| 16 | qwen36-35b-a3b-text | 0.933 | 0.9167 | 0.75 | 1.0 | 1.0 | 1.0 | 83.8 | 103.3 | 8.3 | 152.0 | wrong=2 |
-| 17 | ternary-bonsai-27b-think | 0.9 | 1.0 | 1.0 | 1.0 | 1.0 | 0.5 | 13.3 | 8.3 | 8.7 | 5670.0 | runtime-error=1,truncated=1 |
-| 18 | qwen-agentworld | 0.9 | 0.75 | 0.75 | 1.0 | 1.0 | 1.0 | 117.9 | 12.4 | 8.3 | 97.0 | wrong=2 |
-| 19 | qwen-3.6-27b-think | 0.9 | 0.75 | 1.0 | 1.0 | 1.0 | 0.75 | 14.5 | 288.5 | 25.8 | 7702.0 | runtime-error=2 |
+| 15 | qwen-3.6-27b-think | 0.95 | 0.75 | 1.0 | 1.0 | 1.0 | 1.0 | 14.5 | 288.5 | 25.8 | 7702.0 | truncated=1 |
+| 16 | qwen-agentworld-think | 0.933 | 0.9167 | 0.75 | 1.0 | 1.0 | 1.0 | 165.8 | 28.8 | 8.3 | 524.0 | wrong=2 |
+| 17 | qwen36-35b-a3b-text | 0.933 | 0.9167 | 0.75 | 1.0 | 1.0 | 1.0 | 83.8 | 103.3 | 8.3 | 152.0 | wrong=2 |
+| 18 | ternary-bonsai-27b-think | 0.9 | 1.0 | 1.0 | 1.0 | 1.0 | 0.5 | 13.3 | 8.3 | 8.7 | 5670.0 | truncated=2 |
+| 19 | qwen-agentworld | 0.9 | 0.75 | 0.75 | 1.0 | 1.0 | 1.0 | 117.9 | 12.4 | 8.3 | 97.0 | wrong=2 |
 | 20 | qwen3-next-80b-think | 0.867 | 0.7083 | 0.625 | 1.0 | 1.0 | 1.0 | 71.9 | 57.9 | 12.8 | 3665.0 | truncated=4,wrong=1 |
 | 21 | qwen36-35b-a3b-text-think | 0.85 | 0.75 | 0.75 | 1.0 | 1.0 | 0.75 | 164.1 | 12.4 | 8.3 | 1319.0 | truncated=2,wrong=1 |
 | 22 | qwen36-35b-a3b-think | 0.85 | 0.5 | 0.75 | 1.0 | 1.0 | 1.0 | 156.5 | 13.2 | 8.0 | 1586.0 | truncated=2,wrong=1 |
@@ -38,8 +38,8 @@ Rows in measured order. The five 1.000 entries are TIED AT THE CEILING — this 
   score higher except possibly ornith-1.5 (0.958->1.000, one task) and qwen-agentworld (0.900->0.933); it was neutral for
   kat-coder-rapid and qwen4-ad4 (ceiling); kat-6bit-xl's plain and think rows each have exactly ONE wrong answer (different tasks).
   The five lower think scores (qwen38-27b 1.000->0.950, qwen36-35b-a3b 0.950->0.850, qwen36-text 0.933->0.850, ternary-bonsai
-  0.992->0.900, and 27b-think 0.900) are NOT wrong answers: every lost point is a task still `truncated` at the 49,152-token
-  rerun budget (3x the first cap) — the model had not finished — or a Rapid 504 (`runtime-error`, an infrastructure failure).
+  0.992->0.900, and 27b-think 0.900->0.950 after the 504 rerun) are NOT wrong answers: every lost point is a task still `truncated` at the 49,152-token
+  rerun budget (3x the first cap) — the model had not finished (the former Rapid-504 rows were Rapid's own 1800 s timeout, see below).
   So the finding is "these thinking runs do not terminate within 49K tokens on some code/reason tasks" (an operational cost),
   NOT "thinking lowers answer quality"; whether they would finish and be right with an unbounded budget is unmeasured.
 - Speed (tok/s) is NOT comparable across entries here: the perf probe's 1-minute load average ranged 2-4 (later entries) to
@@ -50,7 +50,13 @@ Rows in measured order. The five 1.000 entries are TIED AT THE CEILING — this 
   truncated (386, 34 and 378 recorded calls with only 2, 2 and 4 DISTINCT calls — identical-call loops, up to ~55K tokens); tools-02
   passed (ok, 21K tokens). tools-03 is marked `truncated` at only 4,005 tokens: that is a context/limit stop from the looping
   history, not the max_tokens cap.
-- 3 tasks are Rapid gateway 504s at 1800 s (27b-think code-03+reason-03, bonsai reason-04): runtime-error, UNPROVEN.
+- The 3 former `runtime-error` rows (27b-think code-03+reason-03, bonsai reason-04) were Rapid's OWN `--timeout` default of
+  1800 s: HTTP 504 at exactly 1800 s with 0 tokens, whatever the client timeout (3600 s did not help). Verified in
+  `rapid-mlx serve --help` (`--timeout`, default 1800) and by rerunning with `--timeout 5400` (fix `641b8075`; live process
+  confirmed). Rerun at 49,152 tokens / 5400 s, machine load NOT controlled (1-min load 8-10 at the end): reason-03 is now `ok`
+  (1.0, 30,029 tokens, 2031 s); 27b-think code-03 and bonsai reason-04 are `truncated` at the 49K cap (3518 s, 1937 s), i.e.
+  still unfinished, not wrong. 27b-think: reason 0.75->1.00, overall 0.90->0.95; bonsai-think stays 0.90 (reason-04 is now
+  `truncated`, not `runtime-error`). The earlier 504 results are kept as `superseded-504-merged-*.json` / `rerun504-*.json`.
 - 2 entries never loaded (agents-a1-kimi, plain+thinking): Rapid refuses the architecture (recorded FAILED_to_start).
 - Ceiling: 5 entries at 1.000 — the differentiating instrument is the harder suite (user-approved next step), not this run.
 
