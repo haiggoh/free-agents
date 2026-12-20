@@ -76,7 +76,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "35d2c7be5739dfce5d729e008c74e27474b2f125db855c92170ec1ad8a5dd2a1",
+    ".claude-plugin/plugin.json": "27b85a4cc0d555e2b3e868e02baf1b566332018351e09511fe0edf061baebc43",
     "door/fa-door": "7fc8a11dc110d035707b43531f0baa1204d5f02a32684592944b4df3c1c28dd0",
     "hooks/cloud-agent-intercept.py": "dcbbfdb15d840c5578b9cf7d7c386a895c1e5b4d2bfb8fac26ac7ce9c72c025f",
     "hooks/ensure-path-wrappers.sh": "596c9bd8dd44d57e337eb36ec819c009aab736339d1d09343c152cac6fe771cf",
@@ -91,7 +91,7 @@
     "hooks/read-pages-guard.py": "b83026eba0f623c87ca2cd0ff844f159629f5be4424414c2ce66459861ddd267",
     "hooks/reap-holders.sh": "5bd1c9eeb240fed21898517e62e9a243fbcc2869d18ace2bf69fe545de540542",
     "hooks/release-run-holders.py": "1c81b639aafc39ce7e2eda3ba84a6efb28792869177da86bf83d2c08e7089813",
-    "hooks/session-title-prefix.py": "6cc1c79242391db3e09d8910c6b6461dcdc0973f978a9e306c7a90938a4506f6",
+    "hooks/session-title-prefix.py": "a7f170da6b4978183372a3c76bee97ff148bd4d531eb473d452994db778c8b04",
     "hooks/superseded-notice.py": "b6057de762121155bf5d239202726ee1a73cec0d57d3095a3f4b7663045b5876",
     "hooks/transcript-identity.py": "2ce181688f6408debb8fd82c5c08eb17d56ea8403b4ebdacb15e38e53dad99f6",
     "lib/door/door-kit.json": "c90770be56fd3f2f2e69f3548fb4d5a4ff85088c87b60cb6c4d7c89fca6d4d7f",
@@ -109,7 +109,7 @@
     "skills/verify-delegated-work/SKILL.md": "84a75f05b51f8979639232afc153108a210470d2b2f8f6fdd687e7b8c031970e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "ee73c9b3ab2b2e3f8dbd4932e81e4136c5dba793",
+  "source_commit": "e746d3fde08168c8304ccb9075eb724424c617f8",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "2"
 }

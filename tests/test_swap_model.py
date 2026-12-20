@@ -311,6 +311,33 @@ class SwapModelTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"swapped :{port} to z-ai/glm-5.3-flash", r.stdout)
 
+    # ---- forensics (0.89.0): a respawn must not erase the log's history ----------------------
+
+    def test_a_swap_keeps_the_pre_swap_log_history_in_log_1(self):
+        """0.89.0: _spawn_proxy_on truncates proxy-<port>.log, so every swap erased the
+        evidence of what the old session did (the 2026-12-18 limiter-429 check lost it).
+        The old log is now appended to proxy-<port>.log.1 first; the live log still starts
+        fresh, because the 0.88.2 healthy check reads 'only startup lines' off it."""
+        port, _ = self.start_old_session()
+        self._session_line(port, 429)
+        marker = (self.rundir / f'proxy-{port}.log').read_text().strip().splitlines()[-1]
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        kept = (self.rundir / f'proxy-{port}.log.1').read_text()
+        self.assertIn(marker, kept)
+        self.assertNotIn(marker, (self.rundir / f'proxy-{port}.log').read_text())
+
+    def test_log_1_is_capped_to_the_last_20000_lines(self):
+        port, _ = self.start_old_session()
+        log = self.rundir / f'proxy-{port}.log'
+        log.write_text(''.join(f'old-{i}\n' for i in range(30000)))
+        r = self.swap(port, self.ALIAS_TO, force=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        kept = (self.rundir / f'proxy-{port}.log.1').read_text().splitlines()
+        self.assertLessEqual(len(kept), 20000)
+        self.assertIn('old-29999', kept)
+        self.assertNotIn('old-0', kept)
+
     # ---- the swap ------------------------------------------------------------------------
 
     def test_a_stalled_session_is_swapped_in_place(self):
@@ -353,6 +380,37 @@ class SwapModelTests(unittest.TestCase):
         os.kill(new_pid, 0)              # the new proxy owns the port now
         self.assertEqual(probe(port, master_key(
             (self.rundir / f'proxy-{port}.yaml').read_text())), 200)
+
+    def test_a_swap_writes_the_new_models_display_name_as_the_session_label(self):
+        """0.89.0: the title hook relabels a swapped session from proxy-<port>.label."""
+        port, _ = self.start_old_session()
+        self.age_log(port)
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        label = (self.rundir / f'proxy-{port}.label').read_text().strip()
+        self.assertIn("GLM 5.3", label)                        # the roster's readable name
+        self.assertNotIn("nvidia-", label)                     # never the provider alias
+
+    def test_a_fresh_session_on_a_reused_port_drops_the_previous_sessions_label(self):
+        """QC finding 2026-12-20: the label outlived its session, so a NEW session on a reused
+        port was titled with the previous session's swapped model (the label wins in the hook)."""
+        env = dict(self.env, LA_REMOTE_PROXY_PORT_MIN='47150', LA_REMOTE_PROXY_PORT_MAX='47150')
+        self.rundir.mkdir(exist_ok=True)
+        label = self.rundir / 'proxy-47150.label'
+        label.write_text('Previous Session Model')
+        r = sh(self.root, 'port="$(start_proxy nvidia nvidia/nemotron-3-ultra-550b-a55b false)" && echo "PORT=$port"', env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PORT=47150", r.stdout)
+        self.assertFalse(label.exists(), "a fresh launch must not inherit the old swap label")
+
+    def test_a_reverted_swap_leaves_no_label(self):
+        port, _ = self.start_old_session()
+        self.age_log(port)
+        (self.root / 'ctrl' / f'{port}.fail').write_text('500')
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertFalse((self.rundir / f'proxy-{port}.label').exists(),
+                         "the OLD model still serves: relabelling would lie")
 
     def test_a_failing_new_model_is_reverted(self):
         port, _ = self.start_old_session()

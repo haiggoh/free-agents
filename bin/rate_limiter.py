@@ -96,6 +96,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import fcntl
+import functools
 import itertools
 import json
 import os
@@ -463,6 +464,36 @@ def _stamp_parts(s) -> tuple:
         return float(s), "legacy"
     except (TypeError, ValueError):
         return 0.0, "legacy"
+
+
+EVENT_LOG_MAX_BYTES = 1_000_000
+
+
+def _log_429_event(fn):
+    """0.89.0: the state file keeps no history, so append one JSON line per note_429 to
+    <state>.429.jsonl (rotated to .1 past 1 MB). Best effort: a log failure never touches
+    the 429 path itself."""
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        info = fn(self, *args, **kwargs)
+        try:
+            log = Path(str(self.path) + ".429.jsonl")
+            try:
+                if log.stat().st_size > EVENT_LOG_MAX_BYTES:
+                    os.replace(log, str(log) + ".1")
+            except OSError:
+                pass  # absent, or another process rotated first: append regardless
+            line = json.dumps({"ts": self._clock(), "kind": info.get("kind", ""),
+                               "model": info.get("model", ""), "pause": info.get("pause"),
+                               "in_window": info.get("in_window"),
+                               "consecutive_429s": info.get("consecutive_429s"),
+                               "owner": _owner()})
+            with open(log, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except Exception:  # noqa: BLE001 - best effort: a log failure must never reach the 429 path
+            pass
+        return info
+    return wrapper
 
 
 class RateLimitTimeout(Exception):
@@ -946,6 +977,7 @@ class SmoothTokenBucket(_GrantLoopMixin):
         fcntl.flock(fd, fcntl.LOCK_EX)
         return fd
 
+    @_log_429_event
     def note_429(self, retry_after: float | None = None, hidden_attempts: int = 0,
                  model: str | None = None) -> dict:
         """Record an upstream 429, CLASSIFIED like SlidingWindowLimiter.note_429 (0.40.0):
@@ -1379,6 +1411,7 @@ class SlidingWindowLimiter(_GrantLoopMixin):
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
+    @_log_429_event
     def note_429(self, retry_after: float | None = None, hidden_attempts: int = 0,
                  model: str | None = None) -> dict:
         """Record an upstream 429, CLASSIFIED (0.40.0):

@@ -22,6 +22,7 @@ Environment variables (set by launchers):
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -35,12 +36,27 @@ SEP = " · "                      # between our prefix and Claude Code's own nam
 LAUNCHER_EMOJIS = ["🦾", "📡", "☁️", "❓"]
 
 
+def swap_label():
+    """0.89.0: --swap-model writes the new model's readable name to <rundir>/proxy-<port>.label;
+    the session's env still names the LAUNCH model, so the label wins. Port from
+    ANTHROPIC_BASE_URL, rundir as midstream-nudge.py finds it. '' when there is none."""
+    m = re.search(r":(\d+)(?:/|$)", os.environ.get("ANTHROPIC_BASE_URL", ""))
+    if not m:
+        return ""
+    rundir = os.environ.get("LA_REMOTE_RUNDIR") or os.path.join(
+        os.environ.get("TMPDIR", "/tmp"), "local-agents-remote")
+    try:
+        return (Path(rundir) / f"proxy-{m.group(1)}.label").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def get_prefix():
     """Get the session title prefix from environment: the launcher emoji and the readable
     model name (LA_SESSION_TITLE_MODEL), falling back to the alias for launchers that do not
     export one."""
     emoji = os.environ.get("LA_SESSION_KIND_EMOJI", "")
-    model_alias = (os.environ.get("LA_SESSION_TITLE_MODEL", "")
+    model_alias = (swap_label() or os.environ.get("LA_SESSION_TITLE_MODEL", "")
                    or os.environ.get("MODEL_ALIAS", ""))
     if emoji and model_alias:
         return f"{emoji} {model_alias}"
