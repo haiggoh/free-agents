@@ -636,7 +636,11 @@ def test_ctrl_c_during_the_readiness_wait_aborts_cleanly_without_a_traceback(tmp
     env = base_env(tmp_path)
     env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "hangs"))
     env["FA_BROKER_READY_S"] = "120"
-    starter = subprocess.Popen([str(BROKER), "start", "--port", "0"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    # A background job of a NON-INTERACTIVE shell (a ship gate, nohup, `&` in a script) starts with SIGINT IGNORED, and
+    # Python then never installs its Ctrl-C handler: the SIGINT below did nothing and `start` waited out the timeout
+    # (failed the 0.90.0 ship gate, passed everywhere else). The test owns the signal disposition it depends on.
+    starter = subprocess.Popen([str(BROKER), "start", "--port", "0"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     try:
         deadline = time.time() + 40
         while not (tmp_path / "state" / "state.json").exists() and time.time() < deadline:

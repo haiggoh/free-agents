@@ -68,6 +68,7 @@ if __package__ in (None, ""):
 from fa_broker_admission import admit, count_tokens_reply  # noqa: E402
 from fa_broker_binding import Binder  # noqa: E402
 import fa_broker_paid as fbp  # noqa: E402
+import fa_tls  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
 from fa_broker_routes import Route, load_routes, route_name  # noqa: E402
 from fa_broker_security import check_inbound  # noqa: E402
@@ -685,7 +686,10 @@ class BrokerHooks(CustomLogger):  # wired via callbacks: [fa_broker.broker_hooks
             self._paid_rt = {
                 "key": fbp.PaidKey(rt["helper"], rt["key_ttl_s"]),
                 "lock": asyncio.Lock(),
-                "client": httpx.AsyncClient(timeout=httpx.Timeout(None, connect=15.0), follow_redirects=False),
+                # the repo's one TLS context (truststore when importable): the gateway sits behind corporate TLS
+                # inspection, and httpx's own bundle would not trust it (policy test: test_fa_tls_0540)
+                "client": httpx.AsyncClient(timeout=httpx.Timeout(None, connect=15.0), follow_redirects=False,
+                                            verify=fa_tls.client_context()),
                 "rotate": (lambda text: fbp.rotate_via_keyswitch(ks, text)) if ks else None,
                 "base": str(rt["paid_base_url"]).rstrip("/"),
             }

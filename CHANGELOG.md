@@ -43,6 +43,17 @@ injection, streaming resources, fall-through): four "none found", two real findi
 An earlier self-review also found that httpx's default `Accept-Encoding: gzip` would have hidden token usage from
 the ledger tap; the paid wire now pins `identity`.
 
+### Found by the ship gate (fixed before this release)
+- **TLS policy.** The repo rule "every network call goes through `fa_tls`" flagged the broker: its loopback
+  readiness probe (an unmerged-branch addition that had never met this test) is now an explicit loopback allow-list
+  entry, and the paid lane's HTTPS `httpx` client uses `fa_tls.client_context()` (truststore) like every other
+  caller. `tests/test_fa_tls_0540.py` now also scans for `httpx` clients, so the next one cannot slip past.
+- **`test_ctrl_c_during_the_readiness_wait...` depended on an ambient signal disposition.** A background job of a
+  non-interactive shell starts with SIGINT ignored, Python then never installs its Ctrl-C handler, and the test hung
+  for its 60 s timeout (it passed everywhere except the gate). The test now sets SIGINT to default for its child.
+- **A ledger test counted another test's late row** (LiteLLM writes a free request's row after the response):
+  it now waits for a quiet ledger before taking its `before` mark.
+
 ### Not done / not verified
 - **Not exercised against the real JoyIA gateway or inside Desktop** (that is the attended step C6: it restarts
   Desktop once). *Assumed* until then: a budget refusal arrives as HTTP 422 before the first byte and costs $0.

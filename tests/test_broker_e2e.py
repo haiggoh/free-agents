@@ -311,9 +311,24 @@ def new_rows(b: dict, before: int, n: int, timeout: float = 20.0) -> list[dict]:
     return rows(b["ledger"])[before:]
 
 
+def settled_len(b: dict, quiet: float = 1.5, timeout: float = 20.0) -> int:
+    """Ledger length once nothing has been appended for `quiet` seconds. LiteLLM's success callback writes a free
+    request's row AFTER the response, so a test that takes its `before` mark right after another test's request
+    would otherwise count that test's late row as its own (seen under xdist on a busy box)."""
+    last, since, end = len(rows(b["ledger"])), time.time(), time.time() + timeout
+    while time.time() < end:
+        time.sleep(0.25)
+        now = len(rows(b["ledger"]))
+        if now != last:
+            last, since = now, time.time()
+        elif time.time() - since >= quiet:
+            break
+    return last
+
+
 def test_ledger_has_exactly_one_row_per_request_with_the_right_served_by(broker):
     # self-contained (a delta of this test's own requests), so it passes alone and in any order
-    before = len(rows(broker["ledger"]))
+    before = settled_len(broker)
     big = {"messages": [{"role": "user", "content": "x" * 20000}]}
     assert post(broker, "validation")[0] == 200  # free
     assert post(broker, "validation_paid")[0] == 200  # paid
