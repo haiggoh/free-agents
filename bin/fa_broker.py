@@ -47,6 +47,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -136,10 +137,16 @@ def _prepare_local_routes(catalog: Mapping, routes: list[Route]) -> list[str]:
     return warnings
 
 
-def _write_config(state: Path, routes: list[Route], paid_base_url: str) -> Path:
+def _write_config(state: Path, routes: list[Route]) -> Path:
+    """LiteLLM's config carries the FREE routes only. Paid traffic goes through the broker's own passthrough
+    (fa_broker_paid.py, 0.90.0): LiteLLM dropped Default's headers, fixed the JoyIA key at start (D8) and cannot
+    retry, so a paid model name that reaches LiteLLM finds no deployment and fails closed — and the JoyIA key
+    never enters the LiteLLM process at all."""
     cfg = state / "config.yaml"
     lines = ["model_list:"]
     for r in routes:
+        if r.kind != "free":
+            continue
         lines.append(f"  - model_name: {r.name}")
         lines.append("    litellm_params:")
         if r.kind == "free" and r.upstream.startswith("http"):
@@ -151,10 +158,6 @@ def _write_config(state: Path, routes: list[Route], paid_base_url: str) -> Path:
             lines.append(f"      model: {r.upstream}")
             provider = r.upstream.split("/", 1)[0].upper()
             lines.append(f"      api_key: os.environ/{provider}_API_KEY")
-        else:
-            lines.append(f"      model: anthropic/{r.name}")
-            lines.append(f"      api_base: {paid_base_url}")
-            lines.append("      api_key: os.environ/JOYIA_DESKTOP_KEY")
     lines += [
         "litellm_settings:",
         "  drop_params: true",
@@ -172,23 +175,57 @@ def _write_config(state: Path, routes: list[Route], paid_base_url: str) -> Path:
     return cfg
 
 
-def _joyia_key_env() -> dict:
-    """Child env gets the JoyIA desktop key from the helper (value never printed/logged)."""
+def _provider_env() -> dict:
+    """Child env for LiteLLM: the FREE providers' keys. The JoyIA key is deliberately NOT here (0.90.0)."""
     env = dict(os.environ)
-    helper = os.environ.get("FA_BROKER_HELPER", "joyia-keyswitch-helper")
-    try:
-        proc = subprocess.run([helper, "desktop"], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError(f"credential helper {helper!r} could not run ({exc.__class__.__name__}); set FA_BROKER_HELPER") from exc
-    if proc.returncode != 0 or not proc.stdout.strip():
-        raise RuntimeError(f"credential helper {helper!r} failed (exit {proc.returncode}) or printed nothing")
-    env["JOYIA_DESKTOP_KEY"] = proc.stdout.strip()
     keys_dir = Path(os.environ.get("LA_API_KEYS_DIR") or Path.home() / ".api_keys")  # the repo-wide override
     for r_provider in ("NVIDIA", "GEMINI", "GROQ", "MISTRAL"):
         keyfile = keys_dir / r_provider.lower()
         if keyfile.exists():
             env[f"{r_provider}_API_KEY"] = keyfile.read_text().strip()
     return env
+
+
+def _paid_helper_argv() -> list:
+    return [os.environ.get("FA_BROKER_HELPER", "joyia-keyswitch-helper"), "desktop"]
+
+
+def _check_paid_helper() -> None:
+    """Fail BEFORE anything is prepared when the credential helper cannot answer (the value is dropped,
+    never printed). The paid lane asks it again per request (PaidKey, 60 s cache)."""
+    helper = _paid_helper_argv()[0]
+    try:
+        proc = subprocess.run([helper, "desktop"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"credential helper {helper!r} could not run ({exc.__class__.__name__}); set FA_BROKER_HELPER") from exc
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise RuntimeError(f"credential helper {helper!r} failed (exit {proc.returncode}) or printed nothing")
+
+
+def _key_ttl_s() -> float:
+    raw = _env_explicit("FA_BROKER_KEY_TTL_S")
+    if raw is None:
+        return 60.0
+    try:
+        ttl = float(raw)
+    except ValueError:
+        ttl = float("nan")
+    if not 5.0 <= ttl <= 300.0:
+        raise ConfigError(f"FA_BROKER_KEY_TTL_S must be a number of seconds between 5 and 300, got {raw!r}")
+    return ttl
+
+
+def _keyswitch_bin():
+    """joyia-keyswitch for the paid lane's rotate-and-retry: FA_BROKER_KEYSWITCH (set but not executable
+    aborts), else PATH, else ~/.local/bin; None = no retry (a refusal then reaches Desktop unchanged)."""
+    override = _env_explicit("FA_BROKER_KEYSWITCH")
+    if override is not None:
+        if not (os.path.isfile(override) and os.access(override, os.X_OK)):
+            raise ConfigError(f"FA_BROKER_KEYSWITCH={override!r} is not an executable file")
+        return override
+    found = shutil.which("joyia-keyswitch")
+    local = Path.home() / ".local" / "bin" / "joyia-keyswitch"
+    return found or (str(local) if local.is_file() and os.access(local, os.X_OK) else None)
 
 
 def _env_explicit(name: str):
@@ -410,7 +447,10 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(f"fa-broker: port {port} is already in use; stop what holds it or pass --port N", file=sys.stderr)
         return 1
     try:  # validate EVERYTHING before anything is prepared or written: no half-started broker, no leaked credential
-        child_env = _joyia_key_env()
+        key_ttl = _key_ttl_s()
+        _check_paid_helper()
+        child_env = _provider_env()
+        keyswitch_bin = _keyswitch_bin()
         _, default_entry = load_default_entry(args.default)
         paid_base = paid_gateway_url(default_entry)
         catalog = _load_catalog(args.catalog)
@@ -421,7 +461,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         return 2
     routes = load_routes(catalog)
     warnings = _prepare_local_routes(catalog, routes)
-    cfg = _write_config(state, routes, paid_base)
+    cfg = _write_config(state, routes)
     free_routes = [r for r in routes if r.kind == "free"]
     runtime = {
         "routes": [asdict(r) for r in routes],
@@ -429,6 +469,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         "aux_free_route": free_routes[0].name if free_routes else None,
         "key_file": str(key_file),
         "ledger": str(state / "ledger.jsonl"),
+        # the paid lane (fa_broker_paid.py): where paid requests go, how the key is fetched, who rotates it
+        "paid_base_url": paid_base,
+        "helper": _paid_helper_argv(),
+        "key_ttl_s": key_ttl,
+        "keyswitch_bin": keyswitch_bin,
     }
     fd = os.open(state / "runtime.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     os.write(fd, (json.dumps(runtime, indent=2) + "\n").encode())

@@ -361,7 +361,11 @@ def test_start_without_a_default_flag_discovers_the_configlibrary_default(tmp_pa
     assert proc.returncode == 0, proc.stderr
     try:
         cfg = (tmp_path / "state" / "config.yaml").read_text()
-        assert "api_base: https://gw.example.invalid" in cfg
+        rt = json.loads((tmp_path / "state" / "runtime.json").read_text())
+        # 0.90.0: paid traffic is carried by the broker's own passthrough, not by a LiteLLM deployment, so the paid
+        # base URL lives in runtime.json and LiteLLM never holds the JoyIA key
+        assert rt["paid_base_url"] == "https://gw.example.invalid"
+        assert "gw.example.invalid" not in cfg and "JOYIA_DESKTOP_KEY" not in cfg
         assert not re.search(r"api_base:\s*$", cfg, re.M), "an empty api_base would default to api.anthropic.com"
     finally:
         run_cli(["stop"], env)
@@ -673,3 +677,26 @@ def test_a_port_taken_while_local_routes_are_prepared_is_caught_before_the_spawn
         subprocess.run(["pkill", "-f", str(holder)], capture_output=True)  # only the holder this test started
     assert proc.returncode == 1 and "already in use" in proc.stderr, proc.stderr
     assert not (tmp_path / "litellm.argv").exists(), "a proxy was spawned onto a port taken during preparation"
+
+
+def test_runtime_carries_the_paid_lane_settings_and_never_a_key(tmp_path):
+    env = env_no_default(tmp_path, make_config_library(tmp_path))
+    proc = run_cli(["start", "--port", "0"], env)
+    assert proc.returncode == 0, proc.stderr
+    try:
+        raw = (tmp_path / "state" / "runtime.json").read_text()
+        rt = json.loads(raw)
+        assert rt["key_ttl_s"] == 60 and rt["helper"][-1] == "desktop"
+        assert "keyswitch_bin" in rt
+        assert "JOYIA_DESKTOP_KEY" not in raw
+    finally:
+        run_cli(["stop"], env)
+
+
+def test_key_ttl_out_of_range_or_not_a_number_fails_loudly_before_anything_starts(tmp_path):
+    for bad in ("often", "4", "301", "0"):
+        env = env_no_default(tmp_path, make_config_library(tmp_path))
+        env["FA_BROKER_KEY_TTL_S"] = bad
+        proc = run_cli(["start", "--port", "0"], env)
+        assert proc.returncode == 2 and "FA_BROKER_KEY_TTL_S" in proc.stderr, (bad, proc.stderr)
+        assert not (tmp_path / "litellm.argv").exists(), "a proxy was spawned despite an invalid TTL"
