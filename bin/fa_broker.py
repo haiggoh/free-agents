@@ -625,6 +625,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"fa-broker: FA_BROKER_STOP_GRACE_S must be a non-negative number, got {os.environ['FA_BROKER_STOP_GRACE_S']!r}", file=sys.stderr)
         return 2
     state_file = state_dir() / "state.json"
+
+    def _interrupt(*_):  # during start: the same clean abort Ctrl-C gets (kills only the proxy this start spawned)
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _interrupt)
+    signal.signal(signal.SIGINT, _interrupt)
     try:
         live = _live_broker(state_file)
     except StateError as exc:

@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from tests.test_fa_broker_cli import BROKER, base_env, run_cli, stub
+from tests.test_fa_broker_cli import BROKER, base_env, proxy_stub, run_cli, stub
 
 LABEL = "com.haiggoh.free-agents.broker"
 
@@ -246,3 +246,32 @@ def test_run_propagates_a_failed_start(tmp_path):
     for port in ("4141",):
         proc = subprocess.run([str(BROKER), "run", "--port", port], env=env, capture_output=True, text=True, timeout=60)
         assert proc.returncode != 0 and "band" in proc.stderr
+
+
+def test_install_creates_the_log_directory_launchd_will_not_create(tmp_path):
+    env = agent_env(tmp_path)
+    assert not (tmp_path / "state").exists()
+    assert run_cli(["install-agent"], env).returncode == 0
+    log_dir = Path(plistlib.loads((tmp_path / "LaunchAgents" / f"{LABEL}.plist").read_bytes())["StandardOutPath"]).parent
+    assert log_dir.is_dir(), "launchd fails the job (status 78) when the directory of StandardOutPath is missing"
+
+
+def test_sigterm_while_the_broker_is_still_starting_leaves_no_orphan(tmp_path):
+    env = base_env(tmp_path)
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "hangs"))  # alive, never ready
+    env["FA_BROKER_READY_S"] = "60"
+    sup = spawn_run(env, tmp_path)
+    try:
+        state = tmp_path / "state" / "state.json"
+        deadline = time.time() + 20
+        while not state.exists() and time.time() < deadline:
+            time.sleep(0.1)
+        pid = int(json.loads(state.read_text())["pid"])
+        assert alive(pid)
+        sup.send_signal(signal.SIGTERM)
+        assert sup.wait(timeout=15) != 0
+        assert not alive(pid), "the broker spawned by an interrupted run was left running"
+        assert not state.exists()
+    finally:
+        if sup.poll() is None:
+            sup.kill()

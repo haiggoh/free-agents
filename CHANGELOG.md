@@ -27,10 +27,16 @@
   by the process that spawned the broker used to report "survived SIGKILL".
 
 ### Verified
-- 14 new tests (plist parsed with `plistlib`; runner resolves 0.10.0 over 0.9.0; supervisor stays
-  up, exits 1 on a SIGKILLed broker, 0 on stop and on SIGTERM, adopts a running broker); 12
+- 16 new tests (plist parsed with `plistlib`; runner resolves 0.10.0 over 0.9.0; supervisor stays
+  up, exits 1 on a SIGKILLed broker, 0 on stop and on SIGTERM, adopts a running broker); 14
   mutants all killed; 161 broker/TLS tests green in parallel. NOT run: a real launchd round trip
-  before shipping; it is the first thing done on the installed copy.
+  before shipping; it is the first thing done on the installed copy. An independent review
+  (Gemini 3.8 Flash) found two real defects, both fixed with tests: SIGTERM during the broker's start
+  left the proxy it had just spawned running (handlers are now installed before the start), and a
+  fresh install did not create the state directory that holds the agent log (launchd fails the job
+  when a log's directory is missing).
+- Known limit: if something deletes `state.json` while the broker runs and the broker then crashes,
+  `run` reads that as an intentional stop and exits 0, so launchd does not restart it.
 
 ## [0.90.0] — 2026-12-20 — Desktop broker: the paid lane (per-request key, rotate-and-retry)
 

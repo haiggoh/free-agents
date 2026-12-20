@@ -145,6 +145,7 @@ def install(dry_run: bool) -> int:
         print(f"would run: {ctl} bootstrap gui/{os.getuid()} {plist}")
         return 0
     loaded = _loaded(ctl)
+    _state_dir().mkdir(parents=True, exist_ok=True, mode=0o700)  # launchd does not create the log's directory: the job would fail to start
     _write_atomic(runner, RUNNER_TEMPLATE.encode(), 0o755)
     _write_atomic(plist, render_plist(runner, log), 0o644)
     print(f"wrote runner {runner}")
