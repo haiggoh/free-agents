@@ -30,10 +30,13 @@ model picks up where the paid one stopped, without you starting anything.
 - **Key rotation runs first**: When a paid key runs out, key rotation (`joyia-keyswitch`)
   is tried first. Only when every key is spent does a free successor take over
   automatically, with the work context handed over.
-- **Native launch surface**: The successor opens native to the parent session. A Terminal
-  parent gets a Terminal window, and a Herdr tab parent gets a Herdr tab. Claude Desktop
-  takeovers are "coming with the broker" (plan v2 Increment 2); today a Desktop parent
-  gets an announced Terminal window instead.
+- **Launch surface: Herdr first** (0.89.0): a successor opens as a **Herdr tab whenever Herdr is
+  installed and answering**, whatever the parent's surface (Terminal windows from takeovers pile
+  up and are hard to track). It needs no parent terminal id, so a takeover started by the
+  launchd watcher gets a tab too. Without Herdr, or with its server down, you get an announced
+  Terminal window. A Claude Desktop parent gets the same Herdr tab until in-place Desktop
+  takeovers arrive with the broker (plan v2 Increment 2). Every step down is announced, never
+  silent.
 - **Single active driver**: Lineage tracking ensures exactly one session drives at a time,
   and a superseded session is told so. After a budget reset, the previous session can
   take the work back (`fa-takeover takeback <sid>`).

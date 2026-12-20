@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.89.0] — 2026-12-20 — launch surface: Herdr first (kit 1.19.0)
+
+### Changed — a takeover successor opens as a Herdr tab whenever Herdr is installed
+
+- **Herdr first, whatever the parent's surface** (user, 2026-12-19: "when that is not feasible, the
+  better alternative to launching a terminal window is a herdr tab"). The vendored spawn kit is
+  re-vendored from run-to-completion **1.19.0** (`door-kit vendor --kit spawn`, `door-kit check
+  --against` 0): `--surface auto` now opens a Herdr tab when `hc` is installed and its server
+  answers; Herdr missing → a Terminal window, silently; installed but not answering →
+  `FELL_BACK herdr terminal unreachable`, announced. **No parent terminal id is needed** (probe
+  P-H, 2026-12-20: `hc run --no-parent` opens a tab with `HC_TERMINAL_ID` unset, also from a
+  launchd-like `env -i`), so a takeover started by the launchd watcher gets a tab too — before, it
+  fell back to a Terminal window with `no-terminal-id`.
+- **A paid successor (keyswitch verdict `switch`, e.g. a Desktop wall) takes the same route**: it goes
+  through the one `_open_terminal_window`, so it is a Herdr tab too.
+- **`fa-takeover`'s 1000-byte launch-line guard now applies only to an explicit Terminal request.** It
+  was written when a long typed line hung Terminal. `auto` may now choose Herdr (argv, no limit),
+  and the vendored kit (>= 1.18.1) writes long terminal commands to a private script, so the guard
+  would have refused launches the kit can carry. Pinned by a test that sends a 1,500-byte line through
+  `auto`; the old guard test is split in two (the kit carries it on `auto`; an explicit Terminal
+  request, i.e. a Desktop parent with no Herdr, is still refused).
+- README "Launch surface" rewritten (it still described the pre-2026-12-16 behaviour).
+
+### Tests
+- Tests that are about the **Terminal route** (AppleScript quoting, the osascript environment scrub)
+  now model "Herdr installed but not answering" with a failing `hc` stub instead of depending on
+  whether the machine running them has Herdr. The shared driver stubs answer the kit's read-only
+  `hc server status` probe silently and still log (and fail on) any other `hc` call.
+- 4 new tests: Terminal parent + usable Herdr → herdr tab; Herdr not answering → announced Terminal
+  fallback; Herdr not installed → Terminal; a 1,500-byte launch line through `auto` is not refused.
+- Not done: `fa-takeover` notice for a keyswitch abort from a Desktop parent (plan task B4). Desktop
+  walls now answer `switch` (a paid CLI tab), so that abort path no longer applies to them.
+- Not checked by eye: that the tab appears in Herdr.app (needs a person; the dogfood step B6).
+
 ## [0.88.4] — 2026-12-19 — takeover windows no longer hang on a >1024-byte launch line (spawn kit 1.18.1)
 
 ### Fixed — a takeover successor now actually starts when its launch command is long
