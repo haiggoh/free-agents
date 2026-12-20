@@ -447,7 +447,7 @@ def test_fa_pytest_python_explicit_override_invalid_aborts_loudly(monkeypatch, t
 
 # --- the FROZEN v2 suite (frozen 2026-12-19 by the takeover session; pinned here by the source session's review) ---
 TASKS_V2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "tournament-suite", "tasks-v2.json")
-FROZEN_SHA_V2 = "19d43bdb56c3b829ad0425e35095aac4e742de508de426326c007f573b437520"   # 2026-12-20: was b95a7b17 (see below)
+FROZEN_SHA_V2 = "981f914796dd3bbdce2543c5207c16ed3876c99156a04ef65455175b72bbd8f6"   # 2026-12-20: b95a7b17 -> 19d43bdb (task fixes) -> this (code hidden tests strengthened)
 # Reason keys computed independently of the file (the first two by the reviewer by hand, the others by brute force in the
 # tests below): deck ops -> 8; cart rules -> 7423 (the prompt NOW defines the tax base: the running total after steps 1-3);
 # job selection (replaced reason-03, the v1-duplicate DAG whose gate rule was inert) -> 27; stack checksum -> 296.
