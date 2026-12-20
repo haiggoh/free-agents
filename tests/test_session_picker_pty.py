@@ -9,6 +9,7 @@ proxy or provider is touched. Skips (loudly) when the picker venv is absent.
 
 Run: ~/.local/share/free-agents/picker-venv/bin/python -m pytest tests/test_session_picker_pty.py
 """
+import json
 import os
 import sys
 import termios
@@ -690,6 +691,37 @@ class LocalInfoBox(PilotCase):
             info = app.query_one("#info", Static)
             self.assertTrue(info.display, "the local list shows the info box")
             self.assertIn("Alias: deepseek-r1-architect", str(info.render()))
+        self.run_picker(s, start="local")
+
+    def test_info_box_shows_model_note(self):
+        """Task 10 (2026-12-20): a row whose weights subdir has a note (config/model-notes.json)
+        shows it as the box's last line, through the real picker."""
+        # The picker prefetches the inventory at startup, so the stub is rewritten and the
+        # loader repointed BEFORE the app starts (a scenario-time rewrite lands after the read).
+        stub = Path(os.environ["CSL_SELF"])
+        stub.write_text(inventory_stub(
+            "qwen4-35b-a3b\trapid\thigh\t\t\t\tQwen4-35B-A3B-MLX-AD-4bit\n"
+            "deepseek-r1-architect\trapid\thigh\t\t\n"))
+        notes = Path(os.environ["FREE_AGENTS_CONFIG_DIR"]) / "model-notes.json"
+        notes.write_text(json.dumps(
+            {"Qwen4-35B-A3B-MLX-AD-4bit":
+             "Tournament winner; the default pick for graded sessions."}))
+        original = self.m._LOCAL_NOTES_PATH
+        self.m._LOCAL_NOTES_PATH = notes
+        self.addCleanup(setattr, self.m, "_LOCAL_NOTES_PATH", original)
+
+        async def s(app, pilot, h):
+            from textual.widgets import Static
+            await h.press("c")
+            await h.settle(0.5)
+            await h.open_group("Qwen")   # one-open accordion: DeepSeek holds the open slot
+            await h.wait_for(lambda: any("35b-a3b" in r.lower() for r in h.labels("rows")),
+                             "the qwen4 row to appear")   # readable name: "Alibaba Qwen 4 35B-A3B"
+            await h.goto_row("item", "qwen4-35b-a3b")
+            await h.settle(0.3)
+            info = app.query_one("#info", Static)
+            self.assertIn("Tournament winner; the default pick for graded sessions.",
+                          str(info.render()))
         self.run_picker(s, start="local")
 
 

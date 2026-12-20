@@ -310,3 +310,14 @@ def test_run_one_default_tasks_path_is_the_frozen_suite():
     import inspect
     sig = inspect.signature(td.run_one)
     assert sig.parameters["tasks_path"].default == td.SUITE_TASKS
+
+
+def test_every_field_dir_has_a_picker_note():
+    """Task 10 (2026-12-20): the picker's local info box carries a verdict note for every
+    tournament field model, keyed by the weights subdir (config/model-notes.json). A 14th
+    field entry without a note fails here instead of shipping note-less."""
+    import sys as _sys
+    _sys.path.insert(0, os.path.join(HERE, "..", "bin"))
+    from session_picker_model import local_model_note
+    missing = sorted(d for d in QWEN_FIELD if not local_model_note(d))
+    assert missing == [], f"field dirs without a picker note: {missing}"

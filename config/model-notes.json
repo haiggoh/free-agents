@@ -1,0 +1,15 @@
+{
+  "Qwen3.6-27B-UD-MLX-4bit": "Tied at the tournament's 1.000 ceiling but the slowest of the five (13 tok/s, 25.9 GB peak); the thinking run truncates on hard code/reason tasks at the 49K-token cap. Pick for correctness when speed does not matter.",
+  "Qwen3.6-35B-A3B-4bit": "0.95 overall; tools (0.75) is the one soft category and load is slow (~208 s). A solid generalist, below the tied five.",
+  "qwen36-35b-a3b-mlx4-text": "Text-only variant: keep for extraction roles (extract 1.00 in both modes); not a generalist (0.93 plain / 0.85 thinking).",
+  "Qwen3.8-27B-4bit": "Tied at the 1.000 ceiling with the fastest load of the five (21 s) at 16.3 GB. The pragmatic default among the tied five.",
+  "Qwen4-35B-A3B-MLX-AD-4bit": "Tied at the 1.000 ceiling; the lightest of the five (9.8 GB) at ~42 tok/s. Thinking adds nothing here.",
+  "qwen-agentworld-4bit": "0.90-0.93; loses points in code and tools, but decodes very fast (118-166 tok/s) at 8.3 GB.",
+  "KAT-Coder-V2.5-Dev-OptiQ-4bit": "0.983 with code 0.917; fast load and decode (~87 tok/s thinking). Coding specialist; one wrong answer on the general suite.",
+  "kat-v2.5-6bit-xl": "0.983, the same profile as its 4-bit sibling; the 6-bit repack does not separate on this suite (12.7 GB).",
+  "Ornith-1.5-35B-A3B-MLX-4bit": "Thinking mode reached the 1.000 ceiling — the only model thinking clearly helped — and it is the fastest decoder in the field (163 tok/s) at 8.3 GB.",
+  "Ternary-Bonsai-27B-mlx-2bit": "0.992 plain, the best of the non-tied entries at 8.5 GB (2-bit). Run it plain: the thinking run truncates (0.90).",
+  "Qwen3-Coder-Next-4bit": "0.958; code (0.79) is its weak category and it has no thinking support by design (16.5 GB).",
+  "Qwen3-Next-80B-A3B-Thinking-4bit": "Large-reasoner fallback with strong public anchors (MMLU-Pro 82.7) but a genuine broken tool loop (tools 0.62) and repeated truncation — not a session model.",
+  "agents-a1-kimi-bf16": "Rapid refuses this architecture (FAILED_to_start; no suite result exists). Deletion candidate pending the per-directory yes."
+}
