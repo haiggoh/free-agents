@@ -8,6 +8,7 @@ import os
 import plistlib
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -275,3 +276,42 @@ def test_sigterm_while_the_broker_is_still_starting_leaves_no_orphan(tmp_path):
     finally:
         if sup.poll() is None:
             sup.kill()
+
+
+_GAP_SCRIPT = r'''
+import argparse, os, signal, subprocess, sys, time
+sys.path.insert(0, BIN)
+import fa_broker
+child = subprocess.Popen(["sleep", "300"])
+def fake_start(args):  # the broker "came up": a ready record for a live process
+    sd = fa_broker.state_dir(); sd.mkdir(parents=True, exist_ok=True)
+    fa_broker.write_state(sd / "state.json", {"pid": child.pid, "port": 1, "proc_start": fa_broker.proc_start(child.pid),
+        "key_file": "x", "started_at": time.time(), "strict_free": False, "warnings": [], "ready": True})
+    return 0
+fa_broker.cmd_start = fake_start
+real, calls = fa_broker._live_broker, [0]
+def spy(state_file):
+    calls[0] += 1
+    if calls[0] == 2:  # after start succeeded, before the supervise loop: the window a SIGTERM used to orphan the broker in
+        os.kill(os.getpid(), signal.SIGTERM)
+    return real(state_file)
+fa_broker._live_broker = spy
+try:
+    rc = fa_broker.cmd_run(argparse.Namespace())
+except KeyboardInterrupt:
+    rc = "KeyboardInterrupt"
+time.sleep(0.3)
+try:
+    os.kill(child.pid, 0); dead = False
+except ProcessLookupError:
+    dead = True
+print(f"rc={rc} broker_dead={dead}")
+child.kill()
+'''
+
+
+def test_sigterm_in_the_gap_between_start_and_supervise_takes_the_broker_down(tmp_path):
+    env = dict(os.environ, FA_BROKER_STATE_DIR=str(tmp_path / "state"))
+    script = _GAP_SCRIPT.replace("BIN", repr(str(BROKER.parent)))
+    out = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip().splitlines()[-1] == "rc=0 broker_dead=True", (out.stdout, out.stderr[-400:])
