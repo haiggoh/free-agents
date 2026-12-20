@@ -103,7 +103,9 @@ def state_dir() -> Path:
 
 def proc_start(pid: int) -> str:
     """ps lstart of a pid, locale-stable and whitespace-normalized (handover-verify.sh:107 recipe)."""
-    out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True).stdout
+    # LC_ALL=C: ps prints lstart in the CALLER's locale ("So._20_Dez." vs "Sun_Dec_20"), so a record made under launchd (no locale)
+    # never matched a `status`/`stop` run from a German shell (measured 2026-12-20: `status` said "stale" for a healthy broker)
+    out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}).stdout
     return re.sub(r"\s+", "_", out.strip())
 
 
@@ -629,29 +631,43 @@ def cmd_run(args: argparse.Namespace) -> int:
     def _interrupt(*_):  # during start: the same clean abort Ctrl-C gets (kills only the proxy this start spawned)
         raise KeyboardInterrupt
 
+    asked: list = []
     signal.signal(signal.SIGTERM, _interrupt)
     signal.signal(signal.SIGINT, _interrupt)
-    try:
-        live = _live_broker(state_file)
-    except StateError as exc:
-        print(f"fa-broker: {exc}", file=sys.stderr)
-        return 1
-    if live is None:
-        rc = cmd_start(args)
-        if rc != 0:
-            return rc
+    try:  # EVERY step up to the switch to the flag handlers is covered: a signal in any gap must not orphan the broker
         try:
             live = _live_broker(state_file)
         except StateError as exc:
             print(f"fa-broker: {exc}", file=sys.stderr)
             return 1
         if live is None:
-            print("fa-broker: run: the broker it just started is not alive", file=sys.stderr)
+            rc = cmd_start(args)
+            if rc != 0:
+                return rc
+            try:
+                live = _live_broker(state_file)
+            except StateError as exc:
+                print(f"fa-broker: {exc}", file=sys.stderr)
+                return 1
+            if live is None:
+                print("fa-broker: run: the broker it just started is not alive", file=sys.stderr)
+                return 1
+        pid, stamp = live
+        signal.signal(signal.SIGTERM, lambda *_: asked.append("term"))
+        signal.signal(signal.SIGINT, lambda *_: asked.append("int"))
+    except KeyboardInterrupt:  # asked down while starting (a start still waiting for readiness already stopped its own proxy)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second signal must not interrupt the cleanup
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            still = _live_broker(state_file)
+        except StateError:
+            still = None
+        if still is None:
+            print("fa-broker: run: interrupted before the broker was up", file=sys.stderr)
             return 1
-    pid, stamp = live
-    asked: list = []
-    signal.signal(signal.SIGTERM, lambda *_: asked.append("term"))
-    signal.signal(signal.SIGINT, lambda *_: asked.append("int"))
+        rc = cmd_stop(argparse.Namespace())  # it came up in the gap: it is ours, take it down
+        print(json.dumps({"status": "run-stopped", "reason": "interrupted-during-start"}))
+        return rc
     while not asked:
         if not (pid_alive(pid) and proc_start(pid) == stamp):
             break
