@@ -23,7 +23,11 @@ PRETRUST="$KIT_DIR/pretrust.py"
 
 PY3=""
 if command -v python3 >/dev/null 2>&1; then PY3=$(command -v python3); fi
-HC_BIN=${SPAWN_HC_BIN:-hc}
+# hc: SPAWN_HC_BIN, else PATH, else ~/.local/bin/hc (a launchd watcher's PATH lacks it), else plain `hc`
+if [ -n "${SPAWN_HC_BIN:-}" ]; then HC_BIN=$SPAWN_HC_BIN
+elif command -v hc >/dev/null 2>&1; then HC_BIN=hc
+elif [ -x "${HOME:-/nonexistent}/.local/bin/hc" ]; then HC_BIN=$HOME/.local/bin/hc
+else HC_BIN=hc; fi
 
 usage() {
   cat <<'EOF'
@@ -122,6 +126,15 @@ print(sp if isinstance(sp, str) else "")' "$_out") || return 1
     HC_SPACE=$(printf '%s' "$_out" | sed -n 's/.*"herdr.space"[ ]*:[ ]*"\([^"]*\)".*/\1/p')
   fi
   return 0
+}
+
+herdr_state() {  # absent | down | up — is Herdr installed, and does its server answer (bounded 5 s)?
+  if ! { [ -x "$HC_BIN" ] || command -v "$HC_BIN" >/dev/null 2>&1; }; then echo absent; return 0; fi
+  ( "$HC_BIN" server status >/dev/null 2>&1 ) & _hp=$!
+  _hi=0
+  while kill -0 "$_hp" 2>/dev/null && [ "$_hi" -lt 50 ]; do sleep 0.1; _hi=$((_hi + 1)); done
+  if kill -0 "$_hp" 2>/dev/null; then kill "$_hp" 2>/dev/null; echo down; return 0; fi
+  if wait "$_hp" 2>/dev/null; then echo up; else echo down; fi
 }
 
 cmd_detect() {
@@ -388,20 +401,27 @@ cmd_open() {
   pretrust_step "$CWD_R"
 
   DETECTED=$(cmd_detect)
+  PREFER=0
   case $SURFACE in
-    auto) SURF=$DETECTED; [ "$SURF" = none ] && SURF=terminal ;;
+    auto) SURF=$DETECTED
+          # user 2026-12-19: Herdr whenever it is installed — a Terminal or unknown parent no
+          # longer implies a Terminal window (they pile up). A Desktop parent stays `desktop`:
+          # the caller owns the in-place / draft rung.
+          case $SURF in none|terminal) SURF=herdr; PREFER=1 ;; esac ;;
     *)   SURF=$SURFACE ;;
   esac
   if [ "$SURF" = herdr ]; then
-    if [ -z "${HC_TERMINAL_ID:-}" ]; then
-      printf '%s\n' "FELL_BACK herdr terminal no-terminal-id"
-      notify "herdr requested but HC_TERMINAL_ID is unset — opening a Terminal window"
-      SURF=terminal
-    elif ! hc_verify "$HC_TERMINAL_ID"; then
-      printf '%s\n' "FELL_BACK herdr terminal stale-terminal-id"
-      notify "HC_TERMINAL_ID is stale — opening a Terminal window instead"
-      SURF=terminal
-    fi
+    # No parent terminal id is needed: `hc run --no-parent` opens a tab on its own (probe P-H,
+    # 2026-12-20, also from a launchd-like env -i). A live HC_TERMINAL_ID only lends its space.
+    case $(herdr_state) in
+      up)     [ -z "${HC_TERMINAL_ID:-}" ] || hc_verify "$HC_TERMINAL_ID" || : ;;
+      absent) [ "$PREFER" = 1 ] || { printf '%s\n' "FELL_BACK herdr terminal hc-not-installed"
+                notify "herdr requested but hc is not installed — opening a Terminal window"; }
+              SURF=terminal ;;
+      *)      printf '%s\n' "FELL_BACK herdr terminal unreachable"
+              notify "Herdr's server does not answer — opening a Terminal window instead"
+              SURF=terminal ;;
+    esac
   fi
 
   PROMPT=""

@@ -1,11 +1,11 @@
 {
   "source": "run-to-completion",
   "kit": "spawn",
-  "kit_version": "1.18.1",
+  "kit_version": "1.19.0",
   "sha256": {
-    "CONTRACT.md": "9552ed70507ca0dbc4139075f1a652b8ee65fa3bd06044e48770f8fe540179e4",
+    "CONTRACT.md": "55f2102db4140f7bd1b0dc6949d2e5041eb1d897f8f8389a6512732c6dbff046",
     "labels.json": "6ced0ae7753cccf912a6f3fc64153e233a39c006e3ff87f176384b6ad2465ffb",
     "pretrust.py": "58915562fe9654ded9a77b3711402861747894753ab7468c688172d5006be52e",
-    "spawn.sh": "6d6eb0bb667131b0fdabd68c90644bd5f2925d1b53ce0f135fd49ff2a36fdade"
+    "spawn.sh": "afde9f65b684362320a9bb4b6bd17f00b47780228c72fc54e7c3e58818ddf57d"
   }
 }
