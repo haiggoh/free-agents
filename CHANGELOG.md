@@ -9,6 +9,29 @@
   test; the config description carries that caveat. `tests/test_session_preferences_sync.py` pins the
   exact placement (drop and promote mutations both go red).
 
+## [0.91.0] — 2026-12-20 — Desktop broker: opt-in keep-alive agent
+
+### Added
+- **`fa-broker run`** — `start` in the foreground, for launchd: starts the broker or adopts a running
+  one, stays up while it lives, takes it down on SIGTERM, exits 1 when it dies on its own and 0
+  after `fa-broker stop`. It waits `FA_BROKER_STOP_GRACE_S` + 3 s before reading "dead but record
+  present" as a crash, because `stop` removes the record after the kill (a test caught this race).
+- **`fa-broker install-agent | uninstall-agent | agent-status`** (`bin/fa_broker_agent.py`, opt-in,
+  never implicit, `--dry-run` writes nothing and calls no launchctl): the LaunchAgent
+  `com.haiggoh.free-agents.broker` (`RunAtLoad`, `KeepAlive` = `SuccessfulExit false`) plus a
+  versionless runner script that resolves the current plugin per launch (numeric `sort -V`).
+  `FA_BROKER_LAUNCHAGENTS_DIR` / `FA_BROKER_LAUNCHCTL` overrides abort loudly when invalid.
+
+### Fixed
+- `pid_alive` now reaps its own dead child: a zombie still answers `kill(pid, 0)`, so a stop issued
+  by the process that spawned the broker used to report "survived SIGKILL".
+
+### Verified
+- 14 new tests (plist parsed with `plistlib`; runner resolves 0.10.0 over 0.9.0; supervisor stays
+  up, exits 1 on a SIGKILLed broker, 0 on stop and on SIGTERM, adopts a running broker); 12
+  mutants all killed; 161 broker/TLS tests green in parallel. NOT run: a real launchd round trip
+  before shipping; it is the first thing done on the installed copy.
+
 ## [0.90.0] — 2026-12-20 — Desktop broker: the paid lane (per-request key, rotate-and-retry)
 
 ### Added — the Desktop broker's PAID LANE (opt-in; nothing changes until the broker entry is applied)
