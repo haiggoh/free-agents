@@ -103,7 +103,9 @@ def state_dir() -> Path:
 
 def proc_start(pid: int) -> str:
     """ps lstart of a pid, locale-stable and whitespace-normalized (handover-verify.sh:107 recipe)."""
-    out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True).stdout
+    # LC_ALL=C: ps prints lstart in the CALLER's locale ("So._20_Dez." vs "Sun_Dec_20"), so a record made under launchd (no locale)
+    # never matched a `status`/`stop` run from a German shell (measured 2026-12-20: `status` said "stale" for a healthy broker)
+    out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}).stdout
     return re.sub(r"\s+", "_", out.strip())
 
 

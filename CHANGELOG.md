@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.91.1] — 2026-12-20 — broker: process identity no longer depends on the caller's locale
+
+### Fixed
+- **`fa-broker status` said `stale` for a healthy broker, and `fa-broker stop` would have treated it as
+  stale** (signalling nothing and deleting its record) whenever the broker was started under launchd
+  and asked about from a shell in another locale. `proc_start` recorded `ps -o lstart=` in the
+  caller's locale (`Sun_Dec_20_…` under launchd, `So._20_Dez._…` in a German shell), so the identity
+  check never matched. `ps` is now always asked with `LC_ALL=C`. Found by the first real launchd round
+  trip of the keep-alive agent; no mocked test could show it. Tests: a fake `ps` proves the child
+  sees `LC_ALL=C` whatever the caller's locale is; the mutant that drops it is killed.
+- Upgrade note: a broker recorded by an older version from a non-English shell carries a localized
+  record; restart it once (`fa-broker stop` from that same shell, then `fa-broker start`).
+
 ## [0.91.0] — 2026-12-20 — Desktop broker: opt-in keep-alive agent
 
 ### Added
