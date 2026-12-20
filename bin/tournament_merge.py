@@ -2,12 +2,17 @@
 """tournament_merge.py — splice a targeted re-run (bigger token budget) into the original tournament row.
 
 Usage: tournament_merge.py --base ROW.json --rerun ROW.json --out ROW.json   (each file: one result row or a one-row list)
-Only tasks the original recorded as `truncated` (a budget cut-off, not a wrong answer) may be replaced; the
+Only tasks the original recorded as `truncated` (a budget cut-off, not a wrong answer) or `runtime-error`
+(a non-result such as a Rapid 504 at its server-side limit) may be replaced; the
 re-run must carry the same suite_sha. Each replaced task keeps its original score/status/out_tokens under
 `rerun.original` plus the budget used; by_category is recomputed. Anything else exits non-zero naming it.
 Env: none. Inputs are never modified.
 """
 import argparse, copy, json, sys
+
+# A cut-off (`truncated`) or a NON-result (`runtime-error`: e.g. a Rapid HTTP 504 at its server-side time
+# limit) carries no model answer, so a re-run may replace it. `ok`/`wrong` are answers and never are.
+REPLACEABLE = ("truncated", "runtime-error")
 
 
 def merge(base, rerun):
@@ -24,8 +29,9 @@ def merge(base, rerun):
         old = by_id.get(new["id"])
         if old is None:
             raise ValueError(f"rerun task {new['id']} is not in the base result")
-        if old["status"] != "truncated":
-            raise ValueError(f"{new['id']} was {old['status']!r}, not truncated: only a budget cut-off may be replaced")
+        if old["status"] not in REPLACEABLE:
+            raise ValueError(f"{new['id']} was {old['status']!r}, not truncated or runtime-error: "
+                             f"only a budget cut-off or a non-result may be replaced")
         orig = {"score": old["score"], "status": old["status"], "out_tokens": old["out_tokens"]}
         old.clear()
         old.update(copy.deepcopy(new))

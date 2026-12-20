@@ -44,6 +44,24 @@ def test_merge_refuses_another_suite_version_an_unknown_task_or_a_non_truncated_
         tm.merge(BASE, wrong)
 
 
+def test_merge_replaces_a_runtime_error_row_and_records_it_but_never_a_wrong_or_ok_one():
+    # a Rapid HTTP 504 (server-side time limit under load) is a NON-result, not a model answer:
+    # re-running it at low load must be spliceable, and the original stays under rerun.original.
+    base = {"alias": "m", "status": "tested", "suite": {"suite_sha": "s1", "by_category": {}, "tasks": [
+        task("code-03", "code", 0.0, "runtime-error", 0), task("code-04", "code", 1.0),
+        task("reason-02", "reason", 0.0, "wrong", 900)]}}
+    rerun = {"alias": "m", "status": "tested", "suite": {"suite_sha": "s1", "by_category": {}, "tasks": [
+        task("code-03", "code", 1.0, "ok", 4000)]}, "rerun_budget": {"max_tokens": 49152, "timeout_s": 3600}}
+    by = {t["id"]: t for t in tm.merge(base, rerun)["suite"]["tasks"]}
+    assert by["code-03"]["status"] == "ok" and by["code-03"]["score"] == 1.0
+    assert by["code-03"]["rerun"]["original"] == {"score": 0.0, "status": "runtime-error", "out_tokens": 0}
+    assert by["code-04"]["status"] == "ok" and "rerun" not in by["code-04"]
+    for keep in ("code-04", "reason-02"):      # an answered task (right or wrong) is never replaced
+        bad = {**rerun, "suite": {**rerun["suite"], "tasks": [task(keep, "code", 1.0)]}}
+        with pytest.raises(ValueError, match=keep):
+            tm.merge(base, bad)
+
+
 def test_merge_refuses_a_suite_less_row_by_name():
     # run_one returns rows without a suite for MISSING_ON_DISK / FAILED_to_start / low-memory skips
     for key in ("suite",):
