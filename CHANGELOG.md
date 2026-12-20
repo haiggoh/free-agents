@@ -1,6 +1,88 @@
 # Changelog
 
-## [0.90.1] — 2026-12-20 — the serve=prism lane: vocabulary pin + the hotswap branch
+## [0.91.3] — 2026-12-20 — the serve=prism lane: vocabulary pin + the hotswap branch
+
+### Added — the PrismML engine's serve lane (plan M3, final third)
+
+- `serve=prism` is a legal registration pin (the PrismML llama.cpp fork — the engine half
+  shipped in 0.88.1/0.88.3 reads ternary GGUFs the vanilla engine cannot). The hotswap gains
+  the dispatch branch: the binary resolves from `LA_PRISM_SERVER`, else the newest manager
+  install, refusing with the install remedy when neither exists. The launch serves the GGUF
+  with Atomic's proven serving profile (the T5 preset: `--flash-attn auto --cont-batching
+  --parallel 2 -kvu`, `-ngl -1` for Metal) + memguard's llama KV-precision flags + `--alias`
+  for the spoof id, ending on the shared readiness tail with the holder meta the reuse
+  machinery needs. The vocabulary lists `prism` (a pin, not a generic-MLX resolver).
+- Tests: section 19 in the resolution suite (red first — the loader refused
+  "serve='prism', which is not a backend") + 17 branch checks; both guards mutation-drilled
+  red (the first -kvu drill "passed" spuriously — the drill's own comment self-matched the
+  assertion's substring; re-drilled clean).
+## [Unreleased]
+
+## [0.91.2] — 2026-12-20 — broker: process identity no longer depends on the caller's locale
+
+### Fixed
+- **`fa-broker status` said `stale` for a healthy broker, and `fa-broker stop` would have treated it as
+  stale** (signalling nothing and deleting its record) whenever the broker was started under launchd
+  and asked about from a shell in another locale. `proc_start` recorded `ps -o lstart=` in the
+  caller's locale (`Sun_Dec_20_…` under launchd, `So._20_Dez._…` in a German shell), so the identity
+  check never matched. `ps` is now always asked with `LC_ALL=C`. Found by the first real launchd round
+  trip of the keep-alive agent; no mocked test could show it. Tests: a fake `ps` proves the child
+  sees `LC_ALL=C` whatever the caller's locale is; the mutant that drops it is killed.
+- **`fa-broker run` could leave its broker running** when SIGTERM arrived in the short gap between
+  the broker becoming ready and `run` switching to its supervise loop (the start-phase handler raised
+  `KeyboardInterrupt` outside any `try`, so `run` died of SIGINT and nothing stopped the broker). The
+  whole start phase is now covered: an interrupt there stops a broker that came up and exits 0. Caught
+  by the 0.91.2 ship gate (1 failure in 3742, under load); a deterministic test now lands the signal
+  in that gap, and the mutant that uncovers it is killed.
+- Upgrade note: a broker recorded by an older version from a non-English shell carries a localized
+  record; restart it once (`fa-broker stop` from that same shell, then `fa-broker start`).
+
+## [0.91.1] — 2026-12-20 — retirement advice names live aliases
+
+### Fixed
+- **The GLM 5.3 (full) retirement entry no longer tells you to use Mistral Large 4**, which NVIDIA
+  retired on 2026-12-15. `config/broken-nvidia-models.json` now points at `nvidia-glm53` (Flash) and
+  `nvidia-step5-preview`. Found in the adversarial review of 0.88.2.
+- `tests/test_broken_list_advice.py` pins the rule for every entry: a retirement's "Use <alias>"
+  advice must never name another retired alias (planted-positive guard; putting the old text back
+  turns it red).
+
+## [0.91.0] — 2026-12-20 — Desktop broker: opt-in keep-alive agent
+
+### Added
+- **`fa-broker run`** — `start` in the foreground, for launchd: starts the broker or adopts a running
+  one, stays up while it lives, takes it down on SIGTERM, exits 1 when it dies on its own and 0
+  after `fa-broker stop`. It waits `FA_BROKER_STOP_GRACE_S` + 3 s before reading "dead but record
+  present" as a crash, because `stop` removes the record after the kill (a test caught this race).
+- **`fa-broker install-agent | uninstall-agent | agent-status`** (`bin/fa_broker_agent.py`, opt-in,
+  never implicit, `--dry-run` writes nothing and calls no launchctl): the LaunchAgent
+  `com.haiggoh.free-agents.broker` (`RunAtLoad`, `KeepAlive` = `SuccessfulExit false`) plus a
+  versionless runner script that resolves the current plugin per launch (numeric `sort -V`).
+  `FA_BROKER_LAUNCHAGENTS_DIR` / `FA_BROKER_LAUNCHCTL` overrides abort loudly when invalid.
+
+### Changed — session fallback ladder (landed on main by another session before this release; ships here)
+- **Inkling 2 Small joins the full-session ladder as the THIRD fallback**, below GLM 5.3 Flash and
+  Step 5 Preview, never above (user 2026-12-19: too slow to lead, worth having as a further fallback).
+  Evidence basis is one 11 s tool-call probe under a crowded limiter — single-probe, not a session
+  test; the config description carries that caveat. `tests/test_session_preferences_sync.py` pins the
+  exact placement (drop and promote mutations both go red).
+
+### Fixed
+- `pid_alive` now reaps its own dead child: a zombie still answers `kill(pid, 0)`, so a stop issued
+  by the process that spawned the broker used to report "survived SIGKILL".
+
+### Verified
+- 16 new tests (plist parsed with `plistlib`; runner resolves 0.10.0 over 0.9.0; supervisor stays
+  up, exits 1 on a SIGKILLed broker, 0 on stop and on SIGTERM, adopts a running broker); 14
+  mutants all killed; 161 broker/TLS tests green in parallel. NOT run: a real launchd round trip
+  before shipping; it is the first thing done on the installed copy. An independent review
+  (Gemini 3.8 Flash) found two real defects, both fixed with tests: SIGTERM during the broker's start
+  left the proxy it had just spawned running (handlers are now installed before the start), and a
+  fresh install did not create the state directory that holds the agent log (launchd fails the job
+  when a log's directory is missing).
+- Known limit: if something deletes `state.json` while the broker runs and the broker then crashes,
+  `run` reads that as an intentional stop and exits 0, so launchd does not restart it.
+
 ## [0.90.0] — 2026-12-20 — Desktop broker: the paid lane (per-request key, rotate-and-retry)
 
 ### Added — the Desktop broker's PAID LANE (opt-in; nothing changes until the broker entry is applied)

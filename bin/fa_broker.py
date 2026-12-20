@@ -3,7 +3,16 @@
 (plan 2026-12-15-increment-2-desktop-broker-PLAN).
 
 Subcommands: start [--port N] [--strict-free] [--default FILE], stop, status,
-render-entry --out FILE [--base-url URL] [--default FILE].
+render-entry --out FILE [--base-url URL] [--default FILE], run (same flags as start),
+install-agent [--dry-run], uninstall-agent [--dry-run], agent-status.
+
+run is start in the foreground: it starts the broker (or adopts one that is already running),
+then stays up while the broker lives. It exits 1 when the broker dies on its own, 0 after
+`fa-broker stop` or SIGTERM. It is what the keep-alive LaunchAgent runs. install-agent writes
+that agent (com.haiggoh.free-agents.broker, KeepAlive only on a non-zero exit, RunAtLoad) and a
+stable runner script that resolves the CURRENT plugin at launch, then loads it with launchctl.
+It is opt-in and never installed implicitly. uninstall-agent unloads and removes both;
+a broker the agent started stops with it.
 
 start binds 127.0.0.1 only, on the fixed port 4135 by default (so an installed Desktop
 entry keeps its base-url across restarts; --port 0 picks a free one outside the 4141-4190
@@ -34,7 +43,9 @@ FA_BROKER_CONFIG_LIBRARY, FA_BROKER_PORT_MIN / FA_BROKER_PORT_MAX (forbidden ban
 or failing helper aborts start with exit 2), FA_BROKER_READY_S (seconds start waits for the
 proxy, default 180; invalid aborts with exit 2), FA_BROKER_STOP_GRACE_S (seconds stop waits
 after SIGTERM before SIGKILL, default 5; invalid aborts with exit 2), LA_API_KEYS_DIR
-(provider key directory, default ~/.api_keys).
+(provider key directory, default ~/.api_keys), FA_BROKER_LAUNCHAGENTS_DIR (where install-agent
+writes the plist, default ~/Library/LaunchAgents; set but not a directory aborts with exit 2),
+FA_BROKER_LAUNCHCTL (launchctl binary; set but not executable aborts with exit 2).
 
 Exit codes: 0 ok, 1 refused/failed at runtime (a broker already running, port in use, the
 proxy died or never became ready, a process survived SIGKILL), 2 usage or configuration
@@ -92,7 +103,9 @@ def state_dir() -> Path:
 
 def proc_start(pid: int) -> str:
     """ps lstart of a pid, locale-stable and whitespace-normalized (handover-verify.sh:107 recipe)."""
-    out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True).stdout
+    # LC_ALL=C: ps prints lstart in the CALLER's locale ("So._20_Dez." vs "Sun_Dec_20"), so a record made under launchd (no locale)
+    # never matched a `status`/`stop` run from a German shell (measured 2026-12-20: `status` said "stale" for a healthy broker)
+    out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}).stdout
     return re.sub(r"\s+", "_", out.strip())
 
 
@@ -101,6 +114,11 @@ def pid_alive(pid: int) -> bool:
         os.kill(pid, 0)
     except OSError:
         return False
+    try:  # a dead CHILD of this process is a zombie that still answers kill(pid, 0): reap it (`run` supervises its own broker)
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return False
+    except ChildProcessError:
+        pass  # not our child
     return True
 
 
@@ -587,6 +605,89 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0 if word == "running" else 1
 
 
+def _live_broker(state_file: Path):
+    """The recorded broker's (pid, proc_start) when it is alive and its identity matches, else None."""
+    if not state_file.exists():
+        return None
+    state = read_state(state_file)  # StateError propagates: an unreadable record is never guessed at
+    pid = int(state["pid"])
+    if pid_alive(pid) and proc_start(pid) == state.get("proc_start"):
+        return pid, state["proc_start"]
+    return None
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    """`start` in the foreground, for launchd: adopt a running broker or start one, then supervise it.
+    Exit 1 when the broker dies on its own (launchd restarts us); 0 after `fa-broker stop` or SIGTERM."""
+    try:  # an explicit override that is set but invalid aborts loudly, before anything is started
+        grace = float(os.environ.get("FA_BROKER_STOP_GRACE_S", "5"))
+        if grace < 0:
+            raise ValueError
+    except ValueError:
+        print(f"fa-broker: FA_BROKER_STOP_GRACE_S must be a non-negative number, got {os.environ['FA_BROKER_STOP_GRACE_S']!r}", file=sys.stderr)
+        return 2
+    state_file = state_dir() / "state.json"
+
+    def _interrupt(*_):  # during start: the same clean abort Ctrl-C gets (kills only the proxy this start spawned)
+        raise KeyboardInterrupt
+
+    asked: list = []
+    signal.signal(signal.SIGTERM, _interrupt)
+    signal.signal(signal.SIGINT, _interrupt)
+    try:  # EVERY step up to the switch to the flag handlers is covered: a signal in any gap must not orphan the broker
+        try:
+            live = _live_broker(state_file)
+        except StateError as exc:
+            print(f"fa-broker: {exc}", file=sys.stderr)
+            return 1
+        if live is None:
+            rc = cmd_start(args)
+            if rc != 0:
+                return rc
+            try:
+                live = _live_broker(state_file)
+            except StateError as exc:
+                print(f"fa-broker: {exc}", file=sys.stderr)
+                return 1
+            if live is None:
+                print("fa-broker: run: the broker it just started is not alive", file=sys.stderr)
+                return 1
+        pid, stamp = live
+        signal.signal(signal.SIGTERM, lambda *_: asked.append("term"))
+        signal.signal(signal.SIGINT, lambda *_: asked.append("int"))
+    except KeyboardInterrupt:  # asked down while starting (a start still waiting for readiness already stopped its own proxy)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second signal must not interrupt the cleanup
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            still = _live_broker(state_file)
+        except StateError:
+            still = None
+        if still is None:
+            print("fa-broker: run: interrupted before the broker was up", file=sys.stderr)
+            return 1
+        rc = cmd_stop(argparse.Namespace())  # it came up in the gap: it is ours, take it down
+        print(json.dumps({"status": "run-stopped", "reason": "interrupted-during-start"}))
+        return rc
+    while not asked:
+        if not (pid_alive(pid) and proc_start(pid) == stamp):
+            break
+        time.sleep(0.5)
+    if asked:  # launchd (or Ctrl-C) wants us down: take our broker with us, by recorded identity
+        rc = cmd_stop(argparse.Namespace())
+        print(json.dumps({"status": "run-stopped", "reason": asked[0]}))
+        return rc
+    # `fa-broker stop` kills the broker FIRST and removes the record a moment later (up to its SIGTERM grace
+    # plus the SIGKILL wait): give it that long before reading "dead but record present" as a crash.
+    settle = time.time() + grace + 3
+    while time.time() < settle and state_file.exists():
+        time.sleep(0.2)
+    if not state_file.exists():  # an intentional stop: exit 0 so launchd (SuccessfulExit false) leaves it stopped
+        print(json.dumps({"status": "run-ended", "reason": "stopped"}))
+        return 0
+    print(json.dumps({"status": "run-ended", "reason": "broker-died", "pid": pid}), file=sys.stderr)
+    return 1
+
+
 def cmd_render_entry(args: argparse.Namespace) -> int:
     from fa_broker_entry import main as entry_main
 
@@ -888,10 +989,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = ap.add_subparsers(dest="command", required=True)
     p_start = sub.add_parser("start", help="start the broker on 127.0.0.1 (port outside 4141-4190)")
-    p_start.add_argument("--port", type=int, default=None, help="port; default 4135 (fixed so an installed Desktop entry keeps its base-url across restarts); 0 = pick a free one outside the 4141-4190 band")
-    p_start.add_argument("--strict-free", action="store_true", help="refuse unbound paid requests instead of sending them to JoyIA")
-    p_start.add_argument("--catalog", default=None)
-    p_start.add_argument("--default", default=None, help="Desktop's Default entry file; default: FA_BROKER_DEFAULT_ENTRY, else the entry named Default in the configLibrary")
+    p_run = sub.add_parser("run", help="start (or adopt) the broker and stay in the foreground while it lives; what the keep-alive agent runs")
+    for p_s in (p_start, p_run):
+        p_s.add_argument("--port", type=int, default=None, help="port; default 4135 (fixed so an installed Desktop entry keeps its base-url across restarts); 0 = pick a free one outside the 4141-4190 band")
+        p_s.add_argument("--strict-free", action="store_true", help="refuse unbound paid requests instead of sending them to JoyIA")
+        p_s.add_argument("--catalog", default=None)
+        p_s.add_argument("--default", default=None, help="Desktop's Default entry file; default: FA_BROKER_DEFAULT_ENTRY, else the entry named Default in the configLibrary")
+    for name in ("install-agent", "uninstall-agent"):
+        p_a = sub.add_parser(name, help=f"{name.split('-')[0]} the keep-alive LaunchAgent (opt-in; never done implicitly)")
+        p_a.add_argument("--dry-run", action="store_true", help="print what would change; write nothing and call no launchctl")
+    sub.add_parser("agent-status", help="print whether the keep-alive agent is installed and loaded")
     sub.add_parser("stop", help="stop the broker by its recorded pid + procStart only")
     sub.add_parser("status", help="print broker state")
     p_re = sub.add_parser("render-entry", help="render the configLibrary entry")
@@ -904,6 +1011,12 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.command == "start":
         return cmd_start(args)
+    if args.command == "run":
+        return cmd_run(args)
+    if args.command in ("install-agent", "uninstall-agent", "agent-status"):
+        import fa_broker_agent
+
+        return fa_broker_agent.main(args.command, getattr(args, "dry_run", False))
     if args.command == "stop":
         return cmd_stop(args)
     if args.command == "status":

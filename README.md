@@ -465,6 +465,10 @@ bin/fa-broker start [--port N] [--strict-free]
 bin/fa-broker stop
 bin/fa-broker status
 bin/fa-broker render-entry --out FILE
+bin/fa-broker run [--port N]            # start (or adopt) the broker and stay in the foreground
+bin/fa-broker install-agent [--dry-run]    # opt-in keep-alive LaunchAgent (0.91.0)
+bin/fa-broker uninstall-agent [--dry-run]
+bin/fa-broker agent-status
 ```
 
 - The broker binds 127.0.0.1 only and refuses any port in 4141–4190 — the band the live
@@ -507,7 +511,7 @@ bin/fa-broker render-entry --out FILE
 
   | Failure | Desktop sees | Recovery |
   |---|---|---|
-  | broker process down | connection refused on every request of the broker entry | `fa-broker start` (no Desktop restart); rollback = re-select Default in Desktop (restarts it) |
+  | broker process down | connection refused on every request of the broker entry | `fa-broker start` (no Desktop restart), or nothing to do with the keep-alive agent installed (launchd restarts it within ~10 s); rollback = re-select Default in Desktop (restarts it) |
   | helper fails (and no key ≤ 10 min old) | 503 `paid key unavailable: credential helper failed (exit N)` | fix keyswitch; the Default entry is unaffected |
   | keyswitch cannot rotate | the original 422 | the takeover chain |
   | JoyIA down / 5xx | passed through unchanged | — |
@@ -516,6 +520,19 @@ bin/fa-broker render-entry --out FILE
   Desktop once). Not yet exercised against the real gateway: that a budget refusal arrives as a
   422 before any byte and costs nothing is *assumed* from the gateway's behaviour and is the first
   thing the live dogfood must confirm.
+- **Keep-alive (0.91.0, opt-in)** — `fa-broker install-agent` writes the LaunchAgent
+  `com.haiggoh.free-agents.broker` (`RunAtLoad`, `KeepAlive` only on a non-zero exit, 10 s throttle)
+  and a stable runner `~/.local/state/free-agents/broker-runner.sh` that resolves the *current*
+  installed plugin at every launch, so a plugin update never strands it. It runs `fa-broker run`,
+  which starts the broker, or adopts one you already started, and exits 1 when the broker dies on
+  its own (launchd restarts it) but 0 after `fa-broker stop` (it stays stopped). It is **never
+  installed implicitly**, not by the marketplace install and not by get-haiggoh. `--dry-run`
+  writes nothing and calls no launchctl; `uninstall-agent` unloads and removes both files, and a
+  broker the agent started stops with it. Desktop cannot fall back to the Default entry by itself
+  when the broker is down (that is a Desktop setting that restarts it), so the agent narrows the
+  outage to the restart gap. Overrides: `FA_BROKER_LAUNCHAGENTS_DIR`, `FA_BROKER_LAUNCHCTL` (set
+  but invalid aborts with exit 2). A crash of LiteLLM itself still takes the paid lane down with
+  it; splitting a tiny always-up front from LiteLLM is a recorded later hardening, not done.
 - Admission: a request that does not fit a route's context window is refused with exact text —
   never trimmed silently; `--strict-free` (default OFF) additionally refuses any unbound paid
   request. The local `count_tokens` front fails closed: if it cannot install, the proxy does
