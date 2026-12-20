@@ -311,6 +311,33 @@ class SwapModelTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"swapped :{port} to z-ai/glm-5.3-flash", r.stdout)
 
+    # ---- forensics (0.89.0): a respawn must not erase the log's history ----------------------
+
+    def test_a_swap_keeps_the_pre_swap_log_history_in_log_1(self):
+        """0.89.0: _spawn_proxy_on truncates proxy-<port>.log, so every swap erased the
+        evidence of what the old session did (the 2026-12-18 limiter-429 check lost it).
+        The old log is now appended to proxy-<port>.log.1 first; the live log still starts
+        fresh, because the 0.88.2 healthy check reads 'only startup lines' off it."""
+        port, _ = self.start_old_session()
+        self._session_line(port, 429)
+        marker = (self.rundir / f'proxy-{port}.log').read_text().strip().splitlines()[-1]
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        kept = (self.rundir / f'proxy-{port}.log.1').read_text()
+        self.assertIn(marker, kept)
+        self.assertNotIn(marker, (self.rundir / f'proxy-{port}.log').read_text())
+
+    def test_log_1_is_capped_to_the_last_20000_lines(self):
+        port, _ = self.start_old_session()
+        log = self.rundir / f'proxy-{port}.log'
+        log.write_text(''.join(f'old-{i}\n' for i in range(30000)))
+        r = self.swap(port, self.ALIAS_TO, force=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        kept = (self.rundir / f'proxy-{port}.log.1').read_text().splitlines()
+        self.assertLessEqual(len(kept), 20000)
+        self.assertIn('old-29999', kept)
+        self.assertNotIn('old-0', kept)
+
     # ---- the swap ------------------------------------------------------------------------
 
     def test_a_stalled_session_is_swapped_in_place(self):

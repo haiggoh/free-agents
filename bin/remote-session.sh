@@ -1639,6 +1639,13 @@ _spawn_proxy_on() { # _spawn_proxy_on <port> <cfg> <log> <prov> -> background pi
     # all launch through here, so a swapped session runs exactly what a fresh one would.
     # Only THIS provider's credential (plus the subagent pool's) enters the proxy env.
     local port="$1" cfg="$2" log="$3" prov="$4"
+    # 0.89.0 forensics: the redirect below truncates the live log, so first append what it
+    # holds to <log>.1 (capped at the last 20000 lines). The live log must still start fresh:
+    # the 0.88.2 swap healthy check reads "only startup lines" off it.
+    if [[ -s "$log" ]]; then
+        cat "$log" >> "$log.1" 2>/dev/null \
+            && tail -n 20000 "$log.1" > "$log.1.tmp" 2>/dev/null && mv -f "$log.1.tmp" "$log.1"
+    fi
     local -a cmd=()
     if [[ -n "${LA_LITELLM_CMD:-}" ]]; then
         # shellcheck disable=SC2206
