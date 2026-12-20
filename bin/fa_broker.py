@@ -763,7 +763,8 @@ def _paid_response(res, on_done=None):  # pragma: no cover - needs starlette
     from starlette.background import BackgroundTask
 
     if res.stream is not None:
-        body = fbp.tapped(res.stream, on_done) if on_done else res.stream
+        # always tapped: even with no usage callback the tap's finally is what closes the upstream on a disconnect
+        body = fbp.tapped(res.stream, on_done or (lambda head, tail: None), res.close)
         return StreamingResponse(body, status_code=res.status, headers=res.headers, background=BackgroundTask(res.close))
     return Response(content=res.body, status_code=res.status, headers=res.headers)
 

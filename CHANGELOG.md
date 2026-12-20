@@ -25,12 +25,23 @@ dead key), and cannot retry. Paid models now go through the broker's own passthr
   one row per request, written when the answer is out.
 
 ### Tests
-- `tests/test_fa_broker_paid.py` (26, no HTTP library: injected sender) and 7 new e2e cases in
+- `tests/test_fa_broker_paid.py` (29, no HTTP library: injected sender) and 7 new e2e cases in
   `tests/test_broker_e2e.py` against a real LiteLLM and fake gateways (wire, rotation without restart, no
   credential leak, rotate-and-retry, concurrent refusals, keyswitch exit 4, count_tokens degrade). Each e2e
-  case sets its own state (they pass serially and under xdist). 16 mutations killed (14 unit-level, 2 e2e); one equivalent mutant
+  case sets its own state (they pass serially and under xdist). 18 mutations killed (16 unit-level, 2 e2e); one equivalent mutant
   (a refused-again 422 streamed instead of buffered) is documented in the plan log.
 - Broker suite: 136 passed (unit + e2e). `tests/test_broker_e2e.py` is `load_sensitive`: run it explicitly before a ship.
+
+### Independent security review (Gemini 3.8 Flash, out-of-family, 2026-12-20)
+Six areas checked against the code (credential leaks, key leakage, SSRF/redirects, rotate-and-retry races and
+injection, streaming resources, fall-through): four "none found", two real findings, both fixed and pinned:
+- **Upstream connection leak on a client disconnect (important).** Starlette cancels the response task and skips
+  its background callback, so the upstream response was never closed; repeated disconnects could exhaust the
+  connection pool. The byte-faithful tap now closes the upstream in its own `finally` (shielded).
+- **The first refused 422 response leaked if the key fetch raised, or the request was cancelled, while rotating
+  (nit).** It is now closed on any failure of that section.
+An earlier self-review also found that httpx's default `Accept-Encoding: gzip` would have hidden token usage from
+the ledger tap; the paid wire now pins `identity`.
 
 ### Not done / not verified
 - **Not exercised against the real JoyIA gateway or inside Desktop** (that is the attended step C6: it restarts

@@ -159,18 +159,22 @@ async def forward_paid(send: Sender, *, url: str, inbound_headers: Mapping[str, 
         return await _read_result(resp, "none", raw)
     note = "gave-up:no-rotator"
     fresh = used
-    async with lock:  # concurrent refusals rotate once: the second waiter finds the key already moved
-        current = await asyncio.to_thread(key.get)
-        if current != used:
-            note, fresh = "already-rotated", current
-        elif rotate is not None:
-            rc = await rotate(raw.decode("utf-8", "replace"))
-            if rc == 0:
-                key.invalidate()
-                fresh = await asyncio.to_thread(key.get)
-                note = "rotated" if fresh != used else "gave-up:same-key"
-            else:
-                note = f"gave-up:{rc}"
+    try:
+        async with lock:  # concurrent refusals rotate once: the second waiter finds the key already moved
+            current = await asyncio.to_thread(key.get)
+            if current != used:
+                note, fresh = "already-rotated", current
+            elif rotate is not None:
+                rc = await rotate(raw.decode("utf-8", "replace"))
+                if rc == 0:
+                    key.invalidate()
+                    fresh = await asyncio.to_thread(key.get)
+                    note = "rotated" if fresh != used else "gave-up:same-key"
+                else:
+                    note = f"gave-up:{rc}"
+    except BaseException:  # a key fetch that raises, or a cancelled request: never strand the refused response
+        await asyncio.shield(resp.aclose())
+        raise
     if note not in ("rotated", "already-rotated"):
         return await _read_result(resp, note, raw)  # the ORIGINAL refusal, byte-identical
     await resp.aclose()
@@ -194,9 +198,13 @@ def usage_from(head: bytes, tail: bytes) -> tuple:
     return (int(first_in.group(1)) if first_in else None, int(outs[-1]) if outs else None)
 
 
-async def tapped(stream: AsyncIterator[bytes], on_done: Callable[[bytes, bytes], None]) -> AsyncIterator[bytes]:
+async def tapped(stream: AsyncIterator[bytes], on_done: Callable[[bytes, bytes], None],
+                 close: Optional[Callable[[], Awaitable[None]]] = None) -> AsyncIterator[bytes]:
     """Yield `stream` byte-for-byte while remembering its first and last 8 KB; call `on_done(head, tail)` exactly
-    once when it ends — also when the client disconnects (the generator is closed) or the upstream breaks."""
+    once when it ends — also when the client disconnects (the generator is closed) or the upstream breaks — and
+    close the upstream response. A client disconnect makes Starlette cancel the response task and skip its
+    background callback, so THIS finally is the only place that reliably releases the connection (found by the
+    independent security review, 2026-12-20)."""
     head, tail = b"", b""
     try:
         async for chunk in stream:
@@ -205,7 +213,11 @@ async def tapped(stream: AsyncIterator[bytes], on_done: Callable[[bytes, bytes],
             tail = (tail + chunk)[-_TAP_BYTES:]
             yield chunk
     finally:
-        on_done(head, tail)
+        try:
+            on_done(head, tail)
+        finally:
+            if close is not None:
+                await asyncio.shield(close())  # shielded: a second cancellation must not strand the connection
 
 
 async def paid_count_or_none(forward: Callable[[], Awaitable["PaidResult"]]) -> Optional["PaidResult"]:

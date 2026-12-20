@@ -382,3 +382,65 @@ def test_a_paid_count_is_none_on_a_non_200_and_the_response_is_closed():
         return fbp.PaidResult(422, {}, REFUSAL, None, "gave-up:4", close)
     assert asyncio.run(fbp.paid_count_or_none(refused)) is None
     assert closed == [1], "a response we do not return must still be closed"
+
+
+# ---- findings of the independent security review (Gemini 3.8 Flash, 2026-12-20): connections must not leak ----
+
+def test_the_tap_closes_the_upstream_when_the_client_disconnects_mid_stream():
+    """Starlette cancels the response task on a client disconnect and SKIPS its background callback, so the
+    only reliable place to close the upstream response is the stream's own finally."""
+    closed = []
+
+    async def gen():
+        yield b"one"
+        yield b"two"
+
+    async def close():
+        closed.append(1)
+
+    async def run():
+        tap = fbp.tapped(gen(), lambda h, t: None, close)
+        async for _ in tap:
+            await tap.aclose()  # the client went away after the first chunk
+            break
+
+    asyncio.run(run())
+    assert closed == [1]
+
+
+def test_the_tap_closes_the_upstream_after_a_complete_stream_too():
+    closed = []
+
+    async def gen():
+        yield b"x"
+
+    async def close():
+        closed.append(1)
+
+    async def run():
+        return [c async for c in fbp.tapped(gen(), lambda h, t: None, close)]
+
+    assert asyncio.run(run()) == [b"x"] and closed == [1]
+
+
+def test_a_failure_while_rotating_closes_the_first_refused_response():
+    """The key fetch after a successful rotation can raise (helper down past the 10-minute stale window)."""
+    clock = Clock()
+    vals = ["KEY-A"]
+    key, _ = make_key(vals, ttl=60, clock=clock)
+    first = {}
+
+    class Tracking(Upstream):
+        async def __call__(self, method, url, headers, body):
+            resp = await super().__call__(method, url, headers, body)
+            first.setdefault("resp", resp)
+            return resp
+
+    async def rotate(text):
+        clock.t += 700                        # the last good key is now older than the stale window ...
+        vals[0] = fbp.PaidKeyError("helper exit 1")  # ... and the helper is down
+        return 0
+
+    with pytest.raises(fbp.PaidKeyError):
+        fwd(Tracking(bad="KEY-A"), key, rotate)
+    assert first["resp"].closed is True, "the refused response was left open"
