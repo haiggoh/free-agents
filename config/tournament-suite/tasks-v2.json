@@ -610,7 +610,7 @@
   "id": "extract-04",
   "category": "extract",
   "difficulty": "hard",
-  "prompt": "Extract the effective release gate state from the audit summary below. Apply the policy exactly, including the stricter EU requirement.\n\nRelease TR-204, route EU.\nTest pass rate: 0.985.\nSecurity scan result: CLEAR.\nSBOM present: true.\nPolicy: A release passes only if test_pass_rate is at least 0.98 AND security_scan is CLEAR AND SBOM is present. For EU route, security_scan must be STRICT_CLEAR; CLEAR is insufficient. A missing SBOM blocks release regardless of tests.\n\nReply with only a JSON object with keys: release_id, route, test_pass_rate, security_scan, sbom_present, required_security_level, release_gate, block_reason.",
+  "prompt": "Extract the effective release gate state from the audit summary below. Apply the policy exactly, including the stricter EU requirement.\n\nRelease TR-204, route EU.\nTest pass rate: 0.985.\nSecurity scan result: CLEAR.\nSBOM present: true.\nPolicy: A release passes only if test_pass_rate is at least 0.98 AND security_scan is CLEAR AND SBOM is present. For EU route, security_scan must be STRICT_CLEAR; CLEAR is insufficient. A missing SBOM blocks release regardless of tests.\n\nReply with only a JSON object with keys: release_id, route, test_pass_rate, security_scan, sbom_present, required_security_level, release_gate, block_reason. release_gate is exactly PASS or BLOCKED. block_reason is exactly one of NONE, TEST_PASS_RATE, SECURITY_LEVEL, SBOM_MISSING (NONE when the gate passes).",
   "grader": {
    "type": "json_exact",
    "expected": {

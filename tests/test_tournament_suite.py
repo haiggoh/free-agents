@@ -447,7 +447,7 @@ def test_fa_pytest_python_explicit_override_invalid_aborts_loudly(monkeypatch, t
 
 # --- the FROZEN v2 suite (frozen 2026-12-19 by the takeover session; pinned here by the source session's review) ---
 TASKS_V2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "tournament-suite", "tasks-v2.json")
-FROZEN_SHA_V2 = "981f914796dd3bbdce2543c5207c16ed3876c99156a04ef65455175b72bbd8f6"   # 2026-12-20: b95a7b17 -> 19d43bdb (task fixes) -> this (code hidden tests strengthened)
+FROZEN_SHA_V2 = "29a045af907f5e599c6c12554209ad3a604afad56be8b319ded812a6bccc007b"   # 2026-12-20: b95a7b17 -> 19d43bdb (task fixes) -> 981f9147 (code tests) -> this (extract-04 vocabulary)
 # Reason keys computed independently of the file (the first two by the reviewer by hand, the others by brute force in the
 # tests below): deck ops -> 8; cart rules -> 7423 (the prompt NOW defines the tax base: the running total after steps 1-3);
 # job selection (replaced reason-03, the v1-duplicate DAG whose gate rule was inert) -> 27; stack checksum -> 296.
@@ -571,3 +571,26 @@ def test_v2_graders_take_their_own_key_and_refuse_a_wrong_answer():
         elif g["type"] == "tool_chain":
             ok_text = " ".join(g.get("final_answer_contains", []))
             assert ts.grade(t, ok_text, g["expected_calls"])[0] == 1.0 and ts.grade(t, "", [])[0] == 0.0, t["id"]
+
+
+def test_json_exact_keys_only_demand_strings_the_prompt_defines():
+    # extract-04 expected release_gate "BLOCKED" and block_reason "SECURITY_LEVEL", labels its prompt never defined:
+    # a correct model wrote a sentence and lost the field (an independent blind solve scored it 0.875).
+    import re
+    DERIVED = {("extract-01", "date")}   # produced from the stated format (YYYY-MM-DD), not copied from the text
+    def strings(v, key):
+        if isinstance(v, str):
+            yield key, v
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                yield from strings(x, k)
+    missing = []
+    for t in json.load(open(TASKS_V2)):
+        if t["grader"]["type"] != "json_exact":
+            continue
+        for key, val in strings(t["grader"]["expected"], None):
+            if (t["id"], key) in DERIVED:
+                continue
+            if not re.search(r"(?<![A-Za-z0-9_])" + re.escape(val) + r"(?![A-Za-z0-9_])", t["prompt"]):
+                missing.append((t["id"], key, val))
+    assert not missing, missing
