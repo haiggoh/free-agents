@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import re
 import subprocess
 import sys
 import time
@@ -172,6 +173,34 @@ async def forward_paid(send: Sender, *, url: str, inbound_headers: Mapping[str, 
     if retry_resp.status_code == 422:  # refused again: no second rotation, hand it back as it is
         return await _read_result(retry_resp, note)
     return _streamed(retry_resp, note)
+
+
+_IN_TOKENS = re.compile(rb'"input_tokens"\s*:\s*(\d+)')
+_OUT_TOKENS = re.compile(rb'"output_tokens"\s*:\s*(\d+)')
+_TAP_BYTES = 8192
+
+
+def usage_from(head: bytes, tail: bytes) -> tuple:
+    """(input_tokens, output_tokens) of a response from its first and last bytes: an SSE stream announces the input
+    tokens in `message_start` (the head) and the final output tokens in `message_delta` (the tail); a plain JSON
+    message carries both. None when absent — never a guess."""
+    first_in = _IN_TOKENS.search(head)
+    outs = _OUT_TOKENS.findall(tail) or _OUT_TOKENS.findall(head)
+    return (int(first_in.group(1)) if first_in else None, int(outs[-1]) if outs else None)
+
+
+async def tapped(stream: AsyncIterator[bytes], on_done: Callable[[bytes, bytes], None]) -> AsyncIterator[bytes]:
+    """Yield `stream` byte-for-byte while remembering its first and last 8 KB; call `on_done(head, tail)` exactly
+    once when it ends — also when the client disconnects (the generator is closed) or the upstream breaks."""
+    head, tail = b"", b""
+    try:
+        async for chunk in stream:
+            if len(head) < _TAP_BYTES:
+                head += chunk[:_TAP_BYTES - len(head)]
+            tail = (tail + chunk)[-_TAP_BYTES:]
+            yield chunk
+    finally:
+        on_done(head, tail)
 
 
 async def rotate_via_keyswitch(keyswitch_bin: str, refusal_text: str, *, timeout_s: float = KEYSWITCH_TIMEOUT_S) -> int:

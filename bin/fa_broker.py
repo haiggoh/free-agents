@@ -43,6 +43,7 @@ error.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import re
@@ -65,6 +66,7 @@ if __package__ in (None, ""):
 
 from fa_broker_admission import admit, count_tokens_reply  # noqa: E402
 from fa_broker_binding import Binder  # noqa: E402
+import fa_broker_paid as fbp  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
 from fa_broker_routes import Route, load_routes, route_name  # noqa: E402
 from fa_broker_security import check_inbound  # noqa: E402
@@ -668,7 +670,25 @@ class BrokerHooks(CustomLogger):  # wired via callbacks: [fa_broker.broker_hooks
         if CustomLogger is not object:
             super().__init__()
         self._rt = None
+        self._paid_rt = None
         self._binder = Binder()
+
+    def _paid(self) -> dict:
+        """The paid lane's runtime, built on first use INSIDE the serving event loop: the key cache, the one
+        rotation lock, the HTTP client, and the rotator (None when no joyia-keyswitch was found at start)."""
+        if self._paid_rt is None:
+            import httpx
+
+            rt = json.loads((state_dir() / "runtime.json").read_text(encoding="utf-8"))
+            ks = rt.get("keyswitch_bin")
+            self._paid_rt = {
+                "key": fbp.PaidKey(rt["helper"], rt["key_ttl_s"]),
+                "lock": asyncio.Lock(),
+                "client": httpx.AsyncClient(timeout=httpx.Timeout(None, connect=15.0), follow_redirects=False),
+                "rotate": (lambda text: fbp.rotate_via_keyswitch(ks, text)) if ks else None,
+                "base": str(rt["paid_base_url"]).rstrip("/"),
+            }
+        return self._paid_rt
 
     def _runtime(self):
         if self._rt is None:
@@ -723,6 +743,80 @@ class BrokerHooks(CustomLogger):  # wired via callbacks: [fa_broker.broker_hooks
 broker_hooks = BrokerHooks()
 
 
+async def _paid_forward(hooks: BrokerHooks, request, raw: bytes, headers: dict):
+    """Carry one PAID request to JoyIA (fa_broker_paid.forward_paid). Raises PaidKeyError / transport errors."""
+    rt = hooks._paid()
+    url = rt["base"] + request.url.path + (f"?{request.url.query}" if request.url.query else "")
+
+    async def send(method, target, hdrs, data):
+        req = rt["client"].build_request(method, target, headers=hdrs, content=data)
+        return await rt["client"].send(req, stream=True)
+
+    return await fbp.forward_paid(send, url=url, inbound_headers=headers, body=raw, key=rt["key"],
+                                  rotate=rt["rotate"], lock=rt["lock"])
+
+
+def _paid_response(res, on_done=None):  # pragma: no cover - needs starlette
+    """The client's response. `on_done(head, tail)` fires once when a streamed body ends (usage for the ledger)."""
+    from fastapi.responses import Response, StreamingResponse
+    from starlette.background import BackgroundTask
+
+    if res.stream is not None:
+        body = fbp.tapped(res.stream, on_done) if on_done else res.stream
+        return StreamingResponse(body, status_code=res.status, headers=res.headers, background=BackgroundTask(res.close))
+    return Response(content=res.body, status_code=res.status, headers=res.headers)
+
+
+def _install_messages_front(hooks: BrokerHooks) -> None:  # pragma: no cover - needs the litellm proxy
+    """POST /v1/messages: PAID models go through the broker's own passthrough (fa_broker_paid), everything else
+    is delegated to LiteLLM's own handler unchanged (its hooks fire there, so free routes behave as before).
+    The passthrough sends Default's wire except host and credential, fetches the JoyIA key per request, and
+    rotates + retries once on a budget refusal. A paid request that somehow reaches LiteLLM finds no
+    deployment (the config holds free routes only) and fails closed."""
+    from fastapi import Depends, HTTPException, Request, Response
+    from fastapi.routing import APIRoute
+    from litellm.proxy.anthropic_endpoints.endpoints import anthropic_response as litellm_messages
+    from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
+    from litellm.proxy.proxy_server import app
+
+    async def messages_front(request: Request, fastapi_response: Response, user_api_key_dict=Depends(user_api_key_auth)):
+        routes, strict_free, key, ledger = hooks._runtime()
+        raw = await request.body()  # Starlette caches it, so a delegate can still read it
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return await litellm_messages(request=request, fastapi_response=fastapi_response, user_api_key_dict=user_api_key_dict)
+        headers = {k.lower(): v for k, v in request.headers.items()}
+        result = handle_request(headers, body, request.url.path, routes=routes, binder=hooks._binder,
+                                strict_free=strict_free, broker_key=key, ledger_path=ledger, credential_verified=True)
+        if result["action"] == "refuse":
+            raise HTTPException(status_code=result["status"], detail=result["body"]["error"]["message"])
+        ctx = result["ledger"]
+        if ctx["kind"] != "paid":
+            return await litellm_messages(request=request, fastapi_response=fastapi_response, user_api_key_dict=user_api_key_dict)
+        try:
+            res = await _paid_forward(hooks, request, raw, headers)
+        except fbp.PaidKeyError as exc:  # the message never carries the helper's output
+            record(ledger, ts=time.time(), status=503, in_tokens=None, out_tokens=None, **ctx)
+            raise HTTPException(status_code=503, detail=f"paid key unavailable: {exc}") from None
+        except Exception as exc:
+            record(ledger, ts=time.time(), status=502, in_tokens=None, out_tokens=None, **ctx)
+            raise HTTPException(status_code=502, detail=f"paid upstream unavailable: {exc.__class__.__name__}") from None
+        def write_row(head: bytes = b"", tail: bytes = b"") -> None:  # ONE row per request, once the answer is out
+            tokens_in, tokens_out = fbp.usage_from(head, tail)
+            record(ledger, ts=time.time(), status=res.status, in_tokens=tokens_in, out_tokens=tokens_out, retry=res.retry, **ctx)
+
+        if res.stream is None:  # an error answer, already read: nothing more to wait for
+            write_row()
+            return _paid_response(res)
+        return _paid_response(res, write_row)
+
+    messages_front.__annotations__.update(request=Request, fastapi_response=Response)
+    app.router.routes.insert(0, APIRoute("/v1/messages", messages_front, methods=["POST"]))
+
+
 def _install_count_tokens_front(hooks: BrokerHooks) -> None:  # pragma: no cover - needs the litellm proxy
     """POST /v1/messages/count_tokens never runs LiteLLM's pre-call hooks (anthropic_endpoints/
     endpoints.py: _count_tokens goes straight to count_request_tokens), so a callback cannot answer
@@ -744,6 +838,21 @@ def _install_count_tokens_front(hooks: BrokerHooks) -> None:  # pragma: no cover
             raise HTTPException(status_code=result["status"], detail=result["body"]["error"]["message"])
         if result["action"] == "count_tokens":
             return result["body"]
+        if result["ledger"]["kind"] == "paid":
+            # Desktop asks ~60x per run: a failing count is worse than an estimate, so any failure or
+            # non-200 from JoyIA degrades to the local estimate (ledgered as such)
+            try:
+                res = await _paid_forward(hooks, request, await request.body(), headers)
+                if res.status == 200:
+                    record(ledger, ts=time.time(), status=200, in_tokens=None, out_tokens=None, retry=res.retry, **result["ledger"])
+                    return _paid_response(res)
+                await res.close()
+            except Exception:
+                pass
+            reply = count_tokens_reply(body)
+            record(ledger, ts=time.time(), status=200, in_tokens=reply["input_tokens"], out_tokens=None,
+                   **{**result["ledger"], "served_by": "local-estimate"})
+            return reply
         # delegated to LiteLLM, whose hooks never fire for this endpoint: record the outcome here
         try:
             out = await litellm_count_tokens(request, fastapi_response, user_api_key_dict)
@@ -765,6 +874,7 @@ if CustomLogger is not object and os.environ.get("FA_BROKER_STATE_DIR"):  # only
     # M-B finding 6: deliberately NO try/except. A front that failed to install would let count_tokens fall
     # through to LiteLLM's own handler and reach an upstream; a failure here aborts the proxy boot instead.
     _install_count_tokens_front(broker_hooks)
+    _install_messages_front(broker_hooks)  # same rule: a front that failed to install must abort the boot
 
 
 def main(argv: list[str] | None = None) -> int:

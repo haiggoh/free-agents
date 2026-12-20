@@ -311,3 +311,45 @@ def test_the_keyswitch_runner_passes_the_refusal_on_stdin(tmp_path):
     assert asyncio.run(fbp.rotate_via_keyswitch(str(ks), "Budget has been exceeded! Key=X", timeout_s=5)) == 0
     assert out.read_text() == "Budget has been exceeded! Key=X"
     assert subprocess.run([str(ks), "refused", "--app", "desktop"], input="x", text=True).returncode == 0
+
+
+# ---- usage for the ledger: read from the stream WITHOUT touching it ----
+
+def test_usage_is_read_from_an_sse_stream_head_and_tail():
+    head = b'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":1234,"output_tokens":1}}}\n\n'
+    tail = b'event: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":77}}\n\nevent: message_stop\ndata: {}\n\n'
+    assert fbp.usage_from(head, tail) == (1234, 77)
+
+
+def test_usage_is_read_from_a_plain_json_message():
+    body = b'{"id":"m","type":"message","usage":{"input_tokens":10,"output_tokens":1}}'
+    assert fbp.usage_from(body, body) == (10, 1)
+
+
+def test_missing_or_garbage_usage_is_none_not_a_guess():
+    assert fbp.usage_from(b"", b"") == (None, None)
+    assert fbp.usage_from(b"not json at all", b"input_tokens: lots") == (None, None)
+
+
+def test_the_tap_yields_every_byte_unchanged_and_reports_usage_once_even_if_the_client_stops_early():
+    chunks = [b'{"usage":{"input_tokens":5,"output_tokens":2}}'[:20], b'{"usage":{"input_tokens":5,"output_tokens":2}}'[20:]]
+    done = []
+
+    async def gen():
+        for c in chunks:
+            yield c
+
+    async def run(stop_after=None):
+        out = b""
+        tap = fbp.tapped(gen(), lambda head, tail: done.append((head, tail)))
+        async for c in tap:
+            out += c
+            if stop_after and len(out) >= stop_after:
+                await tap.aclose()
+                break
+        return out
+
+    assert asyncio.run(run()) == b"".join(chunks) and len(done) == 1
+    done.clear()
+    asyncio.run(run(stop_after=5))
+    assert len(done) == 1, "the callback must fire exactly once even when the client disconnects mid-stream"
