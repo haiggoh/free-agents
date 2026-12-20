@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.91.1] — 2026-12-20 — retirement advice names live aliases
+
+### Fixed
+- **The GLM 5.3 (full) retirement entry no longer tells you to use Mistral Large 4**, which NVIDIA
+  retired on 2026-12-15. `config/broken-nvidia-models.json` now points at `nvidia-glm53` (Flash) and
+  `nvidia-step5-preview`. Found in the adversarial review of 0.88.2.
+- `tests/test_broken_list_advice.py` pins the rule for every entry: a retirement's "Use <alias>"
+  advice must never name another retired alias (planted-positive guard; putting the old text back
+  turns it red).
+
 ## [0.91.0] — 2026-12-20 — Desktop broker: opt-in keep-alive agent
 
 ### Added
