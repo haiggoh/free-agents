@@ -381,6 +381,25 @@ class SwapModelTests(unittest.TestCase):
         self.assertEqual(probe(port, master_key(
             (self.rundir / f'proxy-{port}.yaml').read_text())), 200)
 
+    def test_a_swap_writes_the_new_models_display_name_as_the_session_label(self):
+        """0.89.0: the title hook relabels a swapped session from proxy-<port>.label."""
+        port, _ = self.start_old_session()
+        self.age_log(port)
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        label = (self.rundir / f'proxy-{port}.label').read_text().strip()
+        self.assertIn("GLM 5.3", label)                        # the roster's readable name
+        self.assertNotIn("nvidia-", label)                     # never the provider alias
+
+    def test_a_reverted_swap_leaves_no_label(self):
+        port, _ = self.start_old_session()
+        self.age_log(port)
+        (self.root / 'ctrl' / f'{port}.fail').write_text('500')
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertFalse((self.rundir / f'proxy-{port}.label').exists(),
+                         "the OLD model still serves: relabelling would lie")
+
     def test_a_failing_new_model_is_reverted(self):
         port, _ = self.start_old_session()
         old_cfg = (self.rundir / f'proxy-{port}.yaml').read_bytes()

@@ -2040,6 +2040,9 @@ swap_model() { # swap_model <port> <alias> [force]
     if [[ -r "$ownerf" ]]; then
         tty="$(ps -o tty= -p "$(awk '{print $1}' "$ownerf")" 2>/dev/null | tr -d ' ')"
     fi
+    # 0.89.0: the title hook reads this on the session's next prompt and relabels it (only on a
+    # SUCCESSFUL swap: after a revert the old model still serves). Best effort.
+    _field "$entry" 4 > "$RUNDIR/proxy-$port.label" 2>/dev/null || true
     echo "remote-session: swapped :$port to $model ($alias). The session there is idle: press Enter (or send any message) in it to resume."
     [[ -n "$tty" && "$tty" != "?" && "$tty" != "??" ]] && \
         echo "  (its terminal: $tty)"
