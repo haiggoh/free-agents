@@ -1,39 +1,62 @@
 #!/usr/bin/env python3
 """Broker CLI and LiteLLM callback wiring for the Increment 2 Desktop broker
-(plan 2026-12-15-increment-2-desktop-broker-PLAN, Task 1.7).
+(plan 2026-12-15-increment-2-desktop-broker-PLAN).
 
-Subcommands: start [--port N] [--strict-free], stop, status, render-entry --out FILE.
+Subcommands: start [--port N] [--strict-free] [--default FILE], stop, status,
+render-entry --out FILE [--base-url URL] [--default FILE].
+
+start binds 127.0.0.1 only, on the fixed port 4135 by default (so an installed Desktop
+entry keeps its base-url across restarts; --port 0 picks a free one outside the 4141-4190
+live-session band, which is always refused). It waits until the proxy answers
+/health/liveliness (FA_BROKER_READY_S) and fails — killing only its own child — if the
+proxy exits, never becomes ready, or the port is already in use.
+
+Default entry: the paid routes need the Default entry's gateway URL. It is taken from
+--default FILE, else FA_BROKER_DEFAULT_ENTRY, else the entry named "Default" in Desktop's
+configLibrary (read-only; FA_BROKER_CONFIG_LIBRARY overrides the directory). An explicit
+value that is unusable aborts naming it; it never falls back. An entry without a usable
+inferenceGatewayBaseUrl (https, or http on loopback) is refused: an empty one would send
+the JoyIA key to api.anthropic.com.
+
+Broker key: state/broker.key is created mode 600 on first use and REUSED on every later
+start, because an installed Desktop entry embeds it. A key that is not 32+ characters of
+A-Za-z0-9_- is refused. Rotation = delete broker.key, restart, re-render the entry.
 
 Process control is ALWAYS by the recorded pid + procStart (ps lstart, the
-server_holders.py:63 recipe) — never by name or port band, because the
-4141-4190 band runs live sessions. State file: $FA_BROKER_STATE_DIR/state.json
-(default ~/.local/state/free-agents/broker). The broker binds 127.0.0.1 only
-and refuses any port in the forbidden band.
+server_holders.py:63 recipe) - never by name or port band. State dir (mode 700):
+$FA_BROKER_STATE_DIR (default ~/.local/state/free-agents/broker).
 
 Env vars: FA_BROKER_STATE_DIR, FA_BROKER_LITELLM_CMD (test stub), FA_BROKER_HOTSWAP
 (local-route preparation script), FA_BROKER_CATALOG, FA_BROKER_DEFAULT_ENTRY,
-FA_BROKER_PORT_MIN / FA_BROKER_PORT_MAX (forbidden band, default 4141/4190),
-FA_BROKER_HELPER (credential helper, default joyia-keyswitch-helper; a missing or failing
-helper aborts start with exit 2), FA_BROKER_STOP_GRACE_S (seconds `stop` waits after SIGTERM
-before SIGKILL, default 5; invalid aborts with exit 2), LA_API_KEYS_DIR (provider key
-directory, default ~/.api_keys).
+FA_BROKER_CONFIG_LIBRARY, FA_BROKER_PORT_MIN / FA_BROKER_PORT_MAX (forbidden band, default
+4141/4190), FA_BROKER_KEY_TTL_S (paid-lane key cache, default 60, 5-300; invalid aborts with exit 2), FA_BROKER_KEYSWITCH
+(joyia-keyswitch for rotate-and-retry; set but not executable aborts with exit 2), FA_BROKER_HELPER (credential helper, default joyia-keyswitch-helper; a missing
+or failing helper aborts start with exit 2), FA_BROKER_READY_S (seconds start waits for the
+proxy, default 180; invalid aborts with exit 2), FA_BROKER_STOP_GRACE_S (seconds stop waits
+after SIGTERM before SIGKILL, default 5; invalid aborts with exit 2), LA_API_KEYS_DIR
+(provider key directory, default ~/.api_keys).
 
-Exit codes: 0 ok, 1 refused/failed at runtime (a broker already running, the proxy died or
-survived SIGKILL), 2 usage or configuration error.
+Exit codes: 0 ok, 1 refused/failed at runtime (a broker already running, port in use, the
+proxy died or never became ready, a process survived SIGKILL), 2 usage or configuration
+error.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
 import sys
 import time
+import urllib.parse
+import urllib.request
 from dataclasses import asdict
 from pathlib import Path
 from typing import Mapping
@@ -44,6 +67,8 @@ if __package__ in (None, ""):
 
 from fa_broker_admission import admit, count_tokens_reply  # noqa: E402
 from fa_broker_binding import Binder  # noqa: E402
+import fa_broker_paid as fbp  # noqa: E402
+import fa_tls  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
 from fa_broker_routes import Route, load_routes, route_name  # noqa: E402
 from fa_broker_security import check_inbound  # noqa: E402
@@ -51,6 +76,14 @@ from fa_broker_security import check_inbound  # noqa: E402
 FORBIDDEN_MIN = int(os.environ.get("FA_BROKER_PORT_MIN", "4141"))
 FORBIDDEN_MAX = int(os.environ.get("FA_BROKER_PORT_MAX", "4190"))
 MAX_BODY = 64 * 1024 * 1024
+# Fixed, so an installed Desktop entry (which pins the base-url) keeps working across restarts; outside the 4141-4190 band.
+DEFAULT_PORT = 4135
+_KEY_RE = re.compile(r"[A-Za-z0-9_-]{32,}")
+_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+class ConfigError(RuntimeError):
+    """An input the broker cannot safely use. The CLI prints it and exits 2 — never a traceback."""
 
 
 def state_dir() -> Path:
@@ -108,10 +141,16 @@ def _prepare_local_routes(catalog: Mapping, routes: list[Route]) -> list[str]:
     return warnings
 
 
-def _write_config(state: Path, routes: list[Route], paid_base_url: str) -> Path:
+def _write_config(state: Path, routes: list[Route]) -> Path:
+    """LiteLLM's config carries the FREE routes only. Paid traffic goes through the broker's own passthrough
+    (fa_broker_paid.py, 0.90.0): LiteLLM dropped Default's headers, fixed the JoyIA key at start (D8) and cannot
+    retry, so a paid model name that reaches LiteLLM finds no deployment and fails closed — and the JoyIA key
+    never enters the LiteLLM process at all."""
     cfg = state / "config.yaml"
     lines = ["model_list:"]
     for r in routes:
+        if r.kind != "free":
+            continue
         lines.append(f"  - model_name: {r.name}")
         lines.append("    litellm_params:")
         if r.kind == "free" and r.upstream.startswith("http"):
@@ -123,10 +162,6 @@ def _write_config(state: Path, routes: list[Route], paid_base_url: str) -> Path:
             lines.append(f"      model: {r.upstream}")
             provider = r.upstream.split("/", 1)[0].upper()
             lines.append(f"      api_key: os.environ/{provider}_API_KEY")
-        else:
-            lines.append(f"      model: anthropic/{r.name}")
-            lines.append(f"      api_base: {paid_base_url}")
-            lines.append("      api_key: os.environ/JOYIA_DESKTOP_KEY")
     lines += [
         "litellm_settings:",
         "  drop_params: true",
@@ -144,17 +179,9 @@ def _write_config(state: Path, routes: list[Route], paid_base_url: str) -> Path:
     return cfg
 
 
-def _joyia_key_env() -> dict:
-    """Child env gets the JoyIA desktop key from the helper (value never printed/logged)."""
+def _provider_env() -> dict:
+    """Child env for LiteLLM: the FREE providers' keys. The JoyIA key is deliberately NOT here (0.90.0)."""
     env = dict(os.environ)
-    helper = os.environ.get("FA_BROKER_HELPER", "joyia-keyswitch-helper")
-    try:
-        proc = subprocess.run([helper, "desktop"], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError(f"credential helper {helper!r} could not run ({exc.__class__.__name__}); set FA_BROKER_HELPER") from exc
-    if proc.returncode != 0 or not proc.stdout.strip():
-        raise RuntimeError(f"credential helper {helper!r} failed (exit {proc.returncode}) or printed nothing")
-    env["JOYIA_DESKTOP_KEY"] = proc.stdout.strip()
     keys_dir = Path(os.environ.get("LA_API_KEYS_DIR") or Path.home() / ".api_keys")  # the repo-wide override
     for r_provider in ("NVIDIA", "GEMINI", "GROQ", "MISTRAL"):
         keyfile = keys_dir / r_provider.lower()
@@ -163,43 +190,282 @@ def _joyia_key_env() -> dict:
     return env
 
 
+def _paid_helper_argv() -> list:
+    return [os.environ.get("FA_BROKER_HELPER", "joyia-keyswitch-helper"), "desktop"]
+
+
+def _check_paid_helper() -> None:
+    """Fail BEFORE anything is prepared when the credential helper cannot answer (the value is dropped,
+    never printed). The paid lane asks it again per request (PaidKey, 60 s cache)."""
+    helper = _paid_helper_argv()[0]
+    try:
+        proc = subprocess.run([helper, "desktop"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"credential helper {helper!r} could not run ({exc.__class__.__name__}); set FA_BROKER_HELPER") from exc
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise RuntimeError(f"credential helper {helper!r} failed (exit {proc.returncode}) or printed nothing")
+
+
+def _key_ttl_s() -> float:
+    raw = _env_explicit("FA_BROKER_KEY_TTL_S")
+    if raw is None:
+        return 60.0
+    try:
+        ttl = float(raw)
+    except ValueError:
+        ttl = float("nan")
+    if not 5.0 <= ttl <= 300.0:
+        raise ConfigError(f"FA_BROKER_KEY_TTL_S must be a number of seconds between 5 and 300, got {raw!r}")
+    return ttl
+
+
+def _keyswitch_bin():
+    """joyia-keyswitch for the paid lane's rotate-and-retry: FA_BROKER_KEYSWITCH (set but not executable
+    aborts), else PATH, else ~/.local/bin; None = no retry (a refusal then reaches Desktop unchanged)."""
+    override = _env_explicit("FA_BROKER_KEYSWITCH")
+    if override is not None:
+        if not (os.path.isfile(override) and os.access(override, os.X_OK)):
+            raise ConfigError(f"FA_BROKER_KEYSWITCH={override!r} is not an executable file")
+        return override
+    found = shutil.which("joyia-keyswitch")
+    local = Path.home() / ".local" / "bin" / "joyia-keyswitch"
+    return found or (str(local) if local.is_file() and os.access(local, os.X_OK) else None)
+
+
+def _env_explicit(name: str):
+    """None when unset, else the value. A variable that is SET but empty aborts: "" is falsy, so it used to fall back silently."""
+    if name not in os.environ:
+        return None
+    value = os.environ[name]
+    if not value.strip():
+        raise ConfigError(f"{name} is set but empty; unset it or give it a value")
+    return value
+
+
+def config_library() -> Path:
+    override = _env_explicit("FA_BROKER_CONFIG_LIBRARY")
+    return Path(override) if override else Path.home() / "Library/Application Support/Claude-3p/configLibrary"
+
+
+def ensure_state_dir() -> Path:
+    state = state_dir()
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(state, 0o700)  # holds the broker key, the ledger and the proxy log; also tightens a directory an older run left loose
+    return state
+
+
+def pick_port(requested) -> int:
+    """None -> the fixed default; 0 -> a free ephemeral port outside the live-session band; N -> N."""
+    if requested is None:
+        return DEFAULT_PORT
+    return requested or free_port_outside_band()
+
+
+def port_in_use(port: int) -> bool:
+    """True if something listens on the port OR holds it bound without listening (connect() alone misses the latter)."""
+    with socket.socket() as probe:
+        probe.settimeout(1)
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            return True
+    with socket.socket() as probe:
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return True
+    return False
+
+
+class StateError(RuntimeError):
+    """state.json exists but cannot be used. The file is never deleted behind the user's back."""
+
+
+def read_state(state_file: Path) -> dict:
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        int(state["pid"])
+        state["port"]
+        return state
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StateError(f"{state_file} is unreadable ({exc.__class__.__name__}); look for a stray broker with `ps`, then delete the file") from exc
+
+
+def write_state(state_file: Path, state: dict) -> None:
+    """Temp file + os.replace, so a concurrent reader never sees a torn file. Mode 600."""
+    tmp = state_file.with_name(state_file.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (json.dumps(state, indent=2) + "\n").encode())
+    finally:
+        os.close(fd)
+    os.replace(tmp, state_file)
+
+
+def status_word(state: dict, alive: bool) -> str:
+    if not alive:
+        return "stale"
+    return "starting" if state.get("ready", True) is False else "running"  # no flag = a record from before it existed
+
+
+def recorded_port() -> int:
+    """The port of the broker recorded in state.json (even a stale one), else the default."""
+    try:
+        return int(read_state(state_dir() / "state.json")["port"])
+    except StateError:
+        return DEFAULT_PORT
+
+
+def _discover_default_entry() -> Path:
+    """The entry named "Default" in Desktop's configLibrary — read-only, never written."""
+    lib = config_library()
+    try:
+        meta = json.loads((lib / "_meta.json").read_text(encoding="utf-8"))
+        entries = [e for e in meta.get("entries", []) if isinstance(e, dict) and e.get("name") == "Default" and e.get("id")]
+    except (OSError, ValueError, AttributeError):
+        entries = []
+    if not entries:
+        raise ConfigError(f"no Default entry found in {lib}; pass --default FILE or set FA_BROKER_DEFAULT_ENTRY to Desktop's Default entry file")
+    entry_id = str(entries[0]["id"])
+    if not _ID_RE.fullmatch(entry_id):  # the id becomes a file name: an absolute path or ".." would escape the directory
+        raise ConfigError(f"invalid entry id {entry_id!r} in {lib / '_meta.json'}")
+    return lib / f"{entry_id}.json"
+
+
+def load_default_entry(flag):
+    """(path, entry). --default > FA_BROKER_DEFAULT_ENTRY > the Default entry in Desktop's configLibrary.
+    An explicit value that is unusable aborts naming it; it never falls through to discovery."""
+    if flag is not None:
+        if not flag.strip():
+            raise ConfigError("--default is empty; pass Desktop's Default entry file or omit the flag")
+        path, label = Path(flag), f"--default {flag}"
+    elif "FA_BROKER_DEFAULT_ENTRY" in os.environ:
+        value = _env_explicit("FA_BROKER_DEFAULT_ENTRY")
+        path, label = Path(value), f"FA_BROKER_DEFAULT_ENTRY={value}"
+    else:
+        path = _discover_default_entry()
+        label = f"the Default entry {path}"
+    try:
+        entry = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"{label}: cannot read it as a JSON entry ({exc.__class__.__name__})") from exc
+    if not isinstance(entry, dict):
+        raise ConfigError(f"{label}: not a JSON object")
+    return path, entry
+
+
+def paid_gateway_url(entry) -> str:
+    """The paid routes' upstream. An empty api_base would default to api.anthropic.com WITH the JoyIA key, so insist."""
+    url = entry.get("inferenceGatewayBaseUrl")
+    parsed = urllib.parse.urlparse(url) if isinstance(url, str) else None
+    loopback = parsed is not None and parsed.hostname in ("127.0.0.1", "localhost")
+    if not (parsed and parsed.hostname and (parsed.scheme == "https" or (parsed.scheme == "http" and loopback))):
+        raise ConfigError("the Default entry has no usable inferenceGatewayBaseUrl (https, or http on loopback); without one the paid "
+                          "routes would default to api.anthropic.com and send the JoyIA key there")
+    return url
+
+
+def load_or_create_key(state: Path):
+    """(key_file, key). An existing key is REUSED (an installed Desktop entry embeds it) but must look like one."""
+    key_file = state / "broker.key"
+    existing = key_file.read_text(encoding="utf-8").strip() if key_file.exists() else ""
+    if existing:
+        if not _KEY_RE.fullmatch(existing):
+            raise ConfigError(f"{key_file} is not a valid broker key (32+ characters of A-Za-z0-9_-); delete it to generate a new one (that is key rotation)")
+        key = existing
+    else:
+        key = secrets.token_urlsafe(32)
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.write(fd, (key + "\n").encode())
+        os.close(fd)
+    os.chmod(key_file, 0o600)
+    return key_file, key
+
+
+def wait_ready(proc, port: int, seconds: float):
+    """None once the proxy answers /health/liveliness; else why not. The child must be alive AND answering — the
+    real LiteLLM logs a bind error only AFTER "Application startup complete", seconds after it was spawned."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            return f"proxy exited (code {proc.returncode})"
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health/liveliness", timeout=2) as reply:
+                if reply.status == 200 and proc.poll() is None:
+                    return None
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.25)
+    return f"proxy not ready within {seconds:g} s"
+
+
+def _abort_child(proc, state_file: Path) -> None:
+    if proc.poll() is None:
+        proc.kill()  # our own just-spawned child, never anything found by name
+        proc.wait()
+    try:
+        if read_state(state_file).get("pid") == proc.pid:
+            state_file.unlink(missing_ok=True)  # only OUR record: an interleaved stop+start may have written a newer broker's
+    except StateError:
+        pass  # gone or unreadable: nothing of ours to remove
+
+
+def _catalog_path(flag) -> Path:
+    if flag is not None:
+        if not flag.strip():
+            raise ConfigError("--catalog is empty; pass a catalog file or omit the flag")
+        return Path(flag)
+    value = _env_explicit("FA_BROKER_CATALOG")
+    return Path(value) if value is not None else BIN.parent / "config" / "dispatch-preferences.json"
+
+
+def _load_catalog(flag) -> dict:
+    path = _catalog_path(flag)
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"catalog {path}: cannot read it as JSON ({exc.__class__.__name__})") from exc
+
+
 def cmd_start(args: argparse.Namespace) -> int:
+    try:  # an explicit override that is set but invalid aborts loudly, before anything is touched
+        ready_s = float(os.environ.get("FA_BROKER_READY_S", "180"))
+        if ready_s <= 0:
+            raise ValueError
+    except ValueError:
+        print(f"fa-broker: FA_BROKER_READY_S must be a positive number of seconds, got {os.environ['FA_BROKER_READY_S']!r}", file=sys.stderr)
+        return 2
     existing = state_dir() / "state.json"
     if existing.exists():  # M-B finding 1: a second start used to overwrite this and orphan the first proxy
-        prev = json.loads(existing.read_text(encoding="utf-8"))
+        try:
+            prev = read_state(existing)
+        except StateError as exc:  # cannot tell whether a broker is alive: refuse rather than risk an orphan
+            print(f"fa-broker: {exc}", file=sys.stderr)
+            return 1
         if pid_alive(int(prev["pid"])) and proc_start(int(prev["pid"])) == prev.get("proc_start"):
             print(f"fa-broker: already running (pid {prev['pid']}, port {prev['port']}); run `fa-broker stop` first", file=sys.stderr)
             return 1
-    port = args.port or free_port_outside_band()
+    port = pick_port(args.port)
     if FORBIDDEN_MIN <= port <= FORBIDDEN_MAX:
         print(f"fa-broker: refusing port {port}: inside the live-session band {FORBIDDEN_MIN}-{FORBIDDEN_MAX}", file=sys.stderr)
         return 2
-    try:  # before anything is prepared or written: a missing/failing helper must leave no half-started broker
-        child_env = _joyia_key_env()
-    except RuntimeError as exc:
+    if port_in_use(port):  # a clear error now beats LiteLLM's bind failure seconds later
+        print(f"fa-broker: port {port} is already in use; stop what holds it or pass --port N", file=sys.stderr)
+        return 1
+    try:  # validate EVERYTHING before anything is prepared or written: no half-started broker, no leaked credential
+        key_ttl = _key_ttl_s()
+        _check_paid_helper()
+        child_env = _provider_env()
+        keyswitch_bin = _keyswitch_bin()
+        _, default_entry = load_default_entry(args.default)
+        paid_base = paid_gateway_url(default_entry)
+        catalog = _load_catalog(args.catalog)
+        state = ensure_state_dir()
+        key_file, broker_key = load_or_create_key(state)
+    except RuntimeError as exc:  # includes ConfigError
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
-    catalog_path = Path(args.catalog or os.environ.get("FA_BROKER_CATALOG", str(BIN.parent / "config" / "dispatch-preferences.json")))
-    default_path = Path(args.default or os.environ.get("FA_BROKER_DEFAULT_ENTRY", ""))
-    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    default_entry = json.loads(default_path.read_text(encoding="utf-8")) if default_path and default_path.exists() else {}
     routes = load_routes(catalog)
     warnings = _prepare_local_routes(catalog, routes)
-    state = state_dir()
-    state.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(state, 0o700)  # M-B finding 8: holds the broker key, the ledger and the proxy log
-    key_file = state / "broker.key"
-    existing = key_file.read_text().strip() if key_file.exists() else ""
-    if existing:
-        broker_key = existing  # reuse: an installed Desktop entry embeds this key (rotation = delete broker.key)
-    else:
-        broker_key = secrets.token_urlsafe(32)
-        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        os.write(fd, (broker_key + "\n").encode())
-        os.close(fd)
-    os.chmod(key_file, 0o600)
-    paid_base = str(default_entry.get("inferenceGatewayBaseUrl", ""))
-    cfg = _write_config(state, routes, paid_base)
+    cfg = _write_config(state, routes)
     free_routes = [r for r in routes if r.kind == "free"]
     runtime = {
         "routes": [asdict(r) for r in routes],
@@ -207,30 +473,30 @@ def cmd_start(args: argparse.Namespace) -> int:
         "aux_free_route": free_routes[0].name if free_routes else None,
         "key_file": str(key_file),
         "ledger": str(state / "ledger.jsonl"),
+        # the paid lane (fa_broker_paid.py): where paid requests go, how the key is fetched, who rotates it
+        "paid_base_url": paid_base,
+        "helper": _paid_helper_argv(),
+        "key_ttl_s": key_ttl,
+        "keyswitch_bin": keyswitch_bin,
     }
-    runtime_path = state / "runtime.json"
-    fd = os.open(runtime_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(state / "runtime.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     os.write(fd, (json.dumps(runtime, indent=2) + "\n").encode())
     os.close(fd)
     litellm_cmd = os.environ.get("FA_BROKER_LITELLM_CMD", "litellm")
     argv = [litellm_cmd, "--config", str(cfg), "--port", str(port), "--host", "127.0.0.1"]
     child_env["FA_BROKER_STATE_DIR"] = str(state)
     child_env["FA_BROKER_KEY"] = broker_key  # LiteLLM master_key: its own auth layer in front of the hook
+    if port_in_use(port):  # again, right before the spawn: preparing local routes can take minutes
+        print(f"fa-broker: port {port} is already in use; stop what holds it or pass --port N", file=sys.stderr)
+        return 1
     log_fd = os.open(state / "litellm.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     os.fchmod(log_fd, 0o600)  # a log left by an older run keeps its old mode otherwise
     try:
         proc = subprocess.Popen(argv, env=child_env, stdout=log_fd, stderr=log_fd)
     finally:
         os.close(log_fd)  # the child holds its own copy
-    try:
-        proc.wait(timeout=0.5)
-    except subprocess.TimeoutExpired:
-        pass  # still running half a second in: the normal case
-    else:
-        print(f"fa-broker: the proxy exited immediately (code {proc.returncode}); see {state / 'litellm.log'}", file=sys.stderr)
-        return 1
-    state_file = state / "state.json"
-    state_file.write_text(json.dumps({
+    state_file = state / "state.json"  # written BEFORE the wait: if this CLI is killed outright, `stop` can still find the pid
+    record_ = {
         "pid": proc.pid,
         "port": port,
         "proc_start": proc_start(proc.pid),
@@ -238,7 +504,24 @@ def cmd_start(args: argparse.Namespace) -> int:
         "started_at": time.time(),
         "strict_free": bool(args.strict_free),
         "warnings": warnings,
-    }, indent=2) + "\n", encoding="utf-8")
+        "ready": False,  # `status` says "starting" until the proxy answers
+    }
+    write_state(state_file, record_)
+    try:
+        why = wait_ready(proc, port, ready_s)
+    except KeyboardInterrupt:  # M-C F4: Ctrl-C is a clean abort, not a traceback
+        _abort_child(proc, state_file)
+        print("fa-broker: interrupted while waiting for the proxy; the proxy this start spawned was stopped", file=sys.stderr)
+        return 1
+    except BaseException:
+        _abort_child(proc, state_file)
+        raise
+    if why:  # M-B finding 2 (verified with the real LiteLLM): never report a proxy that is dead or not serving as started
+        print(f"fa-broker: start failed ({why}); see {state / 'litellm.log'}", file=sys.stderr)
+        _abort_child(proc, state_file)
+        return 1
+    record_["ready"] = True
+    write_state(state_file, record_)
     print(json.dumps({"status": "started", "pid": proc.pid, "port": port, "strict_free": bool(args.strict_free)}))
     return 0
 
@@ -262,7 +545,11 @@ def cmd_stop(args: argparse.Namespace) -> int:
     if not state_file.exists():
         print(json.dumps({"status": "no-broker"}))
         return 0
-    state = json.loads(state_file.read_text(encoding="utf-8"))
+    try:
+        state = read_state(state_file)
+    except StateError as exc:
+        print(f"fa-broker: {exc}", file=sys.stderr)
+        return 1
     pid = int(state["pid"])
     if not pid_alive(pid) or proc_start(pid) != state.get("proc_start"):
         # stale state: signal NOTHING (pid may have been recycled)
@@ -288,32 +575,37 @@ def cmd_status(args: argparse.Namespace) -> int:
     if not state_file.exists():
         print(json.dumps({"status": "no-broker"}))
         return 0
-    state = json.loads(state_file.read_text(encoding="utf-8"))
+    try:
+        state = read_state(state_file)
+    except StateError as exc:
+        print(json.dumps({"status": "unreadable"}))
+        print(f"fa-broker: {exc}", file=sys.stderr)
+        return 1
     pid = int(state["pid"])
-    running = pid_alive(pid) and proc_start(pid) == state.get("proc_start")
-    print(json.dumps({"status": "running" if running else "stale", "pid": pid, "port": state["port"]}))
-    return 0 if running else 1
+    word = status_word(state, pid_alive(pid) and proc_start(pid) == state.get("proc_start"))
+    print(json.dumps({"status": word, "pid": pid, "port": state["port"]}))
+    return 0 if word == "running" else 1
 
 
 def cmd_render_entry(args: argparse.Namespace) -> int:
     from fa_broker_entry import main as entry_main
 
-    key_file = Path(args.key_file) if args.key_file else state_dir() / "broker.key"
-    if not key_file.exists():
-        state = state_dir()
-        state.mkdir(parents=True, exist_ok=True)
-        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        os.write(fd, (secrets.token_urlsafe(32) + "\n").encode())
-        os.close(fd)
-    argv = [
-        "--catalog", args.catalog or os.environ.get("FA_BROKER_CATALOG", str(BIN.parent / "config" / "dispatch-preferences.json")),
-        "--default", args.default or os.environ.get("FA_BROKER_DEFAULT_ENTRY", ""),
-        "--base-url", args.base_url,
+    try:
+        default_path, _ = load_default_entry(args.default)
+        state = ensure_state_dir()
+        key_file = Path(args.key_file) if args.key_file else load_or_create_key(state)[0]
+        catalog = _catalog_path(args.catalog)
+    except RuntimeError as exc:  # includes ConfigError
+        print(f"fa-broker: {exc}", file=sys.stderr)
+        return 2
+    return entry_main([
+        "--catalog", str(catalog),
+        "--default", str(default_path),
+        "--base-url", args.base_url or f"http://127.0.0.1:{recorded_port()}",
         "--key-file", str(key_file),
         "--cred-kind", args.cred_kind,
         "--out", args.out,
-    ]
-    return entry_main(argv)
+    ])
 
 
 def handle_request(headers: Mapping[str, str], body: Mapping, path: str, *, routes: dict, binder: Binder, strict_free: bool, broker_key: str, ledger_path: Path, credential_verified: bool = False) -> dict:
@@ -380,7 +672,28 @@ class BrokerHooks(CustomLogger):  # wired via callbacks: [fa_broker.broker_hooks
         if CustomLogger is not object:
             super().__init__()
         self._rt = None
+        self._paid_rt = None
         self._binder = Binder()
+
+    def _paid(self) -> dict:
+        """The paid lane's runtime, built on first use INSIDE the serving event loop: the key cache, the one
+        rotation lock, the HTTP client, and the rotator (None when no joyia-keyswitch was found at start)."""
+        if self._paid_rt is None:
+            import httpx
+
+            rt = json.loads((state_dir() / "runtime.json").read_text(encoding="utf-8"))
+            ks = rt.get("keyswitch_bin")
+            self._paid_rt = {
+                "key": fbp.PaidKey(rt["helper"], rt["key_ttl_s"]),
+                "lock": asyncio.Lock(),
+                # the repo's one TLS context (truststore when importable): the gateway sits behind corporate TLS
+                # inspection, and httpx's own bundle would not trust it (policy test: test_fa_tls_0540)
+                "client": httpx.AsyncClient(timeout=httpx.Timeout(None, connect=15.0), follow_redirects=False,
+                                            verify=fa_tls.client_context()),
+                "rotate": (lambda text: fbp.rotate_via_keyswitch(ks, text)) if ks else None,
+                "base": str(rt["paid_base_url"]).rstrip("/"),
+            }
+        return self._paid_rt
 
     def _runtime(self):
         if self._rt is None:
@@ -435,6 +748,81 @@ class BrokerHooks(CustomLogger):  # wired via callbacks: [fa_broker.broker_hooks
 broker_hooks = BrokerHooks()
 
 
+async def _paid_forward(hooks: BrokerHooks, request, raw: bytes, headers: dict):
+    """Carry one PAID request to JoyIA (fa_broker_paid.forward_paid). Raises PaidKeyError / transport errors."""
+    rt = hooks._paid()
+    url = rt["base"] + request.url.path + (f"?{request.url.query}" if request.url.query else "")
+
+    async def send(method, target, hdrs, data):
+        req = rt["client"].build_request(method, target, headers=hdrs, content=data)
+        return await rt["client"].send(req, stream=True)
+
+    return await fbp.forward_paid(send, url=url, inbound_headers=headers, body=raw, key=rt["key"],
+                                  rotate=rt["rotate"], lock=rt["lock"])
+
+
+def _paid_response(res, on_done=None):  # pragma: no cover - needs starlette
+    """The client's response. `on_done(head, tail)` fires once when a streamed body ends (usage for the ledger)."""
+    from fastapi.responses import Response, StreamingResponse
+    from starlette.background import BackgroundTask
+
+    if res.stream is not None:
+        # always tapped: even with no usage callback the tap's finally is what closes the upstream on a disconnect
+        body = fbp.tapped(res.stream, on_done or (lambda head, tail: None), res.close)
+        return StreamingResponse(body, status_code=res.status, headers=res.headers, background=BackgroundTask(res.close))
+    return Response(content=res.body, status_code=res.status, headers=res.headers)
+
+
+def _install_messages_front(hooks: BrokerHooks) -> None:  # pragma: no cover - needs the litellm proxy
+    """POST /v1/messages: PAID models go through the broker's own passthrough (fa_broker_paid), everything else
+    is delegated to LiteLLM's own handler unchanged (its hooks fire there, so free routes behave as before).
+    The passthrough sends Default's wire except host and credential, fetches the JoyIA key per request, and
+    rotates + retries once on a budget refusal. A paid request that somehow reaches LiteLLM finds no
+    deployment (the config holds free routes only) and fails closed."""
+    from fastapi import Depends, HTTPException, Request, Response
+    from fastapi.routing import APIRoute
+    from litellm.proxy.anthropic_endpoints.endpoints import anthropic_response as litellm_messages
+    from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
+    from litellm.proxy.proxy_server import app
+
+    async def messages_front(request: Request, fastapi_response: Response, user_api_key_dict=Depends(user_api_key_auth)):
+        routes, strict_free, key, ledger = hooks._runtime()
+        raw = await request.body()  # Starlette caches it, so a delegate can still read it
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return await litellm_messages(request=request, fastapi_response=fastapi_response, user_api_key_dict=user_api_key_dict)
+        headers = {k.lower(): v for k, v in request.headers.items()}
+        result = handle_request(headers, body, request.url.path, routes=routes, binder=hooks._binder,
+                                strict_free=strict_free, broker_key=key, ledger_path=ledger, credential_verified=True)
+        if result["action"] == "refuse":
+            raise HTTPException(status_code=result["status"], detail=result["body"]["error"]["message"])
+        ctx = result["ledger"]
+        if ctx["kind"] != "paid":
+            return await litellm_messages(request=request, fastapi_response=fastapi_response, user_api_key_dict=user_api_key_dict)
+        try:
+            res = await _paid_forward(hooks, request, raw, headers)
+        except fbp.PaidKeyError as exc:  # the message never carries the helper's output
+            record(ledger, ts=time.time(), status=503, in_tokens=None, out_tokens=None, **ctx)
+            raise HTTPException(status_code=503, detail=f"paid key unavailable: {exc}") from None
+        except Exception as exc:
+            record(ledger, ts=time.time(), status=502, in_tokens=None, out_tokens=None, **ctx)
+            raise HTTPException(status_code=502, detail=f"paid upstream unavailable: {exc.__class__.__name__}") from None
+        def write_row(head: bytes = b"", tail: bytes = b"") -> None:  # ONE row per request, once the answer is out
+            tokens_in, tokens_out = fbp.usage_from(head, tail)
+            record(ledger, ts=time.time(), status=res.status, in_tokens=tokens_in, out_tokens=tokens_out, retry=res.retry, **ctx)
+
+        if res.stream is None:  # an error answer, already read: nothing more to wait for
+            write_row()
+            return _paid_response(res)
+        return _paid_response(res, write_row)
+
+    messages_front.__annotations__.update(request=Request, fastapi_response=Response)
+    app.router.routes.insert(0, APIRoute("/v1/messages", messages_front, methods=["POST"]))
+
+
 def _install_count_tokens_front(hooks: BrokerHooks) -> None:  # pragma: no cover - needs the litellm proxy
     """POST /v1/messages/count_tokens never runs LiteLLM's pre-call hooks (anthropic_endpoints/
     endpoints.py: _count_tokens goes straight to count_request_tokens), so a callback cannot answer
@@ -456,6 +844,18 @@ def _install_count_tokens_front(hooks: BrokerHooks) -> None:  # pragma: no cover
             raise HTTPException(status_code=result["status"], detail=result["body"]["error"]["message"])
         if result["action"] == "count_tokens":
             return result["body"]
+        if result["ledger"]["kind"] == "paid":
+            # Desktop asks ~60x per run: a failing count is worse than an estimate, so any failure or
+            # non-200 from JoyIA degrades to the local estimate (ledgered as such)
+            raw_body = await request.body()
+            res = await fbp.paid_count_or_none(lambda: _paid_forward(hooks, request, raw_body, headers))
+            if res is not None:
+                record(ledger, ts=time.time(), status=200, in_tokens=None, out_tokens=None, retry=res.retry, **result["ledger"])
+                return _paid_response(res)
+            reply = count_tokens_reply(body)
+            record(ledger, ts=time.time(), status=200, in_tokens=reply["input_tokens"], out_tokens=None,
+                   **{**result["ledger"], "served_by": "local-estimate"})
+            return reply
         # delegated to LiteLLM, whose hooks never fire for this endpoint: record the outcome here
         try:
             out = await litellm_count_tokens(request, fastapi_response, user_api_key_dict)
@@ -477,6 +877,7 @@ if CustomLogger is not object and os.environ.get("FA_BROKER_STATE_DIR"):  # only
     # M-B finding 6: deliberately NO try/except. A front that failed to install would let count_tokens fall
     # through to LiteLLM's own handler and reach an upstream; a failure here aborts the proxy boot instead.
     _install_count_tokens_front(broker_hooks)
+    _install_messages_front(broker_hooks)  # same rule: a front that failed to install must abort the boot
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -487,18 +888,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = ap.add_subparsers(dest="command", required=True)
     p_start = sub.add_parser("start", help="start the broker on 127.0.0.1 (port outside 4141-4190)")
-    p_start.add_argument("--port", type=int, default=4135, help="port; default 4135 (fixed so an installed Desktop entry keeps its base-url across restarts); 0 = pick a free one outside the band")
+    p_start.add_argument("--port", type=int, default=None, help="port; default 4135 (fixed so an installed Desktop entry keeps its base-url across restarts); 0 = pick a free one outside the 4141-4190 band")
     p_start.add_argument("--strict-free", action="store_true", help="refuse unbound paid requests instead of sending them to JoyIA")
     p_start.add_argument("--catalog", default=None)
-    p_start.add_argument("--default", default=None)
+    p_start.add_argument("--default", default=None, help="Desktop's Default entry file; default: FA_BROKER_DEFAULT_ENTRY, else the entry named Default in the configLibrary")
     sub.add_parser("stop", help="stop the broker by its recorded pid + procStart only")
     sub.add_parser("status", help="print broker state")
     p_re = sub.add_parser("render-entry", help="render the configLibrary entry")
     p_re.add_argument("--out", required=True)
-    p_re.add_argument("--base-url", default="http://127.0.0.1:4170")
+    p_re.add_argument("--base-url", default=None, help="the broker's loopback URL; default: the port recorded by the running broker, else 4135")
     p_re.add_argument("--cred-kind", default="static")
     p_re.add_argument("--catalog", default=None)
-    p_re.add_argument("--default", default=None)
+    p_re.add_argument("--default", default=None, help="Desktop's Default entry file; default: FA_BROKER_DEFAULT_ENTRY, else the entry named Default in the configLibrary")
     p_re.add_argument("--key-file", default=None)
     args = ap.parse_args(argv)
     if args.command == "start":

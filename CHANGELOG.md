@@ -1,6 +1,141 @@
 # Changelog
 
-## [0.88.4] — 2026-12-19 — the serve=prism lane: vocabulary pin + the hotswap branch
+## [0.90.1] — 2026-12-20 — the serve=prism lane: vocabulary pin + the hotswap branch
+## [0.90.0] — 2026-12-20 — Desktop broker: the paid lane (per-request key, rotate-and-retry)
+
+### Added — the Desktop broker's PAID LANE (opt-in; nothing changes until the broker entry is applied)
+
+The broker (0.86.0) existed but was never applied in Desktop; its paid path went through LiteLLM, which
+(measured by probe P-B1, 2026-12-20) dropped `x-claude-code-session-id`, `x-app` and two more headers of Default's
+wire, fixed the JoyIA key at process start (defect D8: after the first keyswitch flip every paid request used a
+dead key), and cannot retry. Paid models now go through the broker's own passthrough, `bin/fa_broker_paid.py`:
+
+- **Default's wire, byte-faithful.** Every client header is forwarded except credentials, host, `x-forwarded-*`
+  and hop-by-hop; exactly ONE credential is added, in the scheme the request arrived with; the body and the
+  streamed answer are untouched. `accept-encoding` is pinned to `identity` so the ledger can read token usage.
+- **The JoyIA key is fetched per request** (`FA_BROKER_KEY_TTL_S`, default 60, range 5-300, invalid aborts
+  `start`), so a keyswitch flip reaches RUNNING Desktop sessions within the TTL — no restart, no new session
+  (fixes D8). Last good key serves up to 10 minutes if the helper fails, then 503. The key is no longer in
+  LiteLLM's environment or config at all.
+- **Rotate and retry**: a 422 "Budget has been exceeded" runs `joyia-keyswitch refused --app desktop`
+  (keyswitch 0.6.1) under one lock and retries ONCE; Desktop never sees the wall. Concurrent refusals rotate once.
+  When keyswitch cannot rotate (exit 3/4/1/timeout), on a second refusal, or on a non-budget 422, the ORIGINAL
+  answer is returned byte-identical, so StopFailure -> takeover still works.
+- A paid `count_tokens` goes to JoyIA and degrades to the local estimate on any failure (Desktop asks ~60x/run).
+- Ledger: new validated `retry` field; paid rows now carry usage read from the stream by a byte-faithful tap;
+  one row per request, written when the answer is out.
+
+### Tests
+- `tests/test_fa_broker_paid.py` (29, no HTTP library: injected sender) and 7 new e2e cases in
+  `tests/test_broker_e2e.py` against a real LiteLLM and fake gateways (wire, rotation without restart, no
+  credential leak, rotate-and-retry, concurrent refusals, keyswitch exit 4, count_tokens degrade). Each e2e
+  case sets its own state (they pass serially and under xdist). 18 mutations killed (16 unit-level, 2 e2e); one equivalent mutant
+  (a refused-again 422 streamed instead of buffered) is documented in the plan log.
+- Broker suite: 136 passed (unit + e2e). `tests/test_broker_e2e.py` is `load_sensitive`: run it explicitly before a ship.
+
+### Independent security review (Gemini 3.8 Flash, out-of-family, 2026-12-20)
+Six areas checked against the code (credential leaks, key leakage, SSRF/redirects, rotate-and-retry races and
+injection, streaming resources, fall-through): four "none found", two real findings, both fixed and pinned:
+- **Upstream connection leak on a client disconnect (important).** Starlette cancels the response task and skips
+  its background callback, so the upstream response was never closed; repeated disconnects could exhaust the
+  connection pool. The byte-faithful tap now closes the upstream in its own `finally` (shielded).
+- **The first refused 422 response leaked if the key fetch raised, or the request was cancelled, while rotating
+  (nit).** It is now closed on any failure of that section.
+An earlier self-review also found that httpx's default `Accept-Encoding: gzip` would have hidden token usage from
+the ledger tap; the paid wire now pins `identity`.
+
+### Found by the ship gate (fixed before this release)
+- **TLS policy.** The repo rule "every network call goes through `fa_tls`" flagged the broker: its loopback
+  readiness probe (an unmerged-branch addition that had never met this test) is now an explicit loopback allow-list
+  entry, and the paid lane's HTTPS `httpx` client uses `fa_tls.client_context()` (truststore) like every other
+  caller. `tests/test_fa_tls_0540.py` now also scans for `httpx` clients, so the next one cannot slip past.
+- **`test_ctrl_c_during_the_readiness_wait...` depended on an ambient signal disposition.** A background job of a
+  non-interactive shell starts with SIGINT ignored, Python then never installs its Ctrl-C handler, and the test hung
+  for its 60 s timeout (it passed everywhere except the gate). The test now sets SIGINT to default for its child.
+- **A ledger test counted another test's late row** (LiteLLM writes a free request's row after the response):
+  it now waits for a quiet ledger before taking its `before` mark.
+
+### Not done / not verified
+- **Not exercised against the real JoyIA gateway or inside Desktop** (that is the attended step C6: it restarts
+  Desktop once). *Assumed* until then: a budget refusal arrives as HTTP 422 before the first byte and costs $0.
+- Ledger token usage is `null` if the gateway ever compresses despite `identity`; `served_by` for paid rows is
+  still the route name (unchanged).
+- The keep-alive LaunchAgent for the broker is not part of this release (user approved it conditionally;
+  options are written in the plan).
+
+## [0.89.0] — 2026-12-20 — launch surface: Herdr first (kit 1.19.0)
+
+### Changed — a takeover successor opens as a Herdr tab whenever Herdr is installed
+
+- **Herdr first, whatever the parent's surface** (user, 2026-12-19: "when that is not feasible, the
+  better alternative to launching a terminal window is a herdr tab"). The vendored spawn kit is
+  re-vendored from run-to-completion **1.19.0** (`door-kit vendor --kit spawn`, `door-kit check
+  --against` 0): `--surface auto` now opens a Herdr tab when `hc` is installed and its server
+  answers; Herdr missing → a Terminal window, silently; installed but not answering →
+  `FELL_BACK herdr terminal unreachable`, announced. **No parent terminal id is needed** (probe
+  P-H, 2026-12-20: `hc run --no-parent` opens a tab with `HC_TERMINAL_ID` unset, also from a
+  launchd-like `env -i`), so a takeover started by the launchd watcher gets a tab too — before, it
+  fell back to a Terminal window with `no-terminal-id`.
+- **A paid successor (keyswitch verdict `switch`, e.g. a Desktop wall) takes the same route**: it goes
+  through the one `_open_terminal_window`, so it is a Herdr tab too.
+- **`fa-takeover`'s 1000-byte launch-line guard now applies only to an explicit Terminal request.** It
+  was written when a long typed line hung Terminal. `auto` may now choose Herdr (argv, no limit),
+  and the vendored kit (>= 1.18.1) writes long terminal commands to a private script, so the guard
+  would have refused launches the kit can carry. Pinned by a test that sends a 1,500-byte line through
+  `auto`; the old guard test is split in two (the kit carries it on `auto`; an explicit Terminal
+  request, i.e. a Desktop parent with no Herdr, is still refused).
+- README "Launch surface" rewritten (it still described the pre-2026-12-16 behaviour).
+
+### Tests
+- Tests that are about the **Terminal route** (AppleScript quoting, the osascript environment scrub)
+  now model "Herdr installed but not answering" with a failing `hc` stub instead of depending on
+  whether the machine running them has Herdr. The shared driver stubs answer the kit's read-only
+  `hc server status` probe silently and still log (and fail on) any other `hc` call.
+- 4 new tests: Terminal parent + usable Herdr → herdr tab; Herdr not answering → announced Terminal
+  fallback; Herdr not installed → Terminal; a 1,500-byte launch line through `auto` is not refused.
+- Not done: `fa-takeover` notice for a keyswitch abort from a Desktop parent (plan task B4). Desktop
+  walls now answer `switch` (a paid CLI tab), so that abort path no longer applies to them.
+- Not checked by eye: that the tab appears in Herdr.app (needs a person; the dogfood step B6).
+
+## [0.88.4] — 2026-12-19 — takeover windows no longer hang on a >1024-byte launch line (spawn kit 1.18.1)
+
+### Fixed — a takeover successor now actually starts when its launch command is long
+
+- **Root cause (measured 2026-12-16):** the spawn kit typed the whole command into the new
+  Terminal window; the terminal's input line holds 1024 bytes (macOS MAX_CANON), so the
+  1061-byte takeover command was cut mid-quote and the window hung with the successor never
+  started (`launch.json` outcome `NOT_STARTED`, `verify.log` `DELIVERED: no`). 900 bytes reach
+  a fresh shell, 1100 never do.
+- **Fix (vendored from run-to-completion 1.18.1, the source of truth):** commands over 700
+  bytes are written to a private 0700 script and only a short `. '<script>'; rm -f '<script>'`
+  is typed; sourcing keeps the `cd`. An unwritable script fails with
+  `FAILED terminal trampoline-unwritable` instead of falling back to the long line.
+- **Scope:** `lib/spawn/spawn.sh` plus its `door-kit.json` manifest only — the vendored diff is
+  exactly the 16 new lines. Short commands and herdr/wezterm are unchanged.
+- **Verified:** `door-kit check --against` is clean; `tests/test_launch_remote_window.sh` 26/0.
+
+### Also in this release — picker shows NVIDIA's `vlm` chat models; session ladder drops Nemotron 3 Ultra
+
+### Fixed
+
+- **Kimi K3.1 Pro and Qwen 4 no longer vanish from the NVIDIA model list.** NVIDIA tags them
+  `model_type: "vlm"` (with `supports_tools: true`); `remote-catalog-parse.py` only accepted
+  chat-like types, so they were dropped without any error. A `vlm` row now counts as a chat
+  candidate when it says `supports_tools: true`, and an explicit `supports_tools: false` now
+  excludes a row (it used to slip through).
+
+### Changed
+
+- **Nemotron 3 Ultra is off the full-session ladder** (`config/session-preferences.json`; user
+  decision, not strong enough). The order is now GLM 5.3 Flash, then Step 5 Preview;
+  motion-pipeline's model menu follows this order.
+
+### Added — Kimi K3.1 Pro and Inkling 2 Small are listed in the picker
+
+- **Two roster entries** (`config/remote-registry.yaml` + regenerated json/sh, `config/provider-limits.json`
+  facts entry). Kimi K3.1 Pro is unqualified (two probes timed out while the shared limiter was
+  crowded: inconclusive); Inkling 2 Small answered a tool call in 11.3 s.
+
 ## [0.88.3] — 2026-12-18 — PrismML hardening: the review's five Highs + mediums
 
 ### Fixed — the PrismML manager no longer carries the five review findings

@@ -200,6 +200,7 @@ ALLOW_LOOPBACK = {
     "cancellation-matrix.py": "localhost",
     "direct-route-acceptance.py": "localhost",
     "lowkey-cli.py": "localhost",
+    "fa_broker.py": "127.0.0.1",  # the broker's own readiness probe: plain http to its own loopback port
 }
 
 
@@ -209,7 +210,8 @@ def test_every_network_call_site_uses_fa_tls():
         if f.name == "fa_tls.py":
             continue
         text = f.read_text(encoding="utf-8")
-        for m in re.finditer(r"urlopen\(|HTTPSConnection\(", text):
+        # httpx clients too (0.90.0: the broker's paid lane talks HTTPS to the JoyIA gateway)
+        for m in re.finditer(r"urlopen\(|HTTPSConnection\(|httpx\.(?:Async)?Client\(", text):
             # the URL/host is usually built on the lines ABOVE the call — look around the match
             window = text[max(0, m.start() - 300):m.start() + 500]
             if "fa_tls.client_context()" in window:

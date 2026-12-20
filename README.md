@@ -30,10 +30,13 @@ model picks up where the paid one stopped, without you starting anything.
 - **Key rotation runs first**: When a paid key runs out, key rotation (`joyia-keyswitch`)
   is tried first. Only when every key is spent does a free successor take over
   automatically, with the work context handed over.
-- **Native launch surface**: The successor opens native to the parent session. A Terminal
-  parent gets a Terminal window, and a Herdr tab parent gets a Herdr tab. Claude Desktop
-  takeovers are "coming with the broker" (plan v2 Increment 2); today a Desktop parent
-  gets an announced Terminal window instead.
+- **Launch surface: Herdr first** (0.89.0): a successor opens as a **Herdr tab whenever Herdr is
+  installed and answering**, whatever the parent's surface (Terminal windows from takeovers pile
+  up and are hard to track). It needs no parent terminal id, so a takeover started by the
+  launchd watcher gets a tab too. Without Herdr, or with its server down, you get an announced
+  Terminal window. A Claude Desktop parent gets the same Herdr tab until in-place Desktop
+  takeovers arrive with the broker (plan v2 Increment 2). Every step down is announced, never
+  silent.
 - **Single active driver**: Lineage tracking ensures exactly one session drives at a time,
   and a superseded session is told so. After a budget reset, the previous session can
   take the work back (`fa-takeover takeback <sid>`).
@@ -446,7 +449,7 @@ is (re)installed at the next session start on any machine — one visible notice
   nothing new. Warn-only; a source that walled again or ended does not trigger it.
 - Manual commands stay available: `fa-takeover capture / launch / verify / list / show`.
 
-## Desktop broker (📡, unreleased)
+## Desktop broker (📡, opt-in)
 
 A second Desktop configLibrary entry routes Desktop's `claude-*` routes through a local
 LiteLLM **broker** instead of straight at JoyIA: strict-free admission decides per request
@@ -475,8 +478,44 @@ bin/fa-broker render-entry --out FILE
   state and exiting 1 if the proxy survived.
 - Credentials: paid routes take their key only from `FA_BROKER_HELPER` (default
   `joyia-keyswitch-helper`); a missing or failing helper aborts `start` with exit 2 before
-  anything is written. Inbound `Authorization` and client headers are never forwarded
-  upstream, and helper output (keys, prompt text) is never printed or logged.
+  anything is written. The JoyIA key is **never in LiteLLM's environment or config** (0.90.0),
+  and helper output (keys, prompt text) is never printed or logged. Free upstreams receive
+  nothing client-supplied; the paid lane (below) forwards Default's wire but never a
+  credential-bearing header of the client.
+- **The paid lane (0.90.0)** — `bin/fa_broker_paid.py`. Paid models do not go through LiteLLM
+  any more (measured: it dropped `x-claude-code-session-id`/`x-app`, fixed the JoyIA key at
+  start so the first keyswitch flip left every paid request on a dead key, and cannot retry).
+  A `/v1/messages` front route carries them to the Default entry's gateway instead:
+  - **The wire is Default's**, except host and credential: every client header is forwarded
+    but `authorization`/`x-api-key`/cookies/`x-forwarded-*`/hop-by-hop; exactly ONE credential
+    is added, in the scheme the request arrived with; `accept-encoding` is pinned to `identity`
+    (a compressed stream would hide token usage from the ledger). The body is forwarded as
+    received and the answer streams back untouched.
+  - **The key is fetched per request** (`<helper> desktop`, cached `FA_BROKER_KEY_TTL_S`
+    seconds, default 60, range 5–300, invalid aborts `start` with exit 2): a keyswitch flip
+    reaches running Desktop sessions within the TTL, no restart, no new session. If the helper
+    fails the last good key serves for up to 10 minutes, then the broker answers 503.
+  - **Rotate and retry**: when the gateway answers 422 *"Budget has been exceeded"*, the broker
+    runs `joyia-keyswitch refused --app desktop` (refusal on stdin, 8 s limit; `FA_BROKER_KEYSWITCH`,
+    else PATH, else `~/.local/bin`) under one lock and retries **once** on the new key — Desktop
+    never sees the wall. Concurrent refusals rotate once. Everything else (keyswitch cannot rotate:
+    exit 3/4/1 or timeout, a second refusal, a non-budget 422) returns the **original answer
+    byte-identical**, so the existing StopFailure → takeover chain still works.
+  - A paid `count_tokens` goes to JoyIA and degrades to the local estimate on any failure.
+  - The ledger gains `retry` (`null` | `none` | `rotated` | `already-rotated` | `gave-up:<why>`)
+    and records usage for paid requests (read from the stream by a byte-faithful tap).
+
+  | Failure | Desktop sees | Recovery |
+  |---|---|---|
+  | broker process down | connection refused on every request of the broker entry | `fa-broker start` (no Desktop restart); rollback = re-select Default in Desktop (restarts it) |
+  | helper fails (and no key ≤ 10 min old) | 503 `paid key unavailable: credential helper failed (exit N)` | fix keyswitch; the Default entry is unaffected |
+  | keyswitch cannot rotate | the original 422 | the takeover chain |
+  | JoyIA down / 5xx | passed through unchanged | — |
+
+  Opt-in: nothing changes for Desktop until you apply the broker entry yourself (it restarts
+  Desktop once). Not yet exercised against the real gateway: that a budget refusal arrives as a
+  422 before any byte and costs nothing is *assumed* from the gateway's behaviour and is the first
+  thing the live dogfood must confirm.
 - Admission: a request that does not fit a route's context window is refused with exact text —
   never trimmed silently; `--strict-free` (default OFF) additionally refuses any unbound paid
   request. The local `count_tokens` front fails closed: if it cannot install, the proxy does

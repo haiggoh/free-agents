@@ -6,16 +6,22 @@ Usage: fake_anthropic_upstream.py PORT LOG [--status-on-validation CODE]
 Binds 127.0.0.1 only. Appends one JSON line per request to LOG: path, model, stream,
 max_tokens, header NAMES, and booleans only — never a header or credential VALUE:
   auth_present      an Authorization or x-api-key header was sent
-  auth_is_expected  that credential equals $FAKE_EXPECT_KEY (when set)
+  auth_is_expected  that credential equals $FAKE_EXPECT_KEY, or the CURRENT content of the file $FAKE_EXPECT_KEY_FILE
+                    (re-read on every request, so a test can rotate the key under a running broker)
+  cred_hash         first 12 hex of sha256(credential) — lets a test tell WHICH key arrived without ever writing it
+  beta              the anthropic-beta header value (a feature flag, not a secret)
+  refused           this credential is listed in the file $FAKE_REFUSE_KEYS_FILE (one credential per line, re-read on
+                    every request): the request was answered 422 "Budget has been exceeded!" like the real gateway
   forbidden_seen    $FAKE_FORBID occurs anywhere in a header value or the body
 Answers /v1/messages as one JSON message (stream false, with usage.input_tokens, what Desktop's
 model-switch validation reads) or as an SSE stream; count_tokens as {"input_tokens": 10}.
 --status-on-validation CODE answers every max_tokens==1 request with that HTTP status (429/5xx
 drills for Review Focus 2).
 
-Env: FAKE_INPUT_TOKENS (default 10), FAKE_EXPECT_KEY, FAKE_FORBID.
+Env: FAKE_INPUT_TOKENS (default 10), FAKE_EXPECT_KEY, FAKE_EXPECT_KEY_FILE, FAKE_REFUSE_KEYS_FILE, FAKE_FORBID.
 """
 import argparse
+import hashlib
 import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -28,6 +34,19 @@ ARGS = ap.parse_args()
 INPUT_TOKENS = int(os.environ.get("FAKE_INPUT_TOKENS", "10"))
 EXPECT = os.environ.get("FAKE_EXPECT_KEY", "")
 FORBID = os.environ.get("FAKE_FORBID", "")
+EXPECT_FILE = os.environ.get("FAKE_EXPECT_KEY_FILE", "")
+REFUSE_FILE = os.environ.get("FAKE_REFUSE_KEYS_FILE", "")
+
+
+def expected_key() -> str:
+    return open(EXPECT_FILE).read().strip() if EXPECT_FILE else EXPECT
+
+
+def refused_keys() -> set:
+    try:
+        return {ln.strip() for ln in open(REFUSE_FILE).read().splitlines() if ln.strip()} if REFUSE_FILE else set()
+    except OSError:
+        return set()
 
 
 def ev(name, data):
@@ -62,7 +81,10 @@ class H(BaseHTTPRequestHandler):
             "n_tools": len(req.get("tools") or []),
             "header_names": sorted(k.lower() for k in self.headers.keys()),
             "auth_present": bool(cred),
-            "auth_is_expected": bool(EXPECT) and cred == EXPECT,
+            "auth_is_expected": bool(expected_key()) and cred == expected_key(),
+            "cred_hash": hashlib.sha256(cred.encode()).hexdigest()[:12] if cred else None,
+            "beta": self.headers.get("anthropic-beta"),
+            "refused": bool(cred) and cred in refused_keys(),
             "forbidden_seen": bool(FORBID) and FORBID in blob,
             "bookkeeping_seen": "fa_broker" in blob,  # the broker's own ledger stash must never reach an upstream
             "session_id": self.headers.get("x-claude-code-session-id"),
@@ -70,6 +92,9 @@ class H(BaseHTTPRequestHandler):
         }
         with open(ARGS.log, "a") as f:
             f.write(json.dumps(row) + "\n")
+        if row["refused"]:  # the real wall: 422 BEFORE any body byte, nothing served
+            return self._send_json(422, {"type": "error", "error": {"type": "budget_exceeded", "message":
+                                   "Budget has been exceeded! Key=Joyia-CodeX (sk-...abcd) Current cost: 40.01, Max budget: 40.0"}})
         if "count_tokens" in self.path:
             return self._send_json(200, {"input_tokens": 10})
         if ARGS.status_on_validation and req.get("max_tokens") == 1:
