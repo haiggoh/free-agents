@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
+
+### Added
+- **A respawn no longer erases a proxy's log history.** Every proxy start truncated
+  `proxy-<port>.log`, so a `--swap-model` destroyed the evidence of what the old session did (the
+  2026-12-18 "extra 429s?" check found only part of the window). The old log is now appended to
+  `proxy-<port>.log.1` first, capped at the last 20000 lines. The live log still starts fresh: the
+  0.88.2 swap health check reads "only startup lines" off it.
+- **The rate limiter keeps a 429 history.** Every `note_429` (both limiter classes, both kinds)
+  appends one JSON line to `<state>.429.jsonl` (time, kind, model, pause, window, owner), rotated to
+  `.1` past 1 MB. A log failure never touches the 429 path. Answers "what 429d between X and Y".
+- **`--swap-model` relabels the session.** On a successful swap it writes the new model's readable
+  name to `proxy-<port>.label`; `hooks/session-title-prefix.py` prefers that over the launch model on
+  the session's next prompt, so a session rescued onto Step 5 stops being labelled "Mistral Large 4".
+  A reverted swap writes nothing (the old model still serves). Limit: a session that is already
+  running keeps the hook path it loaded, so only relaunched sessions pick the relabel up.
+
+### Not in this release (deliberately)
+The local Qwen4 last-resort tail, the dispatch-ladder order and the quiet-window tournament re-run:
+the weights are not on disk and the Metal load is unverified, and today's tournament numbers are
+congestion-shaped. The design is in the 0.89.0 plan; the OpenRouter probe found `z-ai/glm-5.3:free`
+and `nvidia/nemotron-3.5-super-vl:free` passing a tool call, a stream and 6/6 pings (no session
+trial yet).
+
 ## [0.91.2] — 2026-12-20 — broker: process identity no longer depends on the caller's locale
 
 ### Fixed
