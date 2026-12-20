@@ -268,7 +268,9 @@ def launch_mlx_lm(m, port):
         p = subprocess.Popen(args, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
     return p, logf
 
-def launch_rapid(m, port):
+RAPID_DEFAULT_TIMEOUT_S = 1800   # `rapid-mlx serve --timeout` default (verified in its --help, 1.1.8)
+
+def launch_rapid(m, port, request_timeout_s=None):
     """Rapid-MLX (the primary session backend). OWN serve CLI — positional model ID
     resolved under an env-isolated HOME with a symlinked view, NOT --model-dir (the oMLX
     flags do not exist here). Mirrors launch-claude-agent-rapid-auto.sh's invocation with
@@ -314,6 +316,10 @@ def launch_rapid(m, port):
     if m.get("thinking") != "true":
         args += ["--no-thinking"]
     args += ["--no-reasoning-parser"]
+    # Rapid answers HTTP 504 at ITS OWN request timeout whatever the client allows (3 long-thinking tasks died at
+    # exactly 1800 s with a 3600 s client timeout): a caller that needs longer asks for it; never shorten the default.
+    if request_timeout_s and request_timeout_s > RAPID_DEFAULT_TIMEOUT_S:
+        args += ["--timeout", str(int(request_timeout_s))]
     env = dict(os.environ, HOME=runtime, XDG_CACHE_HOME=f"{runtime}/.cache",
                HF_HOME=f"{runtime}/hf", TMPDIR=f"{runtime}/tmp",
                PYTHONUNBUFFERED="1", RAPID_MLX_TELEMETRY="0",
@@ -472,7 +478,8 @@ def run_one(m, operator_port, scratch_port, suite=False, perf_runs=3, rerun=None
             p, logf = launch_mlx_lm(m, scratch_port)
             expect_id = mdir
         elif m["serve"] == "rapid":
-            p, logf = launch_rapid(m, scratch_port)
+            p, logf = (launch_rapid(m, scratch_port, request_timeout_s=rerun["timeout_s"]) if rerun
+                       else launch_rapid(m, scratch_port))
             expect_id = m["alias"]
         elif m["serve"] == "omlx":
             p, logf = launch_omlx(m, scratch_port)

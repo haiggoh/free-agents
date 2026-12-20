@@ -61,6 +61,39 @@ def test_rapid_entry_overrides_memory_and_spec(captured):
     assert "--no-thinking" not in a
 
 
+def test_rapid_server_timeout_is_raised_only_when_asked_and_never_lowered(captured):
+    # Rapid's OWN request timeout defaults to 1800 s and answers HTTP 504 at that mark whatever the client
+    # allows: the 2026-12-20 rerun of three long-thinking tasks (client timeout 3600) died at exactly 1800 s, 0 tokens.
+    m = dict(alias="x", dir="Qwen3.6-27B-4bit", thinking="true")
+    td.launch_rapid(m, 8021)
+    assert "--timeout" not in captured["args"]                   # normal runs stay byte-identical
+    td.launch_rapid(m, 8021, request_timeout_s=3600)
+    assert _arg(captured["args"], "--timeout") == "3600"
+    td.launch_rapid(m, 8021, request_timeout_s=1200)
+    assert "--timeout" not in captured["args"]                   # a shorter ask never lowers Rapid's default
+
+
+def test_rerun_launches_rapid_with_the_rerun_timeout(monkeypatch, tmp_path):
+    seen = {}
+    (tmp_path / "m").mkdir()
+    monkeypatch.setattr(td, "MODELS_DIR", str(tmp_path))
+    for name, fn in [("models_up", lambda port: []), ("dir_size_gb", lambda p: 1.0), ("free_ram_gb", lambda: 100.0),
+                     ("kill_port", lambda port: None), ("write_server_meta", lambda *a: None),
+                     ("wait_ready", lambda *a: ["al"]), ("probe_model", lambda *a, **k: {})]:
+        monkeypatch.setattr(td, name, fn)
+    monkeypatch.setattr(td.time, "sleep", lambda s: None)
+    class P: pid = 1
+    def fake_launch(m, port, request_timeout_s=None):
+        seen["timeout"] = request_timeout_s
+        return P(), "x"
+    monkeypatch.setattr(td, "launch_rapid", fake_launch)
+    monkeypatch.setattr(td.tournament_suite, "run_suite",
+                        lambda *a, **k: {"suite_sha": "s", "tasks": [], "by_category": {}})
+    m = dict(alias="al", dir="m", serve="rapid", tool_parser=None, role="r", thinking="true")
+    td.run_one(m, 8000, 8021, suite=True, rerun=dict(tasks={"code-03"}, max_tokens=49152, timeout_s=3600))
+    assert seen["timeout"] == 3600
+
+
 @pytest.mark.parametrize("thinking,max_tokens,timeout_s", [("false", 4096, 300), ("true", 16384, 1200)])
 def test_run_one_with_suite_runs_suite_and_perf_then_kills(monkeypatch, tmp_path, thinking, max_tokens, timeout_s):
     calls, killed = {}, []
@@ -201,7 +234,7 @@ def test_targeted_rerun_runs_only_the_named_tasks_with_the_bigger_budget_and_ski
         monkeypatch.setattr(td, name, fn)
     monkeypatch.setattr(td.time, "sleep", lambda s: None)
     class P: pid = 1
-    monkeypatch.setattr(td, "launch_rapid", lambda m, port: (P(), "x"))
+    monkeypatch.setattr(td, "launch_rapid", lambda m, port, request_timeout_s=None: (P(), "x"))
     def fake_suite(port, model_id, tasks_path, max_tokens, timeout_s, only=None):
         seen["suite"] = (max_tokens, timeout_s, only)
         return {"suite_sha": "s", "tasks": [], "by_category": {}}
