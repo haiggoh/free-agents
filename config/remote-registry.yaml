@@ -467,6 +467,21 @@ entries:
       TOP PICK for full free sessions since 2026-12-18 (Mistral Large 4 retired; user: slower, but doing good work). Quality work: inherits GLM 5.3's sharpness at investigating context — finds problems and solutions on its own; the quality successor of the retired GLM 5.3 full (410 EOL 2026-10-28). Speed caveat: the 1-4s figure is a stateless single-prompt ping — in a full session no model is that fast and Le Chonk is faster and more responsive (user 2026-10-31). Always-thinking on NIM (chat_template_kwargs inert, measured 2026-10-13; reasoning_effort is the only dial). Non-streaming fine for small outputs. Earlier 'empty' verdicts were the probe max_tokens artifact.
     autocompact_default: "-"
 
+  - alias: nvidia-nemotron-35-super-vl
+    provider: nvidia
+    model_id: nvidia/nemotron-3.5-super-vl-120b-a12b
+    display: NVIDIA Nemotron 3.5 Super VL 120B-A12B
+    tier: unknown
+    notes: >-
+      SESSION-PROVEN by the 2026-12-18/19 ladder tournament (docs/tournament-nvidia-2026-12.md):
+      the only candidate that completed the real remote-session trial — hidden 6/6, visible 7/7,
+      27 turns, median turn 3.2 s, 0 tool errors, committed its own fix in the scratch repo.
+      Probes 3/3 stream (ttft 0.47 s median), exact needle retrieval at ~128K and ~245K prompt
+      tokens; frozen suite code 0.75, other dims 1.00. Session_fallbacks #2, dispatch #4
+      (2026-12-19). The enable_thinking switch never reaches the wire through the LiteLLM proxy
+      (drop_params), so provider-default thinking applies.
+    autocompact_default: "-"
+
   - alias: nvidia-step5-preview
     provider: nvidia
     model_id: stepfun-ai/step-5-preview
