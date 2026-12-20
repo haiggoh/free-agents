@@ -203,6 +203,19 @@ async def tapped(stream: AsyncIterator[bytes], on_done: Callable[[bytes, bytes],
         on_done(head, tail)
 
 
+async def paid_count_or_none(forward: Callable[[], Awaitable["PaidResult"]]) -> Optional["PaidResult"]:
+    """The paid count_tokens answer, or None when JoyIA cannot give one (any exception, any non-200). Desktop asks
+    ~60x per run, so a failing count is worse than an estimate: the caller answers from its local estimate."""
+    try:
+        res = await forward()
+    except Exception:
+        return None
+    if res.status == 200:
+        return res
+    await res.close()
+    return None
+
+
 async def rotate_via_keyswitch(keyswitch_bin: str, refusal_text: str, *, timeout_s: float = KEYSWITCH_TIMEOUT_S) -> int:
     """`joyia-keyswitch refused --app desktop` with the refusal on stdin. Returns its exit code,
     124 when it did not answer in time (killed), 127 when it could not run."""

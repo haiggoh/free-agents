@@ -353,3 +353,31 @@ def test_the_tap_yields_every_byte_unchanged_and_reports_usage_once_even_if_the_
     done.clear()
     asyncio.run(run(stop_after=5))
     assert len(done) == 1, "the callback must fire exactly once even when the client disconnects mid-stream"
+
+
+# ---- paid count_tokens: JoyIA's answer, or None so the caller can estimate locally (Desktop asks ~60x per run) ----
+
+def test_a_paid_count_is_returned_when_joyia_answers_200():
+    async def ok():
+        return fbp.PaidResult(200, {}, b'{"input_tokens": 7}', None, "none", fbp._noop)
+    res = asyncio.run(fbp.paid_count_or_none(ok))
+    assert res is not None and res.body == b'{"input_tokens": 7}'
+
+
+def test_a_paid_count_is_none_on_any_exception_so_the_caller_can_estimate():
+    async def boom():
+        raise ConnectionError("gateway unreachable")
+    assert asyncio.run(fbp.paid_count_or_none(boom)) is None
+    async def nokey():
+        raise fbp.PaidKeyError("helper exit 1")
+    assert asyncio.run(fbp.paid_count_or_none(nokey)) is None
+
+
+def test_a_paid_count_is_none_on_a_non_200_and_the_response_is_closed():
+    closed = []
+    async def close():
+        closed.append(1)
+    async def refused():
+        return fbp.PaidResult(422, {}, REFUSAL, None, "gave-up:4", close)
+    assert asyncio.run(fbp.paid_count_or_none(refused)) is None
+    assert closed == [1], "a response we do not return must still be closed"

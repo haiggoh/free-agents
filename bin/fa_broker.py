@@ -841,14 +841,11 @@ def _install_count_tokens_front(hooks: BrokerHooks) -> None:  # pragma: no cover
         if result["ledger"]["kind"] == "paid":
             # Desktop asks ~60x per run: a failing count is worse than an estimate, so any failure or
             # non-200 from JoyIA degrades to the local estimate (ledgered as such)
-            try:
-                res = await _paid_forward(hooks, request, await request.body(), headers)
-                if res.status == 200:
-                    record(ledger, ts=time.time(), status=200, in_tokens=None, out_tokens=None, retry=res.retry, **result["ledger"])
-                    return _paid_response(res)
-                await res.close()
-            except Exception:
-                pass
+            raw_body = await request.body()
+            res = await fbp.paid_count_or_none(lambda: _paid_forward(hooks, request, raw_body, headers))
+            if res is not None:
+                record(ledger, ts=time.time(), status=200, in_tokens=None, out_tokens=None, retry=res.retry, **result["ledger"])
+                return _paid_response(res)
             reply = count_tokens_reply(body)
             record(ledger, ts=time.time(), status=200, in_tokens=reply["input_tokens"], out_tokens=None,
                    **{**result["ledger"], "served_by": "local-estimate"})
