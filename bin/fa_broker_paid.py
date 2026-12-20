@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""The broker's PAID LANE: a byte-faithful passthrough to JoyIA with a per-request key and
+rotate-and-retry on a budget refusal (plan 2026-12-19, Increment C; fixes defect D8).
+
+Why it exists. Desktop on the broker entry sends ALL its traffic to the broker. For paid models
+LiteLLM was the wrong carrier on three counts, measured by probe P-B1 (2026-12-20): it dropped
+`x-claude-code-session-id`, `x-app` and other headers of Default's wire; it fixed the JoyIA key at
+process start (D8: after the first keyswitch flip every paid request used a dead key); and a
+LiteLLM hook cannot retry a request. This module is the paid carrier instead:
+
+  * `PaidKey` asks the credential helper PER REQUEST (60 s cache; the last good key serves up to
+    10 min if the helper fails), so a keyswitch flip reaches running sessions within a minute;
+  * `upstream_headers` sends Default's wire except host and credential, with exactly ONE
+    credential under the scheme the request arrived with (what Desktop would have sent directly);
+  * `forward_paid` streams the answer through untouched; when the gateway answers 422 "Budget has
+    been exceeded" it asks `joyia-keyswitch refused --app desktop` to rotate (under a lock, so
+    concurrent refusals rotate once) and retries ONCE — Desktop never sees the wall. Anything
+    else (keyswitch cannot rotate, a second refusal, a non-budget 422) returns the ORIGINAL
+    answer byte-identical, so the existing StopFailure -> takeover chain still works.
+
+No HTTP library is imported here: the caller injects `send`, whose responses look like an httpx
+streamed response (`status_code`, `headers`, `aread()`, `aiter_raw()`, `aclose()`). The key value is
+never logged, never in an error message, never in a ledger row.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Optional
+
+BIN = Path(__file__).resolve().parent
+if __package__ in (None, ""):
+    sys.path.insert(0, str(BIN))
+
+from fa_broker_security import scrub_upstream_headers  # noqa: E402
+
+BUDGET_MARKER = "Budget has been exceeded"
+KEY_STALE_MAX_S = 600.0       # the last good key may serve this long when the helper fails
+HELPER_TIMEOUT_S = 15.0
+KEYSWITCH_TIMEOUT_S = 8.0
+# recomputed by the HTTP client for the new request; everything else of Default's wire is kept
+_HOP_BY_HOP = frozenset({"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
+                         "trailer", "trailers", "transfer-encoding", "upgrade", "content-length"})
+
+
+class PaidKeyError(RuntimeError):
+    """The helper could not produce a key. The message never contains the helper's output."""
+
+
+def _run_helper(argv: list) -> str:
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=HELPER_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PaidKeyError(f"credential helper could not run ({exc.__class__.__name__})") from None
+    key = proc.stdout.strip()
+    if proc.returncode != 0 or not key:
+        raise PaidKeyError(f"credential helper failed (exit {proc.returncode}) or printed nothing")
+    return key
+
+
+class PaidKey:
+    """The JoyIA key for Desktop, from `<helper> desktop`, cached for `ttl_s` seconds (D8)."""
+
+    def __init__(self, helper_argv: list, ttl_s: float, *, clock: Callable[[], float] = time.monotonic,
+                 run: Callable[[list], str] = _run_helper):
+        self._argv, self._ttl, self._clock, self._run = list(helper_argv), float(ttl_s), clock, run
+        self._key: Optional[str] = None
+        self._good_at = float("-inf")
+        self._fresh_until = float("-inf")
+
+    def get(self) -> str:
+        now = self._clock()
+        if self._key is not None and now < self._fresh_until:
+            return self._key
+        try:
+            key = self._run(self._argv)
+        except PaidKeyError:
+            if self._key is not None and now - self._good_at < KEY_STALE_MAX_S:
+                return self._key  # stale-while-error beats failing every request
+            raise
+        self._key, self._good_at, self._fresh_until = key, now, now + self._ttl
+        return key
+
+    def invalidate(self) -> None:
+        self._fresh_until = float("-inf")
+
+    def __repr__(self) -> str:  # never the value
+        return f"PaidKey(ttl={self._ttl:g}s, have_key={self._key is not None})"
+
+
+def upstream_headers(inbound: Mapping[str, str], key: str) -> dict:
+    """Default's wire minus host and credentials, plus ONE credential in the scheme it arrived with."""
+    bearer = any(str(k).lower() == "authorization" and str(v).lower().startswith("bearer ")
+                 for k, v in inbound.items())
+    out = {k: v for k, v in scrub_upstream_headers(inbound).items() if str(k).lower() not in _HOP_BY_HOP}
+    if bearer:
+        out["authorization"] = f"Bearer {key}"
+    else:
+        out["x-api-key"] = key
+    return out
+
+
+@dataclass
+class PaidResult:
+    status: int
+    headers: dict
+    body: Optional[bytes]                      # set when the answer was read (an error); else None
+    stream: Optional[AsyncIterator[bytes]]     # set for a streamed success
+    retry: str                                 # none | rotated | already-rotated | gave-up:<why>
+    close: Callable[[], Awaitable[None]]
+
+
+Sender = Callable[[str, str, dict, bytes], Awaitable[Any]]
+Rotator = Callable[[str], Awaitable[int]]
+
+
+def _response_headers(resp) -> dict:
+    return {k: v for k, v in dict(resp.headers).items() if str(k).lower() not in _HOP_BY_HOP}
+
+
+async def _noop() -> None:
+    return None
+
+
+def _streamed(resp, retry: str) -> PaidResult:
+    return PaidResult(resp.status_code, _response_headers(resp), None, resp.aiter_raw(), retry, resp.aclose)
+
+
+async def _read_result(resp, retry: str, raw: Optional[bytes] = None) -> PaidResult:
+    data = raw if raw is not None else await resp.aread()
+    await resp.aclose()
+    return PaidResult(resp.status_code, _response_headers(resp), data, None, retry, _noop)
+
+
+def _is_budget_refusal(status: int, raw: bytes) -> bool:
+    return status == 422 and BUDGET_MARKER in raw.decode("utf-8", "replace")
+
+
+async def forward_paid(send: Sender, *, url: str, inbound_headers: Mapping[str, str], body: bytes, key: PaidKey,
+                       rotate: Optional[Rotator], lock: asyncio.Lock, method: str = "POST") -> PaidResult:
+    used = await asyncio.to_thread(key.get)
+    resp = await send(method, url, upstream_headers(inbound_headers, used), body)
+    if resp.status_code != 422:
+        return _streamed(resp, "none")
+    raw = await resp.aread()
+    if not _is_budget_refusal(resp.status_code, raw):
+        return await _read_result(resp, "none", raw)
+    note = "gave-up:no-rotator"
+    fresh = used
+    async with lock:  # concurrent refusals rotate once: the second waiter finds the key already moved
+        current = await asyncio.to_thread(key.get)
+        if current != used:
+            note, fresh = "already-rotated", current
+        elif rotate is not None:
+            rc = await rotate(raw.decode("utf-8", "replace"))
+            if rc == 0:
+                key.invalidate()
+                fresh = await asyncio.to_thread(key.get)
+                note = "rotated" if fresh != used else "gave-up:same-key"
+            else:
+                note = f"gave-up:{rc}"
+    if note not in ("rotated", "already-rotated"):
+        return await _read_result(resp, note, raw)  # the ORIGINAL refusal, byte-identical
+    await resp.aclose()
+    retry_resp = await send(method, url, upstream_headers(inbound_headers, fresh), body)
+    if retry_resp.status_code == 422:  # refused again: no second rotation, hand it back as it is
+        return await _read_result(retry_resp, note)
+    return _streamed(retry_resp, note)
+
+
+async def rotate_via_keyswitch(keyswitch_bin: str, refusal_text: str, *, timeout_s: float = KEYSWITCH_TIMEOUT_S) -> int:
+    """`joyia-keyswitch refused --app desktop` with the refusal on stdin. Returns its exit code,
+    124 when it did not answer in time (killed), 127 when it could not run."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            keyswitch_bin, "refused", "--app", "desktop", stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    except OSError:
+        return 127
+    try:
+        await asyncio.wait_for(proc.communicate(refusal_text.encode("utf-8")), timeout=timeout_s)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return 124
+    return proc.returncode if proc.returncode is not None else 1
+
+
+def main(argv: list | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.parse_args(argv)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
