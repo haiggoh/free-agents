@@ -30,10 +30,13 @@ model picks up where the paid one stopped, without you starting anything.
 - **Key rotation runs first**: When a paid key runs out, key rotation (`joyia-keyswitch`)
   is tried first. Only when every key is spent does a free successor take over
   automatically, with the work context handed over.
-- **Native launch surface**: The successor opens native to the parent session. A Terminal
-  parent gets a Terminal window, and a Herdr tab parent gets a Herdr tab. Claude Desktop
-  takeovers are "coming with the broker" (plan v2 Increment 2); today a Desktop parent
-  gets an announced Terminal window instead.
+- **Launch surface: Herdr first** (0.89.0): a successor opens as a **Herdr tab whenever Herdr is
+  installed and answering**, whatever the parent's surface (Terminal windows from takeovers pile
+  up and are hard to track). It needs no parent terminal id, so a takeover started by the
+  launchd watcher gets a tab too. Without Herdr, or with its server down, you get an announced
+  Terminal window. A Claude Desktop parent gets the same Herdr tab until in-place Desktop
+  takeovers arrive with the broker (plan v2 Increment 2). Every step down is announced, never
+  silent.
 - **Single active driver**: Lineage tracking ensures exactly one session drives at a time,
   and a superseded session is told so. After a budget reset, the previous session can
   take the work back (`fa-takeover takeback <sid>`).
@@ -189,6 +192,26 @@ csl remote                                  # pick a provider and model, then la
 so it does not need the picker venv.
 
 To **offload** from your normal session without a full remote session, no proxy is needed:
+
+### Resume a session
+
+```bash
+csl --resume <session-id>          # menu asks first: Relaunch on the last model, Pick another, Cancel
+csl --continue                     # same, for the newest session in the current folder
+csl <alias> [effort] --resume <id> # direct launch, resumed
+```
+
+The picker first shows which model the session **last ran on** (read from the session's
+own identity marker) and whether it can be relaunched. A paid or unavailable model never
+blocks the resume: the question degrades to *Pick a model…* / *Cancel*, and the
+conversation continues on whichever model you pick. Claude flags after the alias go to
+`claude` verbatim (`--resume`, `--continue`, `--fork-session`, `--session-id`, `-n/--name`,
+`--add-dir`, `-w/--worktree`, `--from-pr`, `--agent`, `-d/--debug`, `--verbose`); the flags
+the launcher sets itself (`--model`, `--settings`, `--permission-mode`, `--tools`,
+`--system-prompt(-file)`, `--append-system-prompt(-file)`, `--strict-mcp-config`,
+`--mcp-config`, `--plugin-dir`, `--dangerously-skip-permissions`) are refused with a
+message naming the flag. Resume is folder-scoped: run `csl` from the session's own folder
+(a wrong-folder id is refused, naming the folder to run it from).
 
 ```bash
 "$FA/bin/librarian-dispatch.py" --provider nvidia \

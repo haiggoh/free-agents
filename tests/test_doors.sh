@@ -63,6 +63,9 @@ printf 'ok   %d hook commands probed\n' "$n"
 
 # ---- the CLI door (Python family) and the bash-4 launcher family ----
 probe cli-door "sh '$ROOT/bin/fa-door' '$ROOT/bin/free-agent-tool.py' --help"
+# the hardware/OS detector (0.87.0 gap: it had a bash floor declared nowhere) — its --help
+# must probe WORKS at the base floor and never run detection as a side effect
+probe hw-detect "sh '$ROOT/bin/fa-door' '$ROOT/bin/la-hw-detect.sh' --help"
 # bash-4 crashers: with only bash 3.2 offered, ONE reason naming the modern-bash route
 for e in council-router.sh local-watch.sh lowkey; do
   probe "bash4-reason[$e]" \

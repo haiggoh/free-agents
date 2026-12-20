@@ -42,6 +42,12 @@ model_list:
       api_key: os.environ/NVIDIA_API_KEY
       num_retries: 1
       stream_timeout: 1200
+  - model_name: "la-fallback-3"
+    litellm_params:
+      model: nvidia_nim/qwen/qwen4-35b-a3b
+      api_key: os.environ/NVIDIA_API_KEY
+      num_retries: 1
+      stream_timeout: 1200
 litellm_settings:
   drop_params: true
   # Never bridge Anthropic /v1/messages through the OpenAI Responses API: LiteLLM sends EVERY
@@ -61,7 +67,7 @@ router_settings:
     # 0.63.2: a timed-out (hung) model fails over AT ONCE; retrying it would multiply the wait
     TimeoutErrorRetries: 0
     RateLimitErrorRetries: 0
-  fallbacks: [{"claude-opus-5-5": ["la-fallback-1", "la-fallback-2"]}, {"claude-opus-5": ["la-fallback-1", "la-fallback-2"]}, {"claude-sonnet-5": ["la-fallback-1", "la-fallback-2"]}, {"claude-haiku-4-5-20251001": ["la-fallback-1", "la-fallback-2"]}, {"*": ["la-fallback-1", "la-fallback-2"]}]
+  fallbacks: [{"claude-opus-5-5": ["la-fallback-1", "la-fallback-2", "la-fallback-3"]}, {"claude-opus-5": ["la-fallback-1", "la-fallback-2", "la-fallback-3"]}, {"claude-sonnet-5": ["la-fallback-1", "la-fallback-2", "la-fallback-3"]}, {"claude-haiku-4-5-20251001": ["la-fallback-1", "la-fallback-2", "la-fallback-3"]}, {"*": ["la-fallback-1", "la-fallback-2", "la-fallback-3"]}]
   # One deployment per name: a cooldown after its first failure answers every retry with a
   # synthetic "429 No deployments available ... Try again in 5 seconds", which Claude Code counts
   # down and retries for minutes while the REAL upstream error (404, 402 balance, 400) stays hidden.

@@ -1,6 +1,6 @@
 {
   "description": "NVIDIA models that are known to be non-functional on NVIDIA NIM API. Distinction: 'broken' = model endpoint fails (timeout/404) regardless of account tier; 'paid_only' = model works but requires paid subscription (separate tier in remote-agents.sh). These models are hidden by default via --show-broken / 'u' toggle, NOT by --show-paid-only / 'p' toggle.",
-  "last_updated": "2026-11-18",
+  "last_updated": "2026-12-18",
   "models": [
     {
       "model_id": "01-ai/yi-large",
@@ -81,6 +81,38 @@
       "status": "broken",
       "failure_mode": "end_of_life",
       "evidence": "2026-11-17 free-agent-tool.py dispatch fall-over ladder: the nvidia attempt failed [model_eol] HTTP 410 with the end-of-life message (fell over to Step 5 Preview, which answered). Live catalog check 2026-11-18 (remote-session.sh --models nvidia-mistral-large4, GET only): no deepseek rows listed at all. Use Step 5 Preview or Nemotron 3 Ultra for reasoning/validator dispatches."
+    },
+    {
+      "model_id": "mistralai/mistral-large-4-1t-a52b",
+      "alias": "nvidia-mistral-large4",
+      "reason": "HTTP 410 Gone: NVIDIA retired the model — \"reached its end of life on 2026-12-15T09:00:00Z and is no longer available\" (410 detail, direct probe 2026-12-18).",
+      "status": "broken",
+      "failure_mode": "end_of_life",
+      "evidence": "2026-12-18: every free-session proxy learned the 410 on its first request; the sessions lived on GLM 5.3 Flash / Step 5 Preview until both 429'd together (10:14-10:25) and all 11 died. Direct POST /v1/chat/completions 2026-12-18 10:3x CET: HTTP 410 with the EOL detail. Mistral's native API answers 403 tier_not_allowed for mistral-large-4-0 on this key."
+    },
+    {
+      "model_id": "nvidia/nemotron-3-super-120b-a12b",
+      "alias": "nvidia-nemotron3",
+      "reason": "HTTP 410 Gone: NVIDIA retired the model — \"reached its end of life on 2026-10-03T09:00:00Z\" (410 detail, direct probe 2026-12-18).",
+      "status": "broken",
+      "failure_mode": "end_of_life",
+      "evidence": "Found 2026-12-18 while choosing a rescue model: a direct POST answered 410 in 0.15 s; the roster still listed it as a launchable session model."
+    },
+    {
+      "model_id": "google/gemma-4-31b-it",
+      "alias": "nvidia-gemma4",
+      "reason": "HTTP 410 Gone: NVIDIA retired the model — \"reached its end of life on 2026-11-24T09:00:00Z and is no longer available\" (410 detail, direct probe 2026-12-18).",
+      "status": "broken",
+      "failure_mode": "end_of_life",
+      "evidence": "2026-12-18 roster sweep after the Mistral retirement: a rate-limited direct POST /v1/chat/completions answered 410 with the EOL detail. Also EOL that day: meta/muse-glimmer-30b."
+    },
+    {
+      "model_id": "meta/muse-glimmer-30b",
+      "alias": "nvidia-muse-glimmer",
+      "reason": "HTTP 410 Gone: NVIDIA retired the model — \"reached its end of life on 2026-11-24T09:00:00Z and is no longer available\" (410 detail, direct probe 2026-12-18).",
+      "status": "broken",
+      "failure_mode": "end_of_life",
+      "evidence": "2026-12-18 roster sweep after the Mistral retirement: a rate-limited direct POST /v1/chat/completions answered 410 with the EOL detail. Also EOL that day: google/gemma-4-31b-it."
     }
   ]
 }

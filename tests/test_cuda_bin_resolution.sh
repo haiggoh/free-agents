@@ -77,5 +77,15 @@ if [ -z "$out" ]; then check 0 "no venvs and no pin -> empty"; else check 1 "no 
 # 5. lexical-sort discriminant is covered by the python launcher test; here: 0.10.0 vs 0.9.0
 #    already proves sort -V (lexical would pick 0.9.0 — which is dead, so case 1 catches both)
 
+# 6. 0.87.0 QC: the extensa discovery line resolves LA_EXTENSA_BIN to the versioned venv's
+#    binary (deleting the discovery if-block in config-lib.sh left every delivered test green —
+#    QC finding; this case is its red).
+mkdir -p "$CB/cuda-extensa-0.7.0/bin"
+printf '#!/bin/sh\nexit 0\n' > "$CB/cuda-extensa-0.7.0/bin/extensa"
+chmod +x "$CB/cuda-extensa-0.7.0/bin/extensa"
+out="$(hermetic_env HOME="$H" PATH=/usr/bin:/bin:/usr/local/bin LA_USER_STATE_DIR="$STATE" \
+  "$BASH" -c '. "$1/config/config-lib.sh"; la_load_config >/dev/null 2>&1; printf %s "${LA_EXTENSA_BIN:-}"' _ "$SB")"
+has "/cuda-extensa-0.7.0/bin/extensa" "$out" "extensa discovery resolves the versioned venv binary: $out"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

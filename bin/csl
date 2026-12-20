@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# requires: bash>=4 (door: bin/fa-door) — launcher-store internals: run through the door, which re-execs under a modern bash or prints one reason
+# requires: bash>=4 (door: bin/fa-door)
+# launcher-store internals: run through the door, which re-execs under a modern
+# bash or prints one reason
 # csl — "Claude Code Free-Agents: Session Launcher"
 #
 #   csl              -> session picker Home (Local / Remote / tools), arrow keys + letters
@@ -69,6 +71,15 @@ fi
 LAUNCHER="${CSL_LAUNCHER:-$CSL_DIR/launch-claude-agent.sh}"
 WATCHER="$CSL_DIR/local-watch.sh"
 
+# The shared flag gate: refuses launcher-owned claude flags (--model, --settings, ...)
+# on EVERY route through csl; also used to take a flag's value in the loop below.
+. "$CSL_DIR/fa-claude-flags.sh"
+
+# Claude flags collected ahead of the picker (resume passthrough): handed to the picker
+# as CSL_CLAUDE_ARGS (JSON) and appended to exactly one launch.
+_CLAUDE_FLAGS=()
+_RESUME_ID=""
+
 # Source emoji constants for dry-run output (single source of truth)
 # shellcheck source=../config/emoji.sh
 . "$CSL_DIR/../config/emoji.sh"
@@ -105,6 +116,19 @@ Flags:
   --dry-run-skip-preflight   Dry-run without RAM preflight (quick config inspection)
   --inventory  Print session-capable local models as TSV for the picker, then exit
   --enable-mcp               Enable MCPs in blind-trust mode
+
+Resume / claude flags:
+  csl --resume <id>          Resume a session (menu asks first: Relaunch on the last model,
+  csl --continue             Pick another, or Cancel; Esc cancels)
+  csl <alias> [effort] --resume <id>   Direct launch, resumed
+  csl --fork-session|--session-id <uuid>|-n/--name <name>|--add-dir <dirs…>|-w/--worktree [name]|--from-pr [value]|--agent <agent>|-d/--debug [filter]|--verbose
+  Forwarded to claude verbatim. Refused - the launcher sets these itself, a passthrough
+  copy would silently override the free lane: --model, --settings, --permission-mode,
+  --tools, --system-prompt(-file), --append-system-prompt(-file), --strict-mcp-config,
+  --mcp-config, --plugin-dir, --dangerously-skip-permissions.
+  Resume is folder-scoped: an id from another folder is refused with the folder to run
+  csl from. A paid or unavailable last model never blocks the resume - the question
+  offers Pick / Cancel instead.
 
 Subcommands:
   roles              Show which on-disk model fills each role (operator, reasoner, etc.)
@@ -155,6 +179,23 @@ HELP
     --register-model|--unregister-model|--register-models|--unregister-models)
       break   # internal: picker registry hygiene; handled after config load
       ;;
+    -n|--name)
+            # a session NAME is always this flag's value, even when it looks like a flag
+            _CLAUDE_FLAGS+=("$1")
+            if [ $# -ge 2 ]; then _CLAUDE_FLAGS+=("$2"); shift; fi
+            shift ;;
+        -r|--resume|--session-id|--add-dir|-w|--worktree|--from-pr|--agent|-d|--debug)
+            _take="$(fa_claude_flags_value_take "${2:-}")"
+            _CLAUDE_FLAGS+=("$1")
+            if [ "$_take" = "2" ]; then
+                _CLAUDE_FLAGS+=("$2")
+                case "$1" in -r|--resume) _RESUME_ID="$2" ;; esac
+                shift
+            fi
+            shift ;;
+        -c|--continue|--fork-session|--verbose)
+            _CLAUDE_FLAGS+=("$1")
+            shift ;;
     -?*)
       printf 'csl: unrecognised option: %s\n' "$1" >&2
       printf "Try 'csl --help'.\n" >&2
@@ -683,4 +724,32 @@ fi
 # No arguments: the shared picker, starting at Home. Zero on-disk local models is a valid
 # first run (Remote, the downloader and the key wizard are all reachable from Home), so this
 # no longer exits early the way the numbered menu did.
+# Claude flags collected ahead of the picker (resume passthrough): refuse
+# launcher-owned flags here too, then hand the set to the picker as JSON.
+if [ ${#_CLAUDE_FLAGS[@]} -gt 0 ]; then
+    fa_claude_flags_check csl ${_CLAUDE_FLAGS[@]+"${_CLAUDE_FLAGS[@]}"} || exit $?
+    _args_json="$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' \
+        ${_CLAUDE_FLAGS[@]+"${_CLAUDE_FLAGS[@]}"})" || exit $?
+    export CSL_CLAUDE_ARGS="$_args_json"
+    _intent="$(fa_claude_flags_resume_intent ${_CLAUDE_FLAGS[@]+"${_CLAUDE_FLAGS[@]}"})"
+    case "$_intent" in
+        resume)
+            if [ -n "$_RESUME_ID" ]; then
+                # a wrong-folder id fails HERE (exit 2, folder named) — never inside the picker
+                _resume_json="$(python3 "$CSL_DIR/fa_resume.py" --json "$_RESUME_ID")" || exit $?
+                export CSL_RESUME_INFO="$_resume_json"
+            else
+                export CSL_RESUME_BANNER=1    # no id: claude lists the sessions itself
+            fi
+            ;;
+        continue)
+            _resume_json="$(python3 "$CSL_DIR/fa_resume.py" --continue --json)" || exit $?
+            export CSL_RESUME_INFO="$_resume_json"
+            ;;
+        from-pr)
+            export CSL_RESUME_BANNER=1
+            ;;
+    esac
+fi
+
 exec "$CSL_DIR/session-picker" home

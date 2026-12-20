@@ -344,7 +344,7 @@ fi
 # for an operator whose engine does read the format (a newer runtime than this checkout knows).
 if [ "${LA_GATE_WEIGHT_FORMAT:-1}" != "0" ]; then
   case "$SERVE" in
-    rapid|vllm|mlx_lm|omlx)
+    rapid|vllm|mlx_lm|omlx|mlx_vlm)
       if ! _fmt_gate="$(python3 "$HOTSWAP_DIR/la-detect-backend.py" --gate "$MODEL_DIR" 2>/dev/null)"; then
         echo "🛑 Not launching $MODEL_NAME on $SERVE — its weights are not readable by an MLX engine." >&2
         [ -n "$_fmt_gate" ] && echo "   $_fmt_gate" >&2
@@ -362,7 +362,7 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
         CURRENT_IDS=$(curl -s --max-time 4 "http://localhost:$port/v1/models" | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]*"' | sed -E 's/.*:[[:space:]]*"([^"]*)"/\1/')
         CURRENT_MODEL=$(printf '%s\n' "$CURRENT_IDS" | head -n 1)
 
-        if [ "$SERVE" = "rapid" ] || [ "$SERVE" = "omlx" ] || [ "$SERVE" = "moespresso" ]; then
+        if [ "$SERVE" = "rapid" ] || [ "$SERVE" = "omlx" ] || [ "$SERVE" = "moespresso" ] || [ "$SERVE" = "extensa" ] || [ "$SERVE" = "mlx_vlm" ]; then
             _meta="$CONFIG_DIR/server_${port}.meta"
             _listener_pid=$(lsof -t -i ":$port" -sTCP:LISTEN 2>/dev/null | head -1)
             _meta_backend=$(awk -F= '$1=="backend"{print substr($0,index($0,"=")+1)}' "$_meta" 2>/dev/null)
@@ -765,14 +765,123 @@ if [ "$SERVE" = "mlx_lm" ]; then
     _succeed "$TARGET_PORT" 1; exit 0
 fi
 
+# --- mlx-vlm branch (serve=mlx_vlm, 0.87.3): the M1-alt manager's LANE venv -----------------
+# Upstream mlx-vlm's own server (MIT; Atomic's PyInstaller bundle was rejected by the M1 license
+# gate). The engine is MLX-NATIVE — its CLI is --model-dir/--host/--port (server/cli.py, 0.8.x),
+# so NEITHER the Atomic llama-server serving profile NOR memguard's llama kv-flags apply here.
+# The lane resolves its venv from the promoted LA_MLX_VLM_VENV pin; an unpromoted machine refuses
+# naming the remedy, never a silent substitution to another backend (that is what a pin means).
+if [ "$SERVE" = "mlx_vlm" ]; then
+    # LA_MLX_VLM_VENV is the promoted venv's ROOT (promote's pin); the console script under bin/.
+    if [ -z "${LA_MLX_VLM_VENV:-}" ]; then
+        echo "❌ $MODEL_NAME is pinned to serve=mlx_vlm, but no lane venv is promoted on this machine." >&2
+        echo "   Install + promote:  manage-backend.py --backend mlx-vlm install <version>" >&2
+        echo "                      manage-backend.py --backend mlx-vlm promote <version>" >&2
+        exit 1
+    fi
+    MLX_VLM_SERVER="$LA_MLX_VLM_VENV/bin/mlx_vlm.server"
+    _require_backend_bin "mlx-vlm ($MLX_VLM_SERVER)" "$MLX_VLM_SERVER"
+    # memguard's llama KV-precision flags do NOT apply (MLX-native engine) — said, never silent.
+    [ "$MG_KV" != "auto" ] && echo "⚠️  KV precision $MG_KV is saved for $MODEL_NAME, but mlx-vlm's server has no llama KV-precision flags (MLX-native) — the engine serves its own default." >&2
+    MLX_VLM_CMD=(
+        "$MLX_VLM_SERVER"
+        --model-dir "$MODEL_DIR"
+        --host 127.0.0.1
+        --port "$TARGET_PORT"
+    )
+    # the reuse/holder machinery needs the meta the other branches write
+    MLX_VLM_META="$CONFIG_DIR/server_${TARGET_PORT}.meta"
+    MLX_VLM_META_TMP="${MLX_VLM_META}.tmp.$$"
+
+    echo "🚀 Launching $MODEL_NAME via mlx-vlm (lane venv $LA_MLX_VLM_VENV) on port $TARGET_PORT..."
+    nohup "${MLX_VLM_CMD[@]}" > "$LOG_FILE" 2>&1 &
+    MLX_VLM_PID=$!
+
+    {
+        echo "backend=mlx_vlm"
+        echo "alias=$MODEL_NAME"
+        echo "model_dir=$MODEL_DIR"
+        echo "served_id=$MODEL_DIR"
+        echo "kv_dtype=auto"
+        echo "pid=$MLX_VLM_PID"
+        [ "$USE_PROFILE" = "true" ] && echo "profile_id=$PROFILE_ID"
+    } > "$MLX_VLM_META_TMP"
+    mv -f "$MLX_VLM_META_TMP" "$MLX_VLM_META"
+
+    # upstream serves a custom model dir under its RESOLVED PATH as the model id (verified:
+    # mlx_vlm/server/model_discovery.py -- "id": str(path)) — the llama Tier C convention.
+    wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$MLX_VLM_PID" "$MODEL_DIR"
+    tail -n 8 "$LOG_FILE"
+    _preflight_warmup "$TARGET_PORT" "$MODEL_DIR" "$MODEL_NAME" || exit 1
+    echo "DISPATCH_MODEL=$MODEL_DIR"
+    _succeed "$TARGET_PORT" 1
+    [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
+    exit 0
+fi
+
 # --- llama.cpp / GGUF: recognised vocabulary, deliberately NOT launched from here -------------
 if [ "$SERVE" = "llama_cpp" ]; then
     echo "❌ $MODEL_NAME is registered serve=llama_cpp (GGUF). This script launches MLX backends only."
     echo "   Start it with llama-server yourself, e.g.:"
     echo "     llama-server -m $MODEL_DIR/<model>.gguf --port 8080 -c 32768"
     echo "   llama.cpp remains the backend for GGUF artifacts; rapid/vllm are for MLX artifacts."
+    echo "   Or let local-llm-hotswap.sh launch it: it applies the Atomic serving profile"
+    echo "   (--flash-attn auto --cont-batching --parallel 2 -kvu + the build's mlock form);"
+    echo "   LA_LLAMA_PRESET_FLAGS replaces those flags wholesale."
     exit 3
 fi
+
+# --- Atomic Chat's proven llama-server serving profile (plan 2026-12-14 T5) ------------------
+# The profile is what Atomic serves (registry evidence); --kvu/--reasoning-budget/--fitt/
+# --reasoning-preserve were flag-diff-verified upstream on 2026-12-14 (--flash-attn/
+# --cont-batching/--parallel are long-standing llama.cpp flags, outside that diff; the full
+# line is smoke-proven on brew 1.2.0 build 13368). -ngl stays with each tier's own logic
+# (Tier B computes it dynamically; Atomic's fixed -1 OOMs the <=8GB tier). memguard's KV flags
+# append AFTER the preset so machine RAM protection wins any conflict. --reasoning-budget and
+# --n-predict are deliberately NOT defaulted: the evidence proves --reasoning-budget's PRESENCE,
+# not its per-template value semantics, and n_predict's default (-1 = until the context is full)
+# already tracks -c — pinning a literal would silently cap completions if a tier raises -c.
+# Both are opt-in via LA_LLAMA_PRESET_FLAGS, which replaces the default wholesale.
+ATOMIC_LLAMA_PRESET_DEFAULT=(--flash-attn auto --cont-batching --parallel 2 -kvu)
+
+la_llama_serve_flags() {
+    # $1 = the llama-server binary; $2.. = the preset flags (known value-flags carry their value).
+    # Emits ONE space-separated line: the flags this binary's own --help advertises, plus the
+    # mlock pair this build supports (llama.cpp >= 1.2.x consolidated --mlock into --load-mode
+    # mlock and brew 13368 REJECTS bare --mlock at arg parse; the managed b-build lane predates
+    # that). A build advertising neither launches WITHOUT memory locking — warned, never silent.
+    # Buffered grep (SC2337: grep -q in a pipe races under pipefail). --flash-attn/--parallel
+    # are the value-flags of our preset; any other flag is probed as a boolean.
+    local bin="$1"; shift
+    local help_out="" out="" f
+    help_out="$("$bin" --help 2>&1 || true)"
+    while [ $# -gt 0 ]; do
+        f="$1"
+        if [ "$f" = "--flash-attn" ] || [ "$f" = "--parallel" ]; then
+            if grep -q -- "$f" <<< "$help_out"; then
+                out="$out $f $2"
+            else
+                echo "⚠️  $bin does not advertise $f — serving without '$f $2'" >&2
+            fi
+            shift 2
+        else
+            if grep -q -- "$f" <<< "$help_out"; then
+                out="$out $f"
+            else
+                echo "⚠️  $bin does not advertise $f — serving without it" >&2
+            fi
+            shift
+        fi
+    done
+    if grep -q -- '--load-mode' <<< "$help_out" && grep -q 'mlock' <<< "$help_out"; then
+        out="$out --load-mode mlock"
+    elif grep -q -- '--mlock' <<< "$help_out"; then
+        out="$out --mlock"
+    else
+        echo "⚠️  $bin advertises neither --load-mode mlock nor --mlock — launching WITHOUT memory locking" >&2
+    fi
+    printf '%s\n' "${out# }"
+}
 
 # --- CUDA Tier A (VRAM >= 16GB): vLLM fully resident --------------------------------------
 if [ "$CUDA_TIER" = "A" ]; then
@@ -956,6 +1065,17 @@ if [ "$CUDA_TIER" = "B" ]; then
             echo "   Back to the backend default with:  session_menu_state.py kv-set $MODEL_NAME auto" >&2
             exit 1
         fi
+        # the serving flags: the preset filtered to THIS binary's own vocabulary, plus the mlock
+        # pair it supports (Tier C gets the same filter; its pre-existing lighter binary gate is
+        # a known asymmetry). An explicit LA_LLAMA_PRESET_FLAGS override passes through as-is —
+        # it fails loudly at the binary's arg parse, naming the flag; never silently filtered.
+        LLAMA_SERVE_FLAGS=()
+        if [ -n "${LA_LLAMA_PRESET_FLAGS:-}" ]; then
+            read -r -a LLAMA_SERVE_FLAGS <<< "$LA_LLAMA_PRESET_FLAGS" || LLAMA_SERVE_FLAGS=()
+        else
+            serve_line="$(la_llama_serve_flags "$LLAMA_SERVER" "${ATOMIC_LLAMA_PRESET_DEFAULT[@]}")"
+            [ -n "$serve_line" ] && read -r -a LLAMA_SERVE_FLAGS <<< "$serve_line"
+        fi
         LLAMA_CMD=(
             "$LLAMA_SERVER"
             -m "$MODEL_DIR"
@@ -963,7 +1083,7 @@ if [ "$CUDA_TIER" = "B" ]; then
             --port "$TARGET_PORT"
             -c 32768
             -ngl "$NGL"
-            --mlock
+            "${LLAMA_SERVE_FLAGS[@]+${LLAMA_SERVE_FLAGS[@]}}"   # bash 3.2 + set -u: empty-safe
         )
         # shellcheck disable=SC2206  # our module's fixed flag spellings; no spaces inside a value
         [ -n "$MG_KV_FLAGS" ] && LLAMA_CMD+=($MG_KV_FLAGS)
@@ -997,12 +1117,20 @@ if [ "$CUDA_TIER" = "C" ] || [ "$LA_HARDWARE" = "cpu-only" ]; then
         echo "   Back to the backend default with:  session_menu_state.py kv-set $MODEL_NAME auto" >&2
         exit 1
     fi
+    LLAMA_SERVE_FLAGS=()
+    if [ -n "${LA_LLAMA_PRESET_FLAGS:-}" ]; then
+        read -r -a LLAMA_SERVE_FLAGS <<< "$LA_LLAMA_PRESET_FLAGS" || LLAMA_SERVE_FLAGS=()
+    else
+        serve_line="$(la_llama_serve_flags "$LLAMA_SERVER" "${ATOMIC_LLAMA_PRESET_DEFAULT[@]}")"
+        [ -n "$serve_line" ] && read -r -a LLAMA_SERVE_FLAGS <<< "$serve_line"
+    fi
     LLAMA_CMD=(
         "$LLAMA_SERVER"
         -m "$MODEL_DIR"
         --host 127.0.0.1
         --port "$TARGET_PORT"
         -c 32768
+        "${LLAMA_SERVE_FLAGS[@]+${LLAMA_SERVE_FLAGS[@]}}"   # bash 3.2 + set -u: empty-safe
     )
     # shellcheck disable=SC2206  # our module's fixed flag spellings; no spaces inside a value
     [ -n "$MG_KV_FLAGS" ] && LLAMA_CMD+=($MG_KV_FLAGS)
@@ -1015,6 +1143,67 @@ if [ "$CUDA_TIER" = "C" ] || [ "$LA_HARDWARE" = "cpu-only" ]; then
     tail -n 8 "$LOG_FILE"
     _preflight_warmup "$TARGET_PORT" "$MODEL_DIR" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$MODEL_DIR"
+    _succeed "$TARGET_PORT" 1
+    [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
+    exit 0
+fi
+
+# --- extensa branch (serve=extensa, CUDA-only, PIN-only; plan 2026-12-15 Task 5) ---------------
+#     upstream github.com/dialectmaterial/extensa is compiled for ONE model family (qwen4_moe), so a
+#     wrong architecture is refused here rather than crashing the engine; its DFlash2 drafter is the
+#     speed premise, so a missing drafter refuses unless LA_EXTENSA_NO_DFLASH=1. --model-name serves
+#     the spoof id directly (no symlink farm). A server that idle-sleeps (--idle-sleep) still answers
+#     /v1/models and keeps its pid, so the shared reuse check above treats it as alive.
+if [ "$SERVE" = "extensa" ]; then
+    if [ -z "${LA_EXTENSA_BIN:-}" ] || ! la_backend_bin_health "$LA_EXTENSA_BIN" 2>/dev/null; then
+        echo "❌ extensa (cuda-extensa) not found or not runnable: ${LA_EXTENSA_BIN:-<none discovered>}" >&2
+        echo "   $MODEL_NAME is pinned to serve=extensa — a CUDA-only engine (Linux/WSL2; no GPU here, or not built)." >&2
+        echo "   Install:  install/install-backend.sh --backend cuda-extensa   (or manage-backend.py --backend cuda-extensa install <version>)" >&2
+        exit 1
+    fi
+    _require_backend_bin "extensa ($LA_EXTENSA_BIN)" "$LA_EXTENSA_BIN"
+    EXT_ARCH=$(grep -oE '"model_type"[[:space:]]*:[[:space:]]*"[^"]*"' "$MODEL_DIR/config.json" 2>/dev/null \
+               | head -1 | sed -E 's/.*"([^"]*)"$/\1/')
+    if [ "$EXT_ARCH" != "qwen4_moe" ]; then
+        echo "❌ $MODEL_NAME is pinned to serve=extensa, but its architecture is '${EXT_ARCH:-unknown}'." >&2
+        echo "   extensa is compiled for qwen4_moe only (Qwen4-35B-A3B); pick another backend for this model." >&2
+        exit 1
+    fi
+    if [ -n "${LA_EXTENSA_DFLASH_DIR:-}" ] && [ ! -d "$LA_EXTENSA_DFLASH_DIR" ]; then
+        echo "❌ LA_EXTENSA_DFLASH_DIR is set to $LA_EXTENSA_DFLASH_DIR, but that directory does not exist." >&2
+        exit 1
+    fi
+    EXT_DRAFT="${LA_EXTENSA_DFLASH_DIR:-${MODEL_DIR%/}-dflash2}"
+    EXT_CMD=("$LA_EXTENSA_BIN" serve "$MODEL_DIR" --host 127.0.0.1 --port "$TARGET_PORT"
+             --idle-sleep 300 --model-name "$SPOOF_PRIMARY")
+    if [ -d "$EXT_DRAFT" ]; then
+        EXT_CMD+=(--dflash "$EXT_DRAFT")
+    elif [ "${LA_EXTENSA_NO_DFLASH:-0}" != "1" ]; then
+        echo "❌ $MODEL_NAME: the DFlash2 drafter is missing ($EXT_DRAFT)." >&2
+        echo "   Download RadixArk/Qwen4-35B-A3B-Dflash2 next to the model, or set LA_EXTENSA_DFLASH_DIR." >&2
+        echo "   To run WITHOUT speculative decoding (slower, loses the speed premise): LA_EXTENSA_NO_DFLASH=1" >&2
+        exit 1
+    fi
+    EXT_META="$CONFIG_DIR/server_${TARGET_PORT}.meta"
+    echo "🚀 Launching $MODEL_NAME via extensa (cuda-extensa) on port $TARGET_PORT (served as $SPOOF_PRIMARY)..."
+    nohup "${EXT_CMD[@]}" > "$LOG_FILE" 2>&1 &
+    EXT_PID=$!
+    {
+        echo "backend=extensa"
+        echo "alias=$MODEL_NAME"
+        echo "model_dir=$MODEL_DIR"
+        echo "served_id=$SPOOF_PRIMARY"
+        echo "spec_config_sha256=$RAPID_SPEC_CONFIG_SHA256"
+        echo "pid=$EXT_PID"
+        echo "kv_dtype=$MG_KV"
+        echo "kv_dtype_saved=$MG_KV"
+        [ -n "${LA_TEMPERATURE:-}" ] && echo "temperature=$LA_TEMPERATURE"
+    } > "$EXT_META.tmp.$$"
+    mv -f "$EXT_META.tmp.$$" "$EXT_META"
+    wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$EXT_PID" "$SPOOF_PRIMARY"
+    tail -n 8 "$LOG_FILE"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
+    echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
     _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0

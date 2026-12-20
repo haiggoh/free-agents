@@ -56,17 +56,21 @@ class LoadingTests(Base):
         order = [e["id"] for e in fat.load_preferences({})["order"]]
         # 2026-12-08 dispatch guards: nvidia-nemotron-3-ultra moved to exclusions (ri-picked-up-92
         # QC incident; user decision 2026-12-07) — the runtime ladder no longer contains it
-        self.assertEqual(order[:4], ["gemini-3.8-flash", "nvidia-mistral-large4",
-                                     "nvidia-glm-5.3-flash", "nvidia-step5-preview"])
+        self.assertEqual(order[:3], ["gemini-3.8-flash", "nvidia-glm-5.3-flash",
+                                     "nvidia-step5-preview"])
+        # nvidia-mistral-large4 left the ladder 2026-12-18: NVIDIA retired mistral-large-4
+        # (410 EOL 2026-12-15T09:00:00Z, broken-nvidia-models.json) — a retired id never
+        # stays in the ladder (same rule that removed deepseek-v4.1-flash, fe5a58f3)
+        self.assertNotIn("nvidia-mistral-large4", order)
         self.assertNotIn("nvidia-nemotron-3-ultra", order)
         self.assertIn("nvidia-nemotron-3-ultra",
                       [x["id"] for x in fat.load_preferences({}).get("exclusions", [])])
-        self.assertEqual(order[4:7], ["local-deepseek-v4-flash", "local-laguna-s", "local-kat-coder"])
+        self.assertEqual(order[3:6], ["local-deepseek-v4-flash", "local-laguna-s", "local-kat-coder"])
         # 0.62.0 C7: cross-provider dispatch entries ride at the END — derived from the shipped
         # file, never hardcoded, so removing a dead lane (openrouter-nemotron-lightning-free,
         # OpenRouter HTTP 404 model_unavailable, re-tested 2026-11-29) cannot break this pin
-        tail = fat.load_preferences({})["order"][7:]
-        self.assertEqual(order[7:], [e["id"] for e in tail])
+        tail = fat.load_preferences({})["order"][6:]
+        self.assertEqual(order[6:], [e["id"] for e in tail])
         for e in tail:
             self.assertEqual(e["kind"], "remote", e["id"])
 

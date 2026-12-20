@@ -58,6 +58,19 @@ class RemoteSessionTests(unittest.TestCase):
                     'bin/session-fallbacks.py', 'bin/fa_tls.py',   # 0.54.0: anthropic-route.py imports it
                     'bin/fa_pre_trust.py',   # 0.59.0: pre-trust helper under test
                     'bin/la-result-envelope.py',   # obs 0226: --result-file envelope post-processor
+                    # remote-session.sh sources the claude-flag gate at its launch path; a
+                    # missing copy here is exit 127 inside a launched subprocess (2026-12-18:
+                    # ~60 tests red, it looked like contention until the isolated re-run).
+                    # tests/test_launcher_fixture_deps.py now watches this list.
+                    'bin/fa-claude-flags.sh',
+                    # found by the same barrier: sourced by remote-session.sh, never copied,
+                    # never exercised — two more silent exit-127s waiting for a path to hit
+                    'bin/la-git-credential-env.sh',
+                    'bin/la-scrub-inherited-session.sh',
+                    # resume passthrough (0.88.0): remote-session.sh sources the flag
+                    # gate before any work, and csl shells out to fa_resume.py — a
+                    # flag-carrying launch aborts in the fixture without them.
+                    'bin/fa-claude-flags.sh', 'bin/fa_resume.py',
                     # 0.63.3 R1-A: effort_resolve.py resolves the config dir through
                     # session_menu_state.config_dir() — the fixture root must carry it.
                     'bin/session_menu_state.py'):
@@ -646,8 +659,10 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         # 2026-11-16T08:00:00Z) — same rule, chain is now three fallbacks.
         # 2026-12-08 T6-1: nvidia-nemotron-3-ultra is EXCLUDED (ri-picked-up-92, user decision
         # 2026-12-07) — removed from session_fallbacks in prefs, so the chain is two fallbacks.
-        self.assertEqual(models, ['nvidia_nim/mistralai/mistral-large-4-1t-a52b',
-                                  'nvidia_nim/stepfun-ai/step-5-preview'])
+        # 2026-12-18 (0.88.2): Mistral Large 4 is retired too (410 EOL 2026-12-15T09:00:00Z);
+        # qwen/qwen4-35b-a3b appended as the LAST NVIDIA member (user decision 2026-12-18).
+        self.assertEqual(models, ['nvidia_nim/stepfun-ai/step-5-preview',
+                                  'nvidia_nim/qwen/qwen4-35b-a3b'])
         # Every spoofed id AND the generic "*" key (measured: a "claude-*" key does not match a
         # subagent id such as claude-haiku-9) list the chain in order.
         self.assertIn('"*": ["la-fallback-1", "la-fallback-2"]', block)
@@ -660,18 +675,48 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
 
     def test_fallbacks_reuse_the_model_specific_params(self):
         text, _ = self._write_cfg(model='z-ai/glm-5.3-flash')
-        step5 = text.split('  - model_name: "la-fallback-2"\n', 1)[1].split('  - model_name:', 1)[0]
+        step5 = text.split('  - model_name: "la-fallback-1"\n', 1)[1].split('  - model_name:', 1)[0]
         self.assertIn('stepfun-ai/step-5-preview', step5)
-        mistral = text.split('  - model_name: "la-fallback-1"\n', 1)[1].split('  - model_name:', 1)[0]
-        self.assertIn('mistralai/mistral-large-4-1t-a52b', mistral)   # 2026-10-31: Le Chonk leads
-        self.assertIn('      api_key: os.environ/NVIDIA_API_KEY\n', mistral)
+        self.assertIn('      api_key: os.environ/NVIDIA_API_KEY\n', step5)
+        self.assertNotIn('mistral-large-4-1t-a52b', text)   # retired 2026-12-15
 
     def test_session_on_ultra_falls_back_to_the_others_in_order(self):
         text, _ = self._write_cfg()
         models, _ = self._fallbacks(text)
-        self.assertEqual(models, ['nvidia_nim/mistralai/mistral-large-4-1t-a52b',
-                                  'nvidia_nim/z-ai/glm-5.3-flash',
-                                  'nvidia_nim/stepfun-ai/step-5-preview'])
+        self.assertEqual(models, ['nvidia_nim/z-ai/glm-5.3-flash',
+                                  'nvidia_nim/stepfun-ai/step-5-preview',
+                                  'nvidia_nim/qwen/qwen4-35b-a3b'])
+
+    def test_pid_record_matches_across_locales(self):
+        """0.88.2: a proxy launched from a German-locale Terminal stored 'Fr._18_Dez._01:44:06_2026_';
+        --swap-model from a C-locale shell compared it to 'Fri_Dec_18_01:44:06_2026' and refused
+        all 11 stranded sessions as 'not one of our proxies'. The record must match either way,
+        and new records are written in the C locale (what handover-verify.sh and others read)."""
+        if subprocess.run(['sh', '-c', 'locale -a | grep -q "^de_DE.UTF-8$"']).returncode:
+            self.skipTest('de_DE.UTF-8 locale not installed')
+        port = '4999'
+        proc = subprocess.Popen(['bash', '-c', f'exec -a "litellm --config proxy-{port}.yaml" sleep 30'])
+        self.addCleanup(proc.kill)
+        time.sleep(0.3)
+        german = subprocess.run(['ps', '-o', 'lstart=', '-p', str(proc.pid)], text=True, capture_output=True,
+                                env=dict(os.environ, LC_ALL='de_DE.UTF-8')).stdout
+        record = f"{proc.pid} {'_'.join(german.split())}_"
+        lib = str(self.root / 'bin/library.sh')
+        for lc in ('C', 'de_DE.UTF-8'):
+            r = subprocess.run(['bash', '-c', 'source "$1"; _is_our_proxy "$2" "$3"', 'x', lib, record, port],
+                               env=dict(self.env, LC_ALL=lc), text=True, capture_output=True)
+            self.assertEqual(r.returncode, 0, f'LC_ALL={lc}: German record refused; {r.stderr}')
+        # a recycled pid (same number, other start) is still refused
+        r = subprocess.run(['bash', '-c', 'source "$1"; _is_our_proxy "$2" "$3"', 'x', lib,
+                            f'{proc.pid} Mo._1_Jan._00:00:00_2001_', port],
+                           env=dict(self.env, LC_ALL='C'), text=True, capture_output=True)
+        self.assertNotEqual(r.returncode, 0)
+        # QC 2026-12-18 (mutation MISSED): a German-locale launcher must still WRITE the C form
+        c_form = subprocess.run(['ps', '-o', 'lstart=', '-p', str(proc.pid)], text=True, capture_output=True,
+                                env=dict(os.environ, LC_ALL='C')).stdout
+        r = subprocess.run(['bash', '-c', 'source "$1"; _proc_start "$2"', 'x', lib, str(proc.pid)],
+                           env=dict(self.env, LC_ALL='de_DE.UTF-8'), text=True, capture_output=True)
+        self.assertEqual(r.stdout.strip(), '_'.join(c_form.split()) + '_')   # ps's newline -> '_'
 
     def test_fallbacks_off_and_override_and_other_providers(self):
         text, _ = self._write_cfg({'LA_REMOTE_FALLBACKS': 'off'}, model='z-ai/glm-5.3-flash')

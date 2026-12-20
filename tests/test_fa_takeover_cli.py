@@ -275,13 +275,14 @@ def test_resolve_takeover_route():
     r = fa_takeover.resolve_takeover_route("nvidia-glm53")
     assert r.alias == "nvidia-glm53" and r.provider == "nvidia"
     assert r.window_tokens == 200_000  # autocompact_default "-" -> conservative 200k
-    assert fa_takeover.resolve_takeover_route("nvidia-mistral-large4").window_tokens == 1_000_000
     with pytest.raises(Exception):
         fa_takeover.resolve_takeover_route("no-such-route")  # never falls back silently
     with pytest.raises(Exception):
         fa_takeover.resolve_takeover_route("nvidia-deepseek-v4")  # retired/hidden
+    with pytest.raises(Exception):
+        fa_takeover.resolve_takeover_route("nvidia-mistral-large4")  # retired/hidden 2026-12-18 (410 EOL 2026-12-15)
     first = fa_takeover.resolve_takeover_route(None)
-    assert first.alias == "nvidia-mistral-large4"  # first non-hidden roster entry
+    assert first.alias == "nvidia-glm53"  # first non-hidden roster entry (Le Chonk retired 2026-12-18)
 
 
 def test_wrapper_passthrough_of_double_dash():

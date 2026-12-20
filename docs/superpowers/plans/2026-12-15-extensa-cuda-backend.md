@@ -124,7 +124,7 @@ T0 `cloud:spec` (needs cross-worktree judgment; expires when its answers are wri
 
 ### Task 7 [cloud:hardware]: Hardware receipt — the speed premise
 
-Runs only on a CUDA host named in T0 step 5. If none: skip, record "unverified", and Phase 2 ships labelled **experimental, speed per upstream**.
+Runs only on a CUDA host named in T0 step 5. If none: skip, record "unverified", and Phase 2 ships labelled **experimental, speed per upstream**. Runbook (self-contained, WSL2 RTX 5070): `docs/measurements/extensa-task7-runbook.md`.
 
 - [ ] **Step 1:** On the host: `manage-backend.py --backend cuda-extensa install 0.7.0` → promote gated by `extensa-test` `127/127`.
 - [ ] **Step 2:** Launch through free-agents (not by hand); one real generation; capture `/metrics`; compare tok/s with upstream's `tools/bench_ab.py` method (paired A/B/B/A, `--aa` noise floor first).
@@ -133,7 +133,8 @@ Runs only on a CUDA host named in T0 step 5. If none: skip, record "unverified",
 
 ### Task 8 [cloud:user-gated]: Phase 2 release gate — version 0.86.0 (no tag without user)
 
-- [ ] **Step 1–4:** Same shape as Task 3 (versions agree, `pytest -n auto`, milestone QC with mutations RED — e.g. drop the tag pin, drop the prereq check, unpin from pin-only — then stop and report). `dist/` via `scripts/package-release.sh` only.
+- [x] **Step 1–4:** Same shape as Task 3 (versions agree, `pytest -n auto`, milestone QC with mutations RED — e.g. drop the tag pin, drop the prereq check, unpin from pin-only — then stop and report). `dist/` via `scripts/package-release.sh` only.
+  (Done 2026-12-17 as **v0.87.0** — the planned 0.86.0 was taken by same-day parallel releases; full receipt in the SDD ledger: milestone QC WEAK verdict → all 7 findings closed, 11 mutations RED-verified, ship through 2 race laps, tag visible + installed copy dogfooded.)
 
 ---
 

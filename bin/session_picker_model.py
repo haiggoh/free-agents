@@ -1571,6 +1571,45 @@ class HomeScreen(Screen):
 
 
 @dataclass
+class ResumeOffer:
+    """The confirm question csl shows before a resume launch. The last model is a
+    HINT, never a requirement: when it cannot be launched from csl, the question
+    offers only Pick / Cancel and never raises."""
+    question: str
+    detail: str
+    choices: list
+    lane: str | None = None
+    alias: str | None = None
+    effort: str | None = None
+
+
+def resume_offer(info: dict, launchable: Callable[[str, str], bool]) -> ResumeOffer:
+    title = info.get("title") or f"session {str(info.get('session_id') or '')[:8]}"
+    display = info.get("display") or "the last model"
+    effort = info.get("effort") or None
+    kind = info.get("kind") or "unknown"
+    lane = info.get("lane")
+    alias = info.get("model_alias") or None
+    question = f'↻ Resume "{title}"'
+    try:
+        can = bool(alias) and kind != "paid" and bool(launchable(lane, alias))
+    except Exception:
+        can = False                        # a probe failure is never a crash
+    if can:
+        detail = f"last ran on {display} @ {effort}" if effort else f"last ran on {display}"
+        choices = [("relaunch", f"Relaunch on {display} @ {effort}" if effort
+                    else f"Relaunch on {display}"),
+                   ("pick", "Pick another model…"), ("cancel", "Cancel")]
+    else:
+        paid = " (paid)" if kind == "paid" else ""
+        detail = f"last ran on {display}{paid} — not available in csl"
+        choices = [("pick", "Pick a model…"), ("cancel", "Cancel")]
+        alias = None                       # never preselect an unlaunchable model
+    return ResumeOffer(question=question, detail=detail, choices=choices,
+                       lane=lane, alias=alias, effort=effort)
+
+
+@dataclass
 class LaunchRequest:
     lane: str
     argv: list
@@ -3249,10 +3288,11 @@ class MemoryGuardScreen(Screen):
 # without adding it here leaves the picker unable to name it, and the contract test below is the
 # only guard (it caught `moespresso` missing here for three releases — 0.45.0/0.45.1/0.45.5).
 RUNTIME_BACKENDS = ("rapid-mlx", "vllm-mlx", "omlx", "llama-cpp", "litellm", "moespresso",
-                    "cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang")
-# The CUDA four (0.49.0 Task 14) cycle only on NVIDIA hardware; elsewhere the Backend manager
-# shows them as ONE dim "not applicable on this hardware" row, never silently absent.
-CUDA_BACKENDS = ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang")
+                    "mlx-vlm", "prism",
+                    "cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang", "cuda-extensa")
+# The CUDA five (0.49.0 Task 14; extensa added 0.87.0) cycle only on NVIDIA hardware; elsewhere
+# the Backend manager shows them as ONE dim "not applicable on this hardware" row, never silently absent.
+CUDA_BACKENDS = ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang", "cuda-extensa")
 MAC_ONLY_BACKENDS = tuple(b for b in RUNTIME_BACKENDS if b not in CUDA_BACKENDS)
 
 
@@ -3270,9 +3310,11 @@ def _backend_choices(hw: str) -> tuple:
 BACKEND_VERSION_OPS = {"rapid-mlx": ("snapshot", "promote", "remove", "repair"),
                        "vllm-mlx": ("snapshot", "promote", "remove", "repair"),
                        "litellm": ("remove",),
+                       "mlx-vlm": ("promote", "remove", "repair"),
+                       "prism": ("remove",),  # binary install, no promote yet (the serve wiring's job)
                        **{b: ("snapshot", "promote", "remove", "repair") for b in CUDA_BACKENDS}}
 # Backends whose manager keeps at least one COMPLETE version (REMOVE_KEEPS_ONE).
-KEEP_ONE_BACKENDS = ("rapid-mlx", "vllm-mlx")
+KEEP_ONE_BACKENDS = ("rapid-mlx", "vllm-mlx", "mlx-vlm")
 
 
 @dataclass

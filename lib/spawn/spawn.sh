@@ -23,7 +23,11 @@ PRETRUST="$KIT_DIR/pretrust.py"
 
 PY3=""
 if command -v python3 >/dev/null 2>&1; then PY3=$(command -v python3); fi
-HC_BIN=${SPAWN_HC_BIN:-hc}
+# hc: SPAWN_HC_BIN, else PATH, else ~/.local/bin/hc (a launchd watcher's PATH lacks it), else plain `hc`
+if [ -n "${SPAWN_HC_BIN:-}" ]; then HC_BIN=$SPAWN_HC_BIN
+elif command -v hc >/dev/null 2>&1; then HC_BIN=hc
+elif [ -x "${HOME:-/nonexistent}/.local/bin/hc" ]; then HC_BIN=$HOME/.local/bin/hc
+else HC_BIN=hc; fi
 
 usage() {
   cat <<'EOF'
@@ -124,6 +128,15 @@ print(sp if isinstance(sp, str) else "")' "$_out") || return 1
   return 0
 }
 
+herdr_state() {  # absent | down | up — is Herdr installed, and does its server answer (bounded 5 s)?
+  if ! { [ -x "$HC_BIN" ] || command -v "$HC_BIN" >/dev/null 2>&1; }; then echo absent; return 0; fi
+  ( "$HC_BIN" server status >/dev/null 2>&1 ) & _hp=$!
+  _hi=0
+  while kill -0 "$_hp" 2>/dev/null && [ "$_hi" -lt 50 ]; do sleep 0.1; _hi=$((_hi + 1)); done
+  if kill -0 "$_hp" 2>/dev/null; then kill "$_hp" 2>/dev/null; echo down; return 0; fi
+  if wait "$_hp" 2>/dev/null; then echo up; else echo down; fi
+}
+
 cmd_detect() {
   check_hc_bin
   case "${CLAUDE_CODE_ENTRYPOINT:-}" in
@@ -202,8 +215,24 @@ term_app_for() {  # 2026-12-14: spawn in the parent's OWN terminal app — TERM_
   esac
 }
 
+# 2026-12-16: a tty line buffer holds 1024 bytes (MAX_CANON on macOS). `do script` / `write text` hand the
+# shell the WHOLE line before its line editor is up, so a longer line was cut mid-quote and never ran — the
+# takeover window of session 135bfb18 hung with its 1061-byte launch line cut at byte 1024 (NOT_STARTED).
+# A long command is written to a private script and only `. <script>` is typed (sourced, so the cd sticks).
+SPAWN_LONG_CMD_BYTES=${SPAWN_LONG_CMD_BYTES:-700}
+
+trampoline() {  # trampoline — rewrites _inner to the short line to TYPE when it is long; FAILED + exit 1 if it cannot
+  _n=$(LC_ALL=C; printf '%s' "${#_inner}")   # builtin byte count: wc/tr are absent from a minimal PATH
+  [ "$_n" -le "$SPAWN_LONG_CMD_BYTES" ] && return 0
+  _tdir=${SPAWN_TRAMPOLINE_DIR:-${TMPDIR:-/tmp}}
+  _tf=$(umask 077; mktemp "${_tdir%/}/spawn-cmd.XXXXXX" 2>/dev/null) && printf '%s\n' "$_inner" > "$_tf" \
+    || { printf '%s\n' "FAILED terminal trampoline-unwritable"; exit 1; }
+  _inner=". $(sh_quote "$_tf"); rm -f $(sh_quote "$_tf")"
+}
+
 open_terminal() {
   _inner=$(build_inner "$@")
+  trampoline
   _esc=$(printf '%s' "$_inner" | as_escape)
   _app=$(term_app_for)
   if [ -z "$_app" ]; then
@@ -245,8 +274,17 @@ end tell"
     sink_line terminal "$_script" "$@" || { printf '%s\n' "FAILED sink-unwritable $SPAWN_SINK"; exit 1; }
     printf '%s\n' "SPAWNED terminal sink"; exit 0
   fi
-  _wid=$(osascript -e "$_script" 2>/dev/null)
-  if [ -n "$_wid" ]; then printf '%s\n' "SPAWNED terminal $_wid"; exit 0; fi
+  _oerr=$(mktemp "${TMPDIR:-/tmp}/spawn-osa.XXXXXX")
+  _wid=$(osascript -e "$_script" 2>"$_oerr")
+  if [ -n "$_wid" ]; then rm -f "$_oerr"; printf '%s\n' "SPAWNED terminal $_wid"; exit 0; fi
+  if grep -q -- '-1743' "$_oerr"; then   # a known, fixable Automation denial: name it and the fix
+    rm -f "$_oerr"
+    echo "spawn: macOS blocked control of Terminal.app (-1743): ${__CFBundleIdentifier:-the app running this command} is not allowed to control Terminal." >&2
+    echo "  fix: System Settings > Privacy & Security > Automation: under that app, turn on Terminal, then run this again." >&2
+    printf '%s\n' "FAILED terminal automation-denied"; exit 1
+  fi
+  [ -s "$_oerr" ] && sed 's/^/spawn: osascript: /' "$_oerr" >&2
+  rm -f "$_oerr"
   printf '%s\n' "FAILED terminal osascript-failed"; exit 1
 }
 
@@ -363,20 +401,27 @@ cmd_open() {
   pretrust_step "$CWD_R"
 
   DETECTED=$(cmd_detect)
+  PREFER=0
   case $SURFACE in
-    auto) SURF=$DETECTED; [ "$SURF" = none ] && SURF=terminal ;;
+    auto) SURF=$DETECTED
+          # user 2026-12-19: Herdr whenever it is installed — a Terminal or unknown parent no
+          # longer implies a Terminal window (they pile up). A Desktop parent stays `desktop`:
+          # the caller owns the in-place / draft rung.
+          case $SURF in none|terminal) SURF=herdr; PREFER=1 ;; esac ;;
     *)   SURF=$SURFACE ;;
   esac
   if [ "$SURF" = herdr ]; then
-    if [ -z "${HC_TERMINAL_ID:-}" ]; then
-      printf '%s\n' "FELL_BACK herdr terminal no-terminal-id"
-      notify "herdr requested but HC_TERMINAL_ID is unset — opening a Terminal window"
-      SURF=terminal
-    elif ! hc_verify "$HC_TERMINAL_ID"; then
-      printf '%s\n' "FELL_BACK herdr terminal stale-terminal-id"
-      notify "HC_TERMINAL_ID is stale — opening a Terminal window instead"
-      SURF=terminal
-    fi
+    # No parent terminal id is needed: `hc run --no-parent` opens a tab on its own (probe P-H,
+    # 2026-12-20, also from a launchd-like env -i). A live HC_TERMINAL_ID only lends its space.
+    case $(herdr_state) in
+      up)     [ -z "${HC_TERMINAL_ID:-}" ] || hc_verify "$HC_TERMINAL_ID" || : ;;
+      absent) [ "$PREFER" = 1 ] || { printf '%s\n' "FELL_BACK herdr terminal hc-not-installed"
+                notify "herdr requested but hc is not installed — opening a Terminal window"; }
+              SURF=terminal ;;
+      *)      printf '%s\n' "FELL_BACK herdr terminal unreachable"
+              notify "Herdr's server does not answer — opening a Terminal window instead"
+              SURF=terminal ;;
+    esac
   fi
 
   PROMPT=""

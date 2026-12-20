@@ -8,7 +8,7 @@
 #   4. MoEspresso — via Homebrew (the 3.x line; only it loads MoEspresso-packaged models)
 #   4. llama.cpp — binary releases via manage-backend.py
 #   5. litellm — versioned venv via manage-backend.py (for remote free-API routing)
-#   6. CUDA backends (vllm-cuda, llama-cpp-cuda) — versioned venvs via manage-cuda-backend.py
+#   6. CUDA backends (vllm-cuda, llama-cpp-cuda, cuda-extensa) — versioned venvs via manage-cuda-backend.py
 #
 # It does NOT download models — run download-models.sh for that.
 # Idempotent-ish and guarded; re-run safely.
@@ -32,7 +32,7 @@ Usage: install-backend.sh [OPTIONS]
 
 Options:
   --all                 Install all backends (default: rapid-mlx only)
-  --backend NAME        Install specific backend (rapid-mlx|vllm-mlx|omlx|moespresso|llama-cpp|litellm|vllm-cuda|llama-cpp-cuda)
+  --backend NAME        Install specific backend (rapid-mlx|vllm-mlx|omlx|moespresso|llama-cpp|litellm|vllm-cuda|llama-cpp-cuda|cuda-extensa)
   --dry-run             Show what would be installed without doing it
   --python EXE          Python executable to use (default: python3)
   --rapid-version VER   Rapid-MLX version to install (default: latest stable)
@@ -40,6 +40,7 @@ Options:
   --omlx-version VER    oMLX version to install (default: latest via brew)
   --llama-version VER   llama.cpp version to install (default: latest stable)
   --litellm-version VER litellm version to install (default: latest stable)
+  --extensa-version VER extensa (cuda-extensa) version to install (default: latest stable)
   --help                Show this help and exit
 
 Examples:
@@ -48,6 +49,7 @@ Examples:
   install-backend.sh --backend moespresso      # Install MoEspresso (3.x, for MoEspresso packages)
  install-backend.sh --backend vllm-cuda      # Install CUDA vLLM
   install-backend.sh --backend llama-cpp-cuda # Install CUDA llama.cpp
+  install-backend.sh --backend cuda-extensa   # Install the extensa CUDA engine (Linux/WSL2, source build)
   install-backend.sh --all --dry-run          # Show what would be installed
 HELP
     exit 0
@@ -63,6 +65,7 @@ OMLX_VERSION=""
 MOESPRESSO_VERSION=""
 LLAMA_VERSION=""
 LITELLM_VERSION=""
+EXTENSA_VERSION=""
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -107,6 +110,10 @@ while [[ $# -gt 0 ]]; do
             LITELLM_VERSION="$2"
             shift 2
             ;;
+        --extensa-version)
+            EXTENSA_VERSION="$2"
+            shift 2
+            ;;
         --help)
             usage
             ;;
@@ -124,7 +131,7 @@ done
 # Determine which backends to install
 if [[ $INSTALL_ALL -eq 1 ]]; then
     if [[ "$LA_HARDWARE" = "cuda" ]]; then
-        BACKENDS=("rapid-mlx" "vllm-mlx" "omlx" "moespresso" "llama-cpp" "litellm" "vllm-cuda" "llama-cpp-cuda")
+        BACKENDS=("rapid-mlx" "vllm-mlx" "omlx" "moespresso" "llama-cpp" "litellm" "vllm-cuda" "llama-cpp-cuda" "cuda-extensa")
     else
         BACKENDS=("rapid-mlx" "vllm-mlx" "omlx" "moespresso" "llama-cpp" "litellm")
     fi
@@ -175,6 +182,7 @@ install_backend() {
             moespresso) extra_args+=("3.0.0") ;;
             vllm-cuda) extra_args+=("0.7.0") ;;
             llama-cpp-cuda) extra_args+=("b5000") ;;
+            cuda-extensa) extra_args+=("0.7.0") ;;
         esac
     fi
 
@@ -190,11 +198,11 @@ install_backend() {
                 "$PYTHON" "$MANAGE_BACKEND" --backend "$backend" install "${extra_args[@]}"
             fi
             ;;
-        vllm-cuda|llama-cpp-cuda)
+        vllm-cuda|llama-cpp-cuda|cuda-extensa)
             if [[ $DRY_RUN -eq 1 ]]; then
-                "$PYTHON" "$MANAGE_CUDA_BACKEND" --dry-run --backend "$backend" install "${extra_args[@]}"
+                "$PYTHON" "$MANAGE_CUDA_BACKEND" install "$backend" ${extra_args:+"${extra_args[@]}"} --dry-run
             else
-                "$PYTHON" "$MANAGE_CUDA_BACKEND" --backend "$backend" install "${extra_args[@]}"
+                "$PYTHON" "$MANAGE_CUDA_BACKEND" install "$backend" ${extra_args:+"${extra_args[@]}"}
             fi
             ;;
         *)
@@ -216,6 +224,7 @@ for backend in "${BACKENDS[@]}"; do
         llama-cpp) version="$LLAMA_VERSION" ;;
         moespresso) version="$MOESPRESSO_VERSION" ;;
         litellm) version="$LITELLM_VERSION" ;;
+        cuda-extensa) version="$EXTENSA_VERSION" ;;
     esac
     install_backend "$backend" "$version"
 done

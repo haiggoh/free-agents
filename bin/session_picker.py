@@ -573,10 +573,22 @@ def command_for(req: m.LaunchRequest) -> list[str]:
     # Use req.lane to determine the command type, not argv[0]
     # This allows API keys wizard to have argv starting with python3 while lane="keys"
     lane = req.lane
+    # csl's collected claude flags (resume passthrough): appended to the ONE
+    # launch they were collected for, then popped — a second pick from the same
+    # picker is a plain new session.
+    resume_args = []
+    if "CSL_CLAUDE_ARGS" in os.environ:
+        try:
+            parsed = json.loads(os.environ["CSL_CLAUDE_ARGS"])
+            if isinstance(parsed, list) and all(isinstance(a, str) for a in parsed):
+                resume_args = parsed
+        except ValueError:
+            pass
+        os.environ.pop("CSL_CLAUDE_ARGS", None)
     if lane == "local":
         # Through csl, so the session profile and the watcher (following csl's pid, which the
         # launcher inherits via exec) behave exactly as before.
-        return [os.environ.get("CSL_SELF") or str(BIN / "csl"), "--picker-launch", *req.argv[1:]]
+        return [os.environ.get("CSL_SELF") or str(BIN / "csl"), "--picker-launch", *req.argv[1:], *resume_args]
     if lane == "remote":
         # When running as a child of csl (HOME_OWNED), pass --csl-owner and --csl-nav-file
         # so remote-session.sh returns via nav file instead of exec'ing claude directly.
@@ -584,8 +596,8 @@ def command_for(req: m.LaunchRequest) -> list[str]:
         if getattr(req, "owner", "direct_root") == "home_owned":
             import tempfile
             navfile = os.path.join(tempfile.gettempdir(), f"_csl_nav.{os.getpid()}")
-            return [base, "--csl-owner", "--csl-nav-file", navfile, *req.argv[1:]]
-        return [base, *req.argv[1:]]
+            return [base, "--csl-owner", "--csl-nav-file", navfile, *req.argv[1:], *resume_args]
+        return [base, *req.argv[1:], *resume_args]
     if lane == "lowkey":
         return [sys.executable if os.environ.get("LOWKEY_USE_PICKER_PY") else "python3",
                 str(BIN / "lowkey-cli.py"), *req.argv[1:]]
@@ -1406,6 +1418,13 @@ class Picker(PointerShapeMixin, App):
              self.settings.hw_ram_gb, self.settings.hw_gpu) = cached
         _export_hw_env(cached)          # 0.67.10: the estimator reuses it, no bash child of its own
         self.goto(m.Nav(self.start, m.DIRECT_ROOT))
+        # csl's resume flow: Home opens with the resume banner, then the confirm
+        # question lands as soon as the lane rows are readable. A model csl cannot
+        # launch never fails the resume (the question degrades to Pick / Cancel).
+        _resume_info_json = os.environ.get("CSL_RESUME_INFO")
+        _resume_banner = bool(os.environ.get("CSL_RESUME_BANNER"))
+        if _resume_info_json or _resume_banner:
+            self.call_after_refresh(self._resume_start, _resume_info_json, _resume_banner)
         # Menu first, then warm the model lists in the background (plan R13/R14): by the time
         # the user presses `c` the slow remote inventory (~1-6 s) is usually already cached.
         self.call_after_refresh(self._prefetch, ("local", "remote"))
@@ -1420,6 +1439,114 @@ class Picker(PointerShapeMixin, App):
             t = threading.Thread(target=target, daemon=True)
             self._bg_threads.append(t)
             t.start()
+
+    def _resume_start(self, info_json, banner):
+        info = None
+        if info_json:
+            try:
+                info = json.loads(info_json)
+                if not isinstance(info, dict):
+                    info = None
+            except ValueError:
+                info = None
+        if info:
+            title = info.get("title") or "the session"
+            disp = info.get("display") or "the last model"
+            eff = info.get("effort")
+            self.state_notices.append(f'↻ Resuming "{title}" · last ran on {disp}'
+                                      + (f" @ {eff}" if eff else ""))
+        elif banner:
+            self.state_notices.append(
+                "↻ Resuming — pick a model (claude will list the sessions)")
+        if info:
+            self._resume_info = info
+            offer = m.resume_offer(info, self._resume_launchable)
+            self.push_screen(
+                ConfirmPanel(offer.question, offer.detail, offer.choices),
+                lambda ans: self._resume_answer(offer, ans))
+
+    def _resume_launchable(self, lane, alias):
+        # Same availability data the lists render: a local alias is on disk and
+        # registered (not auto-scanned); a remote alias has a key, is not broken
+        # and its provider is not hidden. Any failure preselects nothing — the
+        # question still works, with only Pick / Cancel.
+        try:
+            if lane == "local":
+                rows = self.cache.get("local")
+                if rows is None:
+                    rows = globals()["load_local_models"]()
+                return any(getattr(r, "alias", None) == alias
+                           and not getattr(r, "auto_scanned", False) for r in rows)
+            if lane == "remote":
+                rows = self.cache.get("remote")
+                if rows is None:
+                    rows = globals()["load_remote_agents"]()
+                return any(getattr(r, "alias", None) == alias
+                           and getattr(r, "has_key", False)
+                           and not getattr(r, "broken", False)
+                           and not m.is_provider_hidden(self.settings, getattr(r, "provider", ""))
+                           for r in rows)
+        except Exception:
+            return False
+        return False
+
+    def _resume_answer(self, offer, answer):
+        cid = answer[0] if isinstance(answer, (tuple, list)) else answer
+        if not answer or cid == "cancel":
+            # Cancel exits csl with nothing launched (spec §3). Clear the resume
+            # state first: a leftover CSL_CLAUDE_ARGS would otherwise append
+            # --resume <old-id> to the next launch from this process.
+            os.environ.pop("CSL_CLAUDE_ARGS", None)
+            os.environ.pop("CSL_RESUME_INFO", None)
+            os.environ.pop("CSL_RESUME_BANNER", None)
+            self.state_notices = [n for n in self.state_notices
+                                  if not n.startswith("↻")]
+            self.exit()
+            return
+        if cid == "relaunch" and offer.alias:
+            self._resume_launch(offer)
+        else:                               # Pick: open the session's lane with the
+            self._resume_preselect()        # row selected, or Home when it is unknown
+
+    def _resume_launch(self, offer):
+        lane, alias, effort = offer.lane or "remote", offer.alias, offer.effort
+        self.call_after_refresh(self._do_resume_launch, lane, alias, effort)
+
+    def _do_resume_launch(self, lane, alias, effort):
+        if lane == "local":
+            argv = ["local", alias] + ([effort] if effort else [])
+        else:
+            argv = ["remote"] + (["--effort", effort] if effort else []) + [alias]
+        req = m.LaunchRequest(lane=lane, argv=argv, env={}, selected_id=alias)
+        self.run_child(command_for(req), pause=True)
+
+    def _resume_preselect(self):
+        info = getattr(self, "_resume_info", None) or {}
+        lane = (info.get("lane") or "home")
+        lane = lane if lane in ("local", "remote") else "home"
+        self.goto(m.Nav(lane, m.HOME_OWNED))
+        # "Pick another" opens the lane's MODEL list, not only its header rows
+        # (RemoteScreen hides the list until chosen; local shows it already).
+        sm = self.screen_model
+        if hasattr(sm, "_toggle_choose_model") and not getattr(sm, "_choose_model_visible", False):
+            sm._toggle_choose_model()
+            self._sync_screen_from_cache(sm)
+            self._rerender_keep_focus()
+        self._resume_highlight_pending = True    # until the row is highlighted
+        self.call_after_refresh(self._resume_highlight)
+
+    def _resume_highlight(self):
+        info = getattr(self, "_resume_info", None) or {}
+        alias = info.get("model_alias")
+        try:
+            option_list = self.screen.query_one("#rows", OptionList)
+        except Exception:
+            return
+        for i, option in enumerate(option_list.options):
+            if option.id in (f"i:{alias}", f"g:{alias}"):
+                option_list.highlighted = i
+                self._resume_highlight_pending = False   # landed: stop re-asserting
+                break
 
     def _handoff_warm_finisher(self):
         """0.55.8 Task 2 (R2/R5): ONE idempotent hand-off, registered for the quit action,
@@ -1713,6 +1840,10 @@ class Picker(PointerShapeMixin, App):
         # cache→screen sync does it, whatever the order of load vs screen build.
         if self._sync_screen_from_cache(sm):
             self._rerender_keep_focus()
+        # The resume "Pick" preselection survives the arrival of the list: a rebuild
+        # resets OptionList.highlighted (memory textual-optionlist-highlight-reset).
+        if getattr(self, "_resume_highlight_pending", False):
+            self._resume_highlight()
         if kind == "remote":
             # Eager warm-up: fetch every keyed provider's catalog once this session, so the
             # counts and the model lists are real from the first paint (user decision

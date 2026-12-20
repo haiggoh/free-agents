@@ -53,6 +53,11 @@ class SessionPreferencesSyncTests(unittest.TestCase):
         gemini = [a for a in order if a.startswith('gemini')]
         self.assertEqual(gemini, [], f'dispatch-only models must not be in the session order: {gemini}')
 
+    def test_nemotron_ultra_is_off_the_session_ladder(self):
+        """User 2026-12-19: Nemotron 3 Ultra is not strong enough (already off the dispatch ladder
+        since 2026-12-07); motion-pipeline's menu follows this order, so it must not return."""
+        self.assertNotIn('nvidia-nemotron-ultra', self._prefs()['order'])
+
 
 if __name__ == '__main__':
     if '--help' in sys.argv or '-h' in sys.argv:

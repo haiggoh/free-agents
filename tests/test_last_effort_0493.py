@@ -69,6 +69,10 @@ class EffortDefaultLaunchTests(_Harness):
         # 0.54.0: anthropic-route.py (copied by _Harness) imports fa_tls at module level
         if not (self.root / "bin/fa_tls.py").exists():
             shutil.copy2(ROOT / "bin/fa_tls.py", self.root / "bin/fa_tls.py")
+        # resume passthrough: remote-session.sh sources the flag gate before any work,
+        # and csl shells out to fa_resume.py — both must exist in the sandbox
+        for _new in ("bin/fa-claude-flags.sh", "bin/fa_resume.py"):
+            shutil.copy2(ROOT / _new, self.root / _new)
 
     def run_env(self, *args, extra=None):
         env = dict(self.env, CLAUDE_ARGV=str(self.root / "claude-argv"))

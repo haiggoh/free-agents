@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Mistral is `tier: paid` since 0.70.0 but must stay FULLY WIRED (user 2026-12-04): its models
 are used until the day its Free-plan API answers 402 (2027-01-01). Hiding is a display choice;
-nothing in the roster, dispatch ladder or registry may be removed.
+nothing in the roster, dispatch ladder or registry may be removed. 2026-12-18: NVIDIA's
+mistral-large-4 id is RETIRED (410 EOL 2026-12-15T09:00:00Z), so the nvidia-mistral-large4
+dispatch entry left the ladder per the retired-id rule; the MISTRAL provider itself (codestral,
+mistral-large-4-0 on api.mistral.ai) stays fully wired.
 """
 import json
 import sys
@@ -27,12 +30,13 @@ class MistralKeptWired(unittest.TestCase):
         self.assertLessEqual({"mistral", "mistral-codestral", "mistral-medium", "mistral-small",
                               "mistral-large-4"}, aliases, aliases)
 
-    def test_dispatch_ladder_keeps_codestral_and_the_le_chonk_alternate(self):
+    def test_dispatch_ladder_keeps_codestral_and_drops_the_retired_le_chonk(self):
         prefs = json.loads((REPO / "config" / "dispatch-preferences.json").read_text())
         entries = {e["id"]: e for e in prefs["order"]}
         self.assertEqual(entries["mistral-codestral"]["provider"], "mistral")
-        alts = entries["nvidia-mistral-large4"].get("alternates", [])
-        self.assertIn(("mistral", "mistral-large-4-0"), {(a["provider"], a["model"]) for a in alts})
+        # nvidia-mistral-large4 left the ladder 2026-12-18 (NVIDIA 410 EOL 2026-12-15T09:00:00Z):
+        # a retired id never stays in the ladder (same rule as deepseek-v4.1-flash, fe5a58f3)
+        self.assertNotIn("nvidia-mistral-large4", entries)
 
 
 if __name__ == "__main__":

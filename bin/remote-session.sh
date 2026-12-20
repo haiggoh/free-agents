@@ -33,6 +33,13 @@
 #   remote-session.sh <alias> --prompt-file <path>  # the launch's first prompt, from a file
 #   remote-session.sh <alias> --prompt <text>       # the launch's first prompt, inline
 #                             # (C0: a launch without its first prompt yields an idle session)
+#   remote-session.sh <alias> [-- claude-flags…]  # anything after the alias (or --) goes
+#                             # to claude VERBATIM (e.g. --resume <id> to continue a session,
+#                             # --continue, --fork-session). Launcher-owned flags --model,
+#                             # --settings, --permission-mode, --tools, --system-prompt(-file),
+#                             # --append-system-prompt(-file), --strict-mcp-config, --mcp-config,
+#                             # --plugin-dir, --dangerously-skip-permissions are REFUSED with a
+#                             # message before any work. Resume is folder-scoped.
 #   remote-session.sh --inventory [ALIAS ...]  # machine-readable roster for the picker (TSV);
 #                             # with aliases: only those rows, in that order (unknown alias = exit 2)
 #
@@ -1012,7 +1019,8 @@ _is_our_proxy() { # _is_our_proxy <"pid [start]"> <port> — 0.50.0 F5: a stored
     pid="${content%% *}"; start="${content#* }"
     [[ -n "$pid" && -n "$port" ]] || return 1
     kill -0 "$pid" 2>/dev/null || return 1
-    if [[ "$start" != "$content" && -n "$start" ]] && [[ "$(_proc_start "$pid")" != "$start" ]]; then
+    if [[ "$start" != "$content" && -n "$start" ]] \
+            && [[ "$(_start_key "$(_proc_start "$pid")")" != "$(_start_key "$start")" ]]; then
         return 1
     fi
     cmd="$(ps -o command= -p "$pid" 2>/dev/null)" || return 1
@@ -1041,7 +1049,13 @@ stop_one_proxy() { # stop_one_proxy <port> — the EXIT-trap teardown: only the 
 }
 
 _proc_start() { # _proc_start <pid> -> the process's start time, compact; empty if it is gone
-    ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_'
+    LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_'
+}
+
+_start_key() { # _start_key <lstart record> -> its digits only (day, time, year): locale-free.
+    # 0.88.2: records written before the LC_ALL=C above carry the LAUNCH shell's locale
+    # ("Fr._18_Dez._01:44:06_2026_"); a C-locale caller must still match them.
+    local -a w; read -ra w <<< "${1//[!0-9:]/ }"; echo "${w[*]}"
 }
 
 _write_pidf() { # _write_pidf <pidfile> <pid> — 0.50.0 F5: store "pid start" so a recycled
@@ -1059,7 +1073,11 @@ _owner_alive() { # _owner_alive "<pid> <start>" -> 0 only if THAT process (not a
     # Hours after a session ends macOS may reuse its pid for an unrelated process; the start time
     # tells them apart. An owner line without a start time (pid only) falls back to kill -0.
     [[ "$start" == "$1" || -z "$start" ]] && return 0
-    [[ "$(_proc_start "$pid")" == "$start" ]]
+    # 0.88.2: compare DIGITS ONLY (_start_key), never the raw lstart text — _proc_start writes
+    # the C locale, but an owner record can come from a German-locale launcher ("Fr._18_Dez_…").
+    # A byte compare there read a LIVE owner as dead, and the allocator then reclaimed its port
+    # (tests/remote/test_dead_launcher_reclaim.py, red on the 0.88.2 base).
+    [[ "$(_start_key "$(_proc_start "$pid")")" == "$(_start_key "$start")" ]]
 }
 
 stop_proxy() { # stop_proxy [<port>] [--force]
@@ -1874,13 +1892,20 @@ swap_model() { # swap_model <port> <alias> [force]
     _is_our_proxy "$(cat "$pidf" 2>/dev/null)" "$port" || {
         echo "remote-session: --swap-model: pid ${pid:-<none>} on :$port is not one of our proxies; refusing." >&2
         return 2; }
-    # HEALTHY REFUSAL: a log written inside the window means the proxy answered something
-    # recently — a swap would drop an in-flight turn. Refuse unless --force.
-    local log_age
+    # HEALTHY REFUSAL (0.88.2): ALIVE only when the log was written inside the window AND
+    # the LAST claude session POST ("POST /v1/messages?beta=true HTTP/1.1" <code>) answered
+    # 200. Every proxy start truncates the log (_spawn_proxy_on) and the swap's own probe
+    # posts to plain /v1/messages, so a fresh log alone misreads a just-swapped idle proxy
+    # (no session line) and a 429 retry loop (last line 429) as alive; both must swap.
+    local log_age last_post code
     log_age=$(( $(date +%s) - $(stat -f %m "$log") ))
     if [[ "$log_age" -le "$LA_SWAP_HEALTHY_WINDOW" && "$force" != "force" ]]; then
-        echo "remote-session: --swap-model: :$port was active ${log_age}s ago (<${LA_SWAP_HEALTHY_WINDOW}s window) — the session looks ALIVE; refusing. --force overrides." >&2
-        return 2
+        last_post="$(grep 'POST /v1/messages?beta=true HTTP/1\.1"' "$log" 2>/dev/null | tail -n 1)"
+        code="$(printf '%s\n' "$last_post" | sed -n -E 's/.*HTTP\/1\.1"[[:space:]]+([0-9]{3}).*/\1/p')"
+        if [[ "$code" == "200" ]]; then
+            echo "remote-session: --swap-model: :$port was active ${log_age}s ago (<${LA_SWAP_HEALTHY_WINDOW}s window) and its last session POST answered 200 — the session looks ALIVE; refusing. --force overrides." >&2
+            return 2
+        fi
     fi
     entry="$(_entry_for "$alias")"
     [[ -n "$entry" ]] || { echo "remote-session: --swap-model: unknown remote alias: $alias" >&2; return 2; }
@@ -2107,6 +2132,13 @@ while [[ $# -gt 0 ]]; do
         *)                if [[ -z "$ALIAS" && ${#PASSTHRU[@]} -eq 0 ]]; then ALIAS="$1"; else PASSTHRU+=("$1"); fi; shift ;;
     esac
 done
+
+# Refuse launcher-owned claude flags before any catalog/proxy work: a passthrough
+# copy of --model or --settings would silently override what the free lane depends on.
+if [ ${#PASSTHRU[@]} -gt 0 ]; then
+    . "$SCRIPT_DIR/fa-claude-flags.sh"
+    fa_claude_flags_check remote-session ${PASSTHRU[@]+"${PASSTHRU[@]}"} || exit $?
+fi
 
 # C0 (v0.46.0): a launch can carry its first prompt. Validation happens HERE — before any
 # catalog read or proxy work — because a prompt-less launch yields an idle session

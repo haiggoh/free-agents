@@ -285,7 +285,10 @@ def _driver_stubs(tmp_path):
     log = tmp_path / "driver-calls.log"
     for name in ("osascript", "open", "hc"):
         p = d / name
-        p.write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\nexit 0\n')
+        # `hc server status` is the kit's READ-ONLY reachability probe (rtc 1.19.0, Herdr-first): it
+        # acts on nothing, so it is answered silently; every other hc call still lands in the log
+        probe = '[ "${1:-} ${2:-}" = "server status" ] && exit 0\n' if name == "hc" else ""
+        p.write_text(f'#!/bin/sh\n{probe}echo "{name} $*" >> "{log}"\nexit 0\n')
         p.chmod(0o755)
     lc = d / "launchctl"
     lc.write_text('#!/bin/sh\necho Aqua\n')  # GUI session present, deterministically
@@ -378,6 +381,7 @@ def test_takeover_passes_realpath_cwd_to_kit(tmp_path, monkeypatch):
     sink = tmp_path / "sink.jsonl"
     auto_env(tmp_path, monkeypatch, sink)
     surface_env(monkeypatch)
+    monkeypatch.setattr(ft, "TTY_LINE_MAX", 10**6)  # pytest's long tmp path, not under test here
     assert ft.main(["auto", pkg.takeover_id]) == 0
     kit = kit_lines(sink)
     assert len(kit) == 1 and kit[0]["cwd"] == str(real)
@@ -605,3 +609,57 @@ def test_ship_gate_wires_both_kits():
     ship = json.loads((REPO / "rtc-ship.json").read_text(encoding="utf-8"))
     assert any("door-kit" in str(v) for k, v in ship.items() if k.startswith("_comment")), \
         "rtc-ship.json must document the door-kit gate"
+
+
+# ---- 1.19.0 Herdr-first: free-agents takes the kit's order (plan 2026-12-19 task B3) ----
+
+def _hc_stub(tmp_path, *, server_rc=0):
+    """A stub `hc` first on PATH: `server status` exits server_rc, `run` prints a tab id."""
+    d = tmp_path / "hcbin"
+    d.mkdir(exist_ok=True)
+    (d / "hc").write_text('#!/bin/sh\n[ "${1:-}" = server ] && exit %d\n[ "${1:-}" = run ] && { echo tb-9; exit 0; }\nexit 1\n' % server_rc)
+    (d / "hc").chmod(0o755)
+    (d / "launchctl").write_text('#!/bin/sh\necho Aqua\n')
+    (d / "launchctl").chmod(0o755)
+    return d
+
+
+def _open_via_auto(tmp_path, monkeypatch, argv, *, hc_dir):
+    sink = tmp_path / "auto-sink.jsonl"
+    for k in ("CLAUDE_CODE_ENTRYPOINT", "HC_TERMINAL_ID", "SPAWN_HC_BIN", "TERM_PROGRAM"):
+        monkeypatch.delenv(k, raising=False)
+    (tmp_path / "home").mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # no ~/.local/bin/hc of the machine running the test
+    monkeypatch.setenv("PATH", f"{hc_dir}:/usr/bin:/bin" if hc_dir else "/usr/bin:/bin")
+    monkeypatch.setenv("FA_NOTIFY_SINK", str(sink))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    (tmp_path / "cfg").mkdir(exist_ok=True)
+    final = ft._open_terminal_window(argv, cwd=str(tmp_path))
+    return final, kit_lines(sink)
+
+
+def test_takeover_from_a_terminal_parent_opens_a_herdr_tab_when_herdr_is_usable(tmp_path, monkeypatch):
+    final, kit = _open_via_auto(tmp_path, monkeypatch, ["echo", "hi"], hc_dir=_hc_stub(tmp_path))
+    assert final.startswith("SPAWNED herdr"), final
+    assert kit[-1]["surface"] == "herdr"
+
+
+def test_takeover_falls_back_to_terminal_announced_when_herdr_does_not_answer(tmp_path, monkeypatch, capsys):
+    final, kit = _open_via_auto(tmp_path, monkeypatch, ["echo", "hi"], hc_dir=_hc_stub(tmp_path, server_rc=1))
+    assert final.startswith("SPAWNED terminal"), final
+    assert kit[-1]["surface"] == "terminal"
+
+
+def test_takeover_opens_a_terminal_silently_when_herdr_is_not_installed(tmp_path, monkeypatch):
+    final, kit = _open_via_auto(tmp_path, monkeypatch, ["echo", "hi"], hc_dir=None)
+    assert final.startswith("SPAWNED terminal"), final
+
+
+def test_a_long_launch_line_is_not_refused_when_auto_takes_herdr(tmp_path, monkeypatch):
+    """The 1000-byte guard is a TERMINAL limit (typed keys). `auto` may now choose Herdr (argv, no
+    limit), and on the terminal route the kit (>= 1.18.1) trampolines long commands itself, so the
+    guard must not refuse a launch the kit can carry."""
+    monkeypatch.setattr(ft, "TTY_LINE_MAX", 1000)
+    argv = ["echo", "x" * 1500]
+    final, kit = _open_via_auto(tmp_path, monkeypatch, argv, hc_dir=_hc_stub(tmp_path))
+    assert final.startswith("SPAWNED herdr"), final

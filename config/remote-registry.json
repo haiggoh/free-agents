@@ -374,7 +374,7 @@
       "model_id": "mistralai/mistral-large-4-1t-a52b",
       "display": "Mistral Large 4 (Le Chonk)",
       "tier": "unknown",
-      "notes": "TOP PICK for full free sessions (2026-10-29). 1.05T total / 52B active granular MoE, multimodal, 1M context, NVFP4 on NIM since 2026-10-29; fills the gap left by GLM 5.3's retirement from the NVIDIA API. Faster and more responsive than GLM 5.3 Flash in full sessions (user 2026-10-31).",
+      "notes": "⚠️ RETIRED: NVIDIA returns 410 Gone — \"reached its end of life on 2026-12-15T09:00:00Z and is no longer available\" (direct probe 2026-12-18). Hidden via broken-nvidia-models.json. Mistral's native API answers 403 tier_not_allowed for mistral-large-4-0 on this key. Was: TOP PICK for full free sessions (2026-10-29 to 2026-12-15) — 1.05T total / 52B active MoE, 1M context, faster and more responsive than GLM 5.3 Flash (user 2026-10-31). GLM 5.3 Flash is the top pick now.",
       "autocompact_default": "1m"
     },
     {
@@ -383,7 +383,7 @@
       "model_id": "z-ai/glm-5.3-flash",
       "display": "Z.ai GLM 5.3 Flash",
       "tier": "unknown",
-      "notes": "Quality work: inherits GLM 5.3's sharpness at investigating context — finds problems and solutions on its own; the quality successor of the retired GLM 5.3 full (410 EOL 2026-10-28). Speed caveat: the 1-4s figure is a stateless single-prompt ping — in a full session no model is that fast and Le Chonk is faster and more responsive (user 2026-10-31). Always-thinking on NIM (chat_template_kwargs inert, measured 2026-10-13; reasoning_effort is the only dial). Non-streaming fine for small outputs. Earlier 'empty' verdicts were the probe max_tokens artifact.",
+      "notes": "TOP PICK for full free sessions since 2026-12-18 (Mistral Large 4 retired; user: slower, but doing good work). Quality work: inherits GLM 5.3's sharpness at investigating context — finds problems and solutions on its own; the quality successor of the retired GLM 5.3 full (410 EOL 2026-10-28). Speed caveat: the 1-4s figure is a stateless single-prompt ping — in a full session no model is that fast and Le Chonk is faster and more responsive (user 2026-10-31). Always-thinking on NIM (chat_template_kwargs inert, measured 2026-10-13; reasoning_effort is the only dial). Non-streaming fine for small outputs. Earlier 'empty' verdicts were the probe max_tokens artifact.",
       "autocompact_default": "-"
     },
     {
@@ -419,7 +419,7 @@
       "model_id": "nvidia/nemotron-3-super-120b-a12b",
       "display": "NVIDIA Nemotron 3 Super 120B-A12B",
       "tier": "unknown",
-      "notes": "GENERATION-CONFIRMED 2/2 probes + a live session (2026-09-15). Reasoning disabled by default.",
+      "notes": "⚠️ RETIRED: NVIDIA returns 410 Gone — \"reached its end of life on 2026-10-03T09:00:00Z\" (direct probe 2026-12-18; the roster had kept listing it). Hidden via broken-nvidia-models.json. Was: GENERATION-CONFIRMED 2/2 probes + a live session (2026-09-15).",
       "autocompact_default": "-"
     },
     {
@@ -473,7 +473,7 @@
       "model_id": "meta/muse-glimmer-30b",
       "display": "Meta Muse Glimmer 30B",
       "tier": "unknown",
-      "notes": "RESTORED 2026-10-13: earlier 'empty' verdicts were the probe max_tokens=24 artifact; fixed probe (512 budget) answers OK. Occasional HTTP 500 historically (1/5).",
+      "notes": "⚠️ RETIRED: NVIDIA returns 410 Gone — \"reached its end of life on 2026-11-24T09:00:00Z and is no longer available\" (direct probe 2026-12-18). Hidden via broken-nvidia-models.json. Was: RESTORED 2026-10-13 — earlier 'empty' verdicts were the probe max_tokens=24 artifact; fixed probe (512 budget) answers OK. Occasional HTTP 500 historically (1/5).",
       "autocompact_default": "-"
     },
     {
@@ -482,7 +482,34 @@
       "model_id": "google/gemma-4-31b-it",
       "display": "Google Gemma 4 31B IT",
       "tier": "unknown",
-      "notes": "RESTORED 2026-10-13: the 2026-10-11 timeouts were transient capacity; fixed probe answers OK.",
+      "notes": "⚠️ RETIRED: NVIDIA returns 410 Gone — \"reached its end of life on 2026-11-24T09:00:00Z and is no longer available\" (direct probe 2026-12-18). Hidden via broken-nvidia-models.json. Was: RESTORED 2026-10-13 — the 2026-10-11 timeouts were transient capacity; fixed probe answers OK.",
+      "autocompact_default": "-"
+    },
+    {
+      "alias": "nvidia-qwen4",
+      "provider": "nvidia",
+      "model_id": "qwen/qwen4-35b-a3b",
+      "display": "Alibaba Qwen4 35B-A3B",
+      "tier": "unknown",
+      "notes": "session_fallbacks tail (0.88.2, user decision 2026-12-18): the penultimate choice before falling over to local since it is the same model but running it remotely is preferred. Probed 2026-12-18: HTTP 200 in 0.6 s. Session capability unverified until the tournament.",
+      "autocompact_default": "-"
+    },
+    {
+      "alias": "nvidia-kimi-k3-1-pro",
+      "provider": "nvidia",
+      "model_id": "moonshotai/kimi-k3.1-pro",
+      "display": "Moonshot Kimi K3.1 Pro",
+      "tier": "unknown",
+      "notes": "Listed 2026-12-19 for manual testing (user request). NVIDIA tags it model_type vlm with supports_tools true, 1M context. NOT qualified: two tool-call probes timed out at 100 s while the shared NVIDIA limiter was crowded, so the result is inconclusive, not a failure (the retired Kimi K3 also timed out before NVIDIA ended it).",
+      "autocompact_default": "-"
+    },
+    {
+      "alias": "nvidia-inkling-2-small",
+      "provider": "nvidia",
+      "model_id": "thinkingmachines/inkling-2-small",
+      "display": "Thinking Machines Inkling 2 Small",
+      "tier": "unknown",
+      "notes": "Listed 2026-12-19 (594B, Apache-2.0, thinks). Probed 2026-12-19 through the shared limiter: HTTP 200 in 11.3 s with a correct structured tool_call. Session capability unverified until a real session test.",
       "autocompact_default": "-"
     },
     {

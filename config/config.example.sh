@@ -187,6 +187,11 @@ la_register mistral-small4         mistral-small4-119b-4bit           mlx    mis
 # first, then the tested fallback tier). Override the primary candidate with:
 #   LA_LOCAL_CLASSIFIER_ALIAS="granite-4.2-30b"
 la_register granite-4.2-30b        granite-4.2-30b-q4-mlx            mlx    qwen3_coder "" false ""           high  ""  ibm-granite/granite-4.2-30b-q4-mlx 18.0
+# extensa (CUDA/Linux only, experimental): serve=extensa is a PIN — never on MLX, and csl's picker
+# lists only rapid/vllm/omlx, so these stay out of the Mac picker. The drafter is download-only:
+# the hotswap extensa branch finds it as the model dir's "<subdir>-dflash2" sibling.
+la_register extensa-qwen4-35b         Qwen4-35B-A3B-NVFP4               extensa "" "" false ""            high  ""  RadixArk/Qwen4-35B-A3B-NVFP4 44
+la_register extensa-qwen4-35b-dflash2 Qwen4-35B-A3B-NVFP4-dflash2       extensa "" "" false ""            high  ""  RadixArk/Qwen4-35B-A3B-Dflash2 2 download-only
 
 # Optional pinned acquisition revisions (alias -> commit). config-lib loads this file inside
 # la_load_config; -g keeps the map visible to download-models.sh after that function returns.
