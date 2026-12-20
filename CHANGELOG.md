@@ -2,13 +2,6 @@
 
 ## [Unreleased]
 
-### Changed — session fallback ladder
-- **Inkling 2 Small joins the full-session ladder as the THIRD fallback**, below GLM 5.3 Flash and
-  Step 5 Preview, never above (user 2026-12-19: too slow to lead, worth having as a further fallback).
-  Evidence basis is one 11 s tool-call probe under a crowded limiter — single-probe, not a session
-  test; the config description carries that caveat. `tests/test_session_preferences_sync.py` pins the
-  exact placement (drop and promote mutations both go red).
-
 ## [0.91.0] — 2026-12-20 — Desktop broker: opt-in keep-alive agent
 
 ### Added
@@ -21,6 +14,13 @@
   `com.haiggoh.free-agents.broker` (`RunAtLoad`, `KeepAlive` = `SuccessfulExit false`) plus a
   versionless runner script that resolves the current plugin per launch (numeric `sort -V`).
   `FA_BROKER_LAUNCHAGENTS_DIR` / `FA_BROKER_LAUNCHCTL` overrides abort loudly when invalid.
+
+### Changed — session fallback ladder (landed on main by another session before this release; ships here)
+- **Inkling 2 Small joins the full-session ladder as the THIRD fallback**, below GLM 5.3 Flash and
+  Step 5 Preview, never above (user 2026-12-19: too slow to lead, worth having as a further fallback).
+  Evidence basis is one 11 s tool-call probe under a crowded limiter — single-probe, not a session
+  test; the config description carries that caveat. `tests/test_session_preferences_sync.py` pins the
+  exact placement (drop and promote mutations both go red).
 
 ### Fixed
 - `pid_alive` now reaps its own dead child: a zombie still answers `kill(pid, 0)`, so a stop issued
