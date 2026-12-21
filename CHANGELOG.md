@@ -19,6 +19,129 @@
 
 ## [Unreleased]
 
+## [0.93.0] — 2026-12-21 — csl resume = form, gate message, gate mode
+
+> Renumbered twice for version races: peers shipped v0.92.1 (WSL CUDA bootstrap hardening + launch-guard
+> marks) at 11:58 and v0.92.2 (csl Home la-evict rows) at 15:54 while this branch sat in its gate, and
+> three further ships were in flight at 19:00 - so this release takes the next MINOR for headroom over
+> the contested patch numbers. Content unchanged apart from the number.
+
+### Fixed
+- **`csl --resume=<id>` works from the menu.** The `=` form of the forwarded claude flags
+  (`--resume=`, `--name=`, `--session-id=`, `--add-dir=`, `--worktree=`, `--from-pr=`, `--agent=`,
+  `--debug=`) was rejected as "unrecognised option" when no alias followed; only the space form
+  worked. The id after `=` now drives the same wrong-folder check as the space form.
+- **A launcher-owned flag on the menu path says why it is refused.** `csl --model x` (or
+  `--permission-mode`, `--settings`, …) now gets the shared gate's "set by the free launcher"
+  message instead of a generic "unrecognised option".
+- **`bin/fa-claude-flags.sh` is executable**, as its own `--help` / `--check` usage says (it was
+  mode 644, so running it directly failed with "Permission denied").
+
+### Tests
+- **Four timing tests are now marked `load_sensitive`**, so the ship gate (`-m 'not load_sensitive'`)
+  skips them on a loaded box: the broker port-taken race, the hotswap-timeout stop, the
+  last-moment keystroke abort and the interactive remote launch identity scrub. All four failed
+  the first 0.92.1 gate at load ~25 and failed on unchanged main too (2 of 4 and 1 of 4 on
+  reruns), so they flaked on timing rather than regressing. They still run in a direct pytest run.
+  The loadscale guard that pins memguard's marked set now expects the keystroke abort too, and
+  asserts every marked test drops from the gate's `-m 'not load_sensitive'` collection.
+- **Seven more subprocess-timing tests are marked `load_sensitive`** after the second 0.92.1 gate
+  run lost them at load ~21 while each passed solo immediately after: the conftest env-scrub
+  nested probe (120 s cap), both cloud-agent-intercept hook runs (30 s / 10 s caps), the
+  budget-wall consult timeout assert (28.5 s > the 15 s margin), the free-agent-tool `--list`
+  probe (60 s cap), the dispatch-holder server-exit wait and the swap pre-flight stub race.
+- **The gate's worker count is load-derived.** Both 0.92.1 gate runs also lost xdist workers
+  ("node down") to contention. `test_cmd` now runs 12 workers on a quiet box and 6 when loadavg1
+  is >= 10 — the same boundary the marker mechanism was built for — and a loadscale guard asserts
+  the load probe stays in `test_cmd`.
+- **Mistral Medium 2604 / Small 2603 being `paid_only` is now pinned.** 0.92.0's registry fix
+  (`b6f7b2c3`) shipped without a test. The new check reads both committed artifacts with stdlib
+  (no pyyaml needed): the generated `remote-registry.json` AND the `LA_REMOTE_AGENTS` array in
+  `config/remote-agents.sh` — the roster `bin/remote-session.sh` actually executes, and the
+  drift/parity tests that would catch a desync there both skip without pyyaml. RED-proven
+  against the pre-fix tree and against a `.sh`-only revert; both artifacts must agree on
+  `paid_only`.
+- **Pinned the `--inventory` folding contract:** `_effective_tier` returns `paid` for every row
+  of a paid provider — even a `paid_only` row — so the inventory tier cannot discriminate a row
+  tier change; the hide/label behavior of the two rows is pinned instead, with the check names
+  saying so.
+
+
+
+### Changed
+- **Qwen 4 joins the full-session ladder as the fourth fallback** (`nvidia-qwen4` after Inkling
+  2 Small): 1.2 s API tool probe and a 42 s headless session smoke with a Read-tool token round
+  trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
+  returned zero bytes across 5+ windows each, including the user's own manual launches.
+
+## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
+
+### Added
+- **csl Home can clean up model servers.** Two new rows run `la-evict.sh` from Home. `X` — "Clean up
+  orphans — stop idle model servers" runs `--orphans` (only servers no session uses; safe any time).
+  It shows the orphan count, greys out when none are left, and wakes again when a 15 s background
+  check finds new ones. `E` appears only after `X` has run once: "Free more RAM — stop 1 server,
+  sparing live sessions" (`--tier 1`). When tier 1 is held back (exit 3) the row becomes the labelled
+  "EMERGENCY — stop 1 server even if a live session is using it" (`--tier 2`), and resets to tier 1
+  after one emergency run, so it is never a double-click away. Runs happen off the UI thread; the
+  RESULT line shows as a toast. `LA_ORPHAN_POLL=0` turns the poll off (the test harness does).
+
+### Fixed
+- **The live_proxy RPM gate no longer false-fails on a loaded box.** `test_bucket_counts` measured
+  the fake upstream's hit timestamps with a 59 s hit-anchored window; a hit lags its grant by the
+  proxy's forward latency, which is sub-second on a quiet machine but unbounded under load (it
+  killed the 0.87.2 ship as "10 <= 6" and one 0.92.1 ship attempt as "7 <= 6" with proxies ready
+  in 376 s). The test now polls the limiter's own state file during the run and asserts the
+  invariant on GRANT stamps — no lag, exact invariant — cross-footed against the fake's
+  independent hit count so an under-booking limiter or a missed capture fails loudly. The
+  state file keeps only a rolling 60 s of stamps, hence the poll-and-merge. Stamp-window math
+  carries its own unit tests (`StampWindowMath`, no rig needed).
+- **Home's design pins follow the new clean-up row.** `test_home_gains_no_shortcut_in_phase_k`
+  pinned Home as exactly `cdhikloqrv` and `test_home_section_counts` pinned tools = 4 (the
+  0.48.0 layout); the user-requested row adds `x` to tools. Both pins are re-aimed at the new
+  intended surface (`cdhikloqrvx`; tools = 5) with dated comments. (The remote launch-choreography
+  tests' `load_sensitive` marking shipped in 0.92.1; this release carries no duplicate.)
+
+## [0.92.1] — 2026-12-21 — WSL CUDA bootstrap hardening (F1-F4)
+
+### Fixed
+- **The Task 7 Windows bootstrap no longer shoots past an unsupported GPU.** The driver floor
+  (580 for CUDA 13.x, 570 for 12.x) is now enforced *before* the `wsl --install` mutation, so a box
+  whose driver can never run CUDA is refused without downloading gigabytes or demanding a reboot
+  (cross-family review finding 1). The gate also moves ahead of every other side effect.
+- **`Invoke-Expression` is gone from `-CudaPackage` handling.** The parameter is validated with
+  `[ValidatePattern]` at the declaration (F4) and the install steps run as direct `wsl -u root --
+  bash -c` commands; hostile values are refused before any `wsl` call (behavioural test with six
+  hostile inputs).
+- **The default toolkit is `cuda-toolkit-13-0`.** The old 12-8 default would install a toolkit
+  Blackwell laptops (RTX 5070) cannot run (F1).
+- **A `-DryRun` with WSL missing exits 0** after printing the plan — the old exit 1 contradicted
+  the documented exit codes (F3).
+- **The prerequisite install is one root `apt-get update && apt-get install` chain.** The old `;`
+  chain masked the update's exit code (review finding 4); the receipt no longer prints literal
+  quotes around package names (finding 3); dead lines dropped (findings 7, 8).
+
+### Added
+- **Behavioural tests for the bootstrap** (`tests/test_wsl_cuda_script.py`): the real script runs
+  under pwsh with shimmed `wsl`/`nvidia-smi` that log every call — 16 tests + 6 subtests assert
+  what would be sent to WSL, including multi-GPU first-line-decides and the previously-untested
+  missing-prerequisites branch. Each new guard is mutation-checked (3 planted mutations, 3 exact
+  reds).
+
+### Changed
+- **The two session-identity launch guards join `load_sensitive`.**
+  `tests/test_session_identity_scrub.py` spawns start-path children that contend for the proxy
+  band; with ~30 sessions live both died `-9` at their 180 s timeout — verified on clean main by
+  same-day A/B (identical 2 failed/4 passed, ~363 s, on main and the fix branch). The release gate
+  now deselects them like the other launch-heavy modules (the `test_extensa_lane` precedent); they
+  still run in full-suite runs.
+
+### Not in this release (deliberately)
+The `nvcc` PATH false-negative after a toolkit install (F5 — the receipt can still say
+MISSING-INSIDE-WSL on the first run; re-running after a login shell fixes the probe), the WSL
+distro check (F6) and the tag-vs-sha upstream pin (F7), per the user's F1-F4 scoping; the UTF-16
+null-byte quirk in the cosmetic `wsl -l -q` line under Windows PowerShell 5.1.
+
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
 ### Added

@@ -20,6 +20,7 @@ import glob
 import hashlib
 import json
 import os
+import pytest
 import shutil
 import socket
 import subprocess
@@ -502,6 +503,7 @@ class SwapPreflightBucketTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertIn("paid_only", r.stderr + r.stdout, "the paid-only target must be labelled")
 
+    @pytest.mark.load_sensitive  # 0.92.1 gate 2026-12-21 (load ~21): stub scratch yaml lost a setup race; passes solo
     def test_reachable_model_still_aborts_when_scratch_health_is_silent(self):
         # R1-C root cause, pinned (2026-11-21 symptom): the scratch proxy's /health never
         # answers but /v1/messages answers 200 — the no-progress ready window aborts although
