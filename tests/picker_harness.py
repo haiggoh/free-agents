@@ -116,6 +116,8 @@ class _StubbedEnv(unittest.TestCase):
                     # contract tests assert what a picker start may call, and the warm-up
                     # IS calls. The eager tests re-enable it in their own setUp.
                     "LA_EAGER_CATALOGS": "0",
+                    # Nor may a picker start run la-evict (the Home orphan poll): tests inject counts.
+                    "LA_ORPHAN_POLL": "0",
                     # The catalog disk cache (T2) reads and writes at picker runtime: tests
                     # must never see nor poison the user's real ~/.local/state catalogs.
                     "LA_REMOTE_CATALOG_CACHE_DIR": str(t / "catalog-cache"),

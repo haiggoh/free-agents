@@ -14,6 +14,34 @@
 - **A registry that is valid JSON but not an object no longer crashes the broker start** — it falls
   back to provider-id naming like an unreadable registry (adversarial dispatch review finding; both
   new guards mutation-verified).
+## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
+
+### Added
+- **csl Home can clean up model servers.** Two new rows run `la-evict.sh` from Home. `X` — "Clean up
+  orphans — stop idle model servers" runs `--orphans` (only servers no session uses; safe any time).
+  It shows the orphan count, greys out when none are left, and wakes again when a 15 s background
+  check finds new ones. `E` appears only after `X` has run once: "Free more RAM — stop 1 server,
+  sparing live sessions" (`--tier 1`). When tier 1 is held back (exit 3) the row becomes the labelled
+  "EMERGENCY — stop 1 server even if a live session is using it" (`--tier 2`), and resets to tier 1
+  after one emergency run, so it is never a double-click away. Runs happen off the UI thread; the
+  RESULT line shows as a toast. `LA_ORPHAN_POLL=0` turns the poll off (the test harness does).
+
+### Fixed
+- **The live_proxy RPM gate no longer false-fails on a loaded box.** `test_bucket_counts` measured
+  the fake upstream's hit timestamps with a 59 s hit-anchored window; a hit lags its grant by the
+  proxy's forward latency, which is sub-second on a quiet machine but unbounded under load (it
+  killed the 0.87.2 ship as "10 <= 6" and one 0.92.1 ship attempt as "7 <= 6" with proxies ready
+  in 376 s). The test now polls the limiter's own state file during the run and asserts the
+  invariant on GRANT stamps — no lag, exact invariant — cross-footed against the fake's
+  independent hit count so an under-booking limiter or a missed capture fails loudly. The
+  state file keeps only a rolling 60 s of stamps, hence the poll-and-merge. Stamp-window math
+  carries its own unit tests (`StampWindowMath`, no rig needed).
+- **Home's design pins follow the new clean-up row.** `test_home_gains_no_shortcut_in_phase_k`
+  pinned Home as exactly `cdhikloqrv` and `test_home_section_counts` pinned tools = 4 (the
+  0.48.0 layout); the user-requested row adds `x` to tools. Both pins are re-aimed at the new
+  intended surface (`cdhikloqrvx`; tools = 5) with dated comments. (The remote launch-choreography
+  tests' `load_sensitive` marking shipped in 0.92.1; this release carries no duplicate.)
+
 ## [0.92.1] — 2026-12-21 — WSL CUDA bootstrap hardening (F1-F4)
 
 ### Fixed
