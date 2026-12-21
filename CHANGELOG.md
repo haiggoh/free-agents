@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.92.2] — 2026-12-21 — broker config uses the registry's litellm prefix
+## [0.92.3] — 2026-12-21 — broker config uses the registry's litellm prefix
 
 ### Fixed
 - **The broker no longer skips its nvidia and extensa routes at start.** `_write_config` built each
@@ -11,6 +11,9 @@
   routes at every broker start. The config now takes `litellm_prefix`, `key_env` and the static
   `api_base` from `config/remote-registry.json` (providers it does not know keep the old naming).
   Waypoint `broker-start-logs-error`. A running broker picks this up at its next restart.
+- **A registry that is valid JSON but not an object no longer crashes the broker start** — it falls
+  back to provider-id naming like an unreadable registry (adversarial dispatch review finding; both
+  new guards mutation-verified).
 
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
