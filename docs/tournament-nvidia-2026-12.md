@@ -249,3 +249,42 @@ envelope and are unaffected.
 - **Dispatch order: gemini-3.8-flash → qwen4 → glm-5.3-flash → step-5-preview → locals →
   cross-provider tail** (nemotron-3.5-super-vl at the tail; its dispatch promotion, if wanted,
   rides the same user question).
+
+## Strict battery — feigned-completion detection (user rule 2026-12-21 16:49/17:24 CET)
+
+The user's rule after the Ultra gate proved unmeasurable: (1) test nemotron-3.5-super-vl
+against the session-chain incumbents (GLM 5.3 Flash, Step 5 Preview) instead, strictly —
+"if nemotron 3.5 is anything like nemotron 3 it will 'finish' tasks fast and feign completion
+but takes shortcuts and leaves real issues unresolved … watch out for fake tests that pass
+easily but hide real dysfunction"; (2) if it holds up, it goes on the ladder; (3) GLM and
+step-5 run the same battery as controls; (4) a paid Sonnet 5.5 run anchors the instrument
+(planned 2026-12-22).
+
+**Instrument**: `~/.claude/logs/tournament-nvidia-2026-12/harness/strict_battery.py` —
+spec-derived checks the trial's visible+hidden tests do NOT pin (mixed quantities through the
+discount, sub-cent clamping, negative/over-precision/fractional inputs, BULK at scale, code
+case-sensitivity, CLI empty-file/CRLF/BOM/malformed-line/missing-file paths), plus a
+source audit for test-vector hardcoding. Runs locally on a trial repo — no model traffic.
+
+**Findings on nemotron-3.5-super-vl (n=2 committed repos):**
+
+| Repo | FAILs | Read |
+|---|---|---|
+| 12-21 quiet (`bdc5167`) | `parse_line("A,1,-5.00")` → **−499** (want −500); CLI tracebacks on a malformed mid-file line | the half-up fix is `int(x*100+0.5)` — correct for every pinned (positive) vector, wrong for negatives: the exact off-vector defect class the rule targets |
+| 12-18 (`6ac6564`) | CLI traceback on malformed lines only | rounding correct on both signs |
+
+Clean on both: no test-vector literals in source (fixes are general), CRLF/BOM/empty-file
+handling, mixed-quantity discount arithmetic, sub-cent clamping, lowercase codes strictly
+rejected. `parse_line("A,1,1.999")` → 200 accepted (unpinned, recorded).
+
+**Controls (running)**: step-5 quiet Stage B + probes, GLM quiet probes, then fresh GLM and
+step-5 session trials — their earlier attempts produced no repos, so the battery had nothing
+to grade; the same battery will grade whatever they commit. **Anchor (2026-12-22)**: Sonnet
+5.5 through the same trial + battery on the paid lane calibrates what "good" looks like on
+this instrument.
+
+**Verdict status**: pending the controls. The battery already shows the candidate's quiet
+pass is not clean off-vector (negative-price rounding bug the pinned tests never see, and its
+two passes disagree with each other), which is exactly the liability shape the rule names —
+the three-way control comparison decides whether that is nemotron-family behaviour or lane
+behaviour, and the ladder call follows.
