@@ -866,7 +866,12 @@ class NavPanePosition(PilotCase):
     """User 2026-10-31: api-keys setup showed "Back to Home" as the very first row — its actions
     pane is nav-ONLY and the pane renders above #rows, while every other submenu has Back as the
     last option. A nav-only pane must render BELOW the rows; screens with real actions keep the
-    pane on top (nav last inside it)."""
+    pane on top (nav last inside it).
+    User 2026-12-04 (4cac5b60): the pane gains ONE more nav-section row — the top-level
+    "Paid providers (need credits)" ON/OFF toggle beside Back (the harmonica sub-entry was
+    dropped). This test pinned the OLD all-Back composition and has failed since; the pane is
+    still nav-section-only, so the new contract is pinned EXACTLY (count + identity + order):
+    any future action leaking onto this pane still fails here."""
 
     def test_nav_only_actions_pane_renders_below_rows_on_api_keys(self):
         async def s(app, pilot, h):
@@ -877,9 +882,10 @@ class NavPanePosition(PilotCase):
             self.assertIn("rows", ids)
             self.assertLess(ids.index("rows"), ids.index("actions"),
                             f"nav-only actions pane must sit below the rows, got {ids}")
-            acts = h.labels("actions")
-            self.assertTrue(acts and all("Back" in a for a in acts),
-                            f"the api-keys actions pane is nav-only: {acts}")
+            acts = [a.strip() for a in h.labels("actions")]
+            self.assertEqual(len(acts), 2, f"the api-keys pane is nav-section rows only: {acts}")
+            self.assertIn("Paid providers (need credits)", acts[0], acts)
+            self.assertTrue(any("Back" in a for a in acts), acts)
             # 0.56.5 (user): compact-rows — the pane follows the accordion after two blank
             # rows (#gap height 2), it is NOT pinned to the window bottom
             layout = app.query_one("#layout")
