@@ -1503,6 +1503,22 @@ def _spawn_label(key: str) -> str:
     return json.loads(path.read_text(encoding="utf-8"))[key]
 
 
+EVICT_SH = Path(__file__).resolve().parent / "la-evict.sh"
+
+
+def count_orphans(run=subprocess.run) -> int | None:
+    """How many unattached (orphaned) model servers `la-evict.sh --orphans` would stop right
+    now, read from its --dry-run (which never writes escalation state). None = could not tell."""
+    try:
+        r = run(["bash", str(EVICT_SH), "--orphans", "--dry-run"],
+                capture_output=True, text=True, timeout=90)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return sum("would evict" in ln for ln in r.stdout.splitlines())
+
+
 class HomeScreen(Screen):
     # The plugin's identity, not "home": both lanes' icons (user, 2026-10-04).
     # Remote (antenna) first, then local (robot arm) — user, 2026-10-28.
@@ -1540,6 +1556,33 @@ class HomeScreen(Screen):
         # roster count this label showed before was stale fiction — it never matched what
         # the provider groups actually list. None = not known yet ("?").
         self.catalog_total = catalog_total
+        # Server clean-up rows. orphan_count None = not measured yet (the row stays clickable:
+        # --orphans only ever stops unattached servers). The escalation row stays hidden until
+        # the orphan row has run once. evict_next_tier is what the escalation row's NEXT press
+        # runs: 1 spares live sessions; a held-back tier 1 (exit 3) arms 2, and any run of
+        # tier 2 drops back to 1, so the emergency step is never one repeat-click away.
+        self.orphan_count: int | None = None
+        self.evict_ran_once = False
+        self.evict_busy = False
+        self.evict_next_tier = 1
+        self.on_evict: Callable[[str, list], None] | None = None   # (mode, la-evict argv tail)
+
+    def _evict(self, mode: str, argv: list):
+        if self.evict_busy or self.on_evict is None:
+            return None
+        self.evict_busy = True
+        self.on_evict(mode, argv)
+        return None
+
+    def note_evict_done(self, mode: str, rc: int):
+        self.evict_busy = False
+        if mode == "orphans":
+            self.evict_ran_once = True
+        elif rc == 3 and self.evict_next_tier == 1:
+            self.evict_next_tier = 2
+        else:
+            self.evict_next_tier = 1
+
     def _format_count(self, count: int | None, fallback: str) -> str:
         return str(count) if count is not None else fallback
 
@@ -1560,6 +1603,20 @@ class HomeScreen(Screen):
         acts.append(Action("d", f"{ec.EMOJI_DOWNLOAD_STR} Download local models", lambda: Nav("tool:download"), section="tools"))  # … download directly after
         acts.append(tools[1])                     # Backend manager (blank line after it)
         acts.append(Action("c", f"{ec.gap(ec.EMOJI_CLOUD_CONFIG_STR)}Cloud session configuration…", lambda: Nav("cloud_config", HOME_OWNED), section="tools"))  # ☁️ only — 🔧 is the backend manager's, adjacent now (user 2026-10-30)
+        # Server clean-up (la-evict). Row 1 is orphans-only and safe to run any time; it greys out
+        # while none are left. Row 2 (escalation) appears only after row 1 has run once.
+        n = self.orphan_count
+        tail = " — working…" if self.evict_busy else (" — none left" if n == 0 else (f" ({n} found)" if n else ""))
+        acts.append(Action("x", f"{ec.gap(ec.EMOJI_REMOVE_STR)}Clean up orphans — stop idle model servers{tail}",
+                           lambda: self._evict("orphans", ["--orphans"]),
+                           enabled=not self.evict_busy and n != 0, section="tools"))
+        if self.evict_ran_once:
+            t = self.evict_next_tier
+            label = ("Free more RAM — stop 1 server, sparing live sessions" if t == 1 else
+                     "EMERGENCY — stop 1 server even if a live session is using it")
+            acts.append(Action("e", f"{ec.gap(ec.EMOJI_WARNING_STR)}{label}",
+                               lambda: self._evict("tier", ["--tier", str(t)]),
+                               enabled=not self.evict_busy, section="tools"))
         # Theme last before About (user 2026-10-30).
         # Key i for About, not a: a is the lanes' Auto-mode key, and Home never reuses a lane key.
         acts.append(Action("h", f"{ec.EMOJI_THEME_STR} Theme colors", lambda: Nav("theme_config", HOME_OWNED), section="appearance"))
