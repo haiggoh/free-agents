@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [0.92.1] — 2026-12-21 — tests for the paid_only registry tiers
+
+### Tests
+- **Mistral Medium 2604 / Small 2603 being `paid_only` is now pinned.** 0.92.0's registry fix
+  (`b6f7b2c3`) shipped without a test. The new check reads both committed artifacts with stdlib
+  (no pyyaml needed): the generated `remote-registry.json` AND the `LA_REMOTE_AGENTS` array in
+  `config/remote-agents.sh` — the roster `bin/remote-session.sh` actually executes, and the
+  drift/parity tests that would catch a desync there both skip without pyyaml. RED-proven
+  against the pre-fix tree and against a `.sh`-only revert; both artifacts must agree on
+  `paid_only`.
+- **Pinned the `--inventory` folding contract:** `_effective_tier` returns `paid` for every row
+  of a paid provider — even a `paid_only` row — so the inventory tier cannot discriminate a row
+  tier change; the hide/label behavior of the two rows is pinned instead, with the check names
+  saying so.
+- **Suite:** 3942 passed; the 3 remaining failures reproduce identically on pristine `main`
+  (port-alloc zombie guard, session identity scrub, mlx-vlm venv health) — pre-existing and
+  waypoint-tracked, not introduced here.
+
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
 ### Added
