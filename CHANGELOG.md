@@ -1,5 +1,6 @@
 # Changelog
 
+## [0.94.1] — 2026-12-21 — the serve=prism lane + the race-reap guard (the stalled claim, landed)
 ## [0.93.1] — 2026-12-21 — the serve=prism lane + the race-reap guard (the stalled 0.92.1 claim, landed)
 
 
