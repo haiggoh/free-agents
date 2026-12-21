@@ -982,6 +982,31 @@ def retired_skip(kwargs: dict) -> str | None:
     return None
 
 
+# ---- 0.93.0: the local last-resort member auto-starts its shared server -------------
+_LOCAL_FB_CACHE: dict = {"key": None, "cfg": None}
+
+
+def local_fallback_cfg() -> dict | None:
+    """config/local-fallback.json (LA_LOCAL_FALLBACK_CONFIG overrides), cached by path+mtime.
+    Absent or corrupt = None — the chain builder failed open the same way; a LIVE proxy must
+    never crash over config (the launcher already refused a bad EXPLICIT override loudly)."""
+    override = os.environ.get("LA_LOCAL_FALLBACK_CONFIG")
+    f = (Path(override) if override
+         else Path(__file__).resolve().parent.parent / "config" / "local-fallback.json")
+    try:
+        st = f.stat()
+    except OSError:
+        return None
+    key = (str(f), st.st_mtime_ns)
+    if _LOCAL_FB_CACHE["key"] != key:
+        try:
+            _LOCAL_FB_CACHE["cfg"] = json.loads(f.read_text())
+        except (OSError, ValueError):
+            _LOCAL_FB_CACHE["cfg"] = None
+        _LOCAL_FB_CACHE["key"] = key
+    return _LOCAL_FB_CACHE["cfg"]
+
+
 class LAProxyHooks(CustomLogger):
     def __init__(self):
         if CustomLogger is not object:
@@ -1012,6 +1037,62 @@ class LAProxyHooks(CustomLogger):
                     self._buckets[prov] = None
         return self._buckets[prov]
 
+    _LOCAL_FB_NOTICED: set = set()
+
+    def _is_local_member(self, kwargs) -> bool:
+        """0.93.0: this deployment is the local fallback member (api_base == the configured
+        base_url)."""
+        cfg = local_fallback_cfg()
+        if not cfg:
+            return False
+        base = str((cfg.get("server") or {}).get("base_url") or "")
+        if not base:
+            return False
+        cands = (kwargs.get("api_base"),
+                 (kwargs.get("litellm_params") or {}).get("api_base"))
+        return any(isinstance(c, str) and c.startswith(base) for c in cands)
+
+    async def _run_local_fallback_up(self, script: str) -> tuple[int, str]:
+        """The ONLY server-spawning call in the proxy; split out so tests fake it.
+        The starter itself is idempotent and flock-guarded (bin/la-local-fallback-up.sh)."""
+        import asyncio
+        proc = await asyncio.create_subprocess_exec(
+            "bash", script, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        try:
+            _, err = await asyncio.wait_for(proc.communicate(), timeout=330)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return 124, "start timed out after 330 s"
+        return proc.returncode or 0, (err or b"").decode(errors="replace").strip()
+
+    async def _maybe_start_local_fallback(self, kwargs) -> None:
+        """0.93.0 (user decisions 2026-12-20/21): on the first fallback that reaches the
+        local member, start the shared server. Failure = a self-raised skip: the chain is
+        exhausted, the client gets a clean retryable error instead of a hang.
+        LA_LOCAL_FALLBACK=off disables (csl-native opt-out)."""
+        if os.environ.get("LA_LOCAL_FALLBACK", "").lower() == "off":
+            return
+        if not self._is_local_member(kwargs):
+            return
+        cfg = local_fallback_cfg() or {}
+        rel = str(cfg.get("up_script") or "bin/la-local-fallback-up.sh")
+        script = Path(__file__).resolve().parent.parent / rel
+        rc, err = await self._run_local_fallback_up(str(script))
+        if rc != 0:
+            reason = err or f"exit {rc}"
+            key = ("local-fb", reason)
+            if key not in self._LOCAL_FB_NOTICED:
+                self._LOCAL_FB_NOTICED.add(key)
+                print(f"la_proxy_hooks: local fallback start failed ({reason}); "
+                      f"skipping the local member", file=sys.stderr)
+            import litellm
+            skip = litellm.RateLimitError(
+                message=f"local fallback member unavailable: {reason}",
+                llm_provider="local", model=str(kwargs.get("model") or ""))
+            skip.la_self_raised = True   # L8: our own refusal is never booked
+            raise skip
+
     async def async_pre_call_deployment_hook(self, kwargs, call_type):
         why = retired_skip(kwargs)                       # fix 8: every provider
         if why is not None:
@@ -1036,6 +1117,7 @@ class LAProxyHooks(CustomLogger):
         fixed = apply_request_fixes(kwargs)              # fix 5: every provider
         if fixed is not None:
             kwargs = changed = fixed
+        await self._maybe_start_local_fallback(kwargs)   # 0.93.0: local member auto-start
         bucket = self._bucket_for(kwargs)
         if bucket is None and not _is_nvidia(kwargs):
             return changed          # non-nvidia without a bucket: unchanged, as before C2

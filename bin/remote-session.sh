@@ -1405,7 +1405,10 @@ _session_fallbacks() { # _session_fallbacks <provider> <model> -> "provider:mode
         [[ -n "$line" ]] || continue
         fprov="${line%%:*}"; fmodel="${line#*:}"
         _valid_model "$fmodel" 2>/dev/null || continue
-        "$KEYS" --check "$fprov" >/dev/null 2>&1 || continue
+        # 0.93.0: the local member is keyless by design — the key check must not drop it.
+        if [ "$fprov" != "local" ]; then
+            "$KEYS" --check "$fprov" >/dev/null 2>&1 || continue
+        fi
         echo "$line"
     done < <(python3 "$SCRIPT_DIR/session-fallbacks.py" "$1" "$2" 2>/dev/null)
 }
@@ -1439,15 +1442,28 @@ _write_fallbacks() { # _write_fallbacks <cfg> <provider> <model> <thinking> [eff
     FALLBACK_NAMES=()
     while IFS= read -r line; do
         fprov="${line%%:*}"; fmodel="${line#*:}"
-        route="$(_litellm_route "$fprov" "$fmodel")" || continue
-        key="$("$KEYS" --names "$fprov")" || continue; key="${key%%$'\n'*}"
+        if [ "$fprov" = "local" ]; then
+            # 0.93.0: the local member is keyless; its api_base comes from
+            # local-fallback.json via the single reader (exit 3 = loud skip).
+            _lfb="$(python3 "$SCRIPT_DIR/local-fallback-config.py" --field base_url)" || continue
+            [ -n "$_lfb" ] || continue
+            route="openai/$fmodel|$_lfb"
+            key=""
+        else
+            route="$(_litellm_route "$fprov" "$fmodel")" || continue
+            key="$("$KEYS" --names "$fprov")" || continue; key="${key%%$'\n'*}"
+        fi
         _model_param_lines "$fprov" "$fmodel" "$thinking" "$effort"
         n=$((n+1)); FALLBACK_NAMES+=("la-fallback-$n")
         {
             echo "  - model_name: \"la-fallback-$n\""
             echo "    litellm_params:"
             echo "      model: ${route%%|*}"
-            echo "      api_key: os.environ/$key"
+            if [ -n "$key" ]; then
+                echo "      api_key: os.environ/$key"
+            else
+                echo "      api_key: local-fallback"
+            fi
             [[ -n "${route#*|}" ]] && echo "      api_base: ${route#*|}"
             [[ -n "$MP_THINK_LINE" ]] && echo "$MP_THINK_LINE"
             [[ -n "$MP_EFFORT_LINE" ]] && echo "$MP_EFFORT_LINE"

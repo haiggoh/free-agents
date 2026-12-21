@@ -1,7 +1,105 @@
 # Changelog
 
+## [0.96.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
+
+### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect
+
+- `tests/test_hotswap_extensa_branch.sh` case 10: `LA_EXTENSA_NO_DFLASH=1` with a set-but-missing
+  `LA_EXTENSA_DFLASH_DIR` must refuse. 0.87.0 recorded the override check's deletion mutant as
+  behaviorally equivalent; it is not — with `NO_DFLASH=1` the generic drafter gate is skipped, so
+  the mutant launched drafterless with exit 0. That mutant is now RED.
+- Task 7 runbook: a bare `install/download-models.sh` opens the interactive picker; Step 2 now
+  passes `--select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2` (dry-run verified).
+- The dflash2 drafter's registered size is 0.8 GB (measured 790.3 MB), not 2 GB.
+- `tests/test_session_identity_scrub.py` launches bind-probe their proxy port
+  (`MIN=MAX=<probed>`) instead of the fixed 4175–4179, which sit inside the live proxy band
+  (4141–4190) where other sessions' proxies squat — twice measured as a 180 s child-timeout
+  gate failure, serially reproducible. 6/6 pass with the squatters live; coexists with the
+  `load_sensitive` marks (those address gate selection, this the cause).
+- Version note: v0.92.1 through v0.96.0 were published mid-gate by independent lines
+  (WSL-CUDA hardening; csl Home evict rows; csl resume; ladder Qwen4; serve=prism + race-reap
+  guard — all ancestry-verified); this release re-bumped five times per the immutability rule,
+  landing above 0.96.0.
+
+## [0.96.0] — 2026-12-21 — the serve=prism lane + the race-reap guard (the stalled claim, landed)
+
+### Added — the PrismML engine's serve lane (plan M3, final third)
+
+- `serve=prism` is a legal registration pin (the PrismML llama.cpp fork — the engine half
+  shipped in 0.88.1/0.88.3 reads ternary GGUFs the vanilla engine cannot). The hotswap gains
+  the dispatch branch: the binary resolves from `LA_PRISM_SERVER`, else the newest manager
+  install, refusing with the install remedy when neither exists. The launch serves the GGUF
+  with Atomic's proven serving profile (the T5 preset: `--flash-attn auto --cont-batching
+  --parallel 2 -kvu`, `-ngl -1` for Metal) + memguard's llama KV-precision flags + `--alias`
+  for the spoof id, ending on the shared readiness tail with the holder meta the reuse
+  machinery needs. The vocabulary lists `prism` (a pin, not a generic-MLX resolver).
+
+### Fixed — the race reap fails a slow-crashing worker instead of leaking queues.Empty
+
+- The peer's 0.88.3 review found the rate-limiter reap guard flaky: under the spawn start
+  method a slow-crashing child's exitcode reads None at join time, so the old None-tolerant
+  dead-check treated it as healthy and fell through to `q.get`, which raised
+  `queues.Empty` (not the guard's AssertionError) under load. Any exitcode != 0
+  (including None) now means "did not finish and report"; a finished-but-unreported worker
+  converts `queues.Empty` into AssertionError. Red at load 22-33 with the peer's trace;
+  green after.
+
+- Tests: 17 prism checks (the vocabulary pin, the hotswap branch, the sha-before-unpack
+  transport seam, the candidate/approved selection, the extraction quirks) + the race-reap
+  planted positive (a module-level slow-exit child).
+
 ## [Unreleased]
 
+## [0.94.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
+
+### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect
+
+- `tests/test_hotswap_extensa_branch.sh` case 10: `LA_EXTENSA_NO_DFLASH=1` with a set-but-missing
+  `LA_EXTENSA_DFLASH_DIR` must refuse. 0.87.0 recorded the override check's deletion mutant as
+  behaviorally equivalent; it is not — with `NO_DFLASH=1` the generic drafter gate is skipped, so
+  the mutant launched drafterless with exit 0. That mutant is now RED.
+- Task 7 runbook: a bare `install/download-models.sh` opens the interactive picker; Step 2 now
+  passes `--select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2` (dry-run verified).
+- The dflash2 drafter's registered size is 0.8 GB (measured 790.3 MB), not 2 GB.
+- `tests/test_session_identity_scrub.py` launches bind-probe their proxy port
+  (`MIN=MAX=<probed>`) instead of the fixed 4175–4179, which sit inside the live proxy band
+  (4141–4190) where other sessions' proxies squat — twice measured as a 180 s child-timeout
+  gate failure, serially reproducible. 6/6 pass with the squatters live; coexists with the
+  `load_sensitive` marks (those address gate selection, this the cause).
+- Version note: v0.92.1, v0.92.2, v0.93.0 and v0.94.0 were published mid-flight by independent
+  lines (WSL-CUDA hardening; csl Home evict rows; csl resume; ladder Qwen4 — all
+  ancestry-verified); this release re-bumped four times per the immutability rule, landing
+  above 0.94.0.
+
+## [0.94.0] — 2026-12-21 — local Qwen4 last-resort fallback with auto-start
+
+- A free session whose NVIDIA chain is exhausted now falls over to a LOCAL Qwen4 35B-A3B (oQ4e)
+  served by oMLX on 127.0.0.1:8060 — the last member of every NVIDIA session chain.
+  `config/local-fallback.json` is the single source (member id, port, base_url, state dir,
+  up-script, RAM alias). Closes the 0.89.0 re-scope item (user decisions 2026-12-18/20/21:
+  oMLX engine preferred, auto-start on first fallback, local is the last lane).
+- The server AUTO-STARTS on first fallback and is shared by every session: the proxy's pre-call
+  hook runs `bin/la-local-fallback-up.sh`, which serializes on a kernel flock, re-checks
+  /v1/models, refuses on RAM preflight, and waits for a REAL generation (`curl -f` — a 500 with
+  an empty body never counts as ready). It never restarts a running server and never stops one;
+  a FAILED start stops its own recorded pid. The lock fd is closed in the spawned server, so a
+  days-long server can never hold the fallback lock.
+- Readiness waits: 240 s to /v1/models, 300 s for the generation, under the proxy hook's 330 s
+  cap — past it, the member is skipped with a self-raised, never-booked error (L8) and the
+  session's own retry self-heals a slow first-ever load.
+- Opt-outs and probes: `LA_LOCAL_FALLBACK=off` disables the auto-start; `--check` probes
+  side-effect free; `LA_LOCAL_FALLBACK_CONFIG` overrides the config path (set but unreadable =
+  loud exit 3, never a silent fall-through).
+- Weights on disk (`~/.models/Qwen4-35B-A3B-oQ4e-mtp`, 33 GB) verified by a real Metal load:
+  cold 24.6 s, tool pass, ~41 tok/s (bench 2026-12-20); one real generation served by the spike
+  on port 8060 before this release.
+
+## [0.93.0] — 2026-12-21 — csl resume = form, gate message, gate mode
+
+> Renumbered twice for version races: peers shipped v0.92.1 (WSL CUDA bootstrap hardening + launch-guard
+> marks) at 11:58 and v0.92.2 (csl Home la-evict rows) at 15:54 while this branch sat in its gate, and
+> three further ships were in flight at 19:00 - so this release takes the next MINOR for headroom over
+> the contested patch numbers. Content unchanged apart from the number.
 ## [0.93.1] — 2026-12-21 — broker config uses the registry's litellm prefix
 
 ### Fixed
@@ -55,6 +153,9 @@
   2 Small): 1.2 s API tool probe and a 42 s headless session smoke with a Read-tool token round
   trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
   returned zero bytes across 5+ windows each, including the user's own manual launches.
+- Version note: v0.92.1 and v0.92.2 were published mid-flight by independent lines
+  (WSL-CUDA hardening; csl Home evict rows — both ancestry-verified); this release re-bumped
+  twice per the immutability rule.
 
 ## [0.93.0] — 2026-12-21 — csl resume = form, gate message, gate mode
 
