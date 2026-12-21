@@ -245,6 +245,36 @@ assert_grep 'machine default: rapid' "$out" 'the machine default is stated too'
 assert_grep 'brew install rapid-mlx' "$out" 'a missing rapid binary points at the maintained install'
 assert_grep 'LA_DEFAULT_MLX_BACKEND=vllm' "$out" 'a missing rapid binary points at the one-line fallback'
 
+echo "== 18. mlx_vlm is a legal serve PIN (the M1-alt manager's lane) =="
+# A registration may name serve=mlx_vlm and the loader must keep it verbatim — a pin is never
+# substituted (principle 2 from the header) — and the display must show both the declaration and
+# the resolution, exactly like every other backend.
+write_config 'la_register pin-mlxvlm FakeMLXVLM mlx_vlm qwen "" false claude-opus-5 high'
+out="$(load_and 'echo "RC=$? serve=${LA_SERVE[pin-mlxvlm]} display=$(la_serve_display pin-mlxvlm)"')"
+assert_grep 'RC=0' "$out" 'the loader accepts a mlx_vlm registration'
+assert_grep 'serve=mlx_vlm' "$out" 'a mlx_vlm pin is kept verbatim (never substituted)'
+assert_grep 'mlx_vlm' "$out" 'the display shows the declared mlx_vlm backend'
+# the vocabulary itself: everything a pin may name is a LEGAL serve value — a registration
+# naming an engine the vocabulary omits is a config that only half works.
+out="$(load_and 'echo "backends=$LA_SERVE_BACKENDS"')"
+case " $out " in *" mlx_vlm "*) check 0 'LA_SERVE_BACKENDS lists mlx_vlm (a legal pin)' ;;
+  *) check 1 "LA_SERVE_BACKENDS lists mlx_vlm (a legal pin)"; printf '     actual: %s\n' "$out" ;; esac
+# and a mlx GENERIC value must still resolve to the default (rapid) — adding a multimodal engine
+# to the vocabulary must not change what a generic declaration resolves to.
+out="$(load_and 'echo "generic=$LA_SERVE_GENERIC"')"
+assert_grep 'generic=' "$out" 'the generic vocabulary is unaffected by mlx_vlm'
+
+echo "== 19. serve=prism is a legal serve PIN (the M3 prism lane) =="
+# A registration may name the PrismML engine and the loader keeps it verbatim; the vocabulary
+# must list it (a config that names a backend the vocabulary omits only half works).
+write_config 'la_register pin-prism FakeGGUF prism qwen "" false claude-opus-5 high'
+out="$(load_and 'echo "RC=$? serve=${LA_SERVE[pin-prism]}"')"
+assert_grep 'RC=0' "$out" 'the loader accepts a serve=prism registration'
+assert_grep 'serve=prism' "$out" 'a prism pin is kept verbatim (never substituted)'
+out="$(load_and 'echo "backends=$LA_SERVE_BACKENDS"')"
+case " $out " in *" prism "*) check 0 'LA_SERVE_BACKENDS lists prism (a legal pin)' ;;
+  *) check 1 "LA_SERVE_BACKENDS lists prism (a legal pin)"; printf '     actual: %s\n' "$out" ;; esac
+
 echo
 echo "-------------------------------------------"
 printf 'PASS: %d   FAIL: %d\n' "$PASS" "$FAIL"

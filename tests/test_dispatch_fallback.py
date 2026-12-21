@@ -335,3 +335,31 @@ def test_effort_not_sent_when_thinking_off(monkeypatch, tmp_path):
     assert rc == 0
     assert stub.calls[0]["effort"] is None, \
         f"thinking off must not wire an effort level, got {stub.calls[0]}"
+
+
+def test_background_stamps_truncated_attachment_in_result(monkeypatch, tmp_path):
+    # obs 0125 / D12: the --background route carries the same envelope stamp as run()
+    env = make_env(tmp_path, base_prefs())
+    Stub(monkeypatch, {("p1", "m1"): [("ok", "bg answer")]})
+    big = tmp_path / "big.txt"
+    big.write_text("y" * (fat.MAX_FILE_CHARS + 7))
+    rd = tmp_path / "run-att"
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        rc = fat.run_background({"prompt": "x", "files": [str(big)]}, env, str(rd))
+    assert rc == 0
+    result = json.loads((rd / "result.json").read_text())
+    assert result["attachments"] == [{"file": str(big), "truncated": True,
+                                      "bytes_sent": fat.MAX_FILE_CHARS,
+                                      "file_bytes": fat.MAX_FILE_CHARS + 7}]
+
+
+def test_background_unreadable_attachment_aborts(monkeypatch, tmp_path):
+    env = make_env(tmp_path, base_prefs())
+    stub = Stub(monkeypatch, {("p1", "m1"): [("ok", "never")]})
+    err = io.StringIO()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+        rc = fat.run_background({"prompt": "x", "files": [str(tmp_path / "gone.py")]},
+                                env, str(tmp_path / "run-gone"))
+    assert rc == 2
+    assert stub.ids() == [], "no attempt may run with an unreadable attachment"
+    assert "gone.py" in err.getvalue()

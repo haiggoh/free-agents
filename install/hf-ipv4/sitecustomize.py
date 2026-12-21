@@ -19,9 +19,22 @@
 import socket as _socket
 
 try:
-    import truststore as _truststore
+    # K5a: the truststore injection lives in the vendored tls kit (lib/tls/tls_trust.py),
+    # loaded by path once per process under a private module name (import sitecustomize
+    # would resolve to the system copy instead). inject() fails open when truststore is
+    # absent — leave ssl untouched then.
+    import importlib.util as _ilu
+    import sys as _sys
+    from pathlib import Path as _Path
 
-    _truststore.inject_into_ssl()
+    _tls = _sys.modules.get("free_agents_vendored_tls")
+    if _tls is None:
+        _p = _Path(__file__).resolve().parents[2] / "lib" / "tls" / "tls_trust.py"
+        _spec = _ilu.spec_from_file_location("free_agents_vendored_tls", _p)
+        _tls = _ilu.module_from_spec(_spec)
+        _sys.modules["free_agents_vendored_tls"] = _tls
+        _spec.loader.exec_module(_tls)
+    _tls.inject()
 except Exception:  # truststore absent or injection unsupported — leave ssl untouched
     pass
 

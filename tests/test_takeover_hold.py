@@ -103,7 +103,9 @@ def write_ledger(ledger_dir, entries):
 def window_records(sink):
     if not Path(sink).exists():
         return []
-    return [json.loads(ln) for ln in Path(sink).read_text().splitlines() if ln.strip()]
+    recs = [json.loads(ln) for ln in Path(sink).read_text().splitlines() if ln.strip()]
+    # K5a: spawn-kit lines ({"surface": ...}) share the sink; they are not window records
+    return [r for r in recs if not ("surface" in r and "kind" not in r)]
 
 
 def wall(root, lineage, sid, tk, *, hint="YxHg", ts=None):

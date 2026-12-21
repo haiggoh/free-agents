@@ -3,8 +3,11 @@
 
 The property that matters is INTER-PROCESS: N separate processes sharing one state file must
 never take more slots than the window allows. The race test freezes the clock (no refill) so
-the expected total is exact, and widens the read->write window so a missing lock is caught
-reliably rather than by luck. The mutation check proves the test can fail.
+the expected total is exact, and widens the read->write window. A missing lock can show TWO
+ways -- lost updates (overspend) or a torn state write whose L2 fail-safe stalls grants --
+and only the torn-tail arm is deterministic; the overspend arms still need the scheduler to
+cooperate (that gap false-failed the 2026-12-05 and 0.86.2 gates). The mutation check proves
+the test can fail.
 """
 import contextlib
 import importlib.util
@@ -27,7 +30,7 @@ spec.loader.exec_module(rl)
 FROZEN = 1_000_000.0
 
 
-def _worker(path, attempts, disable_lock, out, delay=0.0, start=None):
+def _worker(path, attempts, disable_lock, out, delay=0.0, start=None, torn_tail=False):
     time.sleep(delay)                                  # test hook: a staggered start
     if disable_lock:
         rl.fcntl.flock = lambda fd, op: None          # the mutation under test
@@ -40,25 +43,80 @@ def _worker(path, attempts, disable_lock, out, delay=0.0, start=None):
         return result
 
     bucket._read = slow_read
+    if torn_tail and disable_lock:
+        # 0.86.2 ship gate: a writer preempted between ftruncate and os.write left a
+        # LONGER document's tail behind a shorter one; the next reader failed to parse
+        # ("Extra data") and the L2 fail-safe stalled every further grant. Replay that
+        # leftover ahead of every read this worker makes -- a leftover can only exist
+        # unlocked, because under the lock two writers cannot interleave. All four
+        # workers replay it, so the stall (total < 40) is deterministic.
+        def torn_read(fd, now):
+            os.lseek(fd, 0, os.SEEK_END)
+            os.write(fd, b'  {"t": 9999999.0, "o": "ghost"}')
+            return orig_read(fd, now)
+
+        bucket._read = torn_read
     if start is not None:   # 0.70.1: every worker is set up before ANY attempts -- they overlap
         start.wait(timeout=120)
-    got = sum(1 for _ in range(attempts) if bucket.try_acquire() == 0.0)
-    out.put(got)
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        got = sum(1 for _ in range(attempts) if bucket.try_acquire() == 0.0)
+    # a torn state write trips the L2 fail-safe ("failing SAFE") -- the OTHER way the
+    # missing lock shows itself (0.86.2 gate: the count stalled at 24 instead of >40)
+    out.put((got, "failing SAFE" in err.getvalue()))
 
 
-def _run(disable_lock, stagger=0.0):
+def _slow_exit(secs):
+    """A test worker that sleeps then exits 1 — exercises the exitcode-None path (the child
+    is still alive at join time under the spawn start method)."""
+    time.sleep(secs)
+    os._exit(1)
+
+
+def _race_shown(total, torn):
+    """The missing lock must SHOW: overspend (lost updates, total > 40) or a torn state
+    file (L2 fail-safe fired, grants stall below 40). Exactly 40 with no fail-safe means
+    the workers serialized naturally and the harness demonstrated nothing."""
+    return total > 40 or torn
+
+
+def _collect_results(procs, q, timeout=300.0):
+    """Reap the workers and their reports, failing fast when one dies without reporting
+    (a BrokenBarrierError or an OSError in a hook used to hang the parent's q.get()
+    forever -- review 0.86.3). A worker that has not finished within the timeout is ALSO
+    a failure: under the spawn start method its exitcode reads None at join time, so
+    treating None as healthy let a slow-crashing child fall through to q.get, which
+    raised queues.Empty instead of the guard's AssertionError (review 0.88.3, peer)."""
+    import queue as _queue
+    for p in procs:
+        p.join(timeout=timeout)
+    dead = [p for p in procs if p.exitcode != 0]
+    if dead:
+        raise AssertionError(
+            f"{len(dead)} of {len(procs)} race workers did not finish and report "
+            f"within {timeout}s (exitcodes {[p.exitcode for p in dead]})")
+    try:
+        return [q.get(timeout=timeout) for _ in procs]
+    except _queue.Empty as exc:
+        raise AssertionError(
+            f"a race worker finished but never reported within {timeout}s") from exc
+
+
+def _run(disable_lock, stagger=0.0, torn_tail=False):
+    """Returns (grants_total, saw_fail_safe) -- the two ways the missing lock manifests."""
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "state")
         rl.SlidingWindowLimiter(path, rpm=40, clock=lambda: FROZEN).status()  # create, empty
         q = mp.Queue()
         start = mp.Barrier(4)
-        procs = [mp.Process(target=_worker, args=(path, 30, disable_lock, q, i * stagger, start))
+        procs = [mp.Process(target=_worker,
+                            args=(path, 30, disable_lock, q, i * stagger, start),
+                            kwargs={"torn_tail": torn_tail})
                  for i in range(4)]
         for p in procs:
             p.start()
-        for p in procs:
-            p.join()
-        return sum(q.get() for _ in procs)
+        results = _collect_results(procs, q)
+        return sum(got for got, _torn in results), any(torn for _got, torn in results)
 
 
 def _admitted_in_first_minute(limiter, now):
@@ -169,18 +227,50 @@ class SlidingWindowTests(unittest.TestCase):
             self.assertEqual(os.stat(p).st_mode & 0o777, 0o600)
 
     def test_inter_process_never_overspends(self):
-        self.assertEqual(_run(disable_lock=False), 40)
+        total, torn = _run(disable_lock=False)
+        self.assertEqual(total, 40)
+        self.assertFalse(torn, "a locked run must never tear the state file")
 
     def test_mutation_without_lock_overspends(self):
         # If this ever passes with the lock removed, the race test above proves nothing.
-        self.assertGreater(_run(disable_lock=True), 40)
+        # Both manifestations of the missing lock count: overspend (lost updates) and a
+        # torn state write whose fail-safe stalls the count BELOW the limit (0.86.2 gate).
+        self.assertTrue(_race_shown(*_run(disable_lock=True)),
+                        "unlocked run showed no race (exactly 40, state intact)")
+
+    def test_gate_torn_write_manifestation(self):
+        """0.86.2 ship gate: a writer preempted between ftruncate and os.write left a
+        longer document's tail behind a shorter one; the fail-safe stalled the count at
+        24 and the control false-failed ("24 not greater than 40") on a race it had in
+        fact demonstrated. The replay makes that manifestation deterministic."""
+        total, torn = _run(disable_lock=True, torn_tail=True)
+        self.assertTrue(torn, "torn_tail must reproduce the torn-state manifestation")
+        self.assertLess(total, 40, "the fail-safe stall is the gate's signature")
+        self.assertTrue(_race_shown(total, torn))
+
+    def test_control_rejects_a_race_free_run(self):
+        # mutation check for the widened acceptance: a locked run shows no overspend and
+        # no fail-safe, and the acceptance must still say no.
+        self.assertFalse(_race_shown(*_run(disable_lock=False)))
+
+    def test_worker_crash_fails_the_run_not_hangs_it(self):
+        # review 0.86.3: a worker that raised before out.put (BrokenBarrierError, an
+        # OSError in a hook) left the parent's q.get() hanging forever. The reap must
+        # fail the run fast instead. Planted positive: a SLOW child (sleeps before
+        # exiting 1) exercises the exitcode-None path — under the spawn start method a
+        # fast child can be treated as healthy at join time (review 0.88.3, peer).
+        q = mp.Queue()
+        p = mp.Process(target=_slow_exit, args=(8,))  # module-level: picklable under spawn
+        p.start()
+        with self.assertRaises(AssertionError):
+            _collect_results([p], q, timeout=2.0)
 
     def test_race_harness_overlaps_even_when_worker_starts_stagger(self):
         """0.70.1: under a loaded parallel gate the spawned workers started so far apart that
         one finished its 30 attempts before the next existed -- no race, exactly 40, and the
         negative control above failed ("40 not greater than 40", ship gate 2026-12-05). A
         staggered start stands in for that load; the harness must still make them overlap."""
-        self.assertGreater(_run(disable_lock=True, stagger=0.4), 40)
+        self.assertTrue(_race_shown(*_run(disable_lock=True, stagger=0.4)))
 
 
 class SavedSettingsTests(unittest.TestCase):

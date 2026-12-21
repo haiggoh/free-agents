@@ -209,3 +209,42 @@ def test_unknown_lane_is_refused_loudly(monkeypatch, tmp_path):
     assert rc == 1
     assert "match no curated dispatch entry" in err, err
     assert out.strip() == ""
+
+
+def test_pinned_background_dispatch_never_crosses_the_pool_boundary(monkeypatch, tmp_path):
+    """free-agent-dispatch-ladder (2026-12-14): --background used to ignore `lanes` and
+    always append the unvetted local pool, so a pinned-but-exhausted validator dispatch was
+    silently served by an unvetted local (local-kat-coder-optiq incident). Now the pinned
+    background plan contains ONLY the pinned curated entry and ends FAILED pool-boundary."""
+    env = make_env(tmp_path, base_prefs())
+    with_local(monkeypatch)
+    stub = Stub(monkeypatch, {("p1", "m1"): [("fail", "boom")], (None, None): [("ok", "local")]})
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = fat.run_background({"prompt": "x", "lanes": ["A"]}, env, str(run_dir))
+    assert rc == 5, (rc, out.getvalue(), err.getvalue())
+    assert stub.ids() == ["A"], stub.ids()      # the unvetted local was never attempted
+    plan = json.loads((run_dir / "plan.json").read_text())["plan"]
+    assert [e["id"] for e in plan] == ["A"], plan   # no unvetted entry in the plan at all
+    assert "FA_STATUS: FAILED pool-boundary" in err.getvalue(), err.getvalue()
+    result = json.loads((run_dir / "result.json").read_text())
+    assert result["reason"] == "pool-boundary", result
+
+
+def test_pinned_background_with_opt_in_crosses_and_reports(monkeypatch, tmp_path):
+    """FA_DISPATCH_ALLOW_UNVETTED=1 still explicitly opts a pinned background dispatch into
+    the unvetted pool, and the envelope says so."""
+    env = make_env(tmp_path, base_prefs(), FA_DISPATCH_ALLOW_UNVETTED="1")
+    with_local(monkeypatch)
+    Stub(monkeypatch, {("p1", "m1"): [("fail", "boom")], (None, None): [("ok", "local answer")]})
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = fat.run_background({"prompt": "x", "lanes": ["A"]}, env, str(run_dir))
+    assert rc == 0, (rc, out.getvalue(), err.getvalue())
+    result = json.loads(out.getvalue())
+    assert result["served_by"] == "local-l1" or result.get("model_used") == "local-l1", result
+    assert result["pool"] == "unvetted", result

@@ -88,3 +88,120 @@ def test_delta_with_records_still_asserts_role(tmp_path):
     md, _tok = fl.build_delta(manifest)
     assert "You are the driver of this lineage" in md
     assert json.dumps(md)  # renders as text
+
+
+# ---- verify-source: a stand-down is only good while its source can still act ----------
+# Incident 2026-12-16 (mp-0-12-tui): a revived source sent a stand-down, then budget-walled
+# AGAIN. The successor verified the user's pick in the source transcript (mid-transcript
+# evidence) but never read the TAIL, where the second wall was visible — so it accepted a
+# stale stand-down and the work sat driverless. verify-source reads the tail.
+
+def _project_transcript(tmp_path, name, sid=SRC):
+    d = tmp_path / ".claude" / "projects" / "p1"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{sid}.jsonl"
+    p.write_text((FIX / name).read_text())
+    return p
+
+
+def test_verify_source_trailing_wall_is_stale(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _project_transcript(tmp_path, "budget_wall.jsonl")
+    out = fl.verify_source(SRC)
+    assert out.startswith("SOURCE-WALLED"), out
+    assert "STALE" in out and "driver" in out
+
+
+def test_verify_source_recovered_after_wall_is_active(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    reply = json.dumps({"type": "assistant", "timestamp": "2026-11-19T03:05:00.000Z",
+                        "message": {"role": "assistant", "model": "claude-opus-5-5",
+                                    "content": [{"type": "text", "text": "back at it"}]}}) + "\n"
+    _project_transcript(tmp_path, "budget_wall.jsonl").write_text(
+        (FIX / "budget_wall.jsonl").read_text() + reply)
+    assert fl.verify_source(SRC).startswith("SOURCE-ACTIVE")
+
+
+def test_verify_source_no_wall_is_active(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _project_transcript(tmp_path, "basic.jsonl")
+    assert fl.verify_source(SRC).startswith("SOURCE-ACTIVE")
+
+
+def test_verify_source_missing_transcript_is_unknown(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert fl.verify_source(SRC).startswith("SOURCE-UNKNOWN")
+
+
+def test_verify_source_cli_resolves_short_id(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _project_transcript(tmp_path, "budget_wall.jsonl")
+    assert fl.main(["verify-source", SRC[:8]]) == 0
+    assert "SOURCE-WALLED" in capsys.readouterr().out
+
+
+def test_verify_source_unsafe_sid_exits_usage(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert fl.main(["verify-source", "../escape"]) == 2
+
+
+# ---- the short-id lookup is BOUNDED (2026-12-17: ~/.claude/projects held 7,492 dirs, a prefix
+# glob over all of them took 1.4 s warm, 14.6 s cold and >60 s under load — a stand-down check
+# that can hang defeats its purpose). 7,344 of those dirs were a leak, now cleaned; the bound
+# keeps the check safe if the tree ever grows again.
+
+def _slow_scandir(monkeypatch, delay):
+    import time
+    real = os.scandir
+
+    def slow(path):
+        time.sleep(delay)
+        return real(path)
+    monkeypatch.setattr(fl.os, "scandir", slow)
+
+
+def _junk_projects(tmp_path, n, old):
+    """n empty project dirs; old=True backdates them to epoch 0 (older than p1)."""
+    base = tmp_path / ".claude" / "projects"
+    for i in range(n):
+        d = base / f"junk{i:03d}"
+        d.mkdir(parents=True, exist_ok=True)
+        if old:
+            os.utime(d, (0, 0))
+
+
+def test_verify_source_short_id_scan_gives_up_at_the_budget(tmp_path, monkeypatch):
+    import time
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("FA_VERIFY_SOURCE_SCAN_S", "0.3")
+    _junk_projects(tmp_path, 30, old=False)                     # 30 NEWER dirs to wade through first
+    p = _project_transcript(tmp_path, "budget_wall.jsonl")
+    os.utime(p.parent, (1, 1))                                  # the real transcript lives in the OLDEST dir
+    _slow_scandir(monkeypatch, 0.2)
+    t0 = time.monotonic()
+    out = fl.verify_source(SRC[:8])
+    assert out.startswith("SOURCE-UNKNOWN"), out
+    assert time.monotonic() - t0 < 2.0, "30 dirs x 0.2 s must NOT be walked to the end"
+
+
+def test_verify_source_short_id_scans_newest_project_dirs_first(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("FA_VERIFY_SOURCE_SCAN_S", "1.0")
+    _junk_projects(tmp_path, 30, old=True)                      # all epoch-0 old
+    _project_transcript(tmp_path, "budget_wall.jsonl")          # p1 = newest dir
+    _slow_scandir(monkeypatch, 0.2)                             # the junk alone would exhaust 1.0 s
+    assert fl.verify_source(SRC[:8]).startswith("SOURCE-WALLED")
+
+
+def test_verify_source_invalid_scan_budget_is_loud_and_never_stands_down(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("FA_VERIFY_SOURCE_SCAN_S", "soon")
+    _project_transcript(tmp_path, "budget_wall.jsonl")
+    out = fl.verify_source(SRC[:8])
+    assert out.startswith("SOURCE-UNKNOWN") and "FA_VERIFY_SOURCE_SCAN_S" in out, out
+
+
+def test_standdown_text_names_verify_source():
+    t = fl.standdown_text("11111111", "new key", fl.arm_command(SUCC))
+    assert "verify-source 11111111" in t
+    assert "driver" in t

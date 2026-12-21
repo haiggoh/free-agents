@@ -50,6 +50,25 @@ accelerators have serving backends here; ROCm and Intel are detected, not served
 Side-by-side venvs make a rollback a `switch`. The PyTorch wheel index is chosen from the host CUDA
 version, and the smoke test requires `torch.cuda.is_available()` plus a real allocation.
 
+### extensa (`cuda-extensa`, serve=extensa — experimental)
+
+[extensa](https://github.com/dialectmaterial/extensa) (pinned v0.7.0) is a C++20 CUDA engine compiled
+for ONE model family, Qwen4-35B-A3B (`qwen4_moe`), with a DFlash2 speculative drafter. It is a
+**pin-only** backend: a model reaches it only with `serve=extensa`, never through a generic value.
+
+```bash
+./install/install-backend.sh --backend cuda-extensa   # Linux/WSL2 source build: configure.py + ninja
+```
+
+- Build prerequisites are checked before the clone: `ninja-build g++ pkg-config liburing-dev libpcre2-dev`.
+- Promote is gated by upstream's own `extensa-test` binary, not the torch smoke (extensa is not a torch package).
+- Launch refuses, naming the fix: no runnable binary; a model whose `config.json` is not `qwen4_moe`;
+  a missing drafter (expected as the sibling `<model-dir>-dflash2`, override `LA_EXTENSA_DFLASH_DIR`;
+  run without it only with `LA_EXTENSA_NO_DFLASH=1`, which gives up the speed premise).
+- Pin a specific build with `LA_EXTENSA_BIN`; unset, the newest healthy `cuda-extensa-<version>` is used.
+- **Speed is per the upstream README** (137–166 tok/s decode on one RTX 5060 Laptop), **not measured here**:
+  no hardware receipt exists yet, so this backend stays experimental until one does.
+
 | Script | Purpose |
 |---|---|
 | `la-vram-preflight.sh` | VRAM capacity check and tier recommendation |

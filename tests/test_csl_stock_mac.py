@@ -119,6 +119,9 @@ def test_menu_route_direct_installed_path(stock_env, tmp_path):
     # (the shipped install contains it once this branch merges)
     shutil.copy2(REPO / "bin" / "csl", dest / "bin" / "csl")
     shutil.copy2(REPO / "bin" / "fa-runtime.sh", dest / "bin" / "fa-runtime.sh")
+    # csl sources the flag gate at startup and calls fa_resume.py for resume flags
+    shutil.copy2(REPO / "bin" / "fa-claude-flags.sh", dest / "bin" / "fa-claude-flags.sh")
+    shutil.copy2(REPO / "bin" / "fa_resume.py", dest / "bin" / "fa_resume.py")
     installed_csl = str(dest / "bin" / "csl")
     assert os.access(installed_csl, os.X_OK)
     r = run(["--dry-run-skip-preflight"], csl=installed_csl)

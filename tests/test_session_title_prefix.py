@@ -78,6 +78,29 @@ class SessionTitlePrefix(unittest.TestCase):
         self.assertEqual(self.title("📡 nvidia-glm53-full-thinking someuser-42", self.home, **self.REMOTE),
                          "📡 Z.ai GLM 5.3 (thinking) · 42")
 
+    # ---- 0.89.0: a swapped session is relabelled from proxy-<port>.label ----------------------
+
+    def _label(self, port, text):
+        rundir = Path(self.tmp.name) / "rundir"
+        rundir.mkdir(exist_ok=True)
+        (rundir / f"proxy-{port}.label").write_text(text)
+        return {"LA_REMOTE_RUNDIR": str(rundir), "ANTHROPIC_BASE_URL": "http://127.0.0.1:4147"}
+
+    def test_a_swap_label_replaces_the_launch_model_name(self):
+        env = self._label(4147, "Stepfun Step 5 Preview\n")
+        self.assertEqual(self.title("📡 Mistral Large 4 (Le Chonk) · 42", self.project, **self.REMOTE, **env),
+                         "📡 Stepfun Step 5 Preview · 42")
+
+    def test_a_label_for_another_port_is_ignored(self):
+        env = self._label(4999, "Stepfun Step 5 Preview")
+        self.assertEqual(self.title("someuser-42", self.home, **self.REMOTE, **env),
+                         "📡 Z.ai GLM 5.3 (thinking) · 42")
+
+    def test_an_empty_label_is_ignored(self):
+        env = self._label(4147, "  \n")
+        self.assertEqual(self.title("someuser-42", self.home, **self.REMOTE, **env),
+                         "📡 Z.ai GLM 5.3 (thinking) · 42")
+
     def test_no_prefix_configured_changes_nothing(self):
         self.assertIsNone(self.title("someuser-42", self.home))
 

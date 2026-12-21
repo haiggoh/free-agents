@@ -188,3 +188,38 @@ NOT_STARTED, say whether it was waiting at a key picker; the caller's key spend 
 cost-tracker's gateway_spend.py. For Mistral Large / GLM sessions, put "Do NOT invoke any Skill"
 in the default session brief (both stall on Skill loads without it, finish real TDD tasks with
 it, measured 2026-12-10).
+
+## Verify by a session id you chose (obs 0157, 0.82.2)
+
+Steps 2-3 used to verify "HTTP 200 on a NEW port" (which needs a hand-built snapshot of the
+band) and `handover-verify.sh --pid <pid>` (the pid came from "the newest registry file",
+which picked a remember-summarizer helper, or a 3-hour-old peer because the new session had
+not registered yet). Across transcripts since 2026-10-27 the `--pid` route returned
+22 NOT_VERIFIED vs 17 VERIFIED; `--session-id` 4 VERIFIED vs 1 NOT_VERIFIED. So the caller
+picks the id: `sid=$(uuidgen | tr '[:upper:]' '[:lower:]')`, appends `-- --session-id $sid`
+(args after `--` reach `claude` unchanged, pinned in tests/test_remote_session.py), verifies
+the window with `grep -rlF $sid ~/.claude/sessions`, then `handover-verify.sh --session-id $sid`.
+Use `--pid` only for a launch you did not start yourself.
+
+## Builder check on the executor's model (obs 0134, 0.82.2)
+
+brainstorming's builder check normally runs on the planner's model. When a handover's successor
+runs a DIFFERENT model, aim the probe at the successor's own model: a questions-only dispatch
+surfaces exactly where THAT executor would guess (measured: the GLM-executor run's 7 questions all
+pinned real ambiguities). Run it as ONE stateless dispatch, cheap and fail-open:
+
+    python3 bin/free-agent-tool.py <<'JSON'
+    {"prompt": "Questions-only builder check of the attached handoff doc. Read it as the executor
+    who will run it. Output ONLY numbered questions you would need answered before starting, most
+    blocking first. First line: CLEAR if nothing would block you, else QUESTIONS. Do not restate
+    the doc and do not propose fixes.", "files": ["<ABSOLUTE handoff path>"], "role": "reasoner",
+    "lanes": ["<successor's lane id from --list>"], "avoid_family": "<author's model family>"}
+    JSON
+
+Bound it: one attempt, no retry — a failed probe yields no questions, so fail-open and launch
+anyway — and fold the answers into the doc before launch. Skip the probe when the successor runs
+the author's own model (a fresh subagent on the planner's model already covers that). Skip the probe on an empty doc too (zero-byte handoff = noise questions, not signal). Making the
+check a ROUTINE step is a later decision, once the dispatch has proven cheap (user 2026-12-11:
+recommended, not required — the check must not make the handover expensive enough to risk a budget
+kill before it). Note the format matters: open-ended bug-hunt dispatches from weak models return
+mostly false positives; the value is the questions-only format aimed at the real executor.

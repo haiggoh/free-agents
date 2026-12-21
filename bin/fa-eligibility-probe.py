@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# requires: python>=3.9 (door: bin/fa-door) — internal entry reached through the door wrapper or its launcher, not a standalone floor door
 """fa-eligibility-probe.py — is auto mode's safety checking FREE on this machine's cloud setup?
 
 One headless auto-mode request whose action is provably outside every allow rule, and the

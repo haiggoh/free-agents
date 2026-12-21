@@ -4,6 +4,7 @@ fallback chain, even via an explicit LA_REMOTE_FALLBACKS override (z-ai/glm-5.3 
 NVIDIA, 410 Gone, EOL 2026-10-28T08:00:00Z). The 410+429 LiteLLM blob misled the user because
 the chain still contained the EOL id; dropping it is the launch-side fix."""
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -23,9 +24,13 @@ class EolChainTests(unittest.TestCase):
     def test_shipped_chain_leads_with_le_chonk_and_has_no_glm_full(self):
         chain = sf.chain("nvidia", "mistralai/mistral-large-4-1t-a52b")  # own model skipped
         # 2026-12-08 T6-1: nemotron-3-ultra is excluded (user decision 2026-12-07) and no
-        # longer in session_fallbacks, so the shipped chain is glm + step5
+        # longer in session_fallbacks. 2026-12-18 (0.88.2): qwen/qwen4-35b-a3b appended as
+        # the LAST NVIDIA member (user decision 2026-12-18) — the chain is glm + step5 + qwen4.
+        # 0.93.0: the local tail (user decisions 2026-12-18/20/21) ends every nvidia chain.
         self.assertEqual(chain, ["nvidia:z-ai/glm-5.3-flash",
-                                 "nvidia:stepfun-ai/step-5-preview"])
+                                 "nvidia:stepfun-ai/step-5-preview",
+                                 "nvidia:qwen/qwen4-35b-a3b",
+                                 "local:Qwen4-35B-A3B-oQ4e-mtp"])
         self.assertNotIn("nvidia:z-ai/glm-5.3", sf.chain("nvidia", "nvidia:x"))
         # retired 2026-11-18 (NVIDIA 410 EOL 2026-11-16T08:00:00Z, broken-nvidia-models.json)
         self.assertNotIn("nvidia:deepseek-ai/deepseek-v4.1-flash", sf.chain("nvidia", "nvidia:x"))
@@ -36,8 +41,10 @@ class EolChainTests(unittest.TestCase):
                 "LA_REMOTE_FALLBACKS": "nvidia:z-ai/glm-5.3,nvidia:stepfun-ai/step-5-preview",
                 "LA_BROKEN_MODELS_FILE": str(BROKEN)}):
             self.assertEqual(sf.chain("nvidia", "nvidia:x"),
-                             ["nvidia:stepfun-ai/step-5-preview"],
-                             "the retired id must be filtered from the override too")
+                             ["nvidia:stepfun-ai/step-5-preview",
+                              "local:Qwen4-35B-A3B-oQ4e-mtp"],
+                             "the retired id must be filtered from the override too; "
+                             "0.93.0: the local tail ends the chain")
 
     def test_missing_broken_file_fails_open(self):
         # planted negative: with no broken-list file the filter must not fire (fail-open),
@@ -47,7 +54,8 @@ class EolChainTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {
                     "LA_REMOTE_FALLBACKS": "nvidia:z-ai/glm-5.3",
                     "LA_BROKEN_MODELS_FILE": str(missing)}):
-                self.assertEqual(sf.chain("nvidia", "nvidia:x"), ["nvidia:z-ai/glm-5.3"])
+                self.assertEqual(sf.chain("nvidia", "nvidia:x"),
+                                 ["nvidia:z-ai/glm-5.3", "local:Qwen4-35B-A3B-oQ4e-mtp"])
 
     def test_help_exits_zero(self):
         import subprocess
@@ -55,6 +63,57 @@ class EolChainTests(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0)
         self.assertIn("LA_BROKEN_MODELS_FILE", r.stdout, "the new env var must be documented")
+
+
+LOCAL_CFG = {  # mirrors config/local-fallback.json (0.93.0)
+    "member": "local:Qwen4-35B-A3B-oQ4e-mtp",
+    "model_id": "Qwen4-35B-A3B-oQ4e-mtp",
+    "provider": "local",
+    "server": {"host": "127.0.0.1", "port": 8060, "base_url": "http://127.0.0.1:8060/v1"},
+    "state_dir": "~/.local/state/free-agents/local-fallback",
+    "up_script": "bin/la-local-fallback-up.sh",
+}
+
+
+class LocalTailTests(unittest.TestCase):
+    """0.93.0: the local Qwen4 tail — nvidia sessions only, fail-open, off-honouring."""
+
+    def _cfg(self, td, payload=None):
+        p = Path(td) / "local-fallback.json"
+        p.write_text(json.dumps(payload if payload is not None else LOCAL_CFG))
+        return str(p)
+
+    def test_nvidia_chain_ends_with_local_member(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ, {"LA_LOCAL_FALLBACK_CONFIG": self._cfg(td)}):
+                self.assertEqual(sf.chain("nvidia", "some/model")[-1],
+                                 "local:Qwen4-35B-A3B-oQ4e-mtp")
+
+    def test_non_nvidia_chain_gets_no_local_member(self):
+        # 0.88.2 lesson (the removed Gemini tail): a cross-provider tail attached itself to
+        # EVERY provider's chain once; the local tail must stay nvidia-only.
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ, {"LA_LOCAL_FALLBACK_CONFIG": self._cfg(td)}):
+                self.assertNotIn("local:Qwen4-35B-A3B-oQ4e-mtp", sf.chain("google", "x"))
+
+    def test_corrupt_local_config_fails_open(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "bad.json"
+            p.write_text("{not json")
+            with mock.patch.dict(os.environ, {"LA_LOCAL_FALLBACK_CONFIG": str(p)}):
+                self.assertNotIn("local:Qwen4-35B-A3B-oQ4e-mtp", sf.chain("nvidia", "x"))
+
+    def test_missing_local_config_fails_open(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ,
+                                 {"LA_LOCAL_FALLBACK_CONFIG": str(Path(td) / "nope.json")}):
+                self.assertNotIn("local:Qwen4-35B-A3B-oQ4e-mtp", sf.chain("nvidia", "x"))
+
+    def test_off_disables_everything(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ, {"LA_LOCAL_FALLBACK_CONFIG": self._cfg(td),
+                                              "LA_REMOTE_FALLBACKS": "off"}):
+                self.assertEqual(sf.chain("nvidia", "x"), [])
 
 
 if __name__ == "__main__":

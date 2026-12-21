@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: bash>=4 (door: bin/fa-door) — launcher-store internals: run through the door, which re-execs under a modern bash or prints one reason
 # council-router.sh — dynamic role router for free-agents
 #
 # Accepts --role <role_name> and selects the best available model from la_role bindings.

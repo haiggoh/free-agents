@@ -22,6 +22,29 @@ but nothing here requires it.
 
 This is power-user tooling, not a one-click app.
 
+## Automatic free-session takeovers
+
+Automatic takeovers keep your work going when a paid session hits the budget wall: a free
+model picks up where the paid one stopped, without you starting anything.
+
+- **Key rotation runs first**: When a paid key runs out, key rotation (`joyia-keyswitch`)
+  is tried first. Only when every key is spent does a free successor take over
+  automatically, with the work context handed over.
+- **Launch surface: Herdr first** (0.89.0): a successor opens as a **Herdr tab whenever Herdr is
+  installed and answering**, whatever the parent's surface (Terminal windows from takeovers pile
+  up and are hard to track). It needs no parent terminal id, so a takeover started by the
+  launchd watcher gets a tab too. Without Herdr, or with its server down, you get an announced
+  Terminal window. A Claude Desktop parent gets the same Herdr tab until in-place Desktop
+  takeovers arrive with the broker (plan v2 Increment 2). Every step down is announced, never
+  silent.
+- **Single active driver**: Lineage tracking ensures exactly one session drives at a time,
+  and a superseded session is told so. After a budget reset, the previous session can
+  take the work back (`fa-takeover takeback <sid>`).
+
+The master on/off switch is the existing auto-takeover setting in csl; csl's settings
+screen also holds the takeover settings (mode, return behaviour, launch surface). See the detailed sections
+[Budget-wall takeover](#budget-wall-takeover-0600-auto-launch-0640) and [Automatic handover (📡)](#automatic-handover-) below for the mechanics.
+
 ## Project documentation
 
 - [Changelog](CHANGELOG.md): every release in full
@@ -43,6 +66,31 @@ This is power-user tooling, not a one-click app.
 
 Local inference is **optional**. If you only want remote sessions or remote dispatch, skip every
 backend and model-download step below.
+
+## Requirements and floor
+
+Base floor = an untouched Mac: `/bin/sh`, `/bin/bash` 3.2, **no** Command Line Tools
+(`/usr/bin/python3` is then only Apple's installer shim, which the door never executes), no
+Homebrew. Every user-facing entry point is a *door* routed through the POSIX sh wrapper
+`bin/fa-door` (vendored `lib/door/`, drift-gated by `bin/door-kit check`): at the floor a door
+either works, or prints ONE reason naming the dependency and its root-free route (it never
+exits 0 with no output, and a non-interactive door never downloads).
+
+| door | needs | on the floor | root-free route |
+|---|---|---|---|
+| every `hooks/hooks.json` command (`sh "…/bin/fa-door" --hook <entry>`) | Python ≥ 3.9 for `.py` entries, POSIX sh | no Python: ONE reason once per session on stdout, exit 0 (the session never breaks, curl is never invoked); a no-op entry prints an all-clear line once per session | `xcode-select --install`, or run the same command on a terminal — it fetches a private Python via pinned, checksum-verified uv (~20 MB, no admin rights) |
+| Python CLI doors (`sh "…/bin/fa-door" bin/<entry>.py …`) | Python ≥ 3.9, POSIX sh | no Python, no TTY: ONE reason on stderr, exit 1; on a TTY: offers the private-uv fetch once per session; with Python: the real CLI (it owns its own `--help`) | same as above |
+| bash-4 launchers (`sh "…/bin/fa-door" bin/council-router.sh …`, `bin/local-watch.sh`, `bin/lowkey`) | bash ≥ 4 (the config store uses associative arrays, declared by their `# requires:` header) | the door re-execs the entry under a modern bash when one is present; with only bash 3.2: ONE reason on stderr (hook: stdout, exit 0) — never the raw `config-lib:` crash | `brew install bash` (root-free at `/opt/homebrew/bin/bash` on Apple Silicon) |
+| launcher-store internals — `config/config-lib.sh`, `config/config.example.sh`, `install/download-models.sh`, `bin/csl`, `bin/la-disk-inventory.sh`, `bin/la-ram-preflight.sh`, `bin/local-capable-filter.sh`, `bin/la-memguard-run.sh` | bash ≥ 4 | reached only through a door, so they carry `# requires: bash>=4 (door: bin/fa-door)` instead of a 3.2 rewrite | same as above |
+| undocumented-entry findings — `bin/takeover_watch.py`, `bin/fa-eligibility-probe.py`, `bin/la-catalogue-generate.py`, `bin/la-memguard-run.sh` | Python ≥ 3.9 / bash ≥ 4 | marked internal with a `requires:` header naming `bin/fa-door` (the door-first marker), not promoted to standalone doors | same as above |
+
+Full compatibility at the floor: **partial** — every door WORKS or prints ONE reason (the floor
+contract holds), but the bash-4 launcher family genuinely needs a modern bash: under `/bin/bash`
+3.2 it explains instead of running. `rtc-ship.json` declares `python_floor: "3.9"` and
+`shell_floor: "3.2"`, enforced at ship time by `tests/test_doors.sh` (one floor probe per
+hooks.json command plus the CLI/bash-4/installed-route probes — WORKS or REASON, never CRASH or
+SILENT) and `tests/test_doors.py` (routing pin, reason path, once-per-session, never-downloads,
+via-symlink / broken-install / bare-relative-link).
 
 ## Install
 
@@ -144,6 +192,26 @@ csl remote                                  # pick a provider and model, then la
 so it does not need the picker venv.
 
 To **offload** from your normal session without a full remote session, no proxy is needed:
+
+### Resume a session
+
+```bash
+csl --resume <session-id>          # menu asks first: Relaunch on the last model, Pick another, Cancel
+csl --continue                     # same, for the newest session in the current folder
+csl <alias> [effort] --resume <id> # direct launch, resumed
+```
+
+The picker first shows which model the session **last ran on** (read from the session's
+own identity marker) and whether it can be relaunched. A paid or unavailable model never
+blocks the resume: the question degrades to *Pick a model…* / *Cancel*, and the
+conversation continues on whichever model you pick. Claude flags after the alias go to
+`claude` verbatim (`--resume`, `--continue`, `--fork-session`, `--session-id`, `-n/--name`,
+`--add-dir`, `-w/--worktree`, `--from-pr`, `--agent`, `-d/--debug`, `--verbose`); the flags
+the launcher sets itself (`--model`, `--settings`, `--permission-mode`, `--tools`,
+`--system-prompt(-file)`, `--append-system-prompt(-file)`, `--strict-mcp-config`,
+`--mcp-config`, `--plugin-dir`, `--dangerously-skip-permissions`) are refused with a
+message naming the flag. Resume is folder-scoped: run `csl` from the session's own folder
+(a wrong-folder id is refused, naming the folder to run it from).
 
 ```bash
 "$FA/bin/librarian-dispatch.py" --provider nvidia \
@@ -380,6 +448,103 @@ is (re)installed at the next session start on any machine — one visible notice
   finish only the in-flight step, commit+push, append one stand-down line to the handoff, start
   nothing new. Warn-only; a source that walled again or ended does not trigger it.
 - Manual commands stay available: `fa-takeover capture / launch / verify / list / show`.
+
+## Desktop broker (📡, opt-in)
+
+A second Desktop configLibrary entry routes Desktop's `claude-*` routes through a local
+LiteLLM **broker** instead of straight at JoyIA: strict-free admission decides per request
+whether it may go to a free provider, `count_tokens` is answered locally (one Desktop request
+fires ~60 of them — observed in the U7 probe), and a per-request ledger records the real
+upstream outcome. The entry is additive: the Default entry is never modified, and rollback is
+re-selecting Default in Desktop's settings.
+
+Commands (`bin/fa-broker`, exit codes: 0 ok, 1 refused/failed at runtime, 2 usage/config):
+
+```bash
+bin/fa-broker start [--port N] [--strict-free]
+bin/fa-broker stop
+bin/fa-broker status
+bin/fa-broker render-entry --out FILE
+bin/fa-broker run [--port N]            # start (or adopt) the broker and stay in the foreground
+bin/fa-broker install-agent [--dry-run]    # opt-in keep-alive LaunchAgent (0.91.0)
+bin/fa-broker uninstall-agent [--dry-run]
+bin/fa-broker agent-status
+```
+
+- The broker binds 127.0.0.1 only and refuses any port in 4141–4190 — the band the live
+  remote-session proxies run on. State lives in
+  `${FA_BROKER_STATE_DIR:-~/.local/state/free-agents/broker}/state.json`, directory 0700 and
+  files 0600 (old loose modes are tightened on start).
+- Process control is by the recorded pid + `procStart` only — never by name or port band, so a
+  live session's proxy is unreachable by mistake. `start` refuses while a recorded broker is
+  alive and fails if the proxy dies immediately; `stop` sends SIGTERM and escalates to SIGKILL
+  after `FA_BROKER_STOP_GRACE_S` (default 5; an invalid value aborts with exit 2), keeping
+  state and exiting 1 if the proxy survived.
+- Credentials: paid routes take their key only from `FA_BROKER_HELPER` (default
+  `joyia-keyswitch-helper`); a missing or failing helper aborts `start` with exit 2 before
+  anything is written. The JoyIA key is **never in LiteLLM's environment or config** (0.90.0),
+  and helper output (keys, prompt text) is never printed or logged. Free upstreams receive
+  nothing client-supplied; the paid lane (below) forwards Default's wire but never a
+  credential-bearing header of the client.
+- **The paid lane (0.90.0)** — `bin/fa_broker_paid.py`. Paid models do not go through LiteLLM
+  any more (measured: it dropped `x-claude-code-session-id`/`x-app`, fixed the JoyIA key at
+  start so the first keyswitch flip left every paid request on a dead key, and cannot retry).
+  A `/v1/messages` front route carries them to the Default entry's gateway instead:
+  - **The wire is Default's**, except host and credential: every client header is forwarded
+    but `authorization`/`x-api-key`/cookies/`x-forwarded-*`/hop-by-hop; exactly ONE credential
+    is added, in the scheme the request arrived with; `accept-encoding` is pinned to `identity`
+    (a compressed stream would hide token usage from the ledger). The body is forwarded as
+    received and the answer streams back untouched.
+  - **The key is fetched per request** (`<helper> desktop`, cached `FA_BROKER_KEY_TTL_S`
+    seconds, default 60, range 5–300, invalid aborts `start` with exit 2): a keyswitch flip
+    reaches running Desktop sessions within the TTL, no restart, no new session. If the helper
+    fails the last good key serves for up to 10 minutes, then the broker answers 503.
+  - **Rotate and retry**: when the gateway answers 422 *"Budget has been exceeded"*, the broker
+    runs `joyia-keyswitch refused --app desktop` (refusal on stdin, 8 s limit; `FA_BROKER_KEYSWITCH`,
+    else PATH, else `~/.local/bin`) under one lock and retries **once** on the new key — Desktop
+    never sees the wall. Concurrent refusals rotate once. Everything else (keyswitch cannot rotate:
+    exit 3/4/1 or timeout, a second refusal, a non-budget 422) returns the **original answer
+    byte-identical**, so the existing StopFailure → takeover chain still works.
+  - A paid `count_tokens` goes to JoyIA and degrades to the local estimate on any failure.
+  - The ledger gains `retry` (`null` | `none` | `rotated` | `already-rotated` | `gave-up:<why>`)
+    and records usage for paid requests (read from the stream by a byte-faithful tap).
+
+  | Failure | Desktop sees | Recovery |
+  |---|---|---|
+  | broker process down | connection refused on every request of the broker entry | `fa-broker start` (no Desktop restart), or nothing to do with the keep-alive agent installed (launchd restarts it within ~10 s); rollback = re-select Default in Desktop (restarts it) |
+  | helper fails (and no key ≤ 10 min old) | 503 `paid key unavailable: credential helper failed (exit N)` | fix keyswitch; the Default entry is unaffected |
+  | keyswitch cannot rotate | the original 422 | the takeover chain |
+  | JoyIA down / 5xx | passed through unchanged | — |
+
+  Opt-in: nothing changes for Desktop until you apply the broker entry yourself (it restarts
+  Desktop once). Not yet exercised against the real gateway: that a budget refusal arrives as a
+  422 before any byte and costs nothing is *assumed* from the gateway's behaviour and is the first
+  thing the live dogfood must confirm.
+- **Keep-alive (0.91.0, opt-in)** — `fa-broker install-agent` writes the LaunchAgent
+  `com.haiggoh.free-agents.broker` (`RunAtLoad`, `KeepAlive` only on a non-zero exit, 10 s throttle)
+  and a stable runner `~/.local/state/free-agents/broker-runner.sh` that resolves the *current*
+  installed plugin at every launch, so a plugin update never strands it. It runs `fa-broker run`,
+  which starts the broker, or adopts one you already started, and exits 1 when the broker dies on
+  its own (launchd restarts it) but 0 after `fa-broker stop` (it stays stopped). It is **never
+  installed implicitly**, not by the marketplace install and not by get-haiggoh. `--dry-run`
+  writes nothing and calls no launchctl; `uninstall-agent` unloads and removes both files, and a
+  broker the agent started stops with it. Desktop cannot fall back to the Default entry by itself
+  when the broker is down (that is a Desktop setting that restarts it), so the agent narrows the
+  outage to the restart gap. Overrides: `FA_BROKER_LAUNCHAGENTS_DIR`, `FA_BROKER_LAUNCHCTL` (set
+  but invalid aborts with exit 2). A crash of LiteLLM itself still takes the paid lane down with
+  it; splitting a tiny always-up front from LiteLLM is a recorded later hardening, not done.
+- Admission: a request that does not fit a route's context window is refused with exact text —
+  never trimmed silently; `--strict-free` (default OFF) additionally refuses any unbound paid
+  request. The local `count_tokens` front fails closed: if it cannot install, the proxy does
+  not boot.
+- Route names follow Desktop's own validation (U7 probe): `claude-free-<slug>` with a
+  `labelOverride` — spaces, emoji or other shapes make Desktop mark the whole list invalid and
+  disable Apply. `render-entry` only emits valid shapes.
+- Known limits: after a broker restart only a FREE model name re-binds a session (a paid name
+  alone cannot); a free upstream answering 200 without usage is passed through as-is.
+- Restarts keep the entry working: `start` defaults to port 4135 and reuses the existing
+  `broker.key` (both are baked into a rendered entry); rotate the key by deleting
+  `broker.key` before the next start, or pick a one-off port with `--port`.
 
 ## Recent releases
 

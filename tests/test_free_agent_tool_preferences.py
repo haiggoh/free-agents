@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import pytest
 import subprocess
 import sys
 import tempfile
@@ -56,17 +57,21 @@ class LoadingTests(Base):
         order = [e["id"] for e in fat.load_preferences({})["order"]]
         # 2026-12-08 dispatch guards: nvidia-nemotron-3-ultra moved to exclusions (ri-picked-up-92
         # QC incident; user decision 2026-12-07) — the runtime ladder no longer contains it
-        self.assertEqual(order[:4], ["gemini-3.8-flash", "nvidia-mistral-large4",
-                                     "nvidia-glm-5.3-flash", "nvidia-step5-preview"])
+        self.assertEqual(order[:3], ["gemini-3.8-flash", "nvidia-glm-5.3-flash",
+                                     "nvidia-step5-preview"])
+        # nvidia-mistral-large4 left the ladder 2026-12-18: NVIDIA retired mistral-large-4
+        # (410 EOL 2026-12-15T09:00:00Z, broken-nvidia-models.json) — a retired id never
+        # stays in the ladder (same rule that removed deepseek-v4.1-flash, fe5a58f3)
+        self.assertNotIn("nvidia-mistral-large4", order)
         self.assertNotIn("nvidia-nemotron-3-ultra", order)
         self.assertIn("nvidia-nemotron-3-ultra",
                       [x["id"] for x in fat.load_preferences({}).get("exclusions", [])])
-        self.assertEqual(order[4:7], ["local-deepseek-v4-flash", "local-laguna-s", "local-kat-coder"])
+        self.assertEqual(order[3:6], ["local-deepseek-v4-flash", "local-laguna-s", "local-kat-coder"])
         # 0.62.0 C7: cross-provider dispatch entries ride at the END — derived from the shipped
         # file, never hardcoded, so removing a dead lane (openrouter-nemotron-lightning-free,
         # OpenRouter HTTP 404 model_unavailable, re-tested 2026-11-29) cannot break this pin
-        tail = fat.load_preferences({})["order"][7:]
-        self.assertEqual(order[7:], [e["id"] for e in tail])
+        tail = fat.load_preferences({})["order"][6:]
+        self.assertEqual(order[6:], [e["id"] for e in tail])
         for e in tail:
             self.assertEqual(e["kind"], "remote", e["id"])
 
@@ -456,6 +461,7 @@ class HelpTests(unittest.TestCase):
         self.assertIn("Usage", r.stdout)
         self.assertIn("FA_DISPATCH_PREFS", r.stdout)
 
+    @pytest.mark.load_sensitive  # 0.92.1 gate 2026-12-21 (load ~21): --list subprocess hit the 60 s cap; passes solo
     def test_list_shows_the_order_without_dispatching(self):
         r = subprocess.run([sys.executable, str(TOOL), "--list"], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=60,
@@ -842,3 +848,39 @@ class ThinkingPolicyTests(Base):
 
 def cmd_effort(cmd):
     return cmd[cmd.index("--reasoning-effort") + 1] if "--reasoning-effort" in cmd else None
+
+
+class AttachmentCompletenessTests(FailoverTests):
+    """obs 0125 / D12 (2026-12-11): an unreadable attachment aborts before any attempt, and a
+    truncated one is stamped in the FILE header AND in the result envelope (truncated,
+    bytes_sent, file_bytes) so a validator never reviews a partial copy as the whole file."""
+
+    def test_unreadable_attachment_aborts_before_any_dispatch(self):
+        code, tried, out, err = self.run_main(
+            {"prompt": "review", "files": [str(Path(self.tmp.name) / "nope.py")]},
+            {"r1": (True, "ok")})
+        self.assertEqual(code, 2)
+        self.assertEqual(tried, [], "no attempt may run with an unreadable attachment")
+        self.assertIn("nope.py", err)
+        self.assertIn("incomplete attachment", err)
+
+    def test_truncation_is_stamped_in_header_and_envelope(self):
+        f = Path(self.tmp.name) / "big.txt"
+        f.write_text("x" * (fat.MAX_FILE_CHARS + 5000))
+        code, tried, out, err = self.run_main({"prompt": "r", "files": [str(f)]}, {"r1": (True, "ok")})
+        self.assertEqual(code, 0)
+        self.assertIn(f"TRUNCATED: sent {fat.MAX_FILE_CHARS} of {fat.MAX_FILE_CHARS + 5000} bytes",
+                      self.prompts[0])
+        self.assertEqual(json.loads(out)["attachments"],
+                         [{"file": str(f), "truncated": True, "bytes_sent": fat.MAX_FILE_CHARS,
+                           "file_bytes": fat.MAX_FILE_CHARS + 5000}])
+        self.assertIn("TRUNCATED", err, "the caller is told on stderr too")
+
+    def test_whole_file_is_stamped_complete(self):
+        f = Path(self.tmp.name) / "small.txt"
+        f.write_text("hello\n")
+        code, tried, out, err = self.run_main({"prompt": "r", "files": [str(f)]}, {"r1": (True, "ok")})
+        self.assertEqual(code, 0)
+        self.assertNotIn("TRUNCATED", self.prompts[0])
+        self.assertEqual(json.loads(out)["attachments"],
+                         [{"file": str(f), "truncated": False, "bytes_sent": 6, "file_bytes": 6}])

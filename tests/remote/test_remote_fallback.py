@@ -165,14 +165,16 @@ check(core.get("gemini") is not None and core.get("gemini").tier == core.RENEWIN
 check(set(core.PROVIDERS) == {"gemini", "groq", "openrouter", "cloudflare",
                               "github", "cerebras", "nvidia", "mistral",
                               "zai", "siliconflow", "llm7", "kilo", "vercel",
-                              "sambanova", "modelscope", "streamlake", "huggingface"},
-      "all seventeen providers are declared from remote-registry.yaml")
+                              "sambanova", "modelscope", "streamlake", "huggingface",
+                              "extensa"},
+      "all eighteen providers are declared from remote-registry.yaml")
 check(core.get("cerebras").tier == core.PAID,
       "cerebras is classified PAID (trial exhausted: 402 on 2026-12-02; 0.69.0)")
 check(core.IMPLEMENTED == {"gemini", "nvidia", "groq", "openrouter", "cloudflare",
                            "mistral", "zai", "siliconflow", "llm7", "kilo",
-                           "vercel", "sambanova", "modelscope", "streamlake", "huggingface"},
-      "fifteen providers are implemented; github (retired) and cerebras (trial) are excluded")
+                           "vercel", "sambanova", "modelscope", "streamlake", "huggingface",
+                           "extensa"},
+      "sixteen providers are implemented; github (retired) and cerebras (trial) are excluded")
 check(core.RATE_LIMITED <= core.IMPLEMENTED and "nvidia" in core.RATE_LIMITED,
       "nvidia dispatches go through the machine-wide limiter")
 # 0.53.0: this check used to end in "or True" and could never fail (paper-only). Now it can:
@@ -513,8 +515,8 @@ check(reg.classify(402, body="") == "payment",
       "registry twin of classify(): 402 -> payment, same as remote_provider_core")
 # The registry loaded from config/remote-registry.yaml should have the same
 # provider count and tier distribution as when we verify against it directly.
-check(len(reg.PROVIDERS) == 17,
-      "registry parsed 17 providers from remote-registry.yaml")
+check(len(reg.PROVIDERS) == 18,
+      "registry parsed 18 providers from remote-registry.yaml")
 # Derived from the YAML text (an independent count), not pinned: the roster changes often.
 _yaml_aliases = sum(1 for _ln in open(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))), "config", "remote-registry.yaml"), encoding="utf-8")
@@ -533,8 +535,8 @@ check(reg.CATALOG_SCANABLE == {
     "gemini", "groq", "nvidia", "openrouter", "cloudflare",
     "mistral", "siliconflow", "llm7", "kilo", "vercel",
     "sambanova", "modelscope", "streamlake", "huggingface", "zai",
-    "cerebras"},
-      "catalog-scannable: 16 providers have a callable /models endpoint "
+    "cerebras", "extensa"},
+      "catalog-scannable: 17 providers have a callable /models endpoint "
       "(github is retired: its retired_message keeps the 410 catalog out, 0.50.2)")
 
 # Restore the ambient env (see the _saved_keys_dir note at the top).

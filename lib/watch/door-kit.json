@@ -1,0 +1,8 @@
+{
+  "source": "run-to-completion",
+  "kit": "watch",
+  "kit_version": "1.17.4",
+  "sha256": {
+    "watch-until": "cde4a2d85b8527493ce0b7feab36fd1e75609e1aedb29a888bb99721bffac2ec"
+  }
+}

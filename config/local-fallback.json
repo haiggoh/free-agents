@@ -1,0 +1,11 @@
+{
+  "member": "local:Qwen4-35B-A3B-oQ4e-mtp",
+  "model_id": "Qwen4-35B-A3B-oQ4e-mtp",
+  "display": "Qwen4 35B-A3B oQ4e (local oMLX)",
+  "provider": "local",
+  "server": { "host": "127.0.0.1", "port": 8060, "base_url": "http://127.0.0.1:8060/v1" },
+  "state_dir": "~/.local/state/free-agents/local-fallback",
+  "up_script": "bin/la-local-fallback-up.sh",
+  "ram_alias": "qwen4-35b-a3b-oq4e",
+  "log": "start.log"
+}

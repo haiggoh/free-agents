@@ -1,5 +1,1173 @@
 # Changelog
 
+## [0.96.0] — 2026-12-21 — the serve=prism lane + the race-reap guard (the stalled claim, landed)
+
+### Added — the PrismML engine's serve lane (plan M3, final third)
+
+- `serve=prism` is a legal registration pin (the PrismML llama.cpp fork — the engine half
+  shipped in 0.88.1/0.88.3 reads ternary GGUFs the vanilla engine cannot). The hotswap gains
+  the dispatch branch: the binary resolves from `LA_PRISM_SERVER`, else the newest manager
+  install, refusing with the install remedy when neither exists. The launch serves the GGUF
+  with Atomic's proven serving profile (the T5 preset: `--flash-attn auto --cont-batching
+  --parallel 2 -kvu`, `-ngl -1` for Metal) + memguard's llama KV-precision flags + `--alias`
+  for the spoof id, ending on the shared readiness tail with the holder meta the reuse
+  machinery needs. The vocabulary lists `prism` (a pin, not a generic-MLX resolver).
+
+### Fixed — the race reap fails a slow-crashing worker instead of leaking queues.Empty
+
+- The peer's 0.88.3 review found the rate-limiter reap guard flaky: under the spawn start
+  method a slow-crashing child's exitcode reads None at join time, so the old None-tolerant
+  dead-check treated it as healthy and fell through to `q.get`, which raised
+  `queues.Empty` (not the guard's AssertionError) under load. Any exitcode != 0
+  (including None) now means "did not finish and report"; a finished-but-unreported worker
+  converts `queues.Empty` into AssertionError. Red at load 22-33 with the peer's trace;
+  green after.
+
+- Tests: 17 prism checks (the vocabulary pin, the hotswap branch, the sha-before-unpack
+  transport seam, the candidate/approved selection, the extraction quirks) + the race-reap
+  planted positive (a module-level slow-exit child).
+
+## [Unreleased]
+
+## [0.94.0] — 2026-12-21 — local Qwen4 last-resort fallback with auto-start
+
+- A free session whose NVIDIA chain is exhausted now falls over to a LOCAL Qwen4 35B-A3B (oQ4e)
+  served by oMLX on 127.0.0.1:8060 — the last member of every NVIDIA session chain.
+  `config/local-fallback.json` is the single source (member id, port, base_url, state dir,
+  up-script, RAM alias). Closes the 0.89.0 re-scope item (user decisions 2026-12-18/20/21:
+  oMLX engine preferred, auto-start on first fallback, local is the last lane).
+- The server AUTO-STARTS on first fallback and is shared by every session: the proxy's pre-call
+  hook runs `bin/la-local-fallback-up.sh`, which serializes on a kernel flock, re-checks
+  /v1/models, refuses on RAM preflight, and waits for a REAL generation (`curl -f` — a 500 with
+  an empty body never counts as ready). It never restarts a running server and never stops one;
+  a FAILED start stops its own recorded pid. The lock fd is closed in the spawned server, so a
+  days-long server can never hold the fallback lock.
+- Readiness waits: 240 s to /v1/models, 300 s for the generation, under the proxy hook's 330 s
+  cap — past it, the member is skipped with a self-raised, never-booked error (L8) and the
+  session's own retry self-heals a slow first-ever load.
+- Opt-outs and probes: `LA_LOCAL_FALLBACK=off` disables the auto-start; `--check` probes
+  side-effect free; `LA_LOCAL_FALLBACK_CONFIG` overrides the config path (set but unreadable =
+  loud exit 3, never a silent fall-through).
+- Weights on disk (`~/.models/Qwen4-35B-A3B-oQ4e-mtp`, 33 GB) verified by a real Metal load:
+  cold 24.6 s, tool pass, ~41 tok/s (bench 2026-12-20); one real generation served by the spike
+  on port 8060 before this release.
+
+## [0.93.0] — 2026-12-21 — csl resume = form, gate message, gate mode
+
+> Renumbered twice for version races: peers shipped v0.92.1 (WSL CUDA bootstrap hardening + launch-guard
+> marks) at 11:58 and v0.92.2 (csl Home la-evict rows) at 15:54 while this branch sat in its gate, and
+> three further ships were in flight at 19:00 - so this release takes the next MINOR for headroom over
+> the contested patch numbers. Content unchanged apart from the number.
+
+### Fixed
+- **`csl --resume=<id>` works from the menu.** The `=` form of the forwarded claude flags
+  (`--resume=`, `--name=`, `--session-id=`, `--add-dir=`, `--worktree=`, `--from-pr=`, `--agent=`,
+  `--debug=`) was rejected as "unrecognised option" when no alias followed; only the space form
+  worked. The id after `=` now drives the same wrong-folder check as the space form.
+- **A launcher-owned flag on the menu path says why it is refused.** `csl --model x` (or
+  `--permission-mode`, `--settings`, …) now gets the shared gate's "set by the free launcher"
+  message instead of a generic "unrecognised option".
+- **`bin/fa-claude-flags.sh` is executable**, as its own `--help` / `--check` usage says (it was
+  mode 644, so running it directly failed with "Permission denied").
+
+### Tests
+- **Four timing tests are now marked `load_sensitive`**, so the ship gate (`-m 'not load_sensitive'`)
+  skips them on a loaded box: the broker port-taken race, the hotswap-timeout stop, the
+  last-moment keystroke abort and the interactive remote launch identity scrub. All four failed
+  the first 0.92.1 gate at load ~25 and failed on unchanged main too (2 of 4 and 1 of 4 on
+  reruns), so they flaked on timing rather than regressing. They still run in a direct pytest run.
+  The loadscale guard that pins memguard's marked set now expects the keystroke abort too, and
+  asserts every marked test drops from the gate's `-m 'not load_sensitive'` collection.
+- **Seven more subprocess-timing tests are marked `load_sensitive`** after the second 0.92.1 gate
+  run lost them at load ~21 while each passed solo immediately after: the conftest env-scrub
+  nested probe (120 s cap), both cloud-agent-intercept hook runs (30 s / 10 s caps), the
+  budget-wall consult timeout assert (28.5 s > the 15 s margin), the free-agent-tool `--list`
+  probe (60 s cap), the dispatch-holder server-exit wait and the swap pre-flight stub race.
+- **The gate's worker count is load-derived.** Both 0.92.1 gate runs also lost xdist workers
+  ("node down") to contention. `test_cmd` now runs 12 workers on a quiet box and 6 when loadavg1
+  is >= 10 — the same boundary the marker mechanism was built for — and a loadscale guard asserts
+  the load probe stays in `test_cmd`.
+- **Mistral Medium 2604 / Small 2603 being `paid_only` is now pinned.** 0.92.0's registry fix
+  (`b6f7b2c3`) shipped without a test. The new check reads both committed artifacts with stdlib
+  (no pyyaml needed): the generated `remote-registry.json` AND the `LA_REMOTE_AGENTS` array in
+  `config/remote-agents.sh` — the roster `bin/remote-session.sh` actually executes, and the
+  drift/parity tests that would catch a desync there both skip without pyyaml. RED-proven
+  against the pre-fix tree and against a `.sh`-only revert; both artifacts must agree on
+  `paid_only`.
+- **Pinned the `--inventory` folding contract:** `_effective_tier` returns `paid` for every row
+  of a paid provider — even a `paid_only` row — so the inventory tier cannot discriminate a row
+  tier change; the hide/label behavior of the two rows is pinned instead, with the check names
+  saying so.
+
+
+
+### Changed
+- **Qwen 4 joins the full-session ladder as the fourth fallback** (`nvidia-qwen4` after Inkling
+  2 Small): 1.2 s API tool probe and a 42 s headless session smoke with a Read-tool token round
+  trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
+  returned zero bytes across 5+ windows each, including the user's own manual launches.
+
+## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
+
+### Added
+- **csl Home can clean up model servers.** Two new rows run `la-evict.sh` from Home. `X` — "Clean up
+  orphans — stop idle model servers" runs `--orphans` (only servers no session uses; safe any time).
+  It shows the orphan count, greys out when none are left, and wakes again when a 15 s background
+  check finds new ones. `E` appears only after `X` has run once: "Free more RAM — stop 1 server,
+  sparing live sessions" (`--tier 1`). When tier 1 is held back (exit 3) the row becomes the labelled
+  "EMERGENCY — stop 1 server even if a live session is using it" (`--tier 2`), and resets to tier 1
+  after one emergency run, so it is never a double-click away. Runs happen off the UI thread; the
+  RESULT line shows as a toast. `LA_ORPHAN_POLL=0` turns the poll off (the test harness does).
+
+### Fixed
+- **The live_proxy RPM gate no longer false-fails on a loaded box.** `test_bucket_counts` measured
+  the fake upstream's hit timestamps with a 59 s hit-anchored window; a hit lags its grant by the
+  proxy's forward latency, which is sub-second on a quiet machine but unbounded under load (it
+  killed the 0.87.2 ship as "10 <= 6" and one 0.92.1 ship attempt as "7 <= 6" with proxies ready
+  in 376 s). The test now polls the limiter's own state file during the run and asserts the
+  invariant on GRANT stamps — no lag, exact invariant — cross-footed against the fake's
+  independent hit count so an under-booking limiter or a missed capture fails loudly. The
+  state file keeps only a rolling 60 s of stamps, hence the poll-and-merge. Stamp-window math
+  carries its own unit tests (`StampWindowMath`, no rig needed).
+- **Home's design pins follow the new clean-up row.** `test_home_gains_no_shortcut_in_phase_k`
+  pinned Home as exactly `cdhikloqrv` and `test_home_section_counts` pinned tools = 4 (the
+  0.48.0 layout); the user-requested row adds `x` to tools. Both pins are re-aimed at the new
+  intended surface (`cdhikloqrvx`; tools = 5) with dated comments. (The remote launch-choreography
+  tests' `load_sensitive` marking shipped in 0.92.1; this release carries no duplicate.)
+
+## [0.92.1] — 2026-12-21 — WSL CUDA bootstrap hardening (F1-F4)
+
+### Fixed
+- **The Task 7 Windows bootstrap no longer shoots past an unsupported GPU.** The driver floor
+  (580 for CUDA 13.x, 570 for 12.x) is now enforced *before* the `wsl --install` mutation, so a box
+  whose driver can never run CUDA is refused without downloading gigabytes or demanding a reboot
+  (cross-family review finding 1). The gate also moves ahead of every other side effect.
+- **`Invoke-Expression` is gone from `-CudaPackage` handling.** The parameter is validated with
+  `[ValidatePattern]` at the declaration (F4) and the install steps run as direct `wsl -u root --
+  bash -c` commands; hostile values are refused before any `wsl` call (behavioural test with six
+  hostile inputs).
+- **The default toolkit is `cuda-toolkit-13-0`.** The old 12-8 default would install a toolkit
+  Blackwell laptops (RTX 5070) cannot run (F1).
+- **A `-DryRun` with WSL missing exits 0** after printing the plan — the old exit 1 contradicted
+  the documented exit codes (F3).
+- **The prerequisite install is one root `apt-get update && apt-get install` chain.** The old `;`
+  chain masked the update's exit code (review finding 4); the receipt no longer prints literal
+  quotes around package names (finding 3); dead lines dropped (findings 7, 8).
+
+### Added
+- **Behavioural tests for the bootstrap** (`tests/test_wsl_cuda_script.py`): the real script runs
+  under pwsh with shimmed `wsl`/`nvidia-smi` that log every call — 16 tests + 6 subtests assert
+  what would be sent to WSL, including multi-GPU first-line-decides and the previously-untested
+  missing-prerequisites branch. Each new guard is mutation-checked (3 planted mutations, 3 exact
+  reds).
+
+### Changed
+- **The two session-identity launch guards join `load_sensitive`.**
+  `tests/test_session_identity_scrub.py` spawns start-path children that contend for the proxy
+  band; with ~30 sessions live both died `-9` at their 180 s timeout — verified on clean main by
+  same-day A/B (identical 2 failed/4 passed, ~363 s, on main and the fix branch). The release gate
+  now deselects them like the other launch-heavy modules (the `test_extensa_lane` precedent); they
+  still run in full-suite runs.
+
+### Not in this release (deliberately)
+The `nvcc` PATH false-negative after a toolkit install (F5 — the receipt can still say
+MISSING-INSIDE-WSL on the first run; re-running after a login shell fixes the probe), the WSL
+distro check (F6) and the tag-vs-sha upstream pin (F7), per the user's F1-F4 scoping; the UTF-16
+null-byte quirk in the cosmetic `wsl -l -q` line under Windows PowerShell 5.1.
+
+## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
+
+### Added
+- **A respawn no longer erases a proxy's log history.** Every proxy start truncated
+  `proxy-<port>.log`, so a `--swap-model` destroyed the evidence of what the old session did (the
+  2026-12-18 "extra 429s?" check found only part of the window). The old log is now appended to
+  `proxy-<port>.log.1` first, capped at the last 20000 lines. The live log still starts fresh: the
+  0.88.2 swap health check reads "only startup lines" off it.
+- **The rate limiter keeps a 429 history.** Every `note_429` (both limiter classes, both kinds)
+  appends one JSON line to `<state>.429.jsonl` (time, kind, model, pause, window, owner), rotated to
+  `.1` past 1 MB. A log failure never touches the 429 path. Answers "what 429d between X and Y".
+- **`--swap-model` relabels the session.** On a successful swap it writes the new model's readable
+  name to `proxy-<port>.label`; `hooks/session-title-prefix.py` prefers that over the launch model on
+  the session's next prompt, so a session rescued onto Step 5 stops being labelled "Mistral Large 4".
+  A reverted swap writes nothing (the old model still serves). Limit: a session that is already
+  running keeps the hook path it loaded, so only relaunched sessions pick the relabel up.
+
+### Not in this release (deliberately)
+The local Qwen4 last-resort tail, the dispatch-ladder order and the quiet-window tournament re-run:
+the weights are not on disk and the Metal load is unverified, and today's tournament numbers are
+congestion-shaped. The design is in the 0.89.0 plan; the OpenRouter probe found `z-ai/glm-5.3:free`
+and `nvidia/nemotron-3.5-super-vl:free` passing a tool call, a stream and 6/6 pings (no session
+trial yet).
+
+## [0.91.2] — 2026-12-20 — broker: process identity no longer depends on the caller's locale
+
+### Fixed
+- **`fa-broker status` said `stale` for a healthy broker, and `fa-broker stop` would have treated it as
+  stale** (signalling nothing and deleting its record) whenever the broker was started under launchd
+  and asked about from a shell in another locale. `proc_start` recorded `ps -o lstart=` in the
+  caller's locale (`Sun_Dec_20_…` under launchd, `So._20_Dez._…` in a German shell), so the identity
+  check never matched. `ps` is now always asked with `LC_ALL=C`. Found by the first real launchd round
+  trip of the keep-alive agent; no mocked test could show it. Tests: a fake `ps` proves the child
+  sees `LC_ALL=C` whatever the caller's locale is; the mutant that drops it is killed.
+- **`fa-broker run` could leave its broker running** when SIGTERM arrived in the short gap between
+  the broker becoming ready and `run` switching to its supervise loop (the start-phase handler raised
+  `KeyboardInterrupt` outside any `try`, so `run` died of SIGINT and nothing stopped the broker). The
+  whole start phase is now covered: an interrupt there stops a broker that came up and exits 0. Caught
+  by the 0.91.2 ship gate (1 failure in 3742, under load); a deterministic test now lands the signal
+  in that gap, and the mutant that uncovers it is killed.
+- Upgrade note: a broker recorded by an older version from a non-English shell carries a localized
+  record; restart it once (`fa-broker stop` from that same shell, then `fa-broker start`).
+
+## [0.91.1] — 2026-12-20 — retirement advice names live aliases
+
+### Fixed
+- **The GLM 5.3 (full) retirement entry no longer tells you to use Mistral Large 4**, which NVIDIA
+  retired on 2026-12-15. `config/broken-nvidia-models.json` now points at `nvidia-glm53` (Flash) and
+  `nvidia-step5-preview`. Found in the adversarial review of 0.88.2.
+- `tests/test_broken_list_advice.py` pins the rule for every entry: a retirement's "Use <alias>"
+  advice must never name another retired alias (planted-positive guard; putting the old text back
+  turns it red).
+
+## [0.91.0] — 2026-12-20 — Desktop broker: opt-in keep-alive agent
+
+### Added
+- **`fa-broker run`** — `start` in the foreground, for launchd: starts the broker or adopts a running
+  one, stays up while it lives, takes it down on SIGTERM, exits 1 when it dies on its own and 0
+  after `fa-broker stop`. It waits `FA_BROKER_STOP_GRACE_S` + 3 s before reading "dead but record
+  present" as a crash, because `stop` removes the record after the kill (a test caught this race).
+- **`fa-broker install-agent | uninstall-agent | agent-status`** (`bin/fa_broker_agent.py`, opt-in,
+  never implicit, `--dry-run` writes nothing and calls no launchctl): the LaunchAgent
+  `com.haiggoh.free-agents.broker` (`RunAtLoad`, `KeepAlive` = `SuccessfulExit false`) plus a
+  versionless runner script that resolves the current plugin per launch (numeric `sort -V`).
+  `FA_BROKER_LAUNCHAGENTS_DIR` / `FA_BROKER_LAUNCHCTL` overrides abort loudly when invalid.
+
+### Changed — session fallback ladder (landed on main by another session before this release; ships here)
+- **Inkling 2 Small joins the full-session ladder as the THIRD fallback**, below GLM 5.3 Flash and
+  Step 5 Preview, never above (user 2026-12-19: too slow to lead, worth having as a further fallback).
+  Evidence basis is one 11 s tool-call probe under a crowded limiter — single-probe, not a session
+  test; the config description carries that caveat. `tests/test_session_preferences_sync.py` pins the
+  exact placement (drop and promote mutations both go red).
+
+### Fixed
+- `pid_alive` now reaps its own dead child: a zombie still answers `kill(pid, 0)`, so a stop issued
+  by the process that spawned the broker used to report "survived SIGKILL".
+
+### Verified
+- 16 new tests (plist parsed with `plistlib`; runner resolves 0.10.0 over 0.9.0; supervisor stays
+  up, exits 1 on a SIGKILLed broker, 0 on stop and on SIGTERM, adopts a running broker); 14
+  mutants all killed; 161 broker/TLS tests green in parallel. NOT run: a real launchd round trip
+  before shipping; it is the first thing done on the installed copy. An independent review
+  (Gemini 3.8 Flash) found two real defects, both fixed with tests: SIGTERM during the broker's start
+  left the proxy it had just spawned running (handlers are now installed before the start), and a
+  fresh install did not create the state directory that holds the agent log (launchd fails the job
+  when a log's directory is missing).
+- Known limit: if something deletes `state.json` while the broker runs and the broker then crashes,
+  `run` reads that as an intentional stop and exits 0, so launchd does not restart it.
+
+## [0.90.0] — 2026-12-20 — Desktop broker: the paid lane (per-request key, rotate-and-retry)
+
+### Added — the Desktop broker's PAID LANE (opt-in; nothing changes until the broker entry is applied)
+
+The broker (0.86.0) existed but was never applied in Desktop; its paid path went through LiteLLM, which
+(measured by probe P-B1, 2026-12-20) dropped `x-claude-code-session-id`, `x-app` and two more headers of Default's
+wire, fixed the JoyIA key at process start (defect D8: after the first keyswitch flip every paid request used a
+dead key), and cannot retry. Paid models now go through the broker's own passthrough, `bin/fa_broker_paid.py`:
+
+- **Default's wire, byte-faithful.** Every client header is forwarded except credentials, host, `x-forwarded-*`
+  and hop-by-hop; exactly ONE credential is added, in the scheme the request arrived with; the body and the
+  streamed answer are untouched. `accept-encoding` is pinned to `identity` so the ledger can read token usage.
+- **The JoyIA key is fetched per request** (`FA_BROKER_KEY_TTL_S`, default 60, range 5-300, invalid aborts
+  `start`), so a keyswitch flip reaches RUNNING Desktop sessions within the TTL — no restart, no new session
+  (fixes D8). Last good key serves up to 10 minutes if the helper fails, then 503. The key is no longer in
+  LiteLLM's environment or config at all.
+- **Rotate and retry**: a 422 "Budget has been exceeded" runs `joyia-keyswitch refused --app desktop`
+  (keyswitch 0.6.1) under one lock and retries ONCE; Desktop never sees the wall. Concurrent refusals rotate once.
+  When keyswitch cannot rotate (exit 3/4/1/timeout), on a second refusal, or on a non-budget 422, the ORIGINAL
+  answer is returned byte-identical, so StopFailure -> takeover still works.
+- A paid `count_tokens` goes to JoyIA and degrades to the local estimate on any failure (Desktop asks ~60x/run).
+- Ledger: new validated `retry` field; paid rows now carry usage read from the stream by a byte-faithful tap;
+  one row per request, written when the answer is out.
+
+### Tests
+- `tests/test_fa_broker_paid.py` (29, no HTTP library: injected sender) and 7 new e2e cases in
+  `tests/test_broker_e2e.py` against a real LiteLLM and fake gateways (wire, rotation without restart, no
+  credential leak, rotate-and-retry, concurrent refusals, keyswitch exit 4, count_tokens degrade). Each e2e
+  case sets its own state (they pass serially and under xdist). 18 mutations killed (16 unit-level, 2 e2e); one equivalent mutant
+  (a refused-again 422 streamed instead of buffered) is documented in the plan log.
+- Broker suite: 136 passed (unit + e2e). `tests/test_broker_e2e.py` is `load_sensitive`: run it explicitly before a ship.
+
+### Independent security review (Gemini 3.8 Flash, out-of-family, 2026-12-20)
+Six areas checked against the code (credential leaks, key leakage, SSRF/redirects, rotate-and-retry races and
+injection, streaming resources, fall-through): four "none found", two real findings, both fixed and pinned:
+- **Upstream connection leak on a client disconnect (important).** Starlette cancels the response task and skips
+  its background callback, so the upstream response was never closed; repeated disconnects could exhaust the
+  connection pool. The byte-faithful tap now closes the upstream in its own `finally` (shielded).
+- **The first refused 422 response leaked if the key fetch raised, or the request was cancelled, while rotating
+  (nit).** It is now closed on any failure of that section.
+An earlier self-review also found that httpx's default `Accept-Encoding: gzip` would have hidden token usage from
+the ledger tap; the paid wire now pins `identity`.
+
+### Found by the ship gate (fixed before this release)
+- **TLS policy.** The repo rule "every network call goes through `fa_tls`" flagged the broker: its loopback
+  readiness probe (an unmerged-branch addition that had never met this test) is now an explicit loopback allow-list
+  entry, and the paid lane's HTTPS `httpx` client uses `fa_tls.client_context()` (truststore) like every other
+  caller. `tests/test_fa_tls_0540.py` now also scans for `httpx` clients, so the next one cannot slip past.
+- **`test_ctrl_c_during_the_readiness_wait...` depended on an ambient signal disposition.** A background job of a
+  non-interactive shell starts with SIGINT ignored, Python then never installs its Ctrl-C handler, and the test hung
+  for its 60 s timeout (it passed everywhere except the gate). The test now sets SIGINT to default for its child.
+- **A ledger test counted another test's late row** (LiteLLM writes a free request's row after the response):
+  it now waits for a quiet ledger before taking its `before` mark.
+
+### Not done / not verified
+- **Not exercised against the real JoyIA gateway or inside Desktop** (that is the attended step C6: it restarts
+  Desktop once). *Assumed* until then: a budget refusal arrives as HTTP 422 before the first byte and costs $0.
+- Ledger token usage is `null` if the gateway ever compresses despite `identity`; `served_by` for paid rows is
+  still the route name (unchanged).
+- The keep-alive LaunchAgent for the broker is not part of this release (user approved it conditionally;
+  options are written in the plan).
+
+## [0.89.0] — 2026-12-20 — launch surface: Herdr first (kit 1.19.0)
+
+### Changed — a takeover successor opens as a Herdr tab whenever Herdr is installed
+
+- **Herdr first, whatever the parent's surface** (user, 2026-12-19: "when that is not feasible, the
+  better alternative to launching a terminal window is a herdr tab"). The vendored spawn kit is
+  re-vendored from run-to-completion **1.19.0** (`door-kit vendor --kit spawn`, `door-kit check
+  --against` 0): `--surface auto` now opens a Herdr tab when `hc` is installed and its server
+  answers; Herdr missing → a Terminal window, silently; installed but not answering →
+  `FELL_BACK herdr terminal unreachable`, announced. **No parent terminal id is needed** (probe
+  P-H, 2026-12-20: `hc run --no-parent` opens a tab with `HC_TERMINAL_ID` unset, also from a
+  launchd-like `env -i`), so a takeover started by the launchd watcher gets a tab too — before, it
+  fell back to a Terminal window with `no-terminal-id`.
+- **A paid successor (keyswitch verdict `switch`, e.g. a Desktop wall) takes the same route**: it goes
+  through the one `_open_terminal_window`, so it is a Herdr tab too.
+- **`fa-takeover`'s 1000-byte launch-line guard now applies only to an explicit Terminal request.** It
+  was written when a long typed line hung Terminal. `auto` may now choose Herdr (argv, no limit),
+  and the vendored kit (>= 1.18.1) writes long terminal commands to a private script, so the guard
+  would have refused launches the kit can carry. Pinned by a test that sends a 1,500-byte line through
+  `auto`; the old guard test is split in two (the kit carries it on `auto`; an explicit Terminal
+  request, i.e. a Desktop parent with no Herdr, is still refused).
+- README "Launch surface" rewritten (it still described the pre-2026-12-16 behaviour).
+
+### Tests
+- Tests that are about the **Terminal route** (AppleScript quoting, the osascript environment scrub)
+  now model "Herdr installed but not answering" with a failing `hc` stub instead of depending on
+  whether the machine running them has Herdr. The shared driver stubs answer the kit's read-only
+  `hc server status` probe silently and still log (and fail on) any other `hc` call.
+- 4 new tests: Terminal parent + usable Herdr → herdr tab; Herdr not answering → announced Terminal
+  fallback; Herdr not installed → Terminal; a 1,500-byte launch line through `auto` is not refused.
+- Not done: `fa-takeover` notice for a keyswitch abort from a Desktop parent (plan task B4). Desktop
+  walls now answer `switch` (a paid CLI tab), so that abort path no longer applies to them.
+- Not checked by eye: that the tab appears in Herdr.app (needs a person; the dogfood step B6).
+
+## [0.88.4] — 2026-12-19 — takeover windows no longer hang on a >1024-byte launch line (spawn kit 1.18.1)
+
+### Fixed — a takeover successor now actually starts when its launch command is long
+
+- **Root cause (measured 2026-12-16):** the spawn kit typed the whole command into the new
+  Terminal window; the terminal's input line holds 1024 bytes (macOS MAX_CANON), so the
+  1061-byte takeover command was cut mid-quote and the window hung with the successor never
+  started (`launch.json` outcome `NOT_STARTED`, `verify.log` `DELIVERED: no`). 900 bytes reach
+  a fresh shell, 1100 never do.
+- **Fix (vendored from run-to-completion 1.18.1, the source of truth):** commands over 700
+  bytes are written to a private 0700 script and only a short `. '<script>'; rm -f '<script>'`
+  is typed; sourcing keeps the `cd`. An unwritable script fails with
+  `FAILED terminal trampoline-unwritable` instead of falling back to the long line.
+- **Scope:** `lib/spawn/spawn.sh` plus its `door-kit.json` manifest only — the vendored diff is
+  exactly the 16 new lines. Short commands and herdr/wezterm are unchanged.
+- **Verified:** `door-kit check --against` is clean; `tests/test_launch_remote_window.sh` 26/0.
+
+### Also in this release — picker shows NVIDIA's `vlm` chat models; session ladder drops Nemotron 3 Ultra
+
+### Fixed
+
+- **Kimi K3.1 Pro and Qwen 4 no longer vanish from the NVIDIA model list.** NVIDIA tags them
+  `model_type: "vlm"` (with `supports_tools: true`); `remote-catalog-parse.py` only accepted
+  chat-like types, so they were dropped without any error. A `vlm` row now counts as a chat
+  candidate when it says `supports_tools: true`, and an explicit `supports_tools: false` now
+  excludes a row (it used to slip through).
+
+### Changed
+
+- **Nemotron 3 Ultra is off the full-session ladder** (`config/session-preferences.json`; user
+  decision, not strong enough). The order is now GLM 5.3 Flash, then Step 5 Preview;
+  motion-pipeline's model menu follows this order.
+
+### Added — Kimi K3.1 Pro and Inkling 2 Small are listed in the picker
+
+- **Two roster entries** (`config/remote-registry.yaml` + regenerated json/sh, `config/provider-limits.json`
+  facts entry). Kimi K3.1 Pro is unqualified (two probes timed out while the shared limiter was
+  crowded: inconclusive); Inkling 2 Small answered a tool call in 11.3 s.
+
+## [0.88.3] — 2026-12-18 — PrismML hardening: the review's five Highs + mediums
+
+### Fixed — the PrismML manager no longer carries the five review findings
+
+- **A candidate release can no longer shadow the approved one** (review High #1): a
+  manifest listing a candidate release with the same build number first no longer makes
+  `install_version` fail for a version the listing offers — the first release whose
+  macos-arm64 asset is approved wins, not the first release that matches.
+- **A failed validation cleans the install** (High #2 — the wedge): validation now runs
+  inside the try that removes the target, so a venv whose binary cannot run never leaves a
+  valid-looking `.pinned-sha256` marker behind that the reuse path would then trust forever.
+- **Bundled dylib symlinks survive** (High #6) and **each member keeps its own mode** (Medium
+  #8): macOS bundles' `libggml-*.dylib → libggml.dylib` symlinks are extracted (their target
+  must stay inside the install — absolute link targets are an escape vector and are skipped),
+  and `llama-cli`/`llama-bench`/… stay executable instead of dropping to the umask default.
+- **The layout flattener tolerates macOS packaging** (High #7): `__MACOSX` metadata and a
+  leading `./` are normalized away before the single-nested-dir check; members stream instead
+  of being read whole.
+- **Interrupted downloads and unconstrained releases** (Mediums #3/#4): a truncated stream
+  (`http.client.IncompleteRead` — neither URLError nor OSError) cleans its `.part` file and
+  wraps in ManagerError; a release with no `min_core_version` is unconstrained rather than
+  dropped (the empty-gate path crashed on `int("")`); the dead `fnmatch` import removed (#16).
+- **Second review pass (Step 5 Preview, pre-ship) applied on the branch:** hardlink members
+  are now linked to the FLATTENED source in a deferred pass (the raw prefix-bearing linkname
+  made every hardlink a silent drop — llama.cpp bundles hardlink their dylibs), same-build
+  approved releases resolve newest-first by their published timestamp (list order could
+  install the older commit), and an interrupt (`BaseException`, e.g. Ctrl-C) also cleans the
+  install; 4 new tests (hardlink resolution, a 0o644 member staying non-exec, a
+  symlink-to-symlink chain, the newest-approved pick), both new guards mutation-drilled.
+- Tests: 7 new (candidate-shadows, validation-cleanup, symlinks incl. the escape guard,
+  `__MACOSX`/`./` tolerance, exec bits, truncated-read cleanup, the unconstrained gate) —
+  red-first; the candidate-pick and the cleanup mutations each turn them red; contract trio
+  green (146).
+## [0.88.2] — 2026-12-18 — Session fallover: two more 410 retirements, a swap-health fix, and the qwen4 tail
+
+### Fixed — `--swap-model` health check reads the log content, not just its mtime
+
+- A session is ALIVE only when the proxy log was written inside `LA_SWAP_HEALTHY_WINDOW` **and** the last `"POST /v1/messages?beta=true HTTP/1.1"` line answered **200**. Every proxy start truncates its own log and the swap's own probe posts to plain `/v1/messages`, so a just-swapped idle proxy (startup + probe lines only) and a dead session in a 429 retry loop both read as ALIVE and every following swap refused without `--force`; both now swap. RED-first tests; two mutations (drop the code check, drop the beta marker) each turn them red.
+- `_owner_alive` compared `_proc_start`'s C-locale output byte-for-byte against the recorded start time, while an owner record can be written from a German-locale launcher: a LIVE owner then read as dead and the port allocator reclaimed a live session's port. It now compares `_start_key` digits only — the same locale-free comparison `_is_our_proxy` already used (red on the pre-branch baseline, mutation-proved).
+
+### Changed — session roster after two more retirements, and the qwen4 tail
+
+- `google/gemma-4-31b-it` and `meta/muse-glimmer-30b`: NVIDIA answers HTTP 410 — "reached its end of life on 2026-11-24T09:00:00Z and is no longer available" (direct probes 2026-12-18 through the shared rate limiter). Entries in `config/broken-nvidia-models.json` (end_of_life) and RETIRED notes in the roster; the generated registry artifacts regenerate and pass `--check`.
+- `config/session-preferences.json` leads GLM 5.3 Flash after the Mistral Large 4 retirement (410 EOL 2026-12-15T09:00:00Z); the picker's short note for `nvidia-mistral-large4` is marked RETIRED.
+- `qwen/qwen4-35b-a3b` (roster alias `nvidia-qwen4`) joins `session_fallbacks.order` as the LAST NVIDIA member — user decision 2026-12-18, the penultimate choice before falling over to local since it is the same model but running it remotely is preferred; probed 2026-12-18 (HTTP 200 in 0.6 s), session capability unverified until the tournament. Session chains: GLM session → [step-5-preview, qwen4]; Ultra session → [glm-5.3-flash, step-5-preview, qwen4].
+- `lib/spawn` and `lib/tls` re-vendored from run-to-completion 1.17.10 — the vendored copy had drifted from upstream, which failed `.rtc/pre-flight.sh`'s door-kit check (rc=3) and turned `tests/test_rtc_hooks.sh`'s 15 subtests red.
+- Cross-family review dispatch (Step 5 Preview, avoid-family zhipu) over the branch diff: five findings, three verified false positives against the real code, one filed upstream (`lib/spawn/spawn.sh` sed guard — vendored code is never hand-edited), one applied (a stale "Mistral stays #2 for balance" clause in the dispatch-preferences evidence).
+
+### Known pre-existing, recorded rather than fixed here
+
+- `tests/test_venv_health.py`'s mlx-vlm manager reports a dead venv as `incomplete` where the test pins `broken` — red on the pre-branch baseline too; the module is `load_sensitive`-marked and the ship gate deselects it. Out of this release's scope (a manager defect, not the fallover work).
+
+## [0.88.1] — 2026-12-18 — PrismML engine manager (M3): the registry lane for ternary/quant GGUFs
+
+
+### Added — PrismML engine manager (M3): the registry lane for ternary/quant GGUFs
+
+- `PrismManager` (backend `prism`) installs PrismML (upstream `PrismML-Eng/llama.cpp`, a
+  llama.cpp fork that builds q1_0/q2_0_g64/pq2_0/ptq1_0/hadamard/vision quantizations) from the
+  Atomic registry: 10 releases verified live, ALL with sha256-pinned macos-arm64 assets. The lane
+  mirrors llama.cpp's T4 manifest contract — exact-tag asset selection, approved-only, sha256
+  verified against the manifest BEFORE anything unpacks (a mismatch refuses with nothing left
+  behind), and the pin-marker reuse contract (an unmarked directory is refused, never silently
+  "validated"). `manage-backend.py --backend prism install <version>` / `list` / `remove`.
+- Scope boundary (recorded in the plan): the ENGINE half only. The MODEL half
+  (`~/.models/Ternary-Bonsai-27B-mlx-2bit` is MLX safetensors, not a GGUF PrismML reads) and the
+  serve wiring are the next units.
+- Known duplication, documented in-code: the manifest lane is copied from `llama_cpp.py` rather
+  than extracted into a shared mixin, to avoid refactoring a shipped, reviewed manager
+  mid-release. The upgrade path (a `ManifestSourceMixin`) is written down in the module docstring.
+- Cross-family review (Gemini 3.8 Flash) held two CRITICALS, both applied on the branch: **tar
+  path traversal (zip-slip)** — a member whose post-prefix path is ABSOLUTE or carries `..` no
+  longer escapes the install directory (resolved-destination containment check), and
+  **`remove_version`** — the declared `remove` op now removes the REAL install directory
+  (`~/.local/prism/<version>`) instead of the base's default `~/.venvs/prism-<version>` path,
+  which this backend never writes (a removal that reported success while leaving the install
+  in place and listing). Five Highs (candidate-release shadowing, pin-marker-before-validate
+  poisoning, dropped dylib symlinks, `__MACOSX`/`./` flatten breakage, zero `_extract_flatten`
+  coverage) are the recorded follow-up round.
+- Tests: 7 (registration, approved-asset listing, candidate exclusion, the dry-run's pinned-asset
+  report, sha-before-unpack exercised at the TRANSPORT seam — the real `_download` runs, not a
+  mock of it — the pin-marker refusal, fork-binary validation); the sha-comparison and
+  approval-check mutations RED. Registry contracts green (13 managers; picker ops `("remove",)`).
+
+## [Unreleased] — Resume a session on a free model, and claude flag passthrough
+## [0.88.0] — 2026-12-18 — csl resume + claude flag passthrough
+
+### Added — `csl` resume flow
+
+- Direct launch takes claude flags: `csl <alias> [effort] --resume <id>` (also
+  `--continue`, `--fork-session`, `--session-id`, `-n/--name`, `--add-dir`, `-w/--worktree`,
+  `--from-pr`, `--agent`, `-d/--debug`, `--verbose`, or after a literal `--`). The flags go
+  to `claude` verbatim; the flags the launchers set themselves (`--model`, `--settings`,
+  `--permission-mode`, `--tools`, `--system-prompt(-file)`, `--append-system-prompt(-file)`,
+  `--strict-mcp-config`, `--mcp-config`, `--plugin-dir`, `--dangerously-skip-permissions`)
+  are refused with a message naming the flag, on every route through `csl`,
+  `remote-session.sh`, `local-session.sh` or `launch-claude-agent.sh` — never silently
+  overriding the free lane's spoof model id.
+- Menu launch: `csl --resume <id>` (or `--continue`) asks first, in the picker's confirm
+  idiom: *↻ Resume "<title>" · last ran on <model> @ <effort>* → Relaunch (default) /
+  Pick another model / Cancel. The last model is a hint, never a requirement — a paid,
+  retired, missing, keyless or unknown model degrades to Pick / Cancel instead of failing.
+  The resume flags apply to exactly one launch; a second pick from the same picker starts
+  a plain new session.
+- `bin/fa_resume.py`: resolves a session id (or `--continue`) into its transcript, title,
+  last model, lane and folder. A session id from another folder is refused **before the
+  menu opens**, with the folder to run `csl` from. Paid vs free is decided by the session
+  identity marker, never by `message.model` (free sessions write a `claude-*` spoof there).
+- The identity marker gains a `model_alias` field (additive, schema stays V1): from now on
+  the launcher alias is recorded directly for both lanes, so a relaunch can preselect the
+  same model. Older remote markers fall back to a unique (provider, model id) catalog
+  match; ambiguity preselects nothing.
+
+### Fixed
+
+- `bin/fa-claude-flags.sh`: a value-taking flag (e.g. `--session-id`) no longer swallows
+  the FOLLOWING flag as its value (`--resume --model x` now refuses `--model`), and bare
+  value-taking flags terminate instead of looping (found by the M1 QC review).
+
+## [0.87.3] — 2026-12-17 — mlx_vlm serve lane: vocabulary pin, promoted-venv launch, upstream's own flags
+
+### Added — the mlx_vlm serve lane: a vocabulary pin that launches a promoted lane venv
+
+- `serve=mlx_vlm` is now a legal registration pin (kept verbatim, never substituted; the generic
+  values still resolve to the machine default's MLX engine), the manager gained `promote` (writing
+  the LIVE `LA_MLX_VLM_VENV` pin through the atomic live-config writer, validated by re-loading
+  the launcher's config in a subprocess — a pin that does not load is not a pin), and
+  `local-llm-hotswap.sh` gained the `SERVE=mlx_vlm` branch: it launches the promoted venv's
+  `mlx_vlm.server` console script and ends on the shared readiness tail. An unpromoted machine
+  refuses naming the promote remedy — never a silent substitution to another backend.
+- **The lane serves with UPSTREAM'S OWN flags, not llama.cpp's.** Verified against mlx-vlm 0.8.x's
+  actual parser (`server/cli.py`): the engine is MLX-native (`--model-dir`/`--host`/`--port`, plus
+  multimodal `--stt`/`--tts`/`--embedding`/`--reranker`/`--image-model`), so neither the Atomic
+  llama-server serving profile nor memguard's llama KV-precision flags apply to this lane. The
+  test asserts their ABSENCE, so a future copy-paste from the llama branch fails loudly instead
+  of dying at the server's arg parse.
+- Tests: 5 vocab assertions in the resolution suite (red first — the loader refused
+  `serve='mlx_vlm', which is not a backend`); 4 promote tests; 15 branch checks incl. a
+  position-bound refusal-exit assertion (a generic grep passed a mutation that deleted it).
+  Picker ops table and registry contracts green (151).
+- Cross-family review (Gemini 3.8 Flash) held two Criticals, all actionable findings applied:
+  **the double-bin** (promote wrote the venv's `bin/` while the branch read `$PIN/bin/…` → a
+  permanent `/bin/bin/` — the lane could never launch on a promoted machine; the pin is now the
+  venv ROOT and the drill reverts it red); **the model id** (upstream serves a custom dir under its
+  RESOLVED PATH — verified in `model_discovery.py` — so the readiness/warmup/dispatch ids are the
+  dir, not the registry alias, which would have 400'd and burned the 480 s readiness wait); the
+  branch now passes the shared binary-health gate (a broken interpreter passes `[ -x ]` and then
+  blocks), writes the holder meta the reuse/reclamation machinery needs (otherwise every invocation
+  spawns a redundant process), and enumerates the lane in the weight-format gate and the reuse
+  check; `repair` is a declared op (the remedy the branch prints must exist) and the lane keeps its
+  one venv (`KEEP_ONE_BACKENDS`/`REMOVE_KEEPS_ONE`) so a promoted version cannot be removed out
+  from under the pin; a non-default KV setting is warned, never silent.
+- Tests: 23 branch checks (incl. the bin/bin/ absence, the health gate, MODEL_DIR ids, the meta
+  block, the KV advisory, the two enumeration cases); 5 promote tests (the ROOT pin, the
+  loader-validator, the unhealthy-binary refusal, REMOVE_KEEPS_ONE); resolution suite 44.
+- Known-untested: a live launch against a real promoted venv (no mlx-vlm install exists on this
+  machine yet) — the branch is gated to the shared readiness machinery and the promoted-pin
+  contract.
+
+## [0.87.2] — 2026-12-17 — mlx-vlm manager (M1-alt): the pip route the license gate selected
+
+### Added — mlx-vlm manager (M1-alt): a pip-based manager over upstream mlx-vlm
+
+- Registered in the three canonical places the registry contract enforces (verified by
+  tests both standalone and combined): `install/manage-backend.py`'s import list, the picker's
+  `RUNTIME_BACKENDS`/`BACKEND_VERSION_OPS` (Mac-side row, `remove` as the only per-version op —
+  promote/pin wiring arrives with the serve step), and `tests/test_cuda_managers.py`'s import
+  list (eleven → twelve managers).
+
+- `MlxVlmManager` (`install/managers/mlx_vlm.py`, backend `mlx-vlm`) installs upstream mlx-vlm
+  into a versioned venv and validates its serving module (`python -m mlx_vlm.server --help` —
+  the OpenAI/Anthropic-compatible server). Install pins `mlx-vlm==<version>` on the command
+  line and writes a receipt; a complete venv is reused, never rebuilt; a venv without the
+  package refuses with the precise diagnosis.
+- **Why the pip route (the M1 license gate, checked 2026-12-17 against GitHub + PyPI APIs):**
+  Atomic Chat's PyInstaller bundle is NOT redistributable — `atomic-chat-conf` is public but
+  license-less (`license: None`, no LICENSE assets on either mlxvlm release), so its wrapper is
+  all-rights-reserved. The base project resolved to upstream mlx-vlm (MIT,
+  `Neywa-Labs/mlx-vlm`), which is the plan's M1-alt route; the bundle stays a non-shipping
+  reference channel.
+- Known-untested surface, by design: the real PyPI install smoke (the install path
+  pattern-matches the vllm-mlx precedent) and the `serve=mlx_vlm` config-vocabulary wiring +
+  promote-pins — both recorded as the next unit in the plan.
+- Cross-family review (Gemini 3.8 Flash) held one Critical and applied all actionable findings:
+  a failed pip install now CLEANS its half-built venv (the reuse path would otherwise refuse
+  forever — the wedged venv); only COMPLETE venvs list as installed, judged on the
+  `mlx_vlm.server` console script (the wheel installs no `bin/mlx-vlm`); non-Apple-Silicon
+  hosts refuse before any venv is created (dry-run stays informational); broken symlinks
+  refuse with the remedy; receipts carry backend/version/method/installed_at and self-heal on
+  reuse; `refresh_deps=True` forces the pinned version instead of being ignored; validation
+  failures surface the captured stderr.
+- Tests: 18 — incl. the wedged-venv cleanup, the state filter (incomplete/broken venvs never
+  listed), the platform gate, the forced reinstall, receipt schema, and stderr-naming
+  validation failures. Red first; cleanup-removal, filter-removal and gate-removal mutations
+  RED.
+
+## [0.87.1] — 2026-12-17 — csl menu suite: hermetic picker-venv gate + the 0.75.1 shown-by-default contract
+
+### Fixed — the csl menu suite was red outside venv-equipped environments, and 7 filter checks still tested the pre-0.75.1 contract
+
+- The runtime gate (3a957ac7) requires a picker venv; the suite's sandboxed HOME has none and
+  `LA_PICKER_VENV` was neither provided nor scrubbed, so bare `csl` and `csl remote` bailed with
+  "free-agents needs: picker" before dispatching (2 checks). The suite now provisions a stub
+  picker venv in its sandbox and exports `LA_PICKER_VENV`, so a caller's environment can no
+  longer decide the result.
+- 0.75.1 (309a9b1b) flipped the local-capable filter default to SHOWN; the suite still expected
+  HIDDEN (7 checks). Re-derived: the default-state checks assert SHOWN, the child-env check
+  inverted to `CSL_LOCAL_CAPABLE=0` (the only non-vacuous direction once the default shows the
+  classified model), and the section-8 `--dry-run` picks swapped to the new roster order.
+- Three "after f" checks had gone silently vacuous: a captured menu session contains every
+  render, and with SHOWN-by-default they matched the pre-toggle render. They now assert the
+  filtered render's unique count and label plus the exit nav token (`LOCAL_CAPABLE=0`).
+- Adds an `l`-toggle witness (the menu advertises both `f` and `l` for the same toggle) and
+  records the stub's probe-fidelity limit.
+- 78 → 79 checks; red 9 → green 0; mutation-drilled both directions (broken stub → exactly the
+  2 gate checks red; flipped default → exactly the 6 default-state checks red).
+
+## [0.87.0] — 2026-12-17 — extensa CUDA engine: cuda-extensa backend, hotswap branch, Qwen4 catalog pin (experimental)
+
+### Added — `cuda-extensa`: the extensa engine as a fifth CUDA backend (Linux only, experimental)
+
+- `install/managers/_cuda.py` `CudaExtensaManager`: builds extensa `v0.7.0` from source
+  (`configure.py --models=qwen4_moe`, `ninja`), probes ninja/g++/pkg-config/liburing/libpcre2-8
+  BEFORE any clone and names the apt packages, smoke-tests with `extensa-test`, and refuses on
+  non-Linux (a `--dry-run` still plans). `install-backend.sh --backend cuda-extensa
+  [--extensa-version V]`; the installer's CUDA call is fixed to verb-first.
+- `config/config-lib.sh`: `serve=extensa` (pin-only, never in the MLX set) and the
+  `LA_EXTENSA_BIN` override/discovery.
+- `bin/local-llm-hotswap.sh` extensa branch: refuses with a named reason on a missing binary, a
+  non-`qwen4_moe` checkpoint, or a missing DFlash drafter (`LA_EXTENSA_DFLASH_DIR`, default
+  `<model>-dflash2`; `LA_EXTENSA_NO_DFLASH=1` opts out); serves on 127.0.0.1 with the spoofed
+  model name and joins the reuse-by-meta path.
+- Catalog: `extensa-qwen4-35b` (`RadixArk/Qwen4-35B-A3B-NVFP4`, 44 GB) and its download-only
+  drafter `extensa-qwen4-35b-dflash2`. Neither appears in the Mac picker (`csl --inventory`
+  lists rapid/vllm/omlx only). `docs/CUDA.md` documents the backend.
+- Not yet measured on hardware: speed figures are upstream's README, not ours.
+## [0.86.4] — 2026-12-17 — Atomic's llama-server serving profile as the hotswap default
+
+### Added — Atomic Chat's proven llama-server serving profile (T5)
+
+- Both llama-server launch sites (CUDA Tier B and Tier C) now serve with Atomic's proven
+  profile `--flash-attn auto --cont-batching --parallel 2 -kvu` (plan 2026-12-14 T5; `-kvu` was
+  flag-diff-verified upstream, the rest are long-standing llama.cpp flags, and the full line is
+  smoke-proven on brew 1.2.0 build 13368 with a real 35B GGUF). Each launch filters the preset
+  to the launched binary's OWN `--help` vocabulary — an absent flag is dropped with a loud
+  warning, never a parse failure. free-agents' smarter parts keep governing: the dynamic -ngl
+  heuristic stays (a fixed `-ngl -1` OOMs the ≤8 GB tier), memguard's KV flags append after the
+  preset so machine RAM protection wins. `--reasoning-budget` and `--n-predict` are
+  deliberately NOT defaulted (presence-only evidence; n_predict's `-1` default already tracks
+  `-c`, and pinning a literal would silently cap completions if a tier raises it) — opt in via
+  `LA_LLAMA_PRESET_FLAGS`, which replaces the default wholesale and passes through unfiltered.
+- **Fixed en route:** llama.cpp 1.2.x (brew build 13368) rejects bare `--mlock` at arg parse —
+  the Tier-B launch could not start on current brew at all. The probe now picks the build's
+  own form: `--load-mode mlock` on 1.2.x, bare `--mlock` on the older managed b-build lane, a
+  loud warning when a build advertises neither.
+- Tests: 24 static/position checks incl. the probe's decision table executed against four stub
+  binaries (1.2.x-style, b13171-style, no-mlock, no-kvu) and a real bash-3.2 execution proof of
+  the set -u-safe empty-array expansion (red first; override-deletion and bare-expansion
+  mutations RED; sibling hotswap suites green).
+
+## [0.86.3] — 2026-12-17 — llama.cpp manifest sha256 pin; rate-limiter race control made load-proof
+
+### Fixed — `LA_LLAMACPP_SOURCE=manifest` no longer "validates" a directory it did not install
+
+- Found in review of 0.85.0: the manifest lane returned `validated` for ANY existing
+  `~/.local/llama-cpp/<version>` without re-checking what produced it, so a github-lane
+  directory (ggml-org bytes, a different sha256 than the Atomic mirror's) or a hand-made one
+  counted as the byte-parity install (probe: a shell stub printing "not the pinned bytes"
+  passed).
+- A verified manifest unpack now writes `.pinned-sha256` into the install directory. An
+  existing directory is accepted only when that marker equals the manifest's current pin;
+  no marker, or a different pin, aborts with `ManagerError` naming the directory, the pin
+  expected and the one found, and the remedy (remove it and re-run).
+- **Upgrade note:** a manifest-lane install made by 0.85.0 or later has no marker and is
+  refused once until its directory is removed and re-installed.
+
+### Fixed — the rate-limiter race control no longer false-fails under gate load
+
+- The 0.86.2 ship gate failed on `test_mutation_without_lock_overspends` with "24 not
+  greater than 40": under gate load the unlocked race manifested as a torn state write (a
+  longer document's tail left behind a shorter one), the L2 fail-safe wrote an active
+  cooldown, and grants stalled BELOW the limit — while the negative control only accepted
+  the overspend manifestation. Second historical bite (2026-12-05: "40 not greater than 40").
+- The harness now reports the L2 fail-safe per worker, and the workers replay the gate's
+  torn-tail artifact deterministically (only-unlocked by construction); the acceptance
+  takes overspend OR a torn-state fail-safe, still rejecting exactly-40-with-intact-state
+  — the one outcome that proves nothing. Mutation-checked both ways.
+- An adversarial cross-family review (Step 5 Preview) found no hole in the widened
+  acceptance; its suite-hang finding — a worker dying before reporting hung `q.get()`
+  forever — is fixed here too (bounded reap + exitcode check), as is the unreadable- and
+  empty-pin-marker handling in the manifest lane.
+- Pre-existing on main: neither the test nor `bin/rate_limiter.py` is touched by the
+  llama.cpp work this release otherwise carries.
+- Tests: 76 in `tests/test_rate_limiter.py` (a deterministic torn-tail scenario + a
+  race-free rejection control are new); both new guards turn RED under their mutations.
+
+### Fixed — the auto-takeover launch line fits the tty on any repo layout
+
+- The second 0.86.3 gate run failed on `test_prompt_names_project_branch_title`
+  ("launch line is 1042 bytes > 1000"): the typed Terminal line's length tracks
+  environment paths — the launcher/handoff stub paths, the repo/worktree location, and the
+  live route alias — and this branch's longer gate-worktree name pushed the fixture over
+  the 0.86.1 guard. The guard was right to refuse; the templates were too verbose for the
+  margin a real layout leaves.
+- The auto prompt templates are tightened (~60 bytes: the standing-rules sentence and the
+  watcher-arm sentence) with every load-bearing part kept — the project/branch/title head,
+  the handoff path, the arm command, and the asserted "start your lineage inbox watcher
+  with run_in_background" phrase. Measured on the failing layout: 1042 → ~982. Pathological
+  layouts still refuse loudly; the 0.86.1 incident test still passes.
+
+## [0.86.2] — 2026-12-17 — verify-source lookup is bounded and newest-first
+
+### Fixed — `fa_lineage.py verify-source` could hang for minutes on a short session id
+
+- A stand-down notice carries only the 8-character source id, so `verify-source` resolved it
+  with a glob over every `~/.claude/projects/*/` directory. That tree had grown to 7,492
+  directories (7,344 of them empty `remember-summarizer-cwd-*` project dirs left behind by the
+  remember plugin's summarizer runs): 1.4 s warm, 14.6 s cold, and over 60 s under load — a
+  stand-down check that can hang defeats its purpose.
+- The scan now visits project directories newest-first and gives up at
+  `FA_VERIFY_SOURCE_SCAN_S` (default 5 s). A timed-out scan reads `SOURCE-UNKNOWN`, which
+  already means "do NOT stand down on this notice alone". A set-but-invalid
+  `FA_VERIFY_SOURCE_SCAN_S` is reported in that `SOURCE-UNKNOWN` line, never ignored. Exact
+  full-id lookups are unchanged.
+- Verified: on the real tree an 8-character `verify-source` takes about 0.1 s; 3 new tests
+  (budget, newest-first order, invalid budget) fail on the old code or under a one-line
+  mutation of each guard; 175 lineage/takeover tests pass.
+- Not fixed here: the remember plugin still creates one empty project dir per summarizer run
+  (about 500-900 a day); a one-off cleanup removed the existing 7,344.
+
+## [0.86.1] — 2026-12-17 — Takeover launch line fits the tty's 1024-byte limit
+
+### Fixed — every auto-takeover window hung on an open quote
+
+- macOS terminals truncate a typed line at 1024 bytes (`MAX_CANON`). 0.85.2's longer
+  `ARM_SENTENCE` pushed the auto-successor launch line past that, so the line was cut mid-quote
+  and the new window sat waiting for a closing `'`. The `verify-source` clause is dropped from
+  the launch prompt (`standdown_text` already delivers it with the stand-down itself).
+- `_open_terminal_window` now raises a loud `RuntimeError` when the typed line would exceed
+  `TTY_LINE_MAX` (1000 bytes) instead of opening a window that hangs; Herdr launches pass argv
+  and are exempt.
+- Tests: the incident's exact line (1020 chars) must fit; an overlong line must raise.
+
+## [0.86.0] — 2026-12-16 — Desktop broker: a second configLibrary entry routing claude-* through a local LiteLLM broker
+
+### Added — `bin/fa-broker`: a local broker behind a second Desktop configLibrary entry
+
+- `bin/fa-broker` (`start [--port N] [--strict-free]`, `stop`, `status`,
+  `render-entry --out FILE`): a broker bound to 127.0.0.1 with a fixed default port 4135
+  (outside the 4141–4190 live-session proxy band; `--port 0` picks ephemeral). Process control
+  by recorded pid + `procStart` only; `stop` escalates SIGTERM→SIGKILL after
+  `FA_BROKER_STOP_GRACE_S` (default 5); state private (0700 dir, 0600 files). `start` reuses an
+  existing `broker.key` and keeps the fixed port, so an installed entry keeps working across
+  restarts (rotation = delete `broker.key`).
+- Strict-free admission (default OFF; `--strict-free` refuses unbound paid), context-fit
+  refusal with exact text (never silent trim), `count_tokens` answered locally (one Desktop
+  request fires ~60 — U7 probe), and the local front fails closed (install failure aborts the
+  proxy boot).
+- Credential hygiene: paid routes take their key only from `FA_BROKER_HELPER`
+  (`joyia-keyswitch-helper` by default); a missing or failing helper aborts start before
+  anything is written; inbound `Authorization` and client headers are never forwarded upstream;
+  helper output (keys, prompt text) is never printed or logged.
+- Per-request ledger rows written AFTER the upstream answered — real status + usage tokens;
+  refusals ledgered immediately; one row per request, order-independent.
+- `render-entry` emits the additive configLibrary entry (route names `claude-free-<slug>` +
+  `labelOverride` — Desktop rejects any other shape, U7 probe; the Default entry is never
+  modified; rollback = re-select Default; `appliedId` untouched until the user applies).
+- README gained a "Desktop broker" section; `tests/test_readme_drift.py` now enforces
+  hyphenated subcommands and asserts instead of returning booleans (it was vacuous under the
+  suite).
+- Verified: 49 unit tests + real-LiteLLM e2e 20/20, every guard mutation-proven RED; two
+  out-of-family reviews (Gemini 3.8 Flash) — findings fixed or rejected with reasons. Known
+  limits: after a restart only a FREE model name re-binds a session; a free upstream answering
+  200 without usage is passed through as-is.
+## [0.85.3] — 2026-12-16 — takeover fallback opens Herdr tabs; stand-downs verify the source tail
+
+### Changed — desktop-parent takeover fallback (`bin/fa-takeover`)
+
+- A takeover of a desktop-app session cannot launch inside the desktop app (the draft rung is
+  K5b), so it fell back to a Terminal window. When **Herdr is detectable on the device** (the
+  `hc` CLI via `FA_HC_BIN`, `PATH`, or `~/.local/bin/hc`) the fallback now opens a **Herdr tab**
+  instead (user 2026-12-16). Terminal stays the default when Herdr is absent — not every user
+  has it — and a set-but-broken `FA_HC_BIN` reports and takes Terminal rather than letting the
+  spawn kit abort with nothing opened. Same-surface rules unchanged (terminal→terminal,
+  herdr→herdr via the manifest).
+
+### Added — stand-down staleness check (`bin/fa_lineage.py`)
+
+- `fa_lineage.py verify-source <source-sid>`: a stand-down is only good while its source can
+  still act. It reads the source transcript **tail** via `fa_transcript.recovered_after_wall`:
+  a trailing budget wall with no real reply after it reports `SOURCE-WALLED … STALE: YOU are
+  the driver again`; recovered/never-walled reports `SOURCE-ACTIVE`; anything inconclusive
+  reports `SOURCE-UNKNOWN` (never stand down on that alone). Resolves 8-char ids, never raises.
+- Every journalled stand-down (`standdown_text`) and every takeover launch prompt
+  (`ARM_SENTENCE`) now names the check — covering the **peer-message** stand-downs that never
+  touch the journal (and that the `driver_stalled` dead-man therefore cannot rescue).
+- Incident 2026-12-16 (mp-0-12-tui): a revived source sent a stand-down, then budget-walled
+  again; the successor verified the user's pick mid-transcript but never read the tail, where
+  the second wall sat 2 h later, so it accepted a stale stand-down. `verify-source` replayed
+  on that transcript reports `SOURCE-WALLED` as designed.
+
+### Tests
+
+- 2 RED-first fallback tests + 3 pins (incl. a hermeticity PATH pin: `hc` exists on dev
+  machines, so the no-Herdr route must not depend on it) + a threading pin; mutants M1/M2/M4
+  verified RED (M4 shows the real harm: `FELL_BACK herdr terminal stale-terminal-id`).
+- 6 RED-first verify-source tests + a prompt pin; mutants M-S1 (always-active = the incident
+  failure) and M-S2 verified RED; 97 + 105 consumer/lineage tests pass.
+
+## [0.85.2] — 2026-12-16 — Extensa CUDA engine as a self-hosted remote lane
+
+### Added — Phase 1 of the extensa plan (`docs/superpowers/plans/2026-12-15-extensa-cuda-backend.md`)
+
+- **Version note:** shipped as 0.85.2 — a parallel main-line session published 0.85.0 (llama.cpp
+  pinned-manifest, 12:47 CET) and 0.85.1 (holder-test hardening, 15:08 CET) the same day while
+  this branch carried its own bumps; published tags are immutable, so this release skips past
+  both. Both of their mains are merged into this branch before shipping.
+- **New provider `extensa`** in `config/remote-registry.yaml` (tier `local`): a self-hosted
+  [extensa](https://github.com/dialectmaterial/extensa) server (upstream v0.7.0 — a CUDA inference
+  engine for Qwen4-35B-A3B with its DFlash2 drafter; Linux/WSL2) at its default
+  `http://127.0.0.1:8087/v1`. A remote CUDA box is reached over an SSH tunnel
+  (`ssh -L 8087:127.0.0.1:8087 HOST`), which keeps the bearer key off plain-http LAN. No
+  `anthropic_base` — the generator accepts `https://` only and extensa serves plain http — so the
+  lane routes through LiteLLM's chat path.
+- **Lane alias `extensa-qwen4-35b`** (model id `extensa-qwen4`) and the provider-level `extensa`
+  "choose model" roster row, in the roster and
+  `config/dispatch-preferences.json`, deliberately last: a self-hosted lane never leads a default
+  ladder. `smoke_tested: false`; the lane is tried only with `FA_DISPATCH_INCLUDE_UNTESTED=1` and
+  the `~/.api_keys/extensa` credential — skipped even when a key file exists without the opt-in.
+  An unreachable host fails over within the caller cap; a hung tunnel is cut by the stall timer
+  (both pinned).
+- **Hand-wired routing surfaces** the YAML does not drive (found by following a recent provider
+  through the repo): `bin/remote_provider_registry.py` `IMPLEMENTED`, `bin/remote-keys.sh` provider
+  spec + `ALL_PROVIDERS` (`EXTENSA_API_KEY`), picker display name, roster row, and the
+  `config/provider-limits.json` model-facts rows for both extensa aliases (context `null` — the
+  server's `--ctx` is the owner's choice; the SELECT alias's facts row was added after the gate
+  caught its absence). Generated artifacts (`config/remote-registry.json`,
+  `bin/remote-provider-registry.sh`) were rebuilt with `bin/remote-registry-generate.py --write`,
+  never hand-edited.
+- **Tests, red-first:** new `tests/test_extensa_provider.py` (yaml declares a local self-hosted
+  provider; generated bash routes the chat path; generated files not stale; `IMPLEMENTED` gate;
+  key lookup) and `tests/test_extensa_lane.py` (roster row survives bash sourcing; picker label;
+  `--list` shows the lane but never tries it by default; last + opt-in; unreachable host fails over
+  within the cap; fast conn-failure; hung-tunnel stall cut). Provider-roster pins in
+  `tests/remote/test_remote_fallback.py` and `tests/test_remote_session.py` updated: 18 providers,
+  17 catalog-scannable, `extensa` in both sets. The provider-level sweeps caught one real gap the
+  targeted tests never showed — the missing provider-level SELECT entry (10 subfails at HEAD,
+  serially reproducible) — fixed before release; both key surfaces mutation-checked RED
+  (generator refuses a missing `key_env`; scheme drift caught by assertion).
+- **Docs:** `docs/remote-session/README.md` — pointing at your own CUDA box (SSH tunnel,
+  `--api-key-file`, credential file).
+- **Honest claims:** upstream's speed figures (137–166 tok/s decode, 11–13× vs llama.cpp, one RTX
+  5060 laptop) are per the upstream README, **not measured here** — the hardware receipt is Task 7
+  of the plan; `smoke_tested` stays `false` until it exists. Phase 2 (installable `cuda-extensa`
+  backend, 0.86.0) is planned, not in this release.
+
+## [0.85.1] — 2026-12-16 — holder tests wait for readiness instead of fixed sleeps
+
+### Fixed — two load-sensitive shell tests (test-only, no product change)
+
+- `tests/test_hotswap_holders.sh`: the fresh-start meta-pid check slept a fixed 0.5s before the
+  script under test looked for the listener, so under load it ran before `http.server` had bound
+  and the meta pid stayed at the fixture's `999999`. It now polls `lsof` (bounded 10s).
+- `tests/test_launcher_holders.sh`: the SIGHUP case sent `HUP` a fixed 1.5s after starting the
+  harness; under load the harness had not yet installed its trap, so the server survived
+  ("server stopped after SIGHUP"). The harness now drops a ready marker after the holder block and
+  the test waits for it (bounded 15s).
+- Verified: with the server / harness delayed 2s / 3s the old tests failed 16/1 and 4/2; the fixed
+  tests pass 17/0 and 6/0. Both had failed intermittently in the 0.84.4 release gate at load 26-56.
+
+## [0.85.0] — 2026-12-16 — pinned-manifest mode: sha256-pinned Atomic mirror lane for llama.cpp
+
+### Added — llama.cpp pinned-manifest lane (`install/managers/llama_cpp.py`)
+
+- `LA_LLAMACPP_SOURCE=manifest` switches version listing AND install to Atomic Chat's public
+  registry (`backends/llamacpp-upstream-releases.json`), for byte-parity with the binary Atomic
+  Chat actually serves. Registry facts verified live 2026-12-16: 14 b-builds, `min_core_version`
+  gates 0.0.0–0.25.5, per-asset sha256 + `validation` in {approved, candidate}; a mirror asset
+  URL is `download_base/<tag>/<asset-name>` (HEAD-verified against the real b13171 asset).
+- Only the release's **exact-name** macOS-ARM64 asset installs, and only when it is
+  `validation: "approved"` and sha256-pinned — `candidate` assets, stray pattern-match assets
+  from another build, and unpinned entries fail closed, in both the listing and the installer.
+- The download is sha256-verified **before** unpack (hex compare case-insensitive); any failure —
+  download, sha mismatch, unpack, or wrong archive layout — removes the target dir, so no run can
+  leave the half-installed state that `install_version` treats as "already installed".
+- The manifest lane bypasses the Homebrew shortcut by design (byte-parity is the point), and
+  `validate_environment`/`target_for`/`effective_version` are lane-aware, so the shipped CLI's
+  `--dry-run` plans the unpack target and requested build instead of brew's version and prefix.
+- `min_core_version` gating is an explicit parameter (`get_manifest_versions(core_version=...)`),
+  default none: free-agents is not an Atomic Chat core — the per-pin flag-diff (plan 2026-12-14
+  §1) is the compatibility evidence. A caller that models a core gets fail-closed filtering with
+  zero-padded comparison (0.24 satisfies a 0.24.0 gate).
+- An unknown `LA_LLAMACPP_SOURCE` value aborts naming it — never a silent fallthrough to the
+  GitHub lane.
+
+### Fixed — review findings (cross-family dispatch: Gemini 3.8 Flash, 7 findings, all verified)
+
+- In manifest mode, validation described brew's binary when brew had llama.cpp (the brew-first
+  preference now suspends for this lane); a wrong-layout extract left a poisoned target (the
+  flatten/chmod tail moved inside the cleanup `try`, inherited fix for the ggml path too); a
+  stray approved pattern-match asset could substitute for a `candidate` exact-name build asset;
+  an invalid `core_version` could pass silently when every release was skipped before the check;
+  tuple comparison hid a satisfied gate (`(0,25,0) > (0,25)`); the sha256 compare was
+  case-sensitive; the brew-bypass test did not pin the validated path.
+
+### Tests
+
+- 41 tests in `tests/test_llama_cpp_manager.py` (was 25), RED-first; 11/11 new guards
+  mutation-checked RED by an 11-mutation drill; related suites 104 passed / 2 pre-existing
+  skips. The mutation drill itself caught a stale-`__pycache__` false "still green" and is now
+  hermetic (clears bytecode + prints the on-disk mutated line as a receipt).
+
+## [0.84.4] — 2026-12-15 — llama.cpp installer tracks current ggml-org asset naming
+
+### Fixed — llama.cpp GitHub install path (`install/managers/llama_cpp.py`)
+
+- Asset pattern is now `llama-b{N}-bin-macos-arm64.tar.gz` (ggml-org renamed it from `llama-b*-macos-arm64.zip`);
+  the download is a `.tar.gz` and the nested `llama-bN/` directory is flattened so `llama-server` lands at `target/llama-server`.
+- `b`-tag builds are `prerelease: true` upstream, so the old prerelease filter hid every installable build; `b` tags are no longer filtered out.
+- `install_version("b5000")` no longer requests the tag `bb5000`; `v`-prefixed versions parse.
+- `DEFAULT_VERSION` moves from the stale `b5000` to `b13171`.
+- Verified against the real release 2026-12-15: tag `b13171` (prerelease, published 2026-12-11) ships exactly
+  `llama-b13171-bin-macos-arm64.tar.gz` (17,281,988 bytes), and the downloaded tarball's single top-level
+  `llama-b13171/` with `llama-server` at its root is what the flattening logic expects. A full install into a
+  target dir is still not run — the Homebrew route takes priority on this machine.
+- Red-first review fixes (out-of-family validator): the release listing filters on the same
+  `PLATFORM_ASSET_PATTERN` as the installer, so an old `.zip`-named or assetless release can no longer be
+  advertised as available and then fail at install; the exact `llama-b{N}-bin-macos-arm64.tar.gz` asset is
+  preferred over any other pattern match; a failed download/extract removes the partial target dir instead of
+  poisoning every later install and no longer leaks the temp tarball; an unknown tag raises `ManagerError`
+  naming it (with the `v`-tags-carry-no-binaries caveat) rather than a raw HTTP traceback.
+
+## [0.84.3] — 2026-12-15 — thinking comes from the `j` toggle only; picker knob reads the row's value
+
+### Fixed
+
+- **remote-session.sh:** `_resolve_thinking` no longer seeds thinking ON from a
+  `-thinking` alias suffix. Those roster rows were removed by the 2026-11-02
+  one-entry-per-model dedupe (the `j` toggle owns the mode), so the string match was
+  dead legacy that could silently re-enable thinking for any alias named that way.
+  Resolution is now override → capability table; the stale notices/comments are
+  rewritten. The local lane keeps its suffix rule (its `-thinking` aliases are real
+  data). History-checked against CHANGELOG 0.44.0 (the toggle design) and the 0.50.8
+  dedupe rationale before changing. Pinned red-first; 171 tests pass on the full
+  remote-session suite + launcher smoke.
+- **session picker:** a binary toggle row's knob is now derived from the row's
+  structured value (`Action.value`, filled by `setting()`), not from re-parsing the
+  label text — the auto-launch row's "(agent: loaded)" suffix contains ": " and made
+  the last-colon split misread the value, so the knob showed OFF while the label said
+  ON (reproduced with a pilot test, red before / green after). Any future row with a
+  colon-bearing suffix can no longer desync the knob.
+
+### Chore
+
+- `.gitignore`: ignore `graphify-out/` (a graphify run with the scan root as cache
+  root wrote a 2.4 MB cache dir inside the repo, untracked and unignored).
+
+## [0.84.2] — 2026-12-15 — dedupe the hosted code-insights copy findings (zero behavior change)
+
+### Changed — the four actionable duplicate-code findings, all red-first pinned
+
+The hosted Graphify code-insights panel flagged 18 copy findings (waypoint
+`free-agents-act-on-the-code`); 11 were the generated `portable/` mirror
+(scripts/build-portable.py — expected, not debt). The four real groups:
+
+- **install/managers:** `_get_latest_package_version` (litellm/rapid-mlx/vllm-mlx)
+  and `version_key` (omlx/vllm-mlx) were copied verbatim while `BackendManager`
+  declared one abstract and lacked the other — both now live in the base; managers
+  with different tag formats keep their overrides; the dead `choose_python` stubs
+  (llama.cpp/omlx, never called for those backends) are deleted.
+- **bin/rate_limiter.py:** `acquire_grant`/`aacquire_grant` were copied between
+  SmoothTokenBucket and SlidingWindowLimiter — one `_GrantLoopMixin` now owns the
+  wait loop; `try_acquire`/receipt/release stay per class.
+- **settings generators:** `select_spinner_verbs` moved into `bin/theme_colors.py`
+  (already imported by both generators; no new bin file, the launcher-smoke fixture
+  list is unaffected).
+- **bin/remote_provider_core.py:** re-exports the registry's `Provider` instead of
+  redefining it — which also fixes the split class identity (core's copy lacked
+  the registry's `retired_message` field).
+
+Every group was pinned by a characterization test that failed before the move;
+201 targeted tests green across the touched suites; out-of-family QC (Gemini 3.8
+Flash, verdict SHIP) drove two extra pins (grant-loop execution, provider
+properties/retired_message).
+
+## [0.84.1] — 2026-12-15 — kits from rtc 1.17.7; four main test failures fixed
+
+### Changed — `lib/spawn` and `lib/door` re-vendored from run-to-completion 1.17.7
+
+- The release gate had flagged both copies stale (`door-kit check --against`: rc 3, now 0).
+  - Spawn: a terminal window opens in the parent's own terminal app (`TERM_PROGRAM` = Apple
+    Terminal, iTerm2 or WezTerm); any other value falls back to Terminal.app and says so.
+  - Door: every refusal line now starts with `needs <dependency>:`.
+- `tests/test_doors.py` pins the dependency name `Python >= 3.9`, not the kit's exact wording
+  (same fix as get-haiggoh 0.14.4 and claude-code-desktop-sync). 11/11 door tests pass.
+- `portable/` rebuilt.
+
+### Fixed — four suite failures on main
+
+- `tests/test_model_name_mode.py`: since d073f72a, the remote-session harness pins the proxy band
+  to 24141-24150, so stub proxies never take a real 4141-4190 port. The K6b golden output had been
+  recorded with the default band. The band comes from the harness, not from the model-names mode,
+  so the test now compares it as a placeholder on both sides.
+- `tests/test_sudo_in_terminal.sh`: the deployed driver opens windows through the spawn kit, which
+  needs a window id back from `osascript`. The test's stub returned none, so the driver stopped
+  before its `--verify` polling. The stub now returns an id, the other window drivers are faked,
+  and the caller's terminal identity is scrubbed. Together with no-hidden-changes 2.3.3
+  (`--help`, `--verify` in a subshell), this test passes 8/8.
+- `tests/test_manage_rapid_mlx_wrapper.py`: the smoke test pinned rapid-mlx 1.0.0, which this
+  machine no longer has. It now smokes the newest complete install the manager reports, and skips
+  with a stated reason only when there is none.
+- `tests/test_rtc_hooks.sh`: pre-flight's door-kit gate exited on the stale kits before the case
+  under test ran. It passes again with current kits and a fresh `portable/`.
+## [0.84.0] — 2026-12-14 — model-names mode: real|spoofed ids at launch and in csl (K6b)
+
+### Added — `--model-names real|spoofed` at launch, with a csl row (plan 2026-12-12-native-surface-spawning, K6b)
+
+- `remote-session.sh`/csl gain `--model-names real|spoofed` (default **real**): the
+  proxy's first entry carries the provider's real model id, so CC 2.1.346 keeps the
+  1M context window and 128k output cap that the spoofed compatibility label forfeits.
+  `spoofed` stays byte-identical to the old behaviour (golden test pins it against
+  unmodified main). Real mode also exports `CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000` on
+  routes lacking it (probe 0.2b: every id reports a 1M window on CC 2.1.346, but the
+  output cap follows the name unless the env var is set).
+- The stored setting lives in the existing session-menu state
+  (`~/.claude/free-agents/session-menu/session-menu.local.json`, key `auto_takeover`
+  family) via `bin/session_menu_state.py`, and csl's menu shows a row to toggle it.
+- **`--swap-model` in real mode keeps the running session's real id**: the swap reads
+  the live session's id from its config (same place it already reads effort/temperature)
+  and rewrites the proxy with a quoted real-id entry first, so the next request does
+  not fail (found by the independent Gemini review, fixed test-first; the spoofed path
+  is unchanged).
+
+### Verification
+
+- New tests red-first then green (`tests/test_model_name_mode.py` + golden fixtures):
+  spoofed mode byte-identical to main (golden test re-run on unmodified main, 4/4),
+  mutation proofs RED and restored cmp-identical, full gate 3266 passed / 1 failed —
+  the single failure (`test_rtc_hooks.sh`) fails identically on unmodified main
+  (stale vendored `lib/watch`, since re-vendored in 0.83.3).
+
+## [0.83.5] — 2026-12-14 — every door meets the dependency floor: one generic POSIX door, REASON/WORKS at the base floor (Python 3.9 / bash 3.2 / no Command Line Tools)
+
+Plan 2026-12-09-floor-rollout Task 7 (free-agents, the biggest instance: 125 audited doors). Measured on the pre-fix tree at the base floor: every Python door CRASHed with `env: python3: No such file or directory` (or `bash: python3: command not found` under the hooks), the sh hooks exit-0'd with no output (SILENT), and the bash-4 launchers died on `config-lib: la_load_config requires bash 4+`.
+
+### Added
+- **`bin/fa-door` — the generic floor door** (`sh bin/fa-door [--hook] <entry> [args...]`), POSIX sh, bash 3.2 safe: symlink-safe ROOT chase (readlink → `ls -l` fallback, hop cap, bare-relative join), a kit guard naming the reinstall route, `requires:`-header routing (`python>=N` → `door_need_python` with a private-uv reuse and a TTY-only pinned-uv offer once per session; `bash>=N` → re-exec under a modern bash when present, else ONE reason naming `brew install bash`). Hook mode: ONE reason once per session on stdout, exit 0 (the session never breaks, curl is never invoked); a legit no-op prints an all-clear line once per session instead of exiting SILENT. `tests/test_doors.py` (11 tests) + `tests/test_doors.sh` (one floor probe per hooks.json command, CLI and bash-4 doors, via-symlink / broken-install / bare-relative-link, floor-story guard) pin it — RED first (0/11 tests, 35 FAIL probes on the old tree) and mutation-checked (unrouting a hook, stripping a `requires:` header).
+- **Vendored door kit** `lib/door/` from run-to-completion 1.17.4 (`door-kit vendor --kit door .`), drift-gated by `bin/door-kit check .` at ship time, plus the `bin/door-kit` shim.
+
+### Changed
+- **All 25 `hooks/hooks.json` commands route through the door** (`sh "…/bin/fa-door" --hook <entry>`), one documented exception: `budget-wall-spool.sh` stays a direct fork-free `bash` invocation (StopFailure's ~100 ms teardown window is measured and pinned) and is now its own door — pure builtins plus one all-clear per session.
+- **`requires:` headers** on the 12 bash-4 internals (config store, launchers, installer scripts) and the 4 unlisted-door findings, each naming `bin/fa-door` — the door-first marker, so no 3.2 rewrite.
+- **`rtc-ship.json` declares the floors**: `python_floor: "3.9"` and `shell_floor: "3.2"` with the DOOR tests as the floor commands; the main gate also runs `python3 tests/test_doors.py`.
+- **`scripts/build-portable.py`** (TRANSFORM_VERSION 2): per-hook filtering keeps the key-free `hooks/` entries (bin/ entries and the host-only takeover feature stay dropped) with the door rewritten to `door/fa-door`; portable now ships the door + `lib/door/`.
+- **README gains `## Requirements and floor`** — the door table (needs / on the floor / root-free route) and the one-line verdict: **partial** — every door WORKS or prints ONE reason, but the bash-4 launcher family genuinely needs a modern bash, which the base floor lacks.
+
+### Fixed
+- **Dispatch ladder (waypoint `free-agent-dispatch-ladder`): a pinned `--background` dispatch is no longer silently served by an unvetted local.** `run_background()` ignored `lanes` entirely and always appended the unvetted local pool, so a pinned-but-exhausted validator dispatch fell back to an unvetted local (RED-verified against HEAD: plan `['A','B','local-…']`, rc 0). Now the pin is honoured (shared `_lanes_error()` validation), the unvetted pool needs `FA_DISPATCH_ALLOW_UNVETTED=1`, exhaustion ends `FA_STATUS: FAILED pool-boundary`, and the background envelope carries `requested`/`served_by`/`pool`/`substituted`.
+- **Portable closure respected**: shipped skill docs keep referencing paths that exist in the portable tree (a `${CLAUDE_PLUGIN_ROOT}/bin/…` reference would break `test_portable_closure_complete_and_no_escapes`).
+## [0.83.4] — 2026-12-14 — free-lane prompts: a correction is a new claim - probe the replacement
+
+### Added
+- **Both free-lane system prompts** (local and remote) now carry, inside the verify-rule
+  paragraph: "A correction is a new claim: when you disprove a path or command, probe the
+  replacement just like the claim it replaces before writing it down (Glob/Read for a path,
+  `command -v` for a command)." Measured need 2026-12-14: a free model disproved
+  `bin/rtc-ship.sh` with `ls`, then wrote a replacement `rtc-ship` CLI that did not exist either —
+  the correction got less checking than the claim it refuted. Pinned by a test on the full
+  sentence inside the verify-rule paragraph of both prompts (mutation-checked: deleting the
+  parenthetical or moving the operative half out of the paragraph both go red).
+
+## [0.83.3] — 2026-12-14 — plugin-state guard softened: reads are never blocked, only owned-plugin edits are denied (third-party and housekeeping nudge), the deny names its target and the source checkout
+
+Replaying all 95 real denials from past transcripts through the 0.83.0 guard showed 64 still denied and **none of them a write**: every one was a read (`audit-scan.py` run from the cache, `json.load` of `installed_plugins.json`).
+
+### Changed
+- **`lib/watch` re-vendored from run-to-completion 1.17.4** (`door-kit vendor --kit watch .`): the ship gate's door-kit check had gone stale (exit 3) because rtc released 1.17.3 and 1.17.4 after 0.83.1 vendored the kit. No hand edit; `spawn`, `tls` and `watch` all check clean (rc 0).
+
+### Fixed
+- **Inline code is judged by its write calls, not by co-occurrence.** `python3 -c`, heredoc bodies and `-e` code deny only when a write API (`open(.., 'w')`, `Path.write_text`, `os.remove/rename/..`, `shutil.rmtree/move/copy*` destination) has the protected path in its OWN argument (balanced-paren scan, so `open(os.path.expanduser(..), 'w')` is now caught too). `print(k, '->', v)` and a `json.dump` to `/tmp` next to a registry mention are reads (34 + 29 measured false positives).
+- **`bash -c` / `sh -c` / `zsh -c` scripts and shell-fed heredocs are parsed as shell** (their write targets), instead of being scanned as text where a `2>/dev/null` was enough to deny.
+- **The untokenisable fallback denies only clear writes** (a protected redirect target, or `rm/mv/tee/chmod/..` naming protected state); a bare co-occurrence is a nudge (the measured Mistral case).
+
+- **Independent review (google family) hardened seven more shapes**: heredoc piped to a shell (`cat <<EOF | bash`), `Path.replace/rename(dst)`, `open(.., 'r+')`, `shutil.copytree(.., dirs_exist_ok=True)` and nested-comma destinations, `python3 -uc` bundled flags, `eval "rm .."`, `cp -tDIR` / `--target-directory=DIR`, and `cp`/`sed -i` in the untokenisable fallback. Known trade-off: `p = '<registry>'; open(p, 'w')` is a nudge, not a block (static analysis cannot follow the variable).
+- **A second review (stepfun family) closed the holes the ownership split opened**: `..` laundering (`cache/../installed_plugins.json`, `__pycache__/..` — paths are now collapsed textually, and an unresolved `..` denies), housekeeping judged on the argument's own basename (never a substring, never brace expansion), `Path(..).open('w')`, `shutil.copy(dst=..)`, `sed --in-place`, `tar -x -C` / `unzip -d` / `patch` / `dd of=` / `find -delete` as writers, a quoted tail on an untokenisable `cp`, an unresolvable file path (embedded NUL) is now a deny instead of a silent fail-open, and a `ConfigError` raised after the preflight aborts loudly (exit 2) instead of being swallowed by the fail-open handler.
+
+### Added
+- **Owned vs third-party cache split (user decision 2026-12-14).** Inside `plugins/cache/<marketplace>/<plugin>/<version>/` a content write (Write/Edit, `sed -i`, `cp`, redirect, `tee`, inline python) is **denied only for a plugin the user owns**; edits to third-party cached plugins and housekeeping (`rm` of `__pycache__`/`*.pyc`/`.DS_Store`, `chmod`) are a **nudge** (allowed, with a note that a cached copy is overwritten by the next `claude plugin update`). Always denied whoever owns them: `installed_plugins.json`, `known_marketplaces.json`, `plugins/marketplaces/**`, and `rm`/`mv` of a whole version dir (or the plugin/marketplace/cache dir). A glob or variable standing in for the marketplace counts as owned.
+- **Ownership is either of two signals**: the marketplace is in `LA_STATE_GUARD_OWNED_MARKETPLACES` (comma list, default `haiggoh`, so every haiggoh plugin stays covered with no local clone) **or** a source checkout `<root>/<plugin>/.claude-plugin/plugin.json` exists under `LA_STATE_GUARD_SOURCE_ROOTS` (colon list, default `~/ClaudeWorkspace`). A set-but-invalid value (empty list, bad name, non-directory root) aborts the hook with exit 2 naming the variable instead of falling back to the default. The deny names the source checkout when one is found.
+- **Nudge level.** An allowed-but-ambiguous command now carries a PreToolUse `additionalContext` note instead of a refusal.
+- **The deny names the matched target** and says that only writes are blocked, that a read-only block is a false positive to report, and never to split/concatenate the path. The old message said only "this command's target", which taught sessions to evade by splitting the path.
+- **Primer rewritten**: reading/running the cache is fine, writing is blocked, report a block on a read.
+
+## [0.83.2] — 2026-12-14 — MCP toggle honored in blind-trust auto-mode (servers actually load)
+
+### Fixed
+- **`bin/remote-session.sh`: `LA_REMOTE_ENABLE_MCP=1` now binds in blind-trust auto-mode
+  (state 0).** The launch gate required `AUTO_MODE_STATE != 0` on top of the toggle, so the
+  default lane stripped every MCP server with `--strict-mcp-config --mcp-config
+  '{"mcpServers":{}}'` while the `--dry-run` banner printed "ENABLED (blind-trust mode —
+  mcp__* allowlisted in generated settings)" and the generated blind-trust settings did
+  carry the `mcp__*` rules — banner and launch disagreed, and `/mcp` showed "No MCP servers
+  loaded" in every blind-trust session (incident 2026-12-13/14, graphify MCP setup). The
+  toggle is an explicit env/picker opt-in; without it the stripped default is unchanged in
+  every auto-mode state (measured: tool definitions dominate prefill). Seven seam tests pin
+  the captured claude argv and the dry-run banner: toggle in blind-trust (red before the
+  fix) and classifier mode, default-off in both modes plus an explicit `=0`, the exact empty
+  server list, and banner/launch consistency both ways — test-adequacy gaps hardened after
+  an out-of-family QC pass (Gemini 3.8 Flash).
+- **Test env hygiene (gate unblocker):** `tests/test_session_identity_scrub.py` now strips
+  the runner's surface markers (`HC_TERMINAL_ID`, `CLAUDE_CODE_ENTRYPOINT`,
+  `SPAWN_HC_BIN`) from its planted env, per the spawn-seam primer. Previously a gate run
+  from a Herdr tab took the herdr route and failed
+  `test_osascript_never_receives_the_session_identity` on pristine main (red on main
+  2026-12-14, verified against 4a871eb7).
+
+## [0.83.1] — 2026-12-14 — re-vendor watch kit from run-to-completion 1.17.3 (--stall with --file-regex)
+
+### Changed
+- **`lib/watch/watch-until` re-vendored from run-to-completion 1.17.3** via `door-kit vendor --kit watch .` (sha pinned in `lib/watch/door-kit.json`, gate-checked by `.rtc/pre-flight.sh`): `--stall MIN` now also works with `--file-regex PATH REGEX` — a file unchanged for MIN minutes fires as STALL (exit 4); a regex match still wins as DETECTED. The ≥30m refusal stays on `--session-progress` only. This closes the vendored-copy drift recorded 2026-12-13 (the copy was five commits behind; the new kit carries the DETECTED-FAILED/DONE split and the import-safe shim guard from rtc 1.17.1/1.17.3).
+- rtc 1.17.3 also switched the ship skill's silence watcher to `--file-regex "$L" '^EXIT:' --stall 10` — free-agents gets that behaviour through this re-vendor.
+
+### Tests
+- `tests/test_watch_until_shim.py` (shim reaches the kit, `--help`/`--self-test` intact) passes against the new kit; the kit's own `--self-test` now includes the file-regex stall positive + controls (run in rtc's gate and here via the shim test).
+
+## [0.83.0] — 2026-12-13 — native-surface kits: csl Home surface line, vendored watch kit with an import-safe shim, session-scoped key probe in the takeover notice
+
+### Added
+- **Vendored spawn/tls/watch kits (K5a/K9c).** `lib/spawn`, `lib/tls`, `lib/watch` are vendored from run-to-completion 1.17.0 with door-kit and are never edited here; the ship gate's door-kit loop now covers `spawn tls watch` (`door-kit check --kit … --against "$RTC_ROOT"`: hand-edit exit 1, stale exit 3, missing source exit 4). `bin/watch-until` is now a shim over `lib/watch/watch-until`, so every existing caller and documented path keeps working while one implementation remains. Drift receipts proven on the real files: hand-edit → exit 1, newer rtc kit → exit 3.
+- **K6 — csl's Home shows where a launch opens** ("Opens in: Terminal/Herdr") as an info line, until the Desktop broker makes the real toggle possible.
+
+### Fixed
+- **`bin/watch-until` shim refuses to be imported** (raises `ImportError` naming the kit): since K9c the shim called `os.execv` at import, which replaced any importer's process — in this repo's own suite that killed all 59 workers of `test_dispatch_status_lines.py` with exit 5 ("no tests collected"). The test now loads the kit itself; a new test pins the refusal.
+- **The takeover notice reads the session-scoped key.** A Desktop 3P process keeps the credential it was spawned with, so right after an on-the-fly keyswitch the applied config named the NEW key while the running app still spent the OLD one — read as a false "new key" recovery that cancelled open takeover holds and stood down the live successor while the app was still walled. `hooks/superseded-notice.py` now calls cost-tracker's `live_key_for_session` (cost-tracker 0.33.5) with the payload's session id, forwarding the sessions registry dir; older cost-tracker falls back to the exact legacy probe.
+- **The test sandbox copies `lib/` too**: the vendored kits are runtime code `bin/` loads by path, so sandboxed launches failed once the kits landed; fixed once in the shared helper.
+
+## [0.82.2] — 2026-12-13 — dispatch attachments: unreadable files abort, truncation stamped; handover verifies by a chosen session id; handover pre-flight builder check (obs 0134)
+
+### Fixed
+
+- **`bin/free-agent-tool.py`: an unreadable `"files"` path now aborts the dispatch (exit 2,
+  every path named) before any attempt**, in both `run()` and `--background`. It used to embed a
+  `(could not read: …)` placeholder and dispatch anyway. Ported by extraction from `5a9026b`
+  (0.57.1), which sat on `feat/desktop-portable` and never reached main (obs 0125, decision D12).
+- **A file over the 100,000-character cap is no longer cut silently.** Its FILE header says
+  `TRUNCATED: sent N of M bytes`, stderr names it, and the result JSON (and `--background`'s
+  `result.json`, which survives `--resume`) carries `attachments: [{file, truncated, bytes_sent,
+  file_bytes}]` for every attached file. The read itself is capped, so a huge file no longer
+  loads whole. Measured cause: two validator dispatches (a 115 KB and a 145 KB file) reported
+  phantom defects at the cut. Five new tests; two mutations (no abort, never-truncated) turn
+  them red.
+- **`free-session-handover`: steps 2 and 3 verify by a session id the caller picks BEFORE
+  launch** (`sid=$(uuidgen …)`, launch with `-- --session-id $sid`, window `--verify "grep -rlF
+  $sid ~/.claude/sessions"`, then `handover-verify.sh --session-id $sid`). The old recipe needed
+  a hand-built "NEW port" snapshot and a "newest pid" guess; across transcripts since
+  2026-10-27 the `--pid` route returned 22 NOT_VERIFIED vs 17 VERIFIED (obs 0157, decision D14:
+  recurring, last 2026-12-07). New seam assertion: a `-- --session-id` reaches the real `claude`
+  argv through `remote-session.sh` (red when the passthrough append is removed).
+
+### Added
+
+- **Builder check on the executor's model (obs 0134, recommended, not required)**: when the
+  successor runs a different model than the handover's author, run ONE questions-only dispatch on
+  the successor's own model before launch — budget-capped, fail-open, answers folded into the
+  handoff doc (`skills/free-session-handover/SKILL.md`, recipe in `references/operational-notes.md`
+  §Builder check). Pinned by `tests/test_skill_builder_check_0134.sh`. The preferred launch command
+  now also carries `-- --session-id $sid` (0.82.2 QC: the sudo-in-terminal fallback had it, the
+  preferred `launch-remote-window.sh` line omitted it), pinned in `tests/test_launch_remote_window.sh`.
+
 ## [0.82.1] — 2026-12-13 — lane_mark fallback in the emoji_constants except block (partial-deploy NameError fix)
 
 ### Fixed

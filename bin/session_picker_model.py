@@ -129,6 +129,10 @@ class Action:
     head: str | None = None
     value_prefix: object | None = None
     value_suffix: object | None = None
+    # 2026-12-15: the row's READ accessor (setting() fills it). The knob's ON state must
+    # come from this, never from parsing the label text: a suffix like "(agent: loaded)"
+    # contains ": " and the last-colon split would misread the value chip.
+    value: Callable[[], object] | None = None
 
 
 # The collapsed group rows in the lane pickers (user 2026-10-29/30): while folded, the
@@ -157,7 +161,8 @@ def setting(key: str, label: str, choices, get: Callable[[], object], put: Calla
         put(list(choices)[(i + d) % len(choices)])
     return Action(key, label, lambda: step(1), enabled=enabled, section=section, step=step,
                   choices=tuple(choices), labels=tuple(labels) if labels is not None else (),
-                  head=head, value_prefix=value_prefix, value_suffix=value_suffix)
+                  head=head, value_prefix=value_prefix, value_suffix=value_suffix,
+                  value=get)
 
 
 def check_action_table(actions) -> None:
@@ -647,7 +652,7 @@ PROVIDER_LABELS = {"nvidia": "NVIDIA", "gemini": "Gemini", "groq": "Groq",
                    "mistral": "Mistral", "zai": "Z.ai", "siliconflow": "SiliconFlow",
                    "llm7": "LLM7", "kilo": "Kilo", "vercel": "Vercel", "sambanova": "SambaNova",
                    "modelscope": "ModelScope", "streamlake": "Streamlake",
-                   "huggingface": "Hugging Face"}
+                   "huggingface": "Hugging Face", "extensa": "Extensa"}
 
 # Provider-wide notes for every model's info box (catalog rows included), after the model note.
 # Gemini (user 2026-10-29): the free daily quota cannot carry a full session — loading one eats
@@ -1510,6 +1515,29 @@ class AboutScreen(Screen):
         return [Action("b", f"{ec.EMOJI_HOME_STR} Back to home", lambda: Nav("home", HOME_OWNED), section="nav")]
 
 
+def _spawn_label(key: str) -> str:
+    """Shared UI wording from the vendored spawn kit (lib/spawn/labels.json): csl and the
+    NiceGUI app read the same constant, never a retyped copy."""
+    path = Path(__file__).resolve().parents[1] / "lib" / "spawn" / "labels.json"
+    return json.loads(path.read_text(encoding="utf-8"))[key]
+
+
+EVICT_SH = Path(__file__).resolve().parent / "la-evict.sh"
+
+
+def count_orphans(run=subprocess.run) -> int | None:
+    """How many unattached (orphaned) model servers `la-evict.sh --orphans` would stop right
+    now, read from its --dry-run (which never writes escalation state). None = could not tell."""
+    try:
+        r = run(["bash", str(EVICT_SH), "--orphans", "--dry-run"],
+                capture_output=True, text=True, timeout=90)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return sum("would evict" in ln for ln in r.stdout.splitlines())
+
+
 class HomeScreen(Screen):
     # The plugin's identity, not "home": both lanes' icons (user, 2026-10-04).
     # Remote (antenna) first, then local (robot arm) — user, 2026-10-28.
@@ -1533,6 +1561,9 @@ class HomeScreen(Screen):
         if os.environ.get("LA_FALLBACK_CONFIG") == "1":
             line += (f"\n{ec.EMOJI_WARNING_STR}  Using public fallback defaults. Private models "
                      "are not present in this installed copy.")
+        # K6: where a launch opens. Info only in Phase K — the toggle (and its key) arrives with
+        # the broker in Phase K2 (user 2026-12-13: no free Home letter, no dead key shipped).
+        line += "\n" + _spawn_label("surface_line").format(current="Terminal/Herdr")
         return line
 
     def __init__(self, settings: Settings, local_count: int | None = None, remote_count: int | None = None,
@@ -1544,6 +1575,32 @@ class HomeScreen(Screen):
         # roster count this label showed before was stale fiction — it never matched what
         # the provider groups actually list. None = not known yet ("?").
         self.catalog_total = catalog_total
+        # Server clean-up rows. orphan_count None = not measured yet (the row stays clickable:
+        # --orphans only ever stops unattached servers). The escalation row stays hidden until
+        # the orphan row has run once. evict_next_tier is what the escalation row's NEXT press
+        # runs: 1 spares live sessions; a held-back tier 1 (exit 3) arms 2, and any run of
+        # tier 2 drops back to 1, so the emergency step is never one repeat-click away.
+        self.orphan_count: int | None = None
+        self.evict_ran_once = False
+        self.evict_busy = False
+        self.evict_next_tier = 1
+        self.on_evict: Callable[[str, list], None] | None = None   # (mode, la-evict argv tail)
+
+    def _evict(self, mode: str, argv: list):
+        if self.evict_busy or self.on_evict is None:
+            return None
+        self.evict_busy = True
+        self.on_evict(mode, argv)
+        return None
+
+    def note_evict_done(self, mode: str, rc: int):
+        self.evict_busy = False
+        if mode == "orphans":
+            self.evict_ran_once = True
+        elif rc == 3 and self.evict_next_tier == 1:
+            self.evict_next_tier = 2
+        else:
+            self.evict_next_tier = 1
 
     def _format_count(self, count: int | None, fallback: str) -> str:
         return str(count) if count is not None else fallback
@@ -1565,6 +1622,20 @@ class HomeScreen(Screen):
         acts.append(Action("d", f"{ec.EMOJI_DOWNLOAD_STR} Download local models", lambda: Nav("tool:download"), section="tools"))  # … download directly after
         acts.append(tools[1])                     # Backend manager (blank line after it)
         acts.append(Action("c", f"{ec.gap(ec.EMOJI_CLOUD_CONFIG_STR)}Cloud session configuration…", lambda: Nav("cloud_config", HOME_OWNED), section="tools"))  # ☁️ only — 🔧 is the backend manager's, adjacent now (user 2026-10-30)
+        # Server clean-up (la-evict). Row 1 is orphans-only and safe to run any time; it greys out
+        # while none are left. Row 2 (escalation) appears only after row 1 has run once.
+        n = self.orphan_count
+        tail = " — working…" if self.evict_busy else (" — none left" if n == 0 else (f" ({n} found)" if n else ""))
+        acts.append(Action("x", f"{ec.gap(ec.EMOJI_REMOVE_STR)}Clean up orphans — stop idle model servers{tail}",
+                           lambda: self._evict("orphans", ["--orphans"]),
+                           enabled=not self.evict_busy and n != 0, section="tools"))
+        if self.evict_ran_once:
+            t = self.evict_next_tier
+            label = ("Free more RAM — stop 1 server, sparing live sessions" if t == 1 else
+                     "EMERGENCY — stop 1 server even if a live session is using it")
+            acts.append(Action("e", f"{ec.gap(ec.EMOJI_WARNING_STR)}{label}",
+                               lambda: self._evict("tier", ["--tier", str(t)]),
+                               enabled=not self.evict_busy, section="tools"))
         # Theme last before About (user 2026-10-30).
         # Key i for About, not a: a is the lanes' Auto-mode key, and Home never reuses a lane key.
         acts.append(Action("h", f"{ec.EMOJI_THEME_STR} Theme colors", lambda: Nav("theme_config", HOME_OWNED), section="appearance"))
@@ -1573,6 +1644,45 @@ class HomeScreen(Screen):
         acts.append(Action("q", f"{ec.gap(ec.quit_label())}Quit", lambda: QUIT, section="nav"))  # user 2026-11-09: ⏻ icon (GUI port)
         check_action_table(acts)
         return acts
+
+
+@dataclass
+class ResumeOffer:
+    """The confirm question csl shows before a resume launch. The last model is a
+    HINT, never a requirement: when it cannot be launched from csl, the question
+    offers only Pick / Cancel and never raises."""
+    question: str
+    detail: str
+    choices: list
+    lane: str | None = None
+    alias: str | None = None
+    effort: str | None = None
+
+
+def resume_offer(info: dict, launchable: Callable[[str, str], bool]) -> ResumeOffer:
+    title = info.get("title") or f"session {str(info.get('session_id') or '')[:8]}"
+    display = info.get("display") or "the last model"
+    effort = info.get("effort") or None
+    kind = info.get("kind") or "unknown"
+    lane = info.get("lane")
+    alias = info.get("model_alias") or None
+    question = f'↻ Resume "{title}"'
+    try:
+        can = bool(alias) and kind != "paid" and bool(launchable(lane, alias))
+    except Exception:
+        can = False                        # a probe failure is never a crash
+    if can:
+        detail = f"last ran on {display} @ {effort}" if effort else f"last ran on {display}"
+        choices = [("relaunch", f"Relaunch on {display} @ {effort}" if effort
+                    else f"Relaunch on {display}"),
+                   ("pick", "Pick another model…"), ("cancel", "Cancel")]
+    else:
+        paid = " (paid)" if kind == "paid" else ""
+        detail = f"last ran on {display}{paid} — not available in csl"
+        choices = [("pick", "Pick a model…"), ("cancel", "Cancel")]
+        alias = None                       # never preselect an unlaunchable model
+    return ResumeOffer(question=question, detail=detail, choices=choices,
+                       lane=lane, alias=alias, effort=effort)
 
 
 @dataclass
@@ -3258,10 +3368,11 @@ class MemoryGuardScreen(Screen):
 # without adding it here leaves the picker unable to name it, and the contract test below is the
 # only guard (it caught `moespresso` missing here for three releases — 0.45.0/0.45.1/0.45.5).
 RUNTIME_BACKENDS = ("rapid-mlx", "vllm-mlx", "omlx", "llama-cpp", "litellm", "moespresso",
-                    "cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang")
-# The CUDA four (0.49.0 Task 14) cycle only on NVIDIA hardware; elsewhere the Backend manager
-# shows them as ONE dim "not applicable on this hardware" row, never silently absent.
-CUDA_BACKENDS = ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang")
+                    "mlx-vlm", "prism",
+                    "cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang", "cuda-extensa")
+# The CUDA five (0.49.0 Task 14; extensa added 0.87.0) cycle only on NVIDIA hardware; elsewhere
+# the Backend manager shows them as ONE dim "not applicable on this hardware" row, never silently absent.
+CUDA_BACKENDS = ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang", "cuda-extensa")
 MAC_ONLY_BACKENDS = tuple(b for b in RUNTIME_BACKENDS if b not in CUDA_BACKENDS)
 
 
@@ -3279,9 +3390,11 @@ def _backend_choices(hw: str) -> tuple:
 BACKEND_VERSION_OPS = {"rapid-mlx": ("snapshot", "promote", "remove", "repair"),
                        "vllm-mlx": ("snapshot", "promote", "remove", "repair"),
                        "litellm": ("remove",),
+                       "mlx-vlm": ("promote", "remove", "repair"),
+                       "prism": ("remove",),  # binary install, no promote yet (the serve wiring's job)
                        **{b: ("snapshot", "promote", "remove", "repair") for b in CUDA_BACKENDS}}
 # Backends whose manager keeps at least one COMPLETE version (REMOVE_KEEPS_ONE).
-KEEP_ONE_BACKENDS = ("rapid-mlx", "vllm-mlx")
+KEEP_ONE_BACKENDS = ("rapid-mlx", "vllm-mlx", "mlx-vlm")
 
 
 @dataclass

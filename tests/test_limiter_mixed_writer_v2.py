@@ -33,6 +33,18 @@ MAIN_KEYS_0610 = {"stamps", "cooldown_until", "limit", "consecutive_429s",
                   "last_429_time", "models", "owners", "waiters", "deficit"}
 
 
+def _sidecar_snapshot(side, new_booked):
+    """Parse the sidecar. An EMPTY file is valid exactly when the new writers booked nothing:
+    opening the ledger creates the file, only a granted booking writes it. If anything was
+    booked the content must be there and parse (so a lost write still fails loudly)."""
+    raw = Path(side).read_text()
+    if not raw.strip():
+        if new_booked != 0:
+            raise AssertionError(f"sidecar is empty but the new writers booked {new_booked}")
+        return {}
+    return json.loads(raw)
+
+
 def _old_worker(path, attempts, out):
     b = old.SlidingWindowLimiter(path, rpm=40, clock=lambda: FROZEN)
     got = sum(1 for _ in range(attempts) if b.try_acquire() == 0.0)
@@ -85,13 +97,43 @@ class MixedWriterV2Tests(unittest.TestCase):
                              "(grants is append-only and old code ignores it)")
             side = Path(str(path) + ".quota")
             self.assertTrue(side.exists(), "new dimensions live in the sidecar")
-            sq = json.loads(side.read_text())
             new_booked = sum(g for k, g in results if k == "new")
+            sq = _sidecar_snapshot(side, new_booked)
             sidecar_tokens = sum(int(s.get("n", 0)) for s in sq.get("tpm", {}).get("stamps", []))
             # without the sidecar lock, concurrent read-modify-write loses updates
             self.assertEqual(sidecar_tokens, new_booked,
                              f"(b) sidecar counters equal the new processes' bookings "
                              f"({sidecar_tokens} != {new_booked})")
+
+    def test_starved_new_writer_leaves_a_legitimately_empty_sidecar(self):
+        """Deterministic form of a load-dependent flake (0.88.4 gate, 11/64 under CPU load): when
+        the old writers drain the shared 40-grant window first, a new writer is granted nothing,
+        so it never saves — but opening the ledger already created the sidecar file, EMPTY.
+        That is a valid state (the ledger's own _load reads it as {}); only a parse that
+        insists on JSON content fails on it."""
+        import queue
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "state")
+            rl.SlidingWindowLimiter(path, rpm=40, clock=lambda: FROZEN).status()  # create
+            q = queue.Queue()
+            _old_worker(path, 150, q)
+            _old_worker(path, 150, q)      # the old writers take all 40 grants
+            _new_worker(path, 500, q)      # the new writer is starved
+            results = [q.get() for _ in range(3)]
+            new_booked = sum(g for k, g in results if k == "new")
+            self.assertEqual(new_booked, 0, "premise: the new writer was starved")
+            side = Path(str(path) + ".quota")
+            self.assertTrue(side.exists(), "opening the ledger creates the sidecar")
+            sq = _sidecar_snapshot(side, new_booked)
+            self.assertEqual(sq.get("tpm", {}).get("stamps", []), [])
+
+    def test_empty_sidecar_with_bookings_is_still_a_failure(self):
+        """The tolerance is exact: an empty sidecar while tokens WERE booked is a lost write."""
+        with tempfile.TemporaryDirectory() as d:
+            side = Path(d) / "state.quota"
+            side.write_text("")
+            with self.assertRaises(AssertionError):
+                _sidecar_snapshot(side, 3)
 
 
 if __name__ == "__main__":

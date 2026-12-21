@@ -33,6 +33,13 @@
 #   remote-session.sh <alias> --prompt-file <path>  # the launch's first prompt, from a file
 #   remote-session.sh <alias> --prompt <text>       # the launch's first prompt, inline
 #                             # (C0: a launch without its first prompt yields an idle session)
+#   remote-session.sh <alias> [-- claude-flags…]  # anything after the alias (or --) goes
+#                             # to claude VERBATIM (e.g. --resume <id> to continue a session,
+#                             # --continue, --fork-session). Launcher-owned flags --model,
+#                             # --settings, --permission-mode, --tools, --system-prompt(-file),
+#                             # --append-system-prompt(-file), --strict-mcp-config, --mcp-config,
+#                             # --plugin-dir, --dangerously-skip-permissions are REFUSED with a
+#                             # message before any work. Resume is folder-scoped.
 #   remote-session.sh --inventory [ALIAS ...]  # machine-readable roster for the picker (TSV);
 #                             # with aliases: only those rows, in that order (unknown alias = exit 2)
 #
@@ -55,9 +62,14 @@
 #   LA_CLASSIFIER_MODEL=prov:model  auto-mode classifier (-a once) on a DEDICATED free model, e.g.
 #                                 nvidia:nvidia/nemotron-3-super-120b-a12b (recommended; measured 3s/8s)
 #                                 unset = the session model answers claude-sonnet-5 (works, slower)
-#   LA_THINKING_OVERRIDE=true|false  session thinking toggle (picker `j`); unset = thinking follows
-#                                 the alias suffix (-thinking = on). A model constraint may
+#   LA_THINKING_OVERRIDE=true|false  session thinking toggle (picker `j`); unset = thinking OFF
+#                                 (a CLI/headless launch; the -thinking alias variants were removed
+#                                 2026-11-02, so the alias suffix no longer selects the mode).
+#                                 A model constraint may
 #                                 override the choice; the banner says so when it does.
+#   LA_MODEL_NAMES=real|spoofed   K6b: set from --model-names / the stored setting; real adds the
+#                                 real provider id as the proxy's first entry and launches claude
+#                                 with it; spoofed (default) = the claude-* spoof ids only
 #   LA_SUBAGENT_ROUTING=same|hybrid, LA_SUBAGENT_POOL=prov:model,…  subagent routing (see README)
 #   FA_PRE_TRUST=0              skip pre-accepting folder trust for handover launches
 #                               (default 1: a launch with a first prompt pre-trusts its folder)
@@ -230,6 +242,7 @@ usage() {
     echo "  --enable-mcp          Enable MCPs for this free-API session (sets LA_REMOTE_ENABLE_MCP=1)"
     echo "  --priority            Register this session in the limiter's priority lane (evals bin/rl-lane-env.sh --priority; sets LA_LIMITER_PRIORITY=1 — queue-jump, share-capped under contention)"
     echo "  --print-spoof         Print the spoofed model id claude will be launched with, then exit"
+    echo "  --model-names MODE    real: launch + route under the REAL model id; spoofed (default): the claude-* spoof ids"
 }
 
 _valid_model() {
@@ -1006,7 +1019,8 @@ _is_our_proxy() { # _is_our_proxy <"pid [start]"> <port> — 0.50.0 F5: a stored
     pid="${content%% *}"; start="${content#* }"
     [[ -n "$pid" && -n "$port" ]] || return 1
     kill -0 "$pid" 2>/dev/null || return 1
-    if [[ "$start" != "$content" && -n "$start" ]] && [[ "$(_proc_start "$pid")" != "$start" ]]; then
+    if [[ "$start" != "$content" && -n "$start" ]] \
+            && [[ "$(_start_key "$(_proc_start "$pid")")" != "$(_start_key "$start")" ]]; then
         return 1
     fi
     cmd="$(ps -o command= -p "$pid" 2>/dev/null)" || return 1
@@ -1035,7 +1049,13 @@ stop_one_proxy() { # stop_one_proxy <port> — the EXIT-trap teardown: only the 
 }
 
 _proc_start() { # _proc_start <pid> -> the process's start time, compact; empty if it is gone
-    ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_'
+    LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_'
+}
+
+_start_key() { # _start_key <lstart record> -> its digits only (day, time, year): locale-free.
+    # 0.88.2: records written before the LC_ALL=C above carry the LAUNCH shell's locale
+    # ("Fr._18_Dez._01:44:06_2026_"); a C-locale caller must still match them.
+    local -a w; read -ra w <<< "${1//[!0-9:]/ }"; echo "${w[*]}"
 }
 
 _write_pidf() { # _write_pidf <pidfile> <pid> — 0.50.0 F5: store "pid start" so a recycled
@@ -1053,7 +1073,11 @@ _owner_alive() { # _owner_alive "<pid> <start>" -> 0 only if THAT process (not a
     # Hours after a session ends macOS may reuse its pid for an unrelated process; the start time
     # tells them apart. An owner line without a start time (pid only) falls back to kill -0.
     [[ "$start" == "$1" || -z "$start" ]] && return 0
-    [[ "$(_proc_start "$pid")" == "$start" ]]
+    # 0.88.2: compare DIGITS ONLY (_start_key), never the raw lstart text — _proc_start writes
+    # the C locale, but an owner record can come from a German-locale launcher ("Fr._18_Dez_…").
+    # A byte compare there read a LIVE owner as dead, and the allocator then reclaimed its port
+    # (tests/remote/test_dead_launcher_reclaim.py, red on the 0.88.2 base).
+    [[ "$(_start_key "$(_proc_start "$pid")")" == "$(_start_key "$start")" ]]
 }
 
 stop_proxy() { # stop_proxy [<port>] [--force]
@@ -1208,8 +1232,9 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
     # backend unless the caller explicitly asked for thinking.
     # ONLY for Nemotron models; other NVIDIA models (Kimi, DeepSeek, GLM) have
     # different behavior and this setting breaks them or does nothing useful.
-    # EXPLICIT CONTROL: the -thinking suffix means enable_thinking: true,
-    # the default (no suffix) means enable_thinking: false. Effort does NOT
+    # EXPLICIT CONTROL: thinking ON means enable_thinking: true, thinking OFF means
+    # enable_thinking: false (the -thinking alias variants were removed 2026-11-02; the
+    # `j` toggle / LA_THINKING_OVERRIDE owns the mode). Effort does NOT
     # change this - it only sets reasoning_effort for non-Nemotron models.
     if [[ "$prov" == "nvidia" && "$model" == *nemotron* ]]; then
         if [[ "$thinking" == "true" ]]; then
@@ -1236,8 +1261,9 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
     #   * reasoning_effort (low|medium|high) -- the OpenAI-compatible spelling. LiteLLM
     #     translates it per provider, so it is the right default for OpenAI-compatible routes.
     #   * NVIDIA Nemotron does NOT take reasoning_effort; it gates reasoning with
-    #     enable_thinking inside chat_template_kwargs, controlled by the -thinking suffix,
-    #     not by effort. So effort has no request-body field to travel in for Nemotron.
+    #     enable_thinking inside chat_template_kwargs, controlled by the thinking mode
+    #     (the `j` toggle / LA_THINKING_OVERRIDE), not by effort. So effort has no
+    #     request-body field to travel in for Nemotron.
     #     Other NVIDIA models DO accept reasoning_effort.
     # Claude Code offers five levels; xhigh/max fold to high for reasoning_effort (OpenAI
     # only accepts low/medium/high).
@@ -1253,12 +1279,13 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
         xhigh)            mapped_effort="xhigh" ;;
         max)              mapped_effort="max" ;;
         "")               mapped_effort="" ;;
-        *)                echo "remote-session: unknown effort '\''$effort'\'', ignoring" >&2 ;;
+        *)                printf '%s\n' "remote-session: unknown effort '$effort', ignoring" >&2 ;;
     esac
     # GLM on NIM has no chat_template thinking control (inert in every shape, measured
-    # 2026-10-13), so the -thinking suffix must express itself through reasoning_effort:
-    # default high for -thinking, low for the base alias (low -> 0 reasoning tokens on
-    # NIM, verified direct). An explicit --effort still wins.
+    # 2026-10-13), so the thinking mode expresses itself through reasoning_effort:
+    # high when thinking is ON, low otherwise (low -> 0 reasoning tokens on
+    # NIM, verified direct; the -thinking alias variants were removed 2026-11-02).
+    # An explicit --effort still wins.
     if [[ "$prov" == "nvidia" && "$model" == *glm* && -z "$mapped_effort" ]]; then
         if [[ "$thinking" == "true" ]]; then
             mapped_effort="high"
@@ -1296,35 +1323,37 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
 # THINKING RESOLUTION (waypoint fa-thinking-toggle): one place that turns (alias, provider,
 # model, env) into the session's thinking mode and the notice the banner must show. Sets
 # RV_THINKING ("true"|"false") and RV_NOTICE ("" or one line). Order of precedence:
-#   1. the alias suffix (today's behavior, unchanged when no override is set);
-#   2. LA_THINKING_OVERRIDE=true|false (the picker's remembered session choice) — an invalid
-#      value is ignored LOUDLY, never silently honored or silently dropped;
-#   3. the model-constraint table LAST: GLM on NIM always runs its thinking template
+#   1. LA_THINKING_OVERRIDE=true|false (the picker's remembered session choice; the picker
+#      always exports it — None means ON) — an invalid value is ignored LOUDLY, never
+#      silently honored or silently dropped; unset = thinking OFF (a CLI/headless launch);
+#   2. the model-constraint table LAST: GLM on NIM always runs its thinking template
 #      (chat_template_kwargs inert, measured 2026-10-13, docs/nvidia-nim-serving-notes.md),
 #      so OFF cannot disable it — reasoning_effort low (≈0 reasoning tokens, verified
 #      direct) is the closest the session gets, and the notice says exactly that instead
 #      of claiming an off it cannot deliver. Nemotron honors enable_thinking both ways;
 #      Gemini is disabled unless asked; other families take the choice as given.
+# (The alias suffix used to seed the value before the 2026-11-02 one-entry-per-model
+# dedupe removed the -thinking variants; 0.44.0's `j` toggle owns the mode.)
 _resolve_thinking() { # _resolve_thinking <alias> <provider> <model>
     local alias="$1" prov="$2" model="$3"
-    local thinking="false"; [[ "$alias" == *-thinking ]] && thinking="true"
+    # 2026-12-14: the alias suffix no longer seeds this value. The roster carried
+    # `-thinking` variants until the one-entry-per-model dedupe (2026-11-02) removed
+    # them — the `j` toggle (LA_THINKING_OVERRIDE) owns the mode now, and a suffix match
+    # against a name that no roster has was dead legacy that could silently re-enable
+    # thinking for any alias somebody happened to name that way.
+    local thinking="false"
     RV_NOTICE=""
     local override="${LA_THINKING_OVERRIDE:-}"
     if [[ -n "$override" ]]; then
         case "$override" in
-            true)   if [[ "$thinking" == "false" ]]; then
-                        thinking="true"
-                        RV_NOTICE="thinking override: ON (alias '$alias' has no -thinking suffix)"
-                    fi ;;
-            false)  if [[ "$thinking" == "true" ]]; then
-                        thinking="false"
-                        RV_NOTICE="thinking override: OFF (alias '$alias' is a -thinking variant)"
-                    fi ;;
+            true)   thinking="true" ;;
+            false)  thinking="false" ;;
             *)      echo "remote-session: ignoring invalid LA_THINKING_OVERRIDE '$override' (use true|false)" >&2 ;;
         esac
-        # The constraint answers the USER'S choice, not the alias: an alias-derived false on
-        # GLM is the alias's own long-standing meaning (no notice); the toggle asking OFF on
-        # GLM is a choice the model cannot honor, so the banner says what the session gets.
+        # The constraint answers the USER'S choice: a default OFF on GLM (nothing asked,
+        # no override set) is not a choice the model failed to honor, so it stays silent;
+        # the toggle asking OFF on GLM is a choice the model cannot honor, so the banner
+        # says what the session gets.
         if [[ "$override" == "false" && "$prov" == "nvidia" && "$model" == *glm* ]]; then
             local constraint="GLM on NIM always runs its thinking template — OFF cannot disable it; reasoning_effort low is used unless you set an explicit --effort (≈0 reasoning tokens at low, measured 2026-10-13)"
             RV_NOTICE="${RV_NOTICE:+$RV_NOTICE — }$constraint"
@@ -1376,7 +1405,10 @@ _session_fallbacks() { # _session_fallbacks <provider> <model> -> "provider:mode
         [[ -n "$line" ]] || continue
         fprov="${line%%:*}"; fmodel="${line#*:}"
         _valid_model "$fmodel" 2>/dev/null || continue
-        "$KEYS" --check "$fprov" >/dev/null 2>&1 || continue
+        # 0.93.0: the local member is keyless by design — the key check must not drop it.
+        if [ "$fprov" != "local" ]; then
+            "$KEYS" --check "$fprov" >/dev/null 2>&1 || continue
+        fi
         echo "$line"
     done < <(python3 "$SCRIPT_DIR/session-fallbacks.py" "$1" "$2" 2>/dev/null)
 }
@@ -1410,15 +1442,28 @@ _write_fallbacks() { # _write_fallbacks <cfg> <provider> <model> <thinking> [eff
     FALLBACK_NAMES=()
     while IFS= read -r line; do
         fprov="${line%%:*}"; fmodel="${line#*:}"
-        route="$(_litellm_route "$fprov" "$fmodel")" || continue
-        key="$("$KEYS" --names "$fprov")" || continue; key="${key%%$'\n'*}"
+        if [ "$fprov" = "local" ]; then
+            # 0.93.0: the local member is keyless; its api_base comes from
+            # local-fallback.json via the single reader (exit 3 = loud skip).
+            _lfb="$(python3 "$SCRIPT_DIR/local-fallback-config.py" --field base_url)" || continue
+            [ -n "$_lfb" ] || continue
+            route="openai/$fmodel|$_lfb"
+            key=""
+        else
+            route="$(_litellm_route "$fprov" "$fmodel")" || continue
+            key="$("$KEYS" --names "$fprov")" || continue; key="${key%%$'\n'*}"
+        fi
         _model_param_lines "$fprov" "$fmodel" "$thinking" "$effort"
         n=$((n+1)); FALLBACK_NAMES+=("la-fallback-$n")
         {
             echo "  - model_name: \"la-fallback-$n\""
             echo "    litellm_params:"
             echo "      model: ${route%%|*}"
-            echo "      api_key: os.environ/$key"
+            if [ -n "$key" ]; then
+                echo "      api_key: os.environ/$key"
+            else
+                echo "      api_key: local-fallback"
+            fi
             [[ -n "${route#*|}" ]] && echo "      api_base: ${route#*|}"
             [[ -n "$MP_THINK_LINE" ]] && echo "$MP_THINK_LINE"
             [[ -n "$MP_EFFORT_LINE" ]] && echo "$MP_EFFORT_LINE"
@@ -1427,6 +1472,14 @@ _write_fallbacks() { # _write_fallbacks <cfg> <provider> <model> <thinking> [eff
             [[ -n "${LA_STREAM_TIMEOUT_LINE:-}" ]] && echo "$LA_STREAM_TIMEOUT_LINE"
         } >> "$cfg"
     done < <(_session_fallbacks "$prov" "$model")
+    return 0
+}
+
+# K6b: the REAL model id a RUNNING session asks the proxy for, read from its live config; empty =
+# a spoofed session. Real entries are quoted and are neither a claude-* spoof/classifier name nor a
+# la-fallback-* entry. --swap-model uses it: the claude process keeps asking for ITS id.
+_cfg_real_model_id() { # _cfg_real_model_id <cfgpath>
+    sed -n 's/^  - model_name: "\(.*\)"$/\1/p' "$1" | grep -v -E '^(claude-|la-fallback-)' | head -1
     return 0
 }
 
@@ -1470,11 +1523,19 @@ write_proxy_config() { # write_proxy_config <cfgpath> <provider> <model> <thinki
     local spoof
     IFS=',' read -r -a _spoofs <<< "$LA_REMOTE_SPOOF_IDS"
     SUBAGENT_POOL_PROVIDERS=""
+    # K6b real mode: the REAL provider id gets its own FIRST entry (quoted — ids contain "/"),
+    # with the same litellm_params as the spoof entries, so the proxy answers the real id too.
+    # Spoofed mode: no change.
+    local _real_entry=()
+    if [[ "${LA_MODEL_NAMES:-spoofed}" == "real" ]]; then
+        # LA_REAL_MODEL_ID: a --swap-model keeps the id the running session already asks for
+        _real_entry=("\"${LA_REAL_MODEL_ID:-$model}\"")
+    fi
     _write_classifier_entry "$cfg" "$prov" "$key_env" || return 1
     # The exact spoof ids first, then the "claude-*" catch-all for subagent ids (same params). A
     # dedicated classifier owns claude-sonnet-5*, so the session group must not ALSO claim it:
     # two groups under one name are load-balanced by LiteLLM, not prioritised.
-    for spoof in "${_spoofs[@]}" '"claude-*"'; do
+    for spoof in ${_real_entry+"${_real_entry[@]}"} "${_spoofs[@]}" '"claude-*"'; do
         [[ "$CLASSIFIER_DEDICATED" == 1 && "$spoof" == claude-sonnet-5* ]] && continue
         {
             echo "  - model_name: $spoof"
@@ -1594,6 +1655,13 @@ _spawn_proxy_on() { # _spawn_proxy_on <port> <cfg> <log> <prov> -> background pi
     # all launch through here, so a swapped session runs exactly what a fresh one would.
     # Only THIS provider's credential (plus the subagent pool's) enters the proxy env.
     local port="$1" cfg="$2" log="$3" prov="$4"
+    # 0.89.0 forensics: the redirect below truncates the live log, so first append what it
+    # holds to <log>.1 (capped at the last 20000 lines). The live log must still start fresh:
+    # the 0.88.2 swap healthy check reads "only startup lines" off it.
+    if [[ -s "$log" ]]; then
+        cat "$log" >> "$log.1" 2>/dev/null \
+            && tail -n 20000 "$log.1" > "$log.1.tmp.$$" 2>/dev/null && mv -f "$log.1.tmp.$$" "$log.1"
+    fi
     local -a cmd=()
     if [[ -n "${LA_LITELLM_CMD:-}" ]]; then
         # shellcheck disable=SC2206
@@ -1740,6 +1808,7 @@ start_proxy() { # start_proxy <provider> <model> <thinking> [effort] [temperatur
     _prepare_runtime_dir || return 1
     port="$(free_port)" || return 1
     cfg="$RUNDIR/proxy-$port.yaml"; log="$RUNDIR/proxy-$port.log"; pidf="$RUNDIR/proxy-$port.pid"
+    rm -f "$RUNDIR/proxy-$port.label"   # 0.89.0: a reused port must not inherit the last session's swap label
     _decide_native_route "$prov" "$model"
     write_proxy_config "$cfg" "$prov" "$model" "$thinking" "$effort" "$temperature" || return 1
     # 0.40.0: the hooks fast-fail a cooling model to this chain instead of queueing; with no
@@ -1847,13 +1916,20 @@ swap_model() { # swap_model <port> <alias> [force]
     _is_our_proxy "$(cat "$pidf" 2>/dev/null)" "$port" || {
         echo "remote-session: --swap-model: pid ${pid:-<none>} on :$port is not one of our proxies; refusing." >&2
         return 2; }
-    # HEALTHY REFUSAL: a log written inside the window means the proxy answered something
-    # recently — a swap would drop an in-flight turn. Refuse unless --force.
-    local log_age
+    # HEALTHY REFUSAL (0.88.2): ALIVE only when the log was written inside the window AND
+    # the LAST claude session POST ("POST /v1/messages?beta=true HTTP/1.1" <code>) answered
+    # 200. Every proxy start truncates the log (_spawn_proxy_on) and the swap's own probe
+    # posts to plain /v1/messages, so a fresh log alone misreads a just-swapped idle proxy
+    # (no session line) and a 429 retry loop (last line 429) as alive; both must swap.
+    local log_age last_post code
     log_age=$(( $(date +%s) - $(stat -f %m "$log") ))
     if [[ "$log_age" -le "$LA_SWAP_HEALTHY_WINDOW" && "$force" != "force" ]]; then
-        echo "remote-session: --swap-model: :$port was active ${log_age}s ago (<${LA_SWAP_HEALTHY_WINDOW}s window) — the session looks ALIVE; refusing. --force overrides." >&2
-        return 2
+        last_post="$(grep 'POST /v1/messages?beta=true HTTP/1\.1"' "$log" 2>/dev/null | tail -n 1)"
+        code="$(printf '%s\n' "$last_post" | sed -n -E 's/.*HTTP\/1\.1"[[:space:]]+([0-9]{3}).*/\1/p')"
+        if [[ "$code" == "200" ]]; then
+            echo "remote-session: --swap-model: :$port was active ${log_age}s ago (<${LA_SWAP_HEALTHY_WINDOW}s window) and its last session POST answered 200 — the session looks ALIVE; refusing. --force overrides." >&2
+            return 2
+        fi
     fi
     entry="$(_entry_for "$alias")"
     [[ -n "$entry" ]] || { echo "remote-session: --swap-model: unknown remote alias: $alias" >&2; return 2; }
@@ -1877,6 +1953,15 @@ swap_model() { # swap_model <port> <alias> [force]
     [[ -n "$RV_NOTICE" ]] && echo "remote-session: --swap-model: $RV_NOTICE" >&2
     effort="$(python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"^\s+reasoning_effort: (\S+)", t, re.M); print(m.group(1) if m else "")' "$cfg")"
     temperature="$(python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"^\s+temperature: (\S+)", t, re.M); print(m.group(1) if m else "")' "$cfg")"
+    # K6b: the model-names mode belongs to the RUNNING session, not to the stored setting or the
+    # target: a real-mode claude keeps asking for its old id, so the rewritten config must still
+    # answer it (routed to the new target). Spoofed sessions: nothing changes.
+    LA_REAL_MODEL_ID="$(_cfg_real_model_id "$cfg")"
+    if [[ -n "$LA_REAL_MODEL_ID" ]]; then
+        export LA_MODEL_NAMES=real LA_REAL_MODEL_ID
+    else
+        export LA_MODEL_NAMES=spoofed; unset LA_REAL_MODEL_ID
+    fi
 
     # --- PRE-FLIGHT: prove the TARGET alone on a scratch port; nothing live is touched -------
     # 0.62.0 C5: the scratch proxy KEEPS the limiter (it books the target's provider bucket
@@ -1972,6 +2057,9 @@ swap_model() { # swap_model <port> <alias> [force]
     if [[ -r "$ownerf" ]]; then
         tty="$(ps -o tty= -p "$(awk '{print $1}' "$ownerf")" 2>/dev/null | tr -d ' ')"
     fi
+    # 0.89.0: the title hook reads this on the session's next prompt and relabels it (only on a
+    # SUCCESSFUL swap: after a revert the old model still serves). Best effort.
+    _field "$entry" 4 > "$RUNDIR/proxy-$port.label" 2>/dev/null || true
     echo "remote-session: swapped :$port to $model ($alias). The session there is idle: press Enter (or send any message) in it to resume."
     [[ -n "$tty" && "$tty" != "?" && "$tty" != "??" ]] && \
         echo "  (its terminal: $tty)"
@@ -1989,6 +2077,7 @@ SELECTED_EFFORT=""
 EFFORT_CHOICE=""
 PERMISSION_MODE="auto"   # resolved from AUTO_MODE_STATE below
 STOP_ARGS=()
+MODEL_NAMES=""   # K6b: real|spoofed; resolved after the arg loop (arg > stored setting > spoofed)
 # C0: the launch's first prompt. Deliberately NOT initialised — the ${VAR+set} sentinel
 # in the validation below distinguishes "flag seen" from "flag empty", which a
 # pre-initialised empty string would erase.
@@ -1996,6 +2085,11 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help)        usage; exit 0 ;;
         --print-spoof)    printf '%s\n' "$(_select_spoof_primary)"; exit 0 ;;
+        --model-names)    [[ $# -ge 2 ]] || { echo 'remote-session: --model-names needs real|spoofed' >&2; exit 2; }
+                          case "$2" in
+                              real|spoofed) MODEL_NAMES="$2" ;;
+                              *) echo "remote-session: --model-names must be real|spoofed, got '$2'" >&2; exit 2 ;;
+                          esac; shift 2 ;;
         --list)           MODE="list"; shift ;;
         --stop)           MODE="stop"; shift
                           while [[ $# -gt 0 && ( "$1" == --force || "$1" =~ ^[0-9]+$ ) ]]; do
@@ -2066,6 +2160,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Refuse launcher-owned claude flags before any catalog/proxy work: a passthrough
+# copy of --model or --settings would silently override what the free lane depends on.
+if [ ${#PASSTHRU[@]} -gt 0 ]; then
+    . "$SCRIPT_DIR/fa-claude-flags.sh"
+    fa_claude_flags_check remote-session ${PASSTHRU[@]+"${PASSTHRU[@]}"} || exit $?
+fi
+
 # C0 (v0.46.0): a launch can carry its first prompt. Validation happens HERE — before any
 # catalog read or proxy work — because a prompt-less launch yields an idle session
 # (measured twice on 2026-10-25), and a bad prompt file must never cost a proxy start.
@@ -2115,6 +2216,26 @@ case "$MODE" in
         echo
         exit $rc ;;
 esac
+
+# K6b: model-names mode. Precedence: explicit --model-names > the stored setting
+# (session_menu_state.py get-model-names) > the default "spoofed" (unchanged behaviour).
+# An invalid value — arg or stored — aborts naming it (exit 2). Only the modes that write
+# a proxy config or launch claude resolve it.
+if [[ "$MODE" == "launch" || "$MODE" == "swap-model" ]]; then
+    if [[ -z "$MODEL_NAMES" ]]; then
+        _mn_out="$(python3 "$SCRIPT_DIR/session_menu_state.py" get-model-names 2>&1)"; _mn_rc=$?
+        if [[ $_mn_rc -ne 0 ]]; then
+            echo "remote-session: stored model_names is invalid: $_mn_out" >&2
+            exit 2
+        fi
+        case "$_mn_out" in
+            real|spoofed) MODEL_NAMES="$_mn_out" ;;
+            *) echo "remote-session: stored model_names '$_mn_out' must be real|spoofed" >&2; exit 2 ;;
+        esac
+    fi
+    export LA_MODEL_NAMES="$MODEL_NAMES"
+    unset LA_REAL_MODEL_ID   # only --swap-model sets it, from the running config
+fi
 
 # ---- launch ----------------------------------------------------------------
 # No alias: open the shared session picker at the Remote screen as a DIRECT ROOT (Quit, no
@@ -2604,11 +2725,19 @@ case "$TIER" in
        fi ;;
 esac
 SPOOF_PRIMARY="$(_select_spoof_primary)"
+# K6b: in real mode the session speaks the REAL provider id everywhere the spoof id was
+# used (claude --model, LA_SPOOF_MODEL_ID, __LA_REMOTE_SPOOF__, the dry-run line) — one
+# assignment here; every later use picks it up. Spoofed mode: untouched.
+[[ "${MODEL_NAMES:-spoofed}" == "real" ]] && SPOOF_PRIMARY="$MODEL"
 if [[ $DRY_RUN -eq 1 ]]; then
     echo "   DRY RUN  : would start a LiteLLM proxy and exec claude against it."
     echo "              nothing started, no network call made."
     echo "     model          : $MODEL"
-    echo "     spoof          : $SPOOF_PRIMARY"
+    if [[ "${MODEL_NAMES:-spoofed}" == "real" ]]; then
+        echo "     model names    : real ($SPOOF_PRIMARY)"
+    else
+        echo "     spoof          : $SPOOF_PRIMARY"
+    fi
     echo "     provider       : $PROV"
     echo "     cost note      : $COST_NOTE"
     # C0: name the prompt SOURCE, never its content — the handoff path is operational
@@ -2964,11 +3093,14 @@ trap _teardown EXIT INT TERM HUP
 # bug was invisible: the session launched correctly while emitting an error line.
 
 # By default, remote free-API sessions disable MCPs (--mcp-config '{"mcpServers":{}}')
-# to save cost on paid gateway. For free API sessions, allow enabling MCPs via
-# LA_REMOTE_ENABLE_MCP=1. Blind-trust mode (AUTO_MODE_STATE=0) still disables them
-# by default since the sandbox allowlist doesn't include MCP tools.
-if [[ "${LA_REMOTE_ENABLE_MCP:-0}" -eq 1 && "${AUTO_MODE_STATE:-0}" -ne 0 ]]; then
-    # MCPs enabled for free-API non-blind-trust sessions
+# to save prompt cost (measured: tool defs dominate prefill). LA_REMOTE_ENABLE_MCP=1
+# opts in for EVERY auto-mode state — in blind-trust it also routes --enable-mcp to
+# blind-trust-settings.py above, which keeps the user's mcp__* allow rules, so this
+# gate and the dry-run banner agree. 0.83.1 fix: blind-trust used to strip the
+# servers anyway, so /mcp showed "No MCP servers loaded" while the banner said
+# ENABLED (incident 2026-12-13/14).
+if [[ "${LA_REMOTE_ENABLE_MCP:-0}" -eq 1 ]]; then
+    # MCPs enabled for free-API sessions (any auto-mode state)
     claude_cmd=(claude --model "$SPOOF_PRIMARY" --append-system-prompt "$AGENT_PROMPT")
 else
     # Default: disable MCPs (original behavior for cost savings)

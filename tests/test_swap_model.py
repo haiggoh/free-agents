@@ -208,9 +208,19 @@ class SwapModelTests(unittest.TestCase):
 
     # ---- guards --------------------------------------------------------------------------
 
+    def _session_line(self, port, code, beta=True):
+        """Append one access-log line in uvicorn's shape. beta=False models the swap's own
+        probe (plain /v1/messages), which must never count as a session answer."""
+        log = self.rundir / f'proxy-{port}.log'
+        path = '/v1/messages?beta=true' if beta else '/v1/messages'
+        with open(log, 'a') as f:
+            f.write(f'INFO:     127.0.0.1:51234 - "POST {path} HTTP/1.1" {code} OK\n')
+
     def test_a_recently_active_session_is_refused(self):
+        """0.88.2: the refusal keys on log CONTENT — the last claude session POST answered
+        200 — not on a fresh mtime alone."""
         port, _ = self.start_old_session()
-        (self.rundir / f'proxy-{port}.log').touch()           # answered just now
+        self._session_line(port, 200)                         # last session POST answered 200
         r = self.swap(port, self.ALIAS_TO)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("ALIVE", r.stderr)
@@ -242,7 +252,7 @@ class SwapModelTests(unittest.TestCase):
 
     def test_force_swaps_a_recently_active_session(self):
         port, _ = self.start_old_session()
-        (self.rundir / f'proxy-{port}.log').touch()
+        self._session_line(port, 200)                         # genuinely alive: 200 session POST
         r = self.swap(port, self.ALIAS_TO, force=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"swapped :{port} to z-ai/glm-5.3-flash", r.stdout)
@@ -274,6 +284,59 @@ class SwapModelTests(unittest.TestCase):
         r = sh(self.root, f'swap_model {port} {self.ALIAS_EOL}', env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"swapped :{port} to z-ai/glm-5.3 (", r.stdout)
+
+    # ---- the 0.88.2 log-content rule -------------------------------------------------------
+    # Each proxy start truncates the log (_spawn_proxy_on: > "$log") and the swap's own
+    # probe posts to plain /v1/messages, so "log is fresh" misreads a just-swapped idle
+    # proxy (only its own probe lines) AND a dead session in a 429 retry loop (last
+    # session line 429) as ALIVE. 0.88.2: ALIVE = fresh log AND the last
+    # "POST /v1/messages?beta=true HTTP/1.1" line is 200.
+
+    def test_a_just_swapped_proxy_with_no_session_traffic_swaps_again(self):
+        """0.88.2: a fresh log holding only startup + the swap's own probe lines is an
+        IDLE proxy, not an alive session — the next swap must not need --force (today
+        the swap's own revert made every following swap refuse)."""
+        port, _ = self.start_old_session()
+        self._session_line(port, 200, beta=False)             # the swap's own probe line
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"swapped :{port} to z-ai/glm-5.3-flash", r.stdout)
+
+    def test_a_429_retry_loop_is_not_alive(self):
+        """0.88.2: a dead session's retry loop ends on a 429 session POST — that is not
+        an alive session; the rescue swap must go through without --force."""
+        port, _ = self.start_old_session()
+        self._session_line(port, 429)
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"swapped :{port} to z-ai/glm-5.3-flash", r.stdout)
+
+    # ---- forensics (0.89.0): a respawn must not erase the log's history ----------------------
+
+    def test_a_swap_keeps_the_pre_swap_log_history_in_log_1(self):
+        """0.89.0: _spawn_proxy_on truncates proxy-<port>.log, so every swap erased the
+        evidence of what the old session did (the 2026-12-18 limiter-429 check lost it).
+        The old log is now appended to proxy-<port>.log.1 first; the live log still starts
+        fresh, because the 0.88.2 healthy check reads 'only startup lines' off it."""
+        port, _ = self.start_old_session()
+        self._session_line(port, 429)
+        marker = (self.rundir / f'proxy-{port}.log').read_text().strip().splitlines()[-1]
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        kept = (self.rundir / f'proxy-{port}.log.1').read_text()
+        self.assertIn(marker, kept)
+        self.assertNotIn(marker, (self.rundir / f'proxy-{port}.log').read_text())
+
+    def test_log_1_is_capped_to_the_last_20000_lines(self):
+        port, _ = self.start_old_session()
+        log = self.rundir / f'proxy-{port}.log'
+        log.write_text(''.join(f'old-{i}\n' for i in range(30000)))
+        r = self.swap(port, self.ALIAS_TO, force=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        kept = (self.rundir / f'proxy-{port}.log.1').read_text().splitlines()
+        self.assertLessEqual(len(kept), 20000)
+        self.assertIn('old-29999', kept)
+        self.assertNotIn('old-0', kept)
 
     # ---- the swap ------------------------------------------------------------------------
 
@@ -317,6 +380,37 @@ class SwapModelTests(unittest.TestCase):
         os.kill(new_pid, 0)              # the new proxy owns the port now
         self.assertEqual(probe(port, master_key(
             (self.rundir / f'proxy-{port}.yaml').read_text())), 200)
+
+    def test_a_swap_writes_the_new_models_display_name_as_the_session_label(self):
+        """0.89.0: the title hook relabels a swapped session from proxy-<port>.label."""
+        port, _ = self.start_old_session()
+        self.age_log(port)
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        label = (self.rundir / f'proxy-{port}.label').read_text().strip()
+        self.assertIn("GLM 5.3", label)                        # the roster's readable name
+        self.assertNotIn("nvidia-", label)                     # never the provider alias
+
+    def test_a_fresh_session_on_a_reused_port_drops_the_previous_sessions_label(self):
+        """QC finding 2026-12-20: the label outlived its session, so a NEW session on a reused
+        port was titled with the previous session's swapped model (the label wins in the hook)."""
+        env = dict(self.env, LA_REMOTE_PROXY_PORT_MIN='47150', LA_REMOTE_PROXY_PORT_MAX='47150')
+        self.rundir.mkdir(exist_ok=True)
+        label = self.rundir / 'proxy-47150.label'
+        label.write_text('Previous Session Model')
+        r = sh(self.root, 'port="$(start_proxy nvidia nvidia/nemotron-3-ultra-550b-a55b false)" && echo "PORT=$port"', env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PORT=47150", r.stdout)
+        self.assertFalse(label.exists(), "a fresh launch must not inherit the old swap label")
+
+    def test_a_reverted_swap_leaves_no_label(self):
+        port, _ = self.start_old_session()
+        self.age_log(port)
+        (self.root / 'ctrl' / f'{port}.fail').write_text('500')
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertFalse((self.rundir / f'proxy-{port}.label').exists(),
+                         "the OLD model still serves: relabelling would lie")
 
     def test_a_failing_new_model_is_reverted(self):
         port, _ = self.start_old_session()

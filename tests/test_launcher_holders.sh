@@ -63,6 +63,7 @@ LAUNCH_DIR="$REPO/bin"
 $2=$PORT
 LAUNCH_OUTPUT="HOLDER_ID=\$(python3 "$REPO/bin/server_holders.py" add $PORT session \$\$)"
 . "$TMP/$1.block"
+: > "$TMP/ready"
 sleep $3
 exit 0
 EOF
@@ -77,7 +78,10 @@ for spec in "launch-claude-agent.sh VLLM_PORT" "launch-local-auto-mode.sh MAIN_P
     gone_within "$SERVER"; check $? "$L: server stopped after the session exited"
 
     echo "== $L: SIGHUP (terminal closed) releases and stops the server =="
-    start_server; harness "$L" "$V" 30 & H=$!; sleep 1.5; kill -HUP "$H"; wait "$H" 2>/dev/null
+    # wait for the harness to be past the holder block (trap installed), bounded 15s: a fixed sleep raced it under load
+    start_server; rm -f "$TMP/ready"; harness "$L" "$V" 30 & H=$!
+    for _ in $(seq 150); do [ -e "$TMP/ready" ] && break; sleep 0.1; done
+    kill -HUP "$H"; wait "$H" 2>/dev/null
     gone_within "$SERVER"; check $? "$L: server stopped after SIGHUP"
 
     echo "== $L: a second live holder keeps the server =="

@@ -72,9 +72,9 @@ MANUAL_LAUNCH_PROMPT = ("Continue {loc} — {topic} — read {handoff} first and
 # source session's title (Claude Code auto-names the successor from its first prompt, so
 # this also gives the session a readable name). The `session <8>` fallback renders
 # WITHOUT quotes (see _auto_prompt).
-AUTO_LAUNCH_PROMPT = ('Continue {loc} — {topic} — read {handoff} first and follow it exactly: '
-                      'adopt its standing rules for the whole session, write the reconciliation, '
-                      'then continue autonomously from its Next action.')
+AUTO_LAUNCH_PROMPT = ('Continue {loc} — {topic} — read {handoff}; follow it exactly: '
+                      'adopt its standing rules, write the reconciliation, continue '
+                      'autonomously from its Next action.')
 
 # 0.76.0 part B: what a stood-down successor reads when the work comes back to it
 RESUME_TEXT = ("⚠️ free-agents: the source session {src8} hit its budget wall again — YOU are the "
@@ -83,9 +83,17 @@ RESUME_TEXT = ("⚠️ free-agents: the source session {src8} hit its budget wal
                "your inbox watcher running (re-arm if it ended): {arm}")
 
 # 0.76.0: the successor arms its inbox watcher ONCE at launch (replaces the lineage Stop hook)
-ARM_SENTENCE = (" Before anything else, start your lineage inbox watcher with run_in_background "
-                "(it wakes you if the source session sends you a delta, a stand-down or a "
-                "resume): {arm}")
+# 0.85.2: the stand-down it wakes for must be verified against the source transcript TAIL —
+# mid-transcript evidence proves the decision, never that the source can still act (incident
+# 2026-12-16, mp-0-12-tui: the source walled again after sending its stand-down).
+# 0.86.1: the verify-source rule lives in standdown_text (it arrives WITH the stand-down). It
+# was also in this sentence, which pushed the typed Terminal line past the tty's 1024-byte
+# canonical limit (MAX_CANON): the line was cut mid-quote and every takeover window hung.
+ARM_SENTENCE = (" First, start your lineage inbox watcher with run_in_background "
+                "(wakes on delta, stand-down, resume): {arm}")
+
+# macOS tty canonical mode truncates a typed line at 1024 bytes; leave headroom for `cd … && `.
+TTY_LINE_MAX = 1000
 
 
 def _root() -> Path:
@@ -354,59 +362,98 @@ def _herdr_of(manifest: dict):
     return (space, hc) if hc else (None, None)
 
 
+SPAWN_SH = Path(__file__).resolve().parent.parent / "lib" / "spawn" / "spawn.sh"
+
+
+def _kit_detect(env) -> str:
+    """K5a: `lib/spawn/spawn.sh detect` under the given env (CONTRACT §1); "none" when the
+    kit cannot answer."""
+    try:
+        r = subprocess.run([str(SPAWN_SH), "detect"], capture_output=True, text=True,
+                           timeout=10, env=env)
+        word = r.stdout.strip()
+        if r.returncode == 0 and word in ("desktop", "herdr", "terminal", "none"):
+            return word
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "none"
+
+
 def _open_terminal_window(argv: list, window_title=None, cwd=None, herdr_space=None,
-                          hc_bin=None) -> None:
-    """The ONE window-open path: with FA_NOTIFY_SINK set, append {"kind":"window","argv":...}
-    to the sink (the test fence) and return; otherwise open a REAL Terminal window via
-    osascript (a launchd watcher has no TTY — launch-remote-window.sh refuses headless).
-    0.71.0 Task 3: window_title sets the tab's custom title (recorded in the sink in tests)."""
+                          hc_bin=None, unattended: bool = False) -> str:
+    """The ONE window-open path — the vendored spawn kit (K5a: `lib/spawn/spawn.sh open`).
+    FA_NOTIFY_SINK is translated to the kit's SPAWN_SINK fence (the launchers' own fence, per
+    CONTRACT §1) and the legacy {"kind":"window",...} record is still appended for existing
+    consumers. The session-identity env scrub is kept for the kit's child. Returns the kit's
+    final line (SPAWNED …); raises RuntimeError on FAILED (nothing opened).
+    Desktop parent: the draft rung is K5b — for now take the kit's terminal/herdr route and
+    announce `FELL_BACK desktop <surf> draft-not-sent`."""
     sink = os.environ.get("FA_NOTIFY_SINK") or None  # an EMPTY sink is unset (env -i passthrough)
-    script = " ".join(shlex.quote(c) for c in argv)
-    if cwd:  # 0.77.0: the gateway CLI resolves a folder's key link from the cwd it starts in
-        script = f"cd {shlex.quote(cwd)} && {script}"
-    hc_argv = None
+    cwd_r = os.path.realpath(cwd) if cwd else None  # K5a: realpath'd before the kit sees it
+    detected = _kit_detect(os.environ)
+    fb_hc = None
     if herdr_space and hc_bin:
-        # 0.77.0 (user): a source in a Herdr tab gets a new tab in the SAME space. --no-parent:
-        # a child terminal would end with its parent; the user's interactive zsh, never bash -lc
-        # (path_helper puts Apple python first — memory herdr-tab-detection-and-spawn)
-        hc_argv = [hc_bin, "run", "--bg", "--keep", "--no-parent", "--no-notify",
-                   "--label", f"herdr.space={herdr_space}",
-                   "--label", f"herdr.tab=tb{uuid.uuid4().hex}",
-                   "--cwd", cwd or str(_home()), "--", "/bin/zsh", "-lic", script]
+        surface = "herdr"  # the manifest says the source lived in a Herdr tab
+    elif detected == "desktop":
+        # Desktop cannot host the successor (the draft rung is K5b): prefer a Herdr tab
+        # when Herdr is detectable on this device, else the old Terminal default (user
+        # 2026-12-16). A set-but-broken FA_HC_BIN falls back to Terminal, never aborts.
+        try:
+            fb_hc = fa_capture.resolve_hc_bin()
+        except ValueError as e:
+            print(f"fa-takeover: {e} — opening a Terminal window instead", file=sys.stderr)
+        if fb_hc:
+            surface = "herdr"
+            print("fa-takeover: FELL_BACK desktop herdr draft-not-sent "
+                  "(the Desktop draft rung is K5b)", file=sys.stderr)
+        else:
+            surface = "terminal"
+            print("fa-takeover: FELL_BACK desktop terminal draft-not-sent "
+                  "(the Desktop draft rung is K5b)", file=sys.stderr)
+    else:
+        surface = "auto"
+    if fb_hc and not hc_bin:
+        hc_bin = fb_hc  # the kit's herdr route needs SPAWN_HC_BIN (exported below)
+    clean = {k: v for k, v in os.environ.items() if k not in SESSION_IDENTITY_VARS}
+    if sink is not None:
+        clean["SPAWN_SINK"] = sink
+    hc = hc_bin or os.environ.get("SPAWN_HC_BIN")
+    if hc:
+        clean["SPAWN_HC_BIN"] = hc
     if sink is not None:
         parent = Path(sink).parent
         if not parent.is_dir():
             raise SystemExit(f"fa-takeover: FA_NOTIFY_SINK={sink!r} — its directory does not exist")
         rec = {"kind": "window", "argv": argv}
-        if cwd:
-            rec["cwd"] = cwd
-        if hc_argv:
-            rec["herdr"] = {"space": herdr_space, "argv": hc_argv}
+        if cwd_r:
+            rec["cwd"] = cwd_r
         if window_title:
             rec["window_title"] = window_title
         with open(sink, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec) + "\n")
-        return
-    clean = {k: v for k, v in os.environ.items() if k not in SESSION_IDENTITY_VARS}
-    if hc_argv:
-        try:
-            r = subprocess.run(hc_argv, capture_output=True, text=True, timeout=20, env=clean)
-            if r.returncode == 0:
-                return
-            why = (r.stderr or "").strip().splitlines()[-1:] or [f"rc={r.returncode}"]
-        except (OSError, subprocess.SubprocessError) as e:
-            why = [repr(e)]
-        print(f"fa-takeover: Herdr tab failed ({why[0]}) — opening a Terminal window instead",
-              file=sys.stderr)
-    esc = script.replace("\\", "\\\\").replace('"', '\\"')
-    subprocess.run(["osascript", "-e", f'tell application "Terminal" to do script "{esc}"'],
-                   check=False, env=clean)
-    subprocess.run(["osascript", "-e", 'tell application "Terminal" to activate'], check=False, env=clean)
-    if window_title:
-        esc_t = window_title.replace("\\", "\\\\").replace('"', '\\"')
-        subprocess.run(["osascript", "-e",
-                        'tell application "Terminal" to set custom title of '
-                        f'(selected tab of front window) to "{esc_t}"'], check=False, env=clean)
+    typed = len(shlex.join(["cd", cwd_r or os.getcwd()]).encode()) + 4 + \
+        len(shlex.join(argv).encode())
+    # A TERMINAL limit (typed keys). `auto` may now pick Herdr (argv, no limit) and the kit (>= 1.18.1)
+    # trampolines long terminal commands through a private script itself, so only an explicit
+    # terminal request is refused here — refusing `auto` would reject launches the kit can carry
+    if surface == "terminal" and typed > TTY_LINE_MAX:
+        raise RuntimeError(f"launch line is {typed} bytes > {TTY_LINE_MAX}: Terminal would "
+                           "truncate it at 1024 and hang on an open quote — shorten the prompt")
+    args = [str(SPAWN_SH), "open", "--surface", surface,
+            "--cwd", cwd_r or os.path.realpath(os.getcwd()),
+            "--title", window_title or "fa-takeover"]
+    if unattended:
+        args.append("--unattended")
+    args += ["--", *argv]
+    r = subprocess.run(args, capture_output=True, text=True, env=clean)
+    lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
+    for ln in lines:
+        if ln.startswith("FELL_BACK"):
+            print(f"fa-takeover: {ln}", file=sys.stderr)
+    final = lines[-1] if lines else f"FAILED spawn-no-output rc={r.returncode}"
+    if r.returncode != 0 or final.startswith("FAILED"):
+        raise RuntimeError(f"spawn kit did not open a window: {final}")
+    return final
 
 
 def _claim_holder(claim: Path):
@@ -696,7 +743,8 @@ def cmd_auto(args) -> int:
     try:
         space, hc = _herdr_of(manifest)
         _open_terminal_window(argv, window_title=window_title,  # no --permission-mode plan on the AUTO path (D6)
-                              herdr_space=space, hc_bin=hc)
+                              cwd=(manifest.get("source") or {}).get("cwd") or None,
+                              herdr_space=space, hc_bin=hc, unattended=True)  # K5a: kit route, automatic takeover
     except SystemExit:
         raise
     except Exception as e:
@@ -812,7 +860,7 @@ def _launch_paid(root: Path, pkg_dir: Path, manifest: dict, lineage: str, events
     try:
         space, hc = _herdr_of(manifest)
         _open_terminal_window(argv, window_title=f"paid takeover ({ks.get('key')}): {loc} — {topic}",
-                              cwd=cwd, herdr_space=space, hc_bin=hc)
+                              cwd=cwd, herdr_space=space, hc_bin=hc, unattended=True)  # K5a: kit route
     except SystemExit:
         raise
     except Exception as e:

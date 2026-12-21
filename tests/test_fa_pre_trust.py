@@ -82,7 +82,8 @@ def make_repo(path: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def speed_and_real_guard(monkeypatch):
-    monkeypatch.setattr(fa_pre_trust, "VERIFY_DELAY_S", 0.0)
+    # K5a: the implementation is the vendored spawn kit; the patchable seam lives there.
+    monkeypatch.setattr(fa_pre_trust.vendored, "VERIFY_DELAY_S", 0.0)
     before = _real_guard_fingerprint()
     yield
     assert _real_guard_fingerprint() == before, \
@@ -223,7 +224,8 @@ def test_lost_write_detected_exit_4(sb, monkeypatch):
             return {"projects": {}}
         return original(cfg)
 
-    monkeypatch.setattr(fa_pre_trust, "_load_config", fake_load)
+    # K5a: patch the vendored module's seam (fa_pre_trust re-exports it, the code runs there)
+    monkeypatch.setattr(fa_pre_trust.vendored, "_load_config", fake_load)
     res = fa_pre_trust.pre_trust(str(sb.target), config_path=str(sb.cfg))
     assert res.exit_code == 4 and not res.verified and res.wrote
     # the write itself did land (only the verify failed)

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: bash>=4 (door: bin/fa-door) — launcher-store internals: run through the door, which re-execs under a modern bash or prints one reason
 # download-models.sh — the local-model downloader (ENGINE).
 #
 # Run OUTSIDE Claude Code. Interactive by default; scriptable with --select/--all.

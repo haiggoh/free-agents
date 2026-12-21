@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: bash>=4 (door: bin/fa-door) — launcher-store internals: run through the door, which re-execs under a modern bash or prints one reason
 # config-lib.sh — the OVERLAY loader for local-agents.
 #
 # Design (the "additive overlay" principle): your machine-specific values and model
@@ -104,7 +105,16 @@ LA_CANONICAL_ROLES="operator reasoner validator utility"
 # omlx is a legal PIN (oMLX, Homebrew tap jundot/omlx) for architectures only oMLX's bundled
 # mlx_lm/mlx_vlm can build — measured 2026-10-15: 0.16.1 (rapid-mlx) rejected `laguna` and lacked
 # `deepseek_v4`. bin/la-detect-backend.py chooses it per model; it is never the machine default.
-LA_SERVE_BACKENDS="rapid vllm mlx_lm omlx moespresso llama_cpp litellm api"
+# extensa (plan 2026-12-15 Task 5) is a CUDA-only PIN: the engine is compiled for one model family
+# (qwen4_moe), so it must never be reachable from a generic value (not in LA_MLX_BACKENDS).
+# mlx_vlm (0.87.3): upstream mlx-vlm's own server (the M1-alt manager's venv) for
+# multimodal/vl registrations — NOT in LA_MLX_BACKENDS (it serves vision-language
+# models, not arbitrary MLX text models). The lane resolves its venv from the promoted
+# LA_MLX_VLM_VENV pin.
+# prism (M3): the PrismML llama.cpp fork — installs from the Atomic registry (the manager's
+# lane), serves ternary GGUFs with the Atomic serving profile. Not in LA_MLX_BACKENDS (it reads
+# GGUFs, not MLX models).
+LA_SERVE_BACKENDS="rapid vllm mlx_lm omlx moespresso mlx_vlm prism llama_cpp litellm api extensa"
 LA_SERVE_GENERIC="mlx auto"
 # Which backends a GENERIC value may resolve to. Narrower than LA_SERVE_BACKENDS on purpose:
 # llama_cpp, litellm and api are legal PINS but must never be the MLX default, or flipping one line would reroute
@@ -757,7 +767,7 @@ la_get_autocompaction() {
 # sourcing and restores them after; a set-but-broken value aborts naming it. LA_MOESPRESSO_BIN is
 # deliberately absent: it is EXPORTED with a resolved value and its set-but-empty form means "no
 # MoEspresso" (la_discover_moespresso_bin), so it keeps its own semantics.
-LA_BIN_ENV_OVERRIDES="LA_RAPID_BIN LA_RAPID_AUTO_BIN LA_OMLX_BIN LA_CUDA_BIN LA_LLAMA_SERVER LA_EXL2_BIN LA_SGLANG_BIN"
+LA_BIN_ENV_OVERRIDES="LA_RAPID_BIN LA_RAPID_AUTO_BIN LA_OMLX_BIN LA_CUDA_BIN LA_LLAMA_SERVER LA_EXL2_BIN LA_SGLANG_BIN LA_EXTENSA_BIN"
 
 la_load_config() {
   # Bash 4+ guard (waypoint config-lib-sh-requires-bash-4): the registry uses associative
@@ -803,6 +813,9 @@ la_load_config() {
   # Machine defaults (only set if the config file didn't).
   : "${LA_MODELS_DIR:=$HOME/.models}"
   : "${LA_VENV:=$HOME/.local-llm/bin}"
+  # 0.87.3: the mlx-vlm lane's venv pin — EMPTY until a promote (manage-backend.py --backend
+  # mlx-vlm promote <version>); the hotswap branch refuses loudly naming that remedy.
+  : "${LA_MLX_VLM_VENV:=}"
   # 0.58.0: same moved-venv rescue for a vllm-mlx LA_VENV pin (binary: $LA_VENV/vllm-mlx).
   if ! [ -x "$LA_VENV/vllm-mlx" ] &&
        _la_r="$(la_relocated_pin "$LA_VENV/vllm-mlx")"; then
@@ -844,6 +857,9 @@ la_load_config() {
   fi
   if [ -z "${LA_SGLANG_BIN:-}" ]; then
     LA_SGLANG_BIN="$(la_discover_cuda_bin cuda-sglang python)"
+  fi
+  if [ -z "${LA_EXTENSA_BIN:-}" ]; then
+    LA_EXTENSA_BIN="$(la_discover_cuda_bin cuda-extensa extensa)"
   fi
   # oMLX executable for serve=omlx (one install: the Homebrew tap). LA_OMLX_BIN wins when set.
   if [ -z "${LA_OMLX_BIN:-}" ]; then

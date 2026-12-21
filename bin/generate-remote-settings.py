@@ -61,23 +61,10 @@ def get_provider_family(provider: str) -> str:
     return 'general'
 
 
-def select_spinner_verbs(family: str, spinner_data: dict) -> list:
-    """Select spinner verbs for provider family, with fallback."""
-    verbs = spinner_data.get(family, [])
-    if not verbs:
-        verbs = spinner_data.get('general', [])
-    # Deduplicate while preserving order
-    seen = set()
-    unique = []
-    for v in verbs:
-        if v not in seen and v.isprintable() and '\n' not in v and '\r' not in v:
-            seen.add(v)
-            unique.append(v)
-    return unique
-
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # bin/: sibling theme_colors, also under importlib test loaders
 import theme_colors
+from theme_colors import select_spinner_verbs  # shared with generate-local-settings (2026-12-15 dedupe)
 
 
 def theme_config_path(config_dir, name):

@@ -42,11 +42,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-SCHEMA_VERSION = 12
-READABLE_SCHEMAS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+SCHEMA_VERSION = 13
+READABLE_SCHEMAS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
 SECTIONS = ("schema_version", "effort", "rate_limiter", "last_launched", "last_launched_tier", "last_launched_mode", "temperature",
             "intercept_agents", "memguard", "thinking", "hidden_providers", "lowkey_filters",
-            "local_registry", "remote_filters", "auto_takeover")
+            "local_registry", "remote_filters", "auto_takeover", "model_names")
 # Roster tier of the last-launched REMOTE alias, so "Go last" can add --include-trials without a
 # 5.7 s inventory call. Optional in schema 2; absent = unknown (treated as not a trial).
 TIERS = ("local", "renewing_free", "trial", "paid", "consumer_web", "unknown",
@@ -132,6 +132,13 @@ DEFAULT_INTERCEPT_AGENTS = "1"
 # key is absent) = the launch default, which is thinking ON for session launches. Per-model
 # constraint overrides live in the launchers, not here.
 THINKING_SECTION_DEFAULT: dict = {}          # {} = unset; {"session": bool} = chosen
+
+# K6b: the model-names mode for remote sessions (schema 13 section model_names).
+# "spoofed" (default, unchanged behaviour) launches under the spoofed claude-* ids;
+# "real" launches and routes under the route's real provider model id, on top of the
+# spoof entries (which stay in the proxy config).
+MODEL_NAMES_CHOICES = ("real", "spoofed")
+DEFAULT_MODEL_NAMES = "spoofed"
 
 
 def _validate_thinking(values: dict) -> None:
@@ -224,6 +231,8 @@ class State:
     remote_filters: dict = field(default_factory=lambda: {"large_context_only": True})
     # 0.64.0 R4 (D4): auto-launch a free successor after a budget wall — default ON (schema 12).
     auto_takeover: bool = True
+    # K6b (schema 13): model-names mode for remote sessions — default "spoofed".
+    model_names: str = DEFAULT_MODEL_NAMES
     warnings: list = field(default_factory=list)
 
 
@@ -343,6 +352,8 @@ def _parse(raw: bytes) -> tuple:
         raise ValueError("remote_filters needs schema_version 11")
     if doc["schema_version"] < 12 and "auto_takeover" in doc:
         raise ValueError("auto_takeover needs schema_version 12")
+    if doc["schema_version"] < 13 and "model_names" in doc:
+        raise ValueError("model_names needs schema_version 13")
     memguard = doc.get("memguard", {})
     if not isinstance(memguard, dict):
         raise ValueError("preference sections must be JSON objects")
@@ -378,6 +389,9 @@ def _parse(raw: bytes) -> tuple:
     auto_takeover = doc.get("auto_takeover", True)
     if not isinstance(auto_takeover, bool):
         raise ValueError("auto_takeover must be true or false")
+    model_names = doc.get("model_names", DEFAULT_MODEL_NAMES)
+    if model_names not in MODEL_NAMES_CHOICES:
+        raise ValueError(f"model_names must be one of {', '.join(MODEL_NAMES_CHOICES)}")
     effort = doc.get("effort", {})
     limiter = doc.get("rate_limiter", {})
     last = doc.get("last_launched", {})
@@ -418,7 +432,7 @@ def _parse(raw: bytes) -> tuple:
             raise ValueError(f"{lane} last launched mode must be convo or oneshot")
         last[f"{lane}:mode"] = mode
     return (effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden,
-            lowkey_filters, local_registry, remote_filters, auto_takeover)
+            lowkey_filters, local_registry, remote_filters, auto_takeover, model_names)
 
 
 def _read(path: Path) -> tuple | None:
@@ -451,7 +465,7 @@ def load(config_dir: Path | str | None = None) -> State:
         return state
     if found:
         (effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden,
-         lowkey_filters, local_registry, remote_filters, auto_takeover) = found
+         lowkey_filters, local_registry, remote_filters, auto_takeover, model_names) = found
         state.effort.update(effort)
         state.rate_limiter = dict(limiter)
         state.last_launched = {k: v for k, v in last.items() if ":" not in k}
@@ -466,6 +480,7 @@ def load(config_dir: Path | str | None = None) -> State:
         state.lowkey_filters.update(lowkey_filters)
         state.remote_filters.update(remote_filters)
         state.auto_takeover = auto_takeover
+        state.model_names = model_names
     return state
 
 
@@ -570,7 +585,7 @@ def _write(config_dir: Path, doc: dict) -> None:
 
 def _doc(effort, limiter, last, temperature, intercept_agents, memguard, thinking=None,
          hidden_providers=None, lowkey_filters=None, local_registry=None,
-         remote_filters=None, auto_takeover=None) -> dict:
+         remote_filters=None, auto_takeover=None, model_names=None) -> dict:
     doc = {"schema_version": SCHEMA_VERSION, "effort": effort, "rate_limiter": limiter,
            "last_launched": {k: v for k, v in last.items() if ":" not in k},
            "temperature": temperature,
@@ -597,6 +612,8 @@ def _doc(effort, limiter, last, temperature, intercept_agents, memguard, thinkin
         doc["remote_filters"] = dict(remote_filters)
     if auto_takeover is not None:
         doc["auto_takeover"] = bool(auto_takeover)
+    if model_names is not None:
+        doc["model_names"] = model_names
     return doc
 
 
@@ -613,7 +630,7 @@ def save_remote_filters(config_dir: Path | str, key: str, value: bool) -> str | 
 def _update(config_dir: Path | str, mutate, mutate_memguard=None, mutate_thinking=None,
             mutate_hidden=None, mutate_lowkey_filters=None,
             mutate_local_registry=None, mutate_remote_filters=None,
-            mutate_auto_takeover=None) -> str | None:
+            mutate_auto_takeover=None, mutate_model_names=None) -> str | None:
     """Apply `mutate(effort, limiter, last_launched, temperature)` (or one of the section hooks)
     under the lock. Returns a warning or None.
 
@@ -640,10 +657,10 @@ def _update(config_dir: Path | str, mutate, mutate_memguard=None, mutate_thinkin
                 pass
             found = _read(config_dir / PREFS_NAME)
             if found:
-                effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover = found
+                effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover, model_names = found
             else:
-                effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover = \
-                    {}, {}, {}, {}, DEFAULT_INTERCEPT_AGENTS, {}, {}, [], {}, {}, {}, True
+                effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover, model_names = \
+                    {}, {}, {}, {}, DEFAULT_INTERCEPT_AGENTS, {}, {}, [], {}, {}, {}, True, DEFAULT_MODEL_NAMES
             if mutate_hidden is not None:
                 mutate_hidden(hidden)
             elif mutate_lowkey_filters is not None:
@@ -652,6 +669,8 @@ def _update(config_dir: Path | str, mutate, mutate_memguard=None, mutate_thinkin
                 mutate_remote_filters(remote_filters)
             elif mutate_auto_takeover is not None:
                 auto_takeover = mutate_auto_takeover(auto_takeover)
+            elif mutate_model_names is not None:
+                model_names = mutate_model_names(model_names)
             elif mutate_local_registry is not None:
                 mutate_local_registry(local_registry)
             elif mutate_thinking is not None:
@@ -660,7 +679,7 @@ def _update(config_dir: Path | str, mutate, mutate_memguard=None, mutate_thinkin
                 mutate_memguard(memguard)
             else:
                 mutate(effort, limiter, last, temperature)
-            doc = _doc(effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover=auto_takeover)
+            doc = _doc(effort, limiter, last, temperature, intercept_agents, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover=auto_takeover, model_names=model_names)
             _write(config_dir, doc)
     except ValueError as exc:
         return f"{exc}; not saved (file left untouched), the choice applies to this run only"
@@ -817,10 +836,10 @@ def save_intercept_agents(config_dir: Path | str, value: str) -> str | None:
         with _locked(config_dir):
             found = _read(config_dir / PREFS_NAME)
             if found:
-                effort, limiter, last, temperature, _, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover = found
+                effort, limiter, last, temperature, _, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover, model_names = found
             else:
-                effort, limiter, last, temperature, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover = {}, {}, {}, {}, {}, {}, [], {}, {}, {}, True
-            _write(config_dir, _doc(effort, limiter, last, temperature, value, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover=auto_takeover))
+                effort, limiter, last, temperature, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover, model_names = {}, {}, {}, {}, {}, {}, [], {}, {}, {}, True, DEFAULT_MODEL_NAMES
+            _write(config_dir, _doc(effort, limiter, last, temperature, value, memguard, thinking, hidden, lowkey_filters, local_registry, remote_filters, auto_takeover=auto_takeover, model_names=model_names))
     except ValueError as exc:
         return f"{exc}; not saved (file left untouched), the choice applies to this run only"
     except OSError as exc:
@@ -834,6 +853,42 @@ def save_auto_takeover(config_dir: Path | str, value: bool) -> str | None:
     if not isinstance(value, bool):
         raise ValueError("auto_takeover must be true or false")
     return _update(config_dir, None, mutate_auto_takeover=lambda _cur: value)
+
+
+def save_model_names(config_dir: Path | str, value: str) -> str | None:
+    """Persist the model-names mode (K6b, schema 13 section model_names)."""
+    if value not in MODEL_NAMES_CHOICES:
+        raise ValueError(f"model_names must be one of {', '.join(MODEL_NAMES_CHOICES)}")
+    return _update(config_dir, None, mutate_model_names=lambda _cur: value)
+
+
+def stored_model_names(config_dir=None) -> str:
+    """The stored model_names value; DEFAULT_MODEL_NAMES when the file or key is absent.
+
+    STRICT about an invalid value (raises ValueError naming it): the launcher turns that
+    into an abort, because an explicit-but-invalid setting must never silently fall
+    through to the default mode. An absent or unreadable file fails OPEN to the default
+    (the store's standing contract for every reader).
+    """
+    path = Path(config_dir if config_dir is not None else _config_dir_calltime()) / PREFS_NAME
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return DEFAULT_MODEL_NAMES
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return DEFAULT_MODEL_NAMES
+    if not isinstance(doc, dict):
+        return DEFAULT_MODEL_NAMES
+    if doc.get("schema_version", 0) < 13:
+        if "model_names" in doc:
+            raise ValueError("model_names needs schema_version 13")
+        return DEFAULT_MODEL_NAMES
+    value = doc.get("model_names", DEFAULT_MODEL_NAMES)
+    if value not in MODEL_NAMES_CHOICES:
+        raise ValueError(f"model_names must be one of {', '.join(MODEL_NAMES_CHOICES)}, got {value!r}")
+    return value
 
 
 # 0.71.0 Task 5: ONE label + key for the auto-handover opt-out row — read by csl's settings
@@ -888,6 +943,10 @@ def main(argv: list[str]) -> int:
     ks = sub.add_parser("kv-set", help="persist one model's KV cache precision (auto clears it)")
     ks.add_argument("alias")
     ks.add_argument("value", choices=list(KV_CHOICES))
+    gmn = sub.add_parser("get-model-names", help="print the stored model-names mode (spoofed default); "
+                        "exits 2 when the stored value is invalid")
+    smn = sub.add_parser("set-model-names", help="persist the model-names mode (real|spoofed)")
+    smn.add_argument("value", choices=list(MODEL_NAMES_CHOICES))
     args = parser.parse_args(argv)
 
     if args.cmd == "set":
@@ -931,6 +990,25 @@ def main(argv: list[str]) -> int:
             print(f"session_menu_state: warning: {warning}", file=sys.stderr)
             return 1
         return 0
+    if args.cmd == "set-model-names":
+        try:
+            warning = save_model_names(_config_dir_calltime(), args.value)
+        except ValueError as exc:
+            print(f"session_menu_state: {exc}", file=sys.stderr)
+            return 2
+        if warning:
+            print(f"session_menu_state: warning: {warning}", file=sys.stderr)
+            return 1
+        return 0
+    if args.cmd == "get-model-names":
+        # STRICT, unlike the fail-open getters: an invalid stored value must abort the
+        # launch (exit 2), not silently default.
+        try:
+            print(stored_model_names(_config_dir_calltime()))
+        except ValueError as exc:
+            print(f"session_menu_state: {exc}", file=sys.stderr)
+            return 2
+        return 0
     if args.cmd == "kv-set":
         try:
             current = dict(load(_config_dir_calltime()).memguard["kv_dtype"])
@@ -972,6 +1050,7 @@ def main(argv: list[str]) -> int:
                           "intercept_agents": state.intercept_agents,
                           "memguard": state.memguard,
                           "auto_takeover": state.auto_takeover,
+                          "model_names": state.model_names,
                           "thinking_session": state.thinking_session}, indent=2))
     return 0
 

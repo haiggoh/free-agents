@@ -12,9 +12,12 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import pytest
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -54,12 +57,21 @@ def make_package(root_dir: Path, *, mode="reconcile", transcript=None):
 def auto_env(tmp_path, monkeypatch, sink, *, auto: "str | None" = "1", config_dir=None, launcher=None):
     empty_lef = tmp_path / "last-effort-empty.json"
     empty_lef.write_text("{}")
+    (tmp_path / "stub_redact_secret.py").write_text(
+        (REPO / "tests" / "fixtures" / "stub_redact_secret.py").read_text())
+    # 0.87.0: the arm command's watcher path is pinned too — the checkout-root path inside
+    # arm_command's output used to ride in the typed launch line (same measurement bug class
+    # as the scanner stub above).
+    (tmp_path / "fa_lineage.py").write_text((REPO / "bin" / "fa_lineage.py").read_text())
     env = {"HOME": str(tmp_path),
            "FA_TAKEOVER_DIR": str(tmp_path / "takeovers"),
            "FA_NOTIFY_SINK": str(sink),
            "FA_TAKEOVER_DETACHED_VERIFY": "0",
            "FA_TAKEOVER_LAUNCHER": launcher or str(tmp_path / "stub-launcher"),
-           "FA_SECRET_SCANNER": str(REPO / "tests" / "fixtures" / "stub_redact_secret.py"),
+           # 0.87.0: the scanner stub is COPIED into the sandbox — the checkout-root path
+           # used to ride in the typed launch line and made this suite measure the length
+           # of the checkout path (the tty guard refused at .wt/ worktrees, passed on main).
+           "FA_SECRET_SCANNER": str(tmp_path / "stub_redact_secret.py"),
            # hermetic: never read the worktree's real config/remote-last-effort.local.json
            "LA_LAST_EFFORT_FILE": str(empty_lef)}
     if auto is None:
@@ -80,12 +92,16 @@ def auto_env(tmp_path, monkeypatch, sink, *, auto: "str | None" = "1", config_di
     (ksdir / "joyia-keyswitch").write_text("#!/usr/bin/env bash\nexit 4\n")
     (ksdir / "joyia-keyswitch").chmod(0o755)
     env["FA_KEYSWITCH_BIN"] = str(ksdir / "joyia-keyswitch")
+    env["FA_LINEAGE_BIN"] = str(tmp_path / "fa_lineage.py")
 
 
 def window_records(sink: Path):
     if not sink.exists():
         return []
-    return [json.loads(ln) for ln in sink.read_text().splitlines() if ln.strip()]
+    # K5a: the same sink also receives spawn-kit lines ({"surface": ...}); those are not
+    # fa-takeover's own window records
+    recs = [json.loads(ln) for ln in sink.read_text().splitlines() if ln.strip()]
+    return [r for r in recs if not ("surface" in r and "kind" not in r)]
 
 
 def win_argv(sink: Path):
@@ -426,9 +442,10 @@ def test_no_launch_time_name(tmp_path, monkeypatch):
     assert ft.main(["auto", pkg.takeover_id]) == 0
     argv = win_argv(sink)
     assert not any(a in ("-n", "--name") for a in argv)
-    r = subprocess.run(["git", "-C", str(REPO), "diff", "--quiet", "origin/main", "--",
-                        "hooks/session-title-prefix.py"], capture_output=True)
-    assert r.returncode == 0, "hooks/session-title-prefix.py must stay byte-identical to origin/main"
+    # 0.92.0: a "title hook byte-identical to origin/main" assertion used to live here. It was
+    # the takeover PR's own scope guard: it can never fail on main and it fails every later
+    # branch that legitimately edits the hook (0.92.0 added the swap relabel). The behaviour
+    # it protected, no launch-time name, is the argv assertion above.
 
 
 # --- D11: launch.json records the ACTUAL model from the successor's marker ----------
@@ -572,20 +589,35 @@ def _pkg_with_cwd(tmp_path, cwd, transcript=None):
 
 def test_prompt_names_project_branch_title(tmp_path, monkeypatch):
     import emoji_constants as ec
-    repo = tmp_path / "proj"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q", "-b", "feat-x"], cwd=repo, check=True, env=GIT_ENV)
-    pkg, root = _pkg_with_cwd(tmp_path, repo, FIX / "budget_wall_titled.jsonl")
-    sink = tmp_path / "sink.jsonl"
-    auto_env(tmp_path, monkeypatch, sink)
-    assert ft.main(["auto", pkg.takeover_id]) == 0
-    argv = win_argv(sink)
-    prompt = argv[argv.index("--prompt") + 1]
-    assert prompt.startswith('Continue proj (feat-x) — "Fix parser timeout" — ')
-    # M3 F3 ruling: the window title carries branch too (acceptance 6)
-    (win,) = [r for r in window_records(sink) if r.get("kind") == "window"]
-    assert win["window_title"] == \
-        f"{ec.SESSION_EMOJI_FREE_API_STR} takeover: proj (feat-x) — Fix parser timeout"
+    # 0.87.0: the launch line's tty budget is 1000 bytes and pytest's tmp_path root (~110
+    # chars, drifting with the run number) rode in it 3x — pin a SHORT root so this test
+    # measures the prompt, not the machine's temp-dir depth (1004 bytes here vs green on
+    # shorter checkouts: the checkout/temp path was the test state).
+    short = Path(tempfile.mkdtemp(prefix="fa-tk-"))
+    try:
+        # The arm command is baked into the package at build time — the override must be
+        # set BEFORE _pkg_with_cwd builds it, not only for the launch.
+        monkeypatch.setenv("FA_LINEAGE_BIN", str(short / "fa_lineage.py"))
+        repo = short / "proj"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "feat-x"], cwd=repo, check=True, env=GIT_ENV)
+        pkg, root = _pkg_with_cwd(short, repo, FIX / "budget_wall_titled.jsonl")
+        sink = short / "sink.jsonl"
+        auto_env(short, monkeypatch, sink)
+        assert ft.main(["auto", pkg.takeover_id]) == 0
+        argv = win_argv(sink)
+        prompt = argv[argv.index("--prompt") + 1]
+        assert prompt.startswith('Continue proj (feat-x) — "Fix parser timeout" — ')
+        # The arm command honors FA_LINEAGE_BIN: the watcher path in the prompt is the
+        # sandbox copy, never the checkout path (the tty budget must not measure the
+        # checkout's location — mutation-verified: ignoring the env fails this assert).
+        assert str(short / "fa_lineage.py") in prompt
+        # M3 F3 ruling: the window title carries branch too (acceptance 6)
+        (win,) = [r for r in window_records(sink) if r.get("kind") == "window"]
+        assert win["window_title"] == \
+            f"{ec.SESSION_EMOJI_FREE_API_STR} takeover: proj (feat-x) — Fix parser timeout"
+    finally:
+        shutil.rmtree(short, True)
 
 
 def test_window_title_is_recorded_in_sink(tmp_path, monkeypatch):
@@ -957,6 +989,67 @@ def test_auto_prompt_arms_watcher_for_launched_sid(tmp_path, monkeypatch):
     assert _arm_sid(prompt) == argv[argv.index("--session-id") + 1]
 
 
+def test_incident_launch_line_fits_the_tty_1024_limit():
+    """2026-12-17: the typed Terminal line was cut at 1024 bytes (tty MAX_CANON), leaving an open
+    quote — every takeover window hung. Rebuild the incident's exact inputs."""
+    import shlex
+    import fa_lineage as fl
+    home = "/" + "h" * 14   # same length as the incident's real home dir
+    handoff = Path(home + "/.local/state/free-agents/takeovers/tk-20261217012608-4b86600a-"
+                   "cost-tracker-cost-tracker-statusline-failur/handoff.md")
+    arm = fl.arm_command("334da481-f571-499d-8e45-a9086abed0ef").replace(
+        str(Path(fl.__file__).resolve()), home + "/.claude/plugins/cache/haiggoh/free-agents/"
+        "0.86.0/bin/fa_lineage.py")
+    prompt = ft._auto_prompt("Cost-tracker statusline failure", handoff, "cost-tracker", "main",
+                             arm=arm)
+    line = ("cd " + shlex.quote(home + "/ClaudeWorkspace/cost-tracker") + " && " + shlex.join([
+        home + "/.claude/plugins/cache/haiggoh/free-agents/0.86.0/bin/launch-remote-window.sh",
+        "nvidia-mistral-large4", "--effort", "max", "--prompt", prompt]))
+    assert len(line.encode()) <= ft.TTY_LINE_MAX, len(line.encode())
+
+
+def _no_herdr(tmp_path, monkeypatch):
+    """Herdr INSTALLED but not answering (the machine running the test may really have it):
+    the kit announces the fallback and takes the Terminal route."""
+    hcdir = tmp_path / "hcdown"
+    hcdir.mkdir()
+    (hcdir / "hc").write_text("#!/bin/sh\nexit 1\n")
+    (hcdir / "hc").chmod(0o755)
+    (tmp_path / "home").mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PATH", f"{hcdir}:{os.environ['PATH']}")
+    for k in ("HC_TERMINAL_ID", "SPAWN_HC_BIN", "TERM_PROGRAM"):
+        monkeypatch.delenv(k, raising=False)
+
+
+def test_overlong_launch_line_is_carried_by_the_kit_not_refused(tmp_path, monkeypatch):
+    """1.19.0: an `auto` launch no longer hits fa-takeover's 1000-byte guard. The vendored kit
+    (>= 1.18.1) writes a command over 700 bytes to a private script and types only the short
+    `. script` line; Herdr takes argv. Refusing it here would reject launches the kit can carry."""
+    sink = tmp_path / "sink.jsonl"
+    monkeypatch.setenv("FA_NOTIFY_SINK", str(sink))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    (tmp_path / "cfg").mkdir()
+    _no_herdr(tmp_path, monkeypatch)
+    monkeypatch.setattr(ft, "_kit_detect", lambda env: "none")
+    final = ft._open_terminal_window(["/bin/launcher", "--prompt", "x" * 1100], cwd=str(tmp_path))
+    assert final.startswith("SPAWNED terminal"), final
+    recs = [json.loads(ln) for ln in sink.read_text().splitlines() if ln.strip()]
+    (kit,) = [r for r in recs if "surface" in r]
+    assert "x" * 1100 not in kit["command"], "the long argv was TYPED into the window"
+    assert ". '" in kit["command"], kit["command"][:200]  # the trampoline: source a private script
+
+
+def test_overlong_launch_line_is_still_refused_for_an_explicit_terminal_request(tmp_path, monkeypatch):
+    """The guard stays where it is true: a Desktop parent with no Herdr falls to surface=terminal."""
+    monkeypatch.setenv("FA_NOTIFY_SINK", str(tmp_path / "sink.jsonl"))
+    _no_herdr(tmp_path, monkeypatch)
+    monkeypatch.setattr(ft, "_kit_detect", lambda env: "desktop")
+    monkeypatch.setattr(ft.fa_capture, "resolve_hc_bin", lambda: None)  # no Herdr to prefer
+    with pytest.raises(RuntimeError, match="1024"):
+        ft._open_terminal_window(["/bin/launcher", "--prompt", "x" * 1100], cwd=str(tmp_path))
+
+
 def test_manual_prompt_arms_watcher(tmp_path, monkeypatch, capsys):
     import shlex
     pkg, root = make_package(tmp_path)
@@ -970,22 +1063,42 @@ def test_manual_prompt_arms_watcher(tmp_path, monkeypatch, capsys):
 
 
 def test_arm_command_survives_window_quoting(tmp_path, monkeypatch):
-    """The real window path: shlex.join + AppleScript escaping must round-trip the prompt,
-    including a handoff path with a space and a double quote."""
+    """K5a: the real window path goes through the vendored spawn kit. The prompt must survive
+    the kit's AppleScript quoting end to end — read it back from the kit's own sink record
+    (the exact string it would hand to osascript), with a handoff path holding a space and a
+    double quote."""
     import shlex
     import fa_lineage as fl
+    sink = tmp_path / "sink.jsonl"
+    (tmp_path / "cfg").mkdir()
+    monkeypatch.setenv("FA_NOTIFY_SINK", str(sink))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
+    monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
+    monkeypatch.delenv("SPAWN_HC_BIN", raising=False)
+    # this test is about the TERMINAL route's AppleScript quoting; rtc 1.19.0 prefers Herdr whenever it
+    # answers, and the machine running the test may have it: model "installed but not answering"
+    hcdir = tmp_path / "hcdown"
+    hcdir.mkdir()
+    (hcdir / "hc").write_text("#!/bin/sh\nexit 1\n")
+    (hcdir / "hc").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{hcdir}:{os.environ['PATH']}")
     handoff = tmp_path / 'odd "dir" x' / "handoff.md"
     prompt = ft._auto_prompt("t", handoff, "proj", "br", arm=fl.arm_command(SID_FIXED))
     argv = ["/bin/launcher", "route", "--prompt", prompt, "--", "--session-id", SID_FIXED]
-    calls = []
-    monkeypatch.delenv("FA_NOTIFY_SINK", raising=False)
-    monkeypatch.setattr(ft.subprocess, "run", lambda a, **k: calls.append(a))
     ft._open_terminal_window(argv)
-    script = calls[0][2]
-    prefix, suffix = 'tell application "Terminal" to do script "', '"'
-    assert script.startswith(prefix) and script.endswith(suffix)
-    body = re.sub(r'\\(.)', r'\1', script[len(prefix):-len(suffix)])
-    assert shlex.split(body) == argv
+    recs = [json.loads(ln) for ln in sink.read_text().splitlines() if ln.strip()]
+    (kit,) = [r for r in recs if "surface" in r]
+    (win,) = [r for r in recs if r.get("kind") == "window"]
+    assert win["argv"] == argv
+    assert kit["surface"] == "terminal"
+    cmd = kit["command"]
+    marker = 'do script "'
+    i = cmd.index(marker) + len(marker)
+    body = cmd[i:cmd.index('"\n', i)]
+    body = re.sub(r'\\(.)', r'\1', body)      # undo the kit's AppleScript escaping
+    inner = body.split(" && ", 1)[1]          # strip the kit's `cd <cwd> && ` prefix
+    assert shlex.split(inner) == argv
 
 
 SID_FIXED = "dddddddd-1111-2222-3333-444444444444"

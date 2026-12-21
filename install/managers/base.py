@@ -17,6 +17,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -144,6 +146,28 @@ class BackendManager(
         """Home directory for this manager."""
         return self._home
 
+    def version_key(self, value: str) -> tuple[int, int, int, int, str, int]:
+        """Parse a version string into a sortable key.
+
+        Shared default for managers whose release tags match the plain semver pattern
+        (omlx/vllm-mlx carried this body verbatim until the 2026-12-15 code-insights
+        dedupe); backends with different tag formats keep their own override.
+        """
+        version_re = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-.].*)?$")
+        match = version_re.fullmatch(value.lstrip("v"))
+        if not match:
+            base_version_re = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:([a-zA-Z]+)(\d+))?$")
+            match = base_version_re.fullmatch(value)
+            if not match:
+                raise ValueError(value)
+            major, minor, patch, label, serial = match.groups()
+            return (
+                int(major), int(minor), int(patch),
+                1 if label is None else 0, label or "", int(serial or 0),
+            )
+        major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))
+        return (major, minor, patch, 1, "", 0)
+
     # ---- Abstract Methods ----
 
     @abstractmethod
@@ -224,17 +248,21 @@ class BackendManager(
         """
         ...
 
-    @abstractmethod
     def _get_latest_package_version(self, package: str) -> str:
-        """Get the latest version of a specific package.
+        """Get the latest version of a package from the PyPI JSON API.
 
-        Args:
-            package: Package name
-
-        Returns:
-            Latest version string
+        Shared by the pip-installable managers (litellm, rapid-mlx, vllm-mlx) — the
+        body was copied verbatim into each until the 2026-12-15 code-insights dedupe.
+        Managers whose release source differs keep their own override.
         """
-        ...
+        url = f"https://pypi.org/pypi/{package}/json"
+        request = urllib.request.Request(url, headers={"Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=15.0) as response:
+                payload = json.load(response)
+        except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
+            raise ManagerError(f"could not retrieve {package} releases: {exc}") from exc
+        return payload.get("info", {}).get("version", "")
 
     # ---- Optional Methods (override in subclasses that support them) ----
 

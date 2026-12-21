@@ -60,6 +60,22 @@
     }
   },
   "models": {
+    "extensa:extensa-qwen4": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "self-hosted extensa v0.7.0 (github.com/dialectmaterial/extensa); no catalog",
+      "reason": "self-hosted: context is the server's own --ctx flag, there is no fixed catalog value; released/broken do not apply to a box you run yourself"
+    },
+    "extensa:SELECT": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "self-hosted extensa v0.7.0 (github.com/dialectmaterial/extensa); no catalog",
+      "reason": "provider-level pick-model row for the self-hosted box; the model is whatever the server was compiled for, so there is no fixed context value"
+    },
     "nvidia:bigcode/starcoder2-15b": {
       "context": null,
       "max_output": null,
@@ -4923,6 +4939,22 @@
       "broken": null,
       "source": "roster alias",
       "reason": "no catalog entry fetched for this provider and no HF value; filter treats unknown context as shown-tagged"
+    },
+    "nvidia:qwen/qwen4-35b-a3b": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": false,
+      "source": "direct POST /v1/chat/completions 2026-12-18 (this session, via the shared rate limiter)",
+      "reason": "live probe (HTTP 200 in 0.6 s) but context/max_output/released unverified until the session tournament; broken=false because the probe answered"
+    },
+    "nvidia:thinkingmachines/inkling-2-small": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": false,
+      "source": "direct POST /v1/chat/completions 2026-12-19 (via the shared rate limiter)",
+      "reason": "live tool-call probe (HTTP 200 in 11.3 s, structured tool_call) but context/max_output/released unverified; broken=false because the probe answered"
     },
     "nvidia:moonshotai/kimi-k2.6": {
       "context": null,

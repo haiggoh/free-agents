@@ -42,6 +42,23 @@ def _shim_dir():
     return pathlib.Path(os.environ.get("LA_TRUST_SHIM") or DEFAULT_SHIM)
 
 
+def _vendored_tls():
+    """K5a: the vendored tls kit (lib/tls/tls_trust.py), loaded by path once per process
+    under the shared name free_agents_vendored_tls (the shim below loads the same module, so
+    inject() runs exactly once)."""
+    name = "free_agents_vendored_tls"
+    mod = sys.modules.get(name)
+    if mod is not None:
+        return mod
+    import importlib.util
+    path = pathlib.Path(__file__).resolve().parent.parent / "lib" / "tls" / "tls_trust.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def _ensure_shim_on_path():
     """Load OUR shim by absolute path, and do not rely on `import sitecustomize`.
 
@@ -53,8 +70,11 @@ def _ensure_shim_on_path():
     worked while doing exactly what the -E bug did.
 
     So the shim is loaded from its own file path under a private module name, which cannot
-    collide with the startup import. Returns the path actually executed.
+    collide with the startup import. K5a: the truststore injection itself comes from the
+    vendored tls kit (inject once, fail-open); the shim keeps the IPv4 forcing.
+    Returns the path actually executed.
     """
+    _vendored_tls().inject()
     d = _shim_dir()
     shim = d / "sitecustomize.py"
     if not shim.is_file():
@@ -66,7 +86,7 @@ def _ensure_shim_on_path():
         import importlib.util
         spec = importlib.util.spec_from_file_location("_la_trust_shim", shim)
         module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)            # runs inject_into_ssl()
+        spec.loader.exec_module(module)            # runs the vendored inject() + IPv4 wrap
         return str(shim)
     except Exception as exc:                       # a broken shim must not be silent
         print(f"litellm-with-trust: WARNING could not load the trust shim: {exc}",

@@ -68,10 +68,14 @@ class LauncherSmokeTests(unittest.TestCase):
             'bin/generate-local-settings.py',
             'bin/merge-settings.py',
             'bin/blind-trust-settings.py',
+            'bin/fa-claude-flags.sh',
+            'bin/fa_resume.py',
             'bin/lowkey-cli.py',
             'bin/lowkey',
             'bin/omlx-progress.sh',
             'bin/omlx-auto-prewarm-gate.sh',
+            'bin/session_menu_state.py',
+            'bin/local-fallback-config.py',
             'config/remote-agents.sh',
             'config/remote-agent-system-prompt.txt',
             'config/shared-agent-shipping-rules.txt',
@@ -150,7 +154,7 @@ exit 99
         self._stub('python3', '''#!/bin/sh
 if [ "${1:-}" = --help ]; then echo "Offline python"; exit 0; fi
 case "${1:-}" in
-    -c|*/blind-trust-settings.py) exec "%s" "$@" ;;
+    -c|*/blind-trust-settings.py|*/session_menu_state.py|*/local-fallback-config.py) exec "%s" "$@" ;;
 esac
 # Check if it's the rapid-mlx launcher
 for arg in "$@"; do
@@ -319,6 +323,8 @@ class EffortPersistenceIntegrationTest(unittest.TestCase):
             'bin/generate-remote-settings.py',
             'bin/generate-local-settings.py',
             'bin/merge-settings.py',
+            'bin/fa-claude-flags.sh',
+            'bin/fa_resume.py',
             'config/remote-agents.sh',
             'config/emoji.sh',
             'config/config.example.sh',

@@ -30,6 +30,7 @@ NEW_ROUTES = {
     'modelscope': ('MODELSCOPE_API_KEY', 'https://api-inference.modelscope.cn/v1'),
     'streamlake': ('STREAMLAKE_API_KEY', 'https://vanchin.streamlake.ai/api/gateway/v1/endpoints'),
     'huggingface': ('HF_TOKEN', 'https://router.huggingface.co/v1'),
+    'extensa': ('EXTENSA_API_KEY', 'http://127.0.0.1:8087/v1'),  # self-hosted (SSH tunnel), plain http
 }
 # Providers with a NATIVE LiteLLM prefix (no api_base line); every other NEW_ROUTES entry is a generic
 # openai/ route with an explicit api_base. Mistral moved to native mistral/ in 0.28.x.
@@ -55,11 +56,29 @@ class RemoteSessionTests(unittest.TestCase):
                     'config/emoji.sh', 'config/dispatch-preferences.json',
                     'config/broken-nvidia-models.json',
                     'bin/session-fallbacks.py', 'bin/fa_tls.py',   # 0.54.0: anthropic-route.py imports it
+                    'bin/local-fallback-config.py',   # 0.93.0: read by _write_fallbacks for the local member
                     'bin/fa_pre_trust.py',   # 0.59.0: pre-trust helper under test
                     'bin/la-result-envelope.py',   # obs 0226: --result-file envelope post-processor
+                    # remote-session.sh sources the claude-flag gate at its launch path; a
+                    # missing copy here is exit 127 inside a launched subprocess (2026-12-18:
+                    # ~60 tests red, it looked like contention until the isolated re-run).
+                    # tests/test_launcher_fixture_deps.py now watches this list.
+                    'bin/fa-claude-flags.sh',
+                    # found by the same barrier: sourced by remote-session.sh, never copied,
+                    # never exercised — two more silent exit-127s waiting for a path to hit
+                    'bin/la-git-credential-env.sh',
+                    'bin/la-scrub-inherited-session.sh',
+                    # resume passthrough (0.88.0): remote-session.sh sources the flag
+                    # gate before any work, and csl shells out to fa_resume.py — a
+                    # flag-carrying launch aborts in the fixture without them.
+                    'bin/fa-claude-flags.sh', 'bin/fa_resume.py',
                     # 0.63.3 R1-A: effort_resolve.py resolves the config dir through
                     # session_menu_state.config_dir() — the fixture root must carry it.
                     'bin/session_menu_state.py'):
+            shutil.copy2(ROOT / rel, self.root / rel)
+        # K5a: fa_pre_trust.py / fa_tls.py load the vendored kits from lib/
+        for rel in ('lib/spawn/pretrust.py', 'lib/tls/tls_trust.py'):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / rel, self.root / rel)
         source = (self.root / 'bin/remote-session.sh').read_text()
         (self.root / 'bin/library.sh').write_text(source.split('# ---- argument parsing')[0])
@@ -91,7 +110,12 @@ class RemoteSessionTests(unittest.TestCase):
                         # the trust wrapper) cannot apply to them. Point the launcher at
                         # the stub as a complete command instead. The trust-wrapper path
                         # itself is covered by tests/test_litellm_trust_shim.py.
-                        LA_LITELLM_CMD=str(self.root / 'stubs' / 'litellm'))
+                        LA_LITELLM_CMD=str(self.root / 'stubs' / 'litellm'),
+                        # The fixture lsof says "all ports free", so the launcher takes the
+                        # FIRST port of its scan band. Left at the default 4141-4190 the stub
+                        # proxy squats a real proxy-band port: in a Lima VM that listener is
+                        # auto-forwarded onto the host and shadows a live proxy (2026-12-14).
+                        LA_REMOTE_PROXY_PORT_MIN='24141', LA_REMOTE_PROXY_PORT_MAX='24150')
         # 0.59.0 pre-trust fixture: redirect the helper's config to a temp dir so no test
         # ever writes the real ~/.claude.json (tests/test_fa_pre_trust.py guards the
         # default path separately).
@@ -243,7 +267,7 @@ a = sys.argv[1:]
 for i, x in enumerate(a):
     if x == '--port' and i + 1 < len(a): port = int(a[i + 1])
 socketserver.TCPServer.allow_reuse_address = True
-with socketserver.TCPServer(('', port), H) as s: s.serve_forever()
+with socketserver.TCPServer(('127.0.0.1', port), H) as s: s.serve_forever()
 " litellm "$@"
 ''')
         self.env['CLAUDE_ARGV'] = str(self.root / 'claude-argv')
@@ -326,6 +350,83 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
         self.assertEqual(state['fallback']['FA_PRE_TRUST_RESULT'], '4')
         self.assertEqual(os.path.realpath(state['fallback']['FA_PRE_TRUST_TARGET'] or ''),
                          os.path.realpath(str(target)))
+
+    # ---- 0.83.1 MCP launch gate: the toggle must survive blind-trust -----------------
+    # Incident 2026-12-13/14: the dry-run banner printed "ENABLED (blind-trust mode —
+    # mcp__* allowlisted in generated settings)" while the launch still passed
+    # --strict-mcp-config with an empty server list, so /mcp showed "No MCP servers
+    # loaded" in every blind-trust session no matter what the toggle said.
+
+    def _claude_argv(self):
+        return [json.loads(line) for line in (self.root / 'claude-argv').read_text().splitlines()]
+
+    def test_mcp_toggle_loads_servers_even_in_blind_trust(self):
+        self._stub_full_launch()
+        self.env['LA_REMOTE_ENABLE_MCP'] = '1'
+        result = self.run_launch('gemini-flash', '--prompt', 'hi', cwd=self._target())
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        argv = self._claude_argv()[0]
+        self.assertNotIn('--strict-mcp-config', argv,
+                         'the toggle must survive blind-trust: ' + str(argv))
+        self.assertNotIn('--mcp-config', argv, str(argv))
+
+    def test_mcp_toggle_loads_servers_in_classifier_mode(self):
+        self._stub_full_launch()
+        self.env['LA_REMOTE_ENABLE_MCP'] = '1'
+        result = self.run_launch('gemini-flash', '-a', '--prompt', 'hi', cwd=self._target())
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        argv = self._claude_argv()[0]
+        self.assertNotIn('--strict-mcp-config', argv, str(argv))
+        self.assertNotIn('--mcp-config', argv, str(argv))
+
+    def test_mcp_default_off_keeps_strict_config(self):
+        # The stripped default is deliberate (measured: tool defs dominate prefill);
+        # without the toggle the servers stay off in every auto-mode state.
+        self._stub_full_launch()
+        self.env.pop('LA_REMOTE_ENABLE_MCP', None)
+        result = self.run_launch('gemini-flash', '--prompt', 'hi', cwd=self._target())
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        argv = self._claude_argv()[0]
+        self.assertIn('--strict-mcp-config', argv, str(argv))
+        self.assertIn('--mcp-config', argv, str(argv))
+        self.assertEqual(argv[argv.index('--mcp-config') + 1], '{"mcpServers":{}}', str(argv))
+
+    def test_dry_run_banner_matches_launch_gate_in_blind_trust(self):
+        # The banner is the user-visible promise; it must agree with the argv behavior.
+        self.env['LA_REMOTE_ENABLE_MCP'] = '1'
+        result = self.run_cli('--dry-run', 'gemini-flash')
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertRegex(result.stdout, r'mcps\s+: ENABLED')
+
+    def test_mcp_explicit_zero_keeps_strict_config(self):
+        # The toggle is read as an integer: an explicit 0 must behave like unset
+        # (a truthiness mutation would load servers for anyone who exported =0).
+        self._stub_full_launch()
+        self.env['LA_REMOTE_ENABLE_MCP'] = '0'
+        result = self.run_launch('gemini-flash', '--prompt', 'hi', cwd=self._target())
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        argv = self._claude_argv()[0]
+        self.assertIn('--strict-mcp-config', argv, str(argv))
+        self.assertIn('--mcp-config', argv, str(argv))
+
+    def test_mcp_default_off_in_classifier_mode(self):
+        # Default-off must hold outside blind-trust too (QC finding 1: the
+        # `|| AUTO_MODE_STATE != 0` mutation previously stayed green).
+        self._stub_full_launch()
+        self.env.pop('LA_REMOTE_ENABLE_MCP', None)
+        result = self.run_launch('gemini-flash', '-a', '--prompt', 'hi', cwd=self._target())
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        argv = self._claude_argv()[0]
+        self.assertIn('--strict-mcp-config', argv, str(argv))
+        self.assertIn('--mcp-config', argv, str(argv))
+
+    def test_dry_run_banner_disabled_without_toggle(self):
+        # The other half of the banner contract: without the toggle the dry run
+        # must NOT promise ENABLED (QC finding 4).
+        self.env.pop('LA_REMOTE_ENABLE_MCP', None)
+        result = self.run_cli('--dry-run', 'gemini-flash')
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertRegex(result.stdout, r'mcps\s+: DISABLED')
 
     def test_dry_run_reports_pre_trust_and_writes_nothing(self):
         target = self._target()
@@ -559,8 +660,10 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         # 2026-11-16T08:00:00Z) — same rule, chain is now three fallbacks.
         # 2026-12-08 T6-1: nvidia-nemotron-3-ultra is EXCLUDED (ri-picked-up-92, user decision
         # 2026-12-07) — removed from session_fallbacks in prefs, so the chain is two fallbacks.
-        self.assertEqual(models, ['nvidia_nim/mistralai/mistral-large-4-1t-a52b',
-                                  'nvidia_nim/stepfun-ai/step-5-preview'])
+        # 2026-12-18 (0.88.2): Mistral Large 4 is retired too (410 EOL 2026-12-15T09:00:00Z);
+        # qwen/qwen4-35b-a3b appended as the LAST NVIDIA member (user decision 2026-12-18).
+        self.assertEqual(models, ['nvidia_nim/stepfun-ai/step-5-preview',
+                                  'nvidia_nim/qwen/qwen4-35b-a3b'])
         # Every spoofed id AND the generic "*" key (measured: a "claude-*" key does not match a
         # subagent id such as claude-haiku-9) list the chain in order.
         self.assertIn('"*": ["la-fallback-1", "la-fallback-2"]', block)
@@ -573,18 +676,48 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
 
     def test_fallbacks_reuse_the_model_specific_params(self):
         text, _ = self._write_cfg(model='z-ai/glm-5.3-flash')
-        step5 = text.split('  - model_name: "la-fallback-2"\n', 1)[1].split('  - model_name:', 1)[0]
+        step5 = text.split('  - model_name: "la-fallback-1"\n', 1)[1].split('  - model_name:', 1)[0]
         self.assertIn('stepfun-ai/step-5-preview', step5)
-        mistral = text.split('  - model_name: "la-fallback-1"\n', 1)[1].split('  - model_name:', 1)[0]
-        self.assertIn('mistralai/mistral-large-4-1t-a52b', mistral)   # 2026-10-31: Le Chonk leads
-        self.assertIn('      api_key: os.environ/NVIDIA_API_KEY\n', mistral)
+        self.assertIn('      api_key: os.environ/NVIDIA_API_KEY\n', step5)
+        self.assertNotIn('mistral-large-4-1t-a52b', text)   # retired 2026-12-15
 
     def test_session_on_ultra_falls_back_to_the_others_in_order(self):
         text, _ = self._write_cfg()
         models, _ = self._fallbacks(text)
-        self.assertEqual(models, ['nvidia_nim/mistralai/mistral-large-4-1t-a52b',
-                                  'nvidia_nim/z-ai/glm-5.3-flash',
-                                  'nvidia_nim/stepfun-ai/step-5-preview'])
+        self.assertEqual(models, ['nvidia_nim/z-ai/glm-5.3-flash',
+                                  'nvidia_nim/stepfun-ai/step-5-preview',
+                                  'nvidia_nim/qwen/qwen4-35b-a3b'])
+
+    def test_pid_record_matches_across_locales(self):
+        """0.88.2: a proxy launched from a German-locale Terminal stored 'Fr._18_Dez._01:44:06_2026_';
+        --swap-model from a C-locale shell compared it to 'Fri_Dec_18_01:44:06_2026' and refused
+        all 11 stranded sessions as 'not one of our proxies'. The record must match either way,
+        and new records are written in the C locale (what handover-verify.sh and others read)."""
+        if subprocess.run(['sh', '-c', 'locale -a | grep -q "^de_DE.UTF-8$"']).returncode:
+            self.skipTest('de_DE.UTF-8 locale not installed')
+        port = '4999'
+        proc = subprocess.Popen(['bash', '-c', f'exec -a "litellm --config proxy-{port}.yaml" sleep 30'])
+        self.addCleanup(proc.kill)
+        time.sleep(0.3)
+        german = subprocess.run(['ps', '-o', 'lstart=', '-p', str(proc.pid)], text=True, capture_output=True,
+                                env=dict(os.environ, LC_ALL='de_DE.UTF-8')).stdout
+        record = f"{proc.pid} {'_'.join(german.split())}_"
+        lib = str(self.root / 'bin/library.sh')
+        for lc in ('C', 'de_DE.UTF-8'):
+            r = subprocess.run(['bash', '-c', 'source "$1"; _is_our_proxy "$2" "$3"', 'x', lib, record, port],
+                               env=dict(self.env, LC_ALL=lc), text=True, capture_output=True)
+            self.assertEqual(r.returncode, 0, f'LC_ALL={lc}: German record refused; {r.stderr}')
+        # a recycled pid (same number, other start) is still refused
+        r = subprocess.run(['bash', '-c', 'source "$1"; _is_our_proxy "$2" "$3"', 'x', lib,
+                            f'{proc.pid} Mo._1_Jan._00:00:00_2001_', port],
+                           env=dict(self.env, LC_ALL='C'), text=True, capture_output=True)
+        self.assertNotEqual(r.returncode, 0)
+        # QC 2026-12-18 (mutation MISSED): a German-locale launcher must still WRITE the C form
+        c_form = subprocess.run(['ps', '-o', 'lstart=', '-p', str(proc.pid)], text=True, capture_output=True,
+                                env=dict(os.environ, LC_ALL='C')).stdout
+        r = subprocess.run(['bash', '-c', 'source "$1"; _proc_start "$2"', 'x', lib, str(proc.pid)],
+                           env=dict(self.env, LC_ALL='de_DE.UTF-8'), text=True, capture_output=True)
+        self.assertEqual(r.stdout.strip(), '_'.join(c_form.split()) + '_')   # ps's newline -> '_'
 
     def test_fallbacks_off_and_override_and_other_providers(self):
         text, _ = self._write_cfg({'LA_REMOTE_FALLBACKS': 'off'}, model='z-ai/glm-5.3-flash')
@@ -608,6 +741,54 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         r = subprocess.run(['bash', '-c', 'source "$1"; _session_fallbacks nvidia z-ai/glm-5.3-flash',
                             'x', str(self.root / 'bin/library.sh')], env=self.env, text=True, capture_output=True)
         self.assertEqual(r.stdout.strip(), '')
+
+    def _local_cfg_fixture(self):
+        cfg = self.root / 'local-fallback.json'
+        cfg.write_text(json.dumps({
+            'member': 'local:Qwen4-35B-A3B-oQ4e-mtp',
+            'model_id': 'Qwen4-35B-A3B-oQ4e-mtp',
+            'provider': 'local',
+            'server': {'host': '127.0.0.1', 'port': 8060,
+                       'base_url': 'http://127.0.0.1:8060/v1'},
+            'state_dir': str(self.root / 'state'),
+            'up_script': 'bin/la-local-fallback-up.sh'}))
+        return str(cfg)
+
+    def test_local_member_passes_keyless_through_session_fallbacks(self):
+        """0.93.0: the keyless local tail member survives _session_fallbacks' key gate."""
+        cfg = self._local_cfg_fixture()
+        r = subprocess.run(['bash', '-c', 'source "$1"; _session_fallbacks nvidia z-ai/glm-5.3-flash',
+                            'x', str(self.root / 'bin/library.sh')],
+                           env=dict(self.env, LA_LOCAL_FALLBACK_CONFIG=cfg),
+                           text=True, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], 'local:Qwen4-35B-A3B-oQ4e-mtp')
+
+    def test_local_member_emits_openai_route_with_api_base(self):
+        """0.93.0: _write_fallbacks emits the local member as an openai route + api_base,
+        keyless, and after every remote member."""
+        cfg = self._local_cfg_fixture()
+        text, r = self._write_cfg({'LA_LOCAL_FALLBACK_CONFIG': cfg})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('      model: openai/Qwen4-35B-A3B-oQ4e-mtp', text)
+        self.assertIn('      api_base: http://127.0.0.1:8060/v1', text)
+        self.assertIn('      api_key: local-fallback', text)
+        self.assertGreater(text.index('api_key: local-fallback'),
+                           text.index('os.environ/'),
+                           'the local member must come after the remote members')
+
+    def test_local_config_reader_refuses_explicit_bad_override(self):
+        """An explicitly SET but unreadable LA_LOCAL_FALLBACK_CONFIG exits 3 naming the path
+        (repo rule: explicit overrides fail loudly; the default path alone fails open)."""
+        helper = self.root / 'bin' / 'local-fallback-config.py'
+        r = subprocess.run([sys.executable, str(helper), '--field', 'base_url'],
+                           env=dict(self.env, LA_LOCAL_FALLBACK_CONFIG=str(self.root / 'nope.json')),
+                           text=True, capture_output=True)
+        self.assertEqual(r.returncode, 3)
+        self.assertIn('nope.json', r.stderr)
+        r2 = subprocess.run([sys.executable, str(helper), '--help'],
+                            env=dict(self.env), text=True, capture_output=True)
+        self.assertEqual(r2.returncode, 0)
 
     def test_subagent_ids_are_routed_not_rejected(self):
         """Subagents ask for claude-haiku-5-5 / claude-sonnet-4-6 / ...; before 0.27.0 the proxy
@@ -747,8 +928,9 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         owner = subprocess.Popen(['sleep', '120'])
         self.addCleanup(owner.kill)
         self.stub('lsof', '#!/bin/sh\nexit 1\n')                     # every port looks free
+        p0 = int(self.env['LA_REMOTE_PROXY_PORT_MIN'])               # first port of the pinned band
         def port(owner_line):
-            (rundir / 'proxy-4141.owner').write_text(owner_line)
+            (rundir / f'proxy-{p0}.owner').write_text(owner_line)
             r = subprocess.run(['bash', '-c', 'source "$1"; free_port', 'x', str(self.root / 'bin/library.sh')],
                                env=self.env, text=True, capture_output=True)
             return r.stdout.strip()
@@ -757,8 +939,8 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
                                 str(self.root / 'bin/library.sh'), str(owner.pid)],
                                env=self.env, text=True, capture_output=True).stdout.strip()
         self.assertTrue(start)
-        self.assertEqual(port(f'{owner.pid} {start}'), '4142', 'live owner: 4141 is reserved')
-        self.assertEqual(port('999999 x'), '4141', 'dead owner: 4141 is free again')
+        self.assertEqual(port(f'{owner.pid} {start}'), str(p0 + 1), f'live owner: {p0} is reserved')
+        self.assertEqual(port('999999 x'), str(p0), f'dead owner: {p0} is free again')
 
     # ---- INCIDENT 2026-11-27: three same-second launches (nemotron, mistral-large4, glm53) all
     # got port 4144 — free_port() checked the port, but the owner record that reserves it was
@@ -822,7 +1004,7 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         lock.write_text('999999 x\n')
         r, _ = free_port('2')
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertRegex(r.stdout.strip(), r'^41\d\d$')
+        self.assertRegex(r.stdout.strip(), r'^241[45]\d$')               # inside the pinned 24141-24150 band
 
     def test_ready_refuses_a_port_answered_by_another_proxy(self):
         # a real foreign listener; curl is stubbed to "answer", like any live proxy would
@@ -1302,7 +1484,7 @@ with open(os.environ['CLAUDE_RESULT'],'w') as f:
                 self.assertEqual(child['provider'], provider)
                 self.assertTrue(child['base'].startswith('http://127.0.0.1:'))
                 self.assertEqual(child['argv'][-2:], ['-p', 'fixture prompt'])
-                cfg = (self.root / 'local-agents-remote/proxy-4141.yaml').read_text()
+                cfg = (self.root / f"local-agents-remote/proxy-{self.env['LA_REMOTE_PROXY_PORT_MIN']}.yaml").read_text()
                 if provider in NATIVE_PREFIX:
                     self.assertNotIn('api_base:', cfg)
                     self.assertIn('model: ' + NATIVE_PREFIX[provider] + 'fixture/model:free', cfg)
@@ -1494,7 +1676,7 @@ while i < len(args):
     i += 1
 
 print(f'LITELLM: Starting proxy on port {port}', flush=True)
-with socketserver.TCPServer(('', port), HealthHandler) as httpd:
+with socketserver.TCPServer(('127.0.0.1', port), HealthHandler) as httpd:
     print(f'LITELLM: Proxy ready on port {port}', flush=True)
     httpd.serve_forever()
 " litellm "$@"
@@ -1558,6 +1740,12 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         self.assertIn('--permission-mode', argv)
         self.assertEqual(argv[argv.index('--permission-mode') + 1], 'bypassPermissions',
 'blind-trust must use bypassPermissions (0 classifier calls, measured)')
+        # obs 0157: the handover recipe picks the session id BEFORE launch and verifies by it
+        # (handover-verify.sh --session-id) — the id must reach the real claude argv intact.
+        sid = '0157aaaa-bbbb-4ccc-8ddd-eeeeffff0000'
+        argv = launched_argv('gemini-flash', '--', '--session-id', sid)
+        self.assertEqual(argv[argv.index('--session-id') + 1], sid,
+                         'a caller-chosen --session-id after -- must reach claude unchanged')
         # 0.56.12: --trust-workspace is passed ONLY when the installed CLI lists it. 0.56.8 passed
         # it unconditionally; Claude Code 2.1.322 rejects it and every launch died at startup.
         self.assertNotIn('--trust-workspace', argv,
@@ -1854,7 +2042,7 @@ while i < len(args):
     i += 1
 
 print(f'LITELLM: Starting proxy on port {port}', flush=True)
-with socketserver.TCPServer(('', port), HealthHandler) as httpd:
+with socketserver.TCPServer(('127.0.0.1', port), HealthHandler) as httpd:
     print(f'LITELLM: Proxy ready on port {port}', flush=True)
     httpd.serve_forever()
 " litellm "$@"
@@ -1922,7 +2110,7 @@ for i, a in enumerate(sys.argv[1:]):
     if a == "--port" and i + 1 < len(sys.argv):
         port = int(sys.argv[i + 2]); break
 print(f"LITELLM: Starting proxy on port {port}", flush=True)
-with socketserver.TCPServer(('', port), H) as httpd:
+with socketserver.TCPServer(('127.0.0.1', port), H) as httpd:
     print(f"LITELLM: Proxy ready on port {port}", flush=True)
     httpd.serve_forever()
 " litellm "$@"
@@ -1997,25 +2185,23 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         lines = r.stdout.split('\n')
         return lines[0], (lines[1] if len(lines) > 1 else ''), r.stderr
 
-    def test_thinking_resolution_defaults_follow_the_alias_suffix(self):
-        # Fails if a launch without the env changes today's behavior: base alias thinks
-        # off, -thinking alias thinks on, and no notice fires for either.
+    def test_thinking_resolution_has_no_alias_suffix_fallback(self):
+        # The -thinking roster rows are gone (one entry per model, 2026-11-02), so the
+        # alias name no longer selects the mode: base and -thinking aliases both resolve
+        # OFF with no override, and no notice fires for either.
         self.assertEqual(self._resolve_thinking('nvidia-glm53', 'nvidia', 'z-ai/glm-5.3-flash')[0], 'false')
-        self.assertEqual(self._resolve_thinking('nvidia-glm53-thinking', 'nvidia', 'z-ai/glm-5.3-flash')[0], 'true')
+        self.assertEqual(self._resolve_thinking('nvidia-glm53-thinking', 'nvidia', 'z-ai/glm-5.3-flash')[0], 'false')
         self.assertEqual(self._resolve_thinking('nvidia-glm53', 'nvidia', 'z-ai/glm-5.3-flash')[1], '')
         self.assertEqual(self._resolve_thinking('nvidia-glm53-thinking', 'nvidia', 'z-ai/glm-5.3-flash')[1], '')
 
-    def test_thinking_override_flips_the_alias_suffix(self):
-        # Fails if the picker's remembered choice cannot turn thinking on for a base alias
-        # or off for a -thinking alias: the toggle would silently do nothing.
+    def test_thinking_override_sets_the_mode_directly(self):
+        # The picker's remembered choice is the only selector: ON for any alias, OFF for
+        # any alias. No divergence notice fires — there is no alias-derived value left to
+        # diverge from (GLM's constraint notice for an OFF choice is the exception, tested
+        # in test_thinking_glm_on_nim_constraint_reported_when_off).
         thinking, notice, _ = self._resolve_thinking('nvidia-glm53', 'nvidia', 'z-ai/glm-5.3-flash', 'true')
         self.assertEqual(thinking, 'true')
-        self.assertIn('override', notice.lower())
-        thinking, notice, _ = self._resolve_thinking('nvidia-glm53-thinking', 'nvidia', 'z-ai/glm-5.3-flash', 'false')
-        self.assertEqual(thinking, 'false')
-        self.assertIn('override', notice.lower())
-        # A no-op override stays silent: the value already matches. (GLM is excluded — an
-        # OFF *choice* there always surfaces the constraint notice, flip or not.)
+        self.assertEqual(notice, '')
         thinking, notice, _ = self._resolve_thinking('nvidia-deepseek', 'nvidia', 'deepseek-ai/deepseek-v4.1-flash', 'false')
         self.assertEqual(thinking, 'false')
         self.assertEqual(notice, '')
@@ -2042,9 +2228,10 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
 
     def test_thinking_override_invalid_value_is_ignored_loudly(self):
         # Fails if a typo'd env value silently wins or silently does nothing: the resolver
-        # must keep the alias-derived value AND warn on stderr.
+        # must keep the default (OFF) AND warn on stderr — the alias name is no fallback
+        # source anymore now that the -thinking roster rows are removed.
         thinking, notice, err = self._resolve_thinking('nvidia-glm53-thinking', 'nvidia', 'z-ai/glm-5.3-flash', 'yes')
-        self.assertEqual(thinking, 'true')
+        self.assertEqual(thinking, 'false')
         self.assertEqual(notice, '')
         self.assertIn('LA_THINKING_OVERRIDE', err)
 

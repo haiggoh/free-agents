@@ -573,10 +573,22 @@ def command_for(req: m.LaunchRequest) -> list[str]:
     # Use req.lane to determine the command type, not argv[0]
     # This allows API keys wizard to have argv starting with python3 while lane="keys"
     lane = req.lane
+    # csl's collected claude flags (resume passthrough): appended to the ONE
+    # launch they were collected for, then popped — a second pick from the same
+    # picker is a plain new session.
+    resume_args = []
+    if "CSL_CLAUDE_ARGS" in os.environ:
+        try:
+            parsed = json.loads(os.environ["CSL_CLAUDE_ARGS"])
+            if isinstance(parsed, list) and all(isinstance(a, str) for a in parsed):
+                resume_args = parsed
+        except ValueError:
+            pass
+        os.environ.pop("CSL_CLAUDE_ARGS", None)
     if lane == "local":
         # Through csl, so the session profile and the watcher (following csl's pid, which the
         # launcher inherits via exec) behave exactly as before.
-        return [os.environ.get("CSL_SELF") or str(BIN / "csl"), "--picker-launch", *req.argv[1:]]
+        return [os.environ.get("CSL_SELF") or str(BIN / "csl"), "--picker-launch", *req.argv[1:], *resume_args]
     if lane == "remote":
         # When running as a child of csl (HOME_OWNED), pass --csl-owner and --csl-nav-file
         # so remote-session.sh returns via nav file instead of exec'ing claude directly.
@@ -584,8 +596,8 @@ def command_for(req: m.LaunchRequest) -> list[str]:
         if getattr(req, "owner", "direct_root") == "home_owned":
             import tempfile
             navfile = os.path.join(tempfile.gettempdir(), f"_csl_nav.{os.getpid()}")
-            return [base, "--csl-owner", "--csl-nav-file", navfile, *req.argv[1:]]
-        return [base, *req.argv[1:]]
+            return [base, "--csl-owner", "--csl-nav-file", navfile, *req.argv[1:], *resume_args]
+        return [base, *req.argv[1:], *resume_args]
     if lane == "lowkey":
         return [sys.executable if os.environ.get("LOWKEY_USE_PICKER_PY") else "python3",
                 str(BIN / "lowkey-cli.py"), *req.argv[1:]]
@@ -1406,6 +1418,13 @@ class Picker(PointerShapeMixin, App):
              self.settings.hw_ram_gb, self.settings.hw_gpu) = cached
         _export_hw_env(cached)          # 0.67.10: the estimator reuses it, no bash child of its own
         self.goto(m.Nav(self.start, m.DIRECT_ROOT))
+        # csl's resume flow: Home opens with the resume banner, then the confirm
+        # question lands as soon as the lane rows are readable. A model csl cannot
+        # launch never fails the resume (the question degrades to Pick / Cancel).
+        _resume_info_json = os.environ.get("CSL_RESUME_INFO")
+        _resume_banner = bool(os.environ.get("CSL_RESUME_BANNER"))
+        if _resume_info_json or _resume_banner:
+            self.call_after_refresh(self._resume_start, _resume_info_json, _resume_banner)
         # Menu first, then warm the model lists in the background (plan R13/R14): by the time
         # the user presses `c` the slow remote inventory (~1-6 s) is usually already cached.
         self.call_after_refresh(self._prefetch, ("local", "remote"))
@@ -1416,10 +1435,119 @@ class Picker(PointerShapeMixin, App):
         # (flake-pre-existing-pty-picker: Errno 66 rmtree race with _gather_stats_async).
         self._bg_stop = threading.Event()
         self._bg_threads = []
-        for target in (self._detect_hw_async, self._gather_stats_async, self._takeover_state_async):
+        for target in (self._detect_hw_async, self._gather_stats_async, self._takeover_state_async,
+                       self._orphan_poll_async):
             t = threading.Thread(target=target, daemon=True)
             self._bg_threads.append(t)
             t.start()
+
+    def _resume_start(self, info_json, banner):
+        info = None
+        if info_json:
+            try:
+                info = json.loads(info_json)
+                if not isinstance(info, dict):
+                    info = None
+            except ValueError:
+                info = None
+        if info:
+            title = info.get("title") or "the session"
+            disp = info.get("display") or "the last model"
+            eff = info.get("effort")
+            self.state_notices.append(f'↻ Resuming "{title}" · last ran on {disp}'
+                                      + (f" @ {eff}" if eff else ""))
+        elif banner:
+            self.state_notices.append(
+                "↻ Resuming — pick a model (claude will list the sessions)")
+        if info:
+            self._resume_info = info
+            offer = m.resume_offer(info, self._resume_launchable)
+            self.push_screen(
+                ConfirmPanel(offer.question, offer.detail, offer.choices),
+                lambda ans: self._resume_answer(offer, ans))
+
+    def _resume_launchable(self, lane, alias):
+        # Same availability data the lists render: a local alias is on disk and
+        # registered (not auto-scanned); a remote alias has a key, is not broken
+        # and its provider is not hidden. Any failure preselects nothing — the
+        # question still works, with only Pick / Cancel.
+        try:
+            if lane == "local":
+                rows = self.cache.get("local")
+                if rows is None:
+                    rows = globals()["load_local_models"]()
+                return any(getattr(r, "alias", None) == alias
+                           and not getattr(r, "auto_scanned", False) for r in rows)
+            if lane == "remote":
+                rows = self.cache.get("remote")
+                if rows is None:
+                    rows = globals()["load_remote_agents"]()
+                return any(getattr(r, "alias", None) == alias
+                           and getattr(r, "has_key", False)
+                           and not getattr(r, "broken", False)
+                           and not m.is_provider_hidden(self.settings, getattr(r, "provider", ""))
+                           for r in rows)
+        except Exception:
+            return False
+        return False
+
+    def _resume_answer(self, offer, answer):
+        cid = answer[0] if isinstance(answer, (tuple, list)) else answer
+        if not answer or cid == "cancel":
+            # Cancel exits csl with nothing launched (spec §3). Clear the resume
+            # state first: a leftover CSL_CLAUDE_ARGS would otherwise append
+            # --resume <old-id> to the next launch from this process.
+            os.environ.pop("CSL_CLAUDE_ARGS", None)
+            os.environ.pop("CSL_RESUME_INFO", None)
+            os.environ.pop("CSL_RESUME_BANNER", None)
+            self.state_notices = [n for n in self.state_notices
+                                  if not n.startswith("↻")]
+            self.exit()
+            return
+        if cid == "relaunch" and offer.alias:
+            self._resume_launch(offer)
+        else:                               # Pick: open the session's lane with the
+            self._resume_preselect()        # row selected, or Home when it is unknown
+
+    def _resume_launch(self, offer):
+        lane, alias, effort = offer.lane or "remote", offer.alias, offer.effort
+        self.call_after_refresh(self._do_resume_launch, lane, alias, effort)
+
+    def _do_resume_launch(self, lane, alias, effort):
+        if lane == "local":
+            argv = ["local", alias] + ([effort] if effort else [])
+        else:
+            argv = ["remote"] + (["--effort", effort] if effort else []) + [alias]
+        req = m.LaunchRequest(lane=lane, argv=argv, env={}, selected_id=alias)
+        self.run_child(command_for(req), pause=True)
+
+    def _resume_preselect(self):
+        info = getattr(self, "_resume_info", None) or {}
+        lane = (info.get("lane") or "home")
+        lane = lane if lane in ("local", "remote") else "home"
+        self.goto(m.Nav(lane, m.HOME_OWNED))
+        # "Pick another" opens the lane's MODEL list, not only its header rows
+        # (RemoteScreen hides the list until chosen; local shows it already).
+        sm = self.screen_model
+        if hasattr(sm, "_toggle_choose_model") and not getattr(sm, "_choose_model_visible", False):
+            sm._toggle_choose_model()
+            self._sync_screen_from_cache(sm)
+            self._rerender_keep_focus()
+        self._resume_highlight_pending = True    # until the row is highlighted
+        self.call_after_refresh(self._resume_highlight)
+
+    def _resume_highlight(self):
+        info = getattr(self, "_resume_info", None) or {}
+        alias = info.get("model_alias")
+        try:
+            option_list = self.screen.query_one("#rows", OptionList)
+        except Exception:
+            return
+        for i, option in enumerate(option_list.options):
+            if option.id in (f"i:{alias}", f"g:{alias}"):
+                option_list.highlighted = i
+                self._resume_highlight_pending = False   # landed: stop re-asserting
+                break
 
     def _handoff_warm_finisher(self):
         """0.55.8 Task 2 (R2/R5): ONE idempotent hand-off, registered for the quit action,
@@ -1552,6 +1680,64 @@ class Picker(PointerShapeMixin, App):
             self._from_thread(apply)
         except RuntimeError:
             pass    # 0.53.0: loop already closed during shutdown — the flake's warning source
+
+    ORPHAN_POLL_S = 15
+
+    def _orphan_poll_async(self):
+        """Home's orphan count, re-measured every ORPHAN_POLL_S seconds off the UI thread: the
+        clean-up row greys out at zero and becomes clickable again when a new orphan appears.
+        LA_ORPHAN_POLL=0 opts out (the test harness: a picker start may not call la-evict)."""
+        if os.environ.get("LA_ORPHAN_POLL", "1") == "0":
+            return
+        while not self._bg_stop.is_set():
+            self._apply_orphan_count(m.count_orphans())
+            self._bg_stop.wait(self.ORPHAN_POLL_S)
+
+    def _apply_orphan_count(self, n):
+        if n is None or self._bg_stop.is_set():
+            return                       # could not tell: keep the last known state
+        def apply():
+            self._orphan_count = n
+            sm = self.screen_model
+            if isinstance(sm, m.HomeScreen) and sm.orphan_count != n:
+                sm.orphan_count = n
+                if not getattr(self, "pending_prompt", None):
+                    self._rerender_keep_focus()
+        try:
+            self._from_thread(apply)
+        except Exception:
+            pass    # loop closed during shutdown, as _detect_hw_async
+
+    def _start_evict(self, mode, argv):
+        t = threading.Thread(target=self._evict_async, args=(mode, argv), daemon=True)
+        self._bg_threads.append(t)
+        t.start()
+        self._rerender_keep_focus()      # the rows show "working…" and ignore a second press
+
+    def _evict_async(self, mode, argv):
+        """Runs la-evict.sh off the UI thread (a SIGTERM wait can take seconds), then reports
+        its RESULT line as a toast and re-measures the orphans."""
+        try:
+            r = _run(["bash", str(m.EVICT_SH), *argv], timeout=120)
+            rc = r.returncode
+            lines = [ln for ln in (r.stdout or "").splitlines() if ln.startswith("RESULT:")]
+            msg = (lines[-1] if lines else (r.stderr or "la-evict.sh printed no RESULT").strip())[:300]
+        except (OSError, subprocess.SubprocessError) as exc:
+            rc, msg = 1, f"la-evict.sh failed: {exc}"
+        n = m.count_orphans()
+        def apply():
+            sm = self.screen_model
+            if isinstance(sm, m.HomeScreen):
+                sm.note_evict_done(mode, rc)
+                if n is not None:
+                    sm.orphan_count = n
+                    self._orphan_count = n
+                self._rerender_keep_focus()
+            self.notify(msg, severity="information" if rc == 0 else "warning", timeout=8)
+        try:
+            self._from_thread(apply)
+        except Exception:
+            pass
 
     def _takeover_state_async(self):
         """0.67.11: the takeover watch agent's state (`launchctl list`) is read here, off the UI
@@ -1713,6 +1899,10 @@ class Picker(PointerShapeMixin, App):
         # cache→screen sync does it, whatever the order of load vs screen build.
         if self._sync_screen_from_cache(sm):
             self._rerender_keep_focus()
+        # The resume "Pick" preselection survives the arrival of the list: a rebuild
+        # resets OptionList.highlighted (memory textual-optionlist-highlight-reset).
+        if getattr(self, "_resume_highlight_pending", False):
+            self._resume_highlight()
         if kind == "remote":
             # Eager warm-up: fetch every keyed provider's catalog once this session, so the
             # counts and the model lists are real from the first paint (user decision
@@ -1893,6 +2083,8 @@ class Picker(PointerShapeMixin, App):
             remote = self.cache.get("remote")
             self.screen_model = m.HomeScreen(s, len(local) if local else None, len(remote) if remote else None,
                                              self._home_catalog_total(), nav.owner)
+            self.screen_model.on_evict = self._start_evict
+            self.screen_model.orphan_count = getattr(self, "_orphan_count", None)
         elif nav.target == "about":
             self.screen_model = m.AboutScreen(s, nav.owner)
         elif nav.target == "local":
@@ -2204,8 +2396,7 @@ class Picker(PointerShapeMixin, App):
                 # then a sliding knob, no ❮ ❯ (a click anywhere on the row toggles it)
                 head, val = cycle_vals[id(a)]
                 val_plain = val.plain if isinstance(val, Text) else str(val)
-                words = val_plain.split()
-                on = bool(words) and words[0].upper() in ec.KNOB_ON_WORDS
+                on = self._binary_on(a, val)
                 if isinstance(head, Text):
                     prompt += head
                 else:
@@ -2283,6 +2474,8 @@ class Picker(PointerShapeMixin, App):
                 prompt.append(str(a.label))
             if enabled_str:
                 prompt.append(enabled_str)
+            if not a.enabled:
+                prompt.stylize("dim")
             actions_list.add_option(Option(prompt, id=f"a:{len(self.action_ids)-1}"))
 
         # Focus/highlight contract (user 2026-10-15, measured): the actions list must show a
@@ -2456,6 +2649,29 @@ class Picker(PointerShapeMixin, App):
             return
         action.step(direction)
         self._rerender_keep_action(action_index)
+
+    @staticmethod
+    def _binary_on(a, val) -> bool:
+        """ON state of a binary toggle row — the row's OWN value first (Action.value +
+        choices + labels, filled by setting()); the label text only as a fallback. A
+        suffix like "(agent: loaded)" contains ": " and the last-colon value split would
+        otherwise misread the chip and park the knob in the wrong state (2026-12-15
+        auto-launch row: label ON, knob OFF)."""
+        v_fn = getattr(a, "value", None)
+        if v_fn is not None and getattr(a, "choices", ()) and getattr(a, "labels", ()):
+            try:
+                v = v_fn()
+            except Exception:
+                v = None
+            if v is not None:
+                try:
+                    lab = a.labels[list(a.choices).index(v)]
+                except ValueError:
+                    lab = str(v)
+                return str(lab).upper() in ec.KNOB_ON_WORDS
+        plain = val.plain if isinstance(val, Text) else str(val)
+        words = plain.split()
+        return bool(words) and words[0].upper() in ec.KNOB_ON_WORDS
 
     def _knob_frame(self, kkey, on: bool) -> tuple:
         """(pos, filled, size, colour) for a binary row's knob on THIS render — the arguments of
@@ -3490,10 +3706,20 @@ def _inject_os_truststore():
     CERTIFICATE_VERIFY_FAILED because certifi's bundle lacks the corporate CA while the macOS
     Keychain has it. The picker venv now ships truststore — inject the OS trust store so the HF
     warm-up (parameter sizes in the row names) actually works there. Old venv without
-    truststore -> skip silently (fail-open, pre-0.53.1 behavior)."""
+    truststore -> skip silently (fail-open, pre-0.53.1 behavior).
+    K5a: the injection lives in the vendored tls kit (lib/tls/tls_trust.py), loaded by path
+    once per process under free_agents_vendored_tls."""
     try:
-        import truststore
-        truststore.inject_into_ssl()
+        import importlib.util
+        name = "free_agents_vendored_tls"
+        mod = sys.modules.get(name)
+        if mod is None:
+            path = Path(__file__).resolve().parent.parent / "lib" / "tls" / "tls_trust.py"
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+        mod.inject()
     except Exception:
         pass
 

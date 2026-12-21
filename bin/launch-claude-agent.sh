@@ -27,12 +27,19 @@ Usage: launch-claude-agent.sh <alias> [effort-override]
        launch-claude-agent.sh --enable-mcp <alias> [effort-override]
        launch-claude-agent.sh --temperature VALUE <alias> [effort-override]
        launch-claude-agent.sh --priority <alias> [effort-override]
-       launch-claude-agent.sh <alias> [effort-override] -- <claude args...>
-                         (headless: -- -p "<prompt>" --output-format json)
 
   <alias>           Model alias from config (e.g., qwen-3.8-operator, qwen-3.8-thinking)
                     Role names also accepted: operator, reasoner, validator, utility
   [effort-override] Optional: low | medium | high | xhigh | max (overrides config default)
+  [claude-flags…]   Forwarded to claude verbatim after the alias/effort (a leading -- is
+                    dropped): -r/--resume [id], -c/--continue, --fork-session,
+                    --session-id <uuid>, -n/--name <name>, --add-dir <dirs…>,
+                    -w/--worktree [name], --from-pr [value], --agent <agent>,
+                    -d/--debug [filter], --verbose. Resume runs from the session's folder.
+                    Refused — the launcher sets these itself: --model, --settings,
+                    --permission-mode, --tools, --system-prompt(-file),
+                    --append-system-prompt(-file), --strict-mcp-config, --mcp-config,
+                    --plugin-dir, --dangerously-skip-permissions.
 
 Flags:
   --help                  Show this help and exit
@@ -136,18 +143,18 @@ la_mktemp_json() {
 la_load_config || exit 1
 
 MODEL_ALIAS="${1:-}"
-EFFORT_OVERRIDE="${2:-}"
-# Everything after `--` goes to claude verbatim (headless trials: `-- -p "<prompt>" --output-format json`).
+
+# Claude flags passthrough (resume etc.): args after the alias and the optional
+# effort word go to claude verbatim (a leading -- is dropped). The effort positional
+# counts only when it is exactly an effort word; launcher-owned claude flags are
+# refused by the shared gate before any work.
 CLAUDE_PASSTHRU=()
-[ "$EFFORT_OVERRIDE" = "--" ] && EFFORT_OVERRIDE=""
-while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done
-[ $# -gt 0 ] && shift && CLAUDE_PASSTHRU=("$@")
 
 # No alias provided -> show usage with registered aliases, do NOT redirect to csl.
 # csl is the interactive front-end; this script is the direct launcher.
 # A missing alias is a usage error here — the caller (or user) should invoke csl for the menu.
 if [ -z "$MODEL_ALIAS" ]; then
-    echo "Usage: $0 <alias> [effort-override]" >&2
+    echo "Usage: $0 <alias> [effort-override] [claude-flags…|-- claude-flags…]" >&2
     echo "Registered aliases:" >&2
     la_aliases_help >&2
     echo >&2
@@ -166,8 +173,27 @@ fi
 # When auto mode is on we also set LA_HOTSWAP_FORCE_FRESH=1 so the server is (re)started with
 # --max-num-seqs=2, giving the classifier a slot even if a matching server was already running.
 # The --max-num-seqs default is 2 (see config-lib.sh), so LA_RAPID_MAX_NUM_SEQS needs no override.
-if [ "${1:-}" = "--auto" ]; then
+if [ "$MODEL_ALIAS" = "--auto" ]; then
     exec "$LAUNCH_DIR/launch-local-auto-mode.sh" "${@:2}"
+fi
+
+# Effort positional + claude flags passthrough. $1 here is the alias (validated above);
+# shift it off, then an effort word only if it is exactly one, then a literal --, and
+# everything that remains goes to claude through the shared gate.
+shift
+EFFORT_OVERRIDE=""
+if [ $# -gt 0 ]; then
+    case "$1" in
+        low|medium|high|xhigh|max) EFFORT_OVERRIDE="$1"; shift ;;
+    esac
+fi
+if [ "${1:-}" = "--" ]; then
+    shift
+fi
+if [ $# -gt 0 ]; then
+    CLAUDE_PASSTHRU=("$@")
+    . "$LAUNCH_DIR/fa-claude-flags.sh"
+    fa_claude_flags_check launch-claude-agent ${CLAUDE_PASSTHRU[@]+"${CLAUDE_PASSTHRU[@]}"} || exit $?
 fi
 : "${LA_AUTO_MODE:=0}"
 : "${LA_BLIND_AUTO:=0}"
@@ -540,13 +566,21 @@ if [ "${DRY_RUN:-0}" = "1" ]; then
         echo "  MCPs (blind)  : DISABLED (set LA_ENABLE_MCP=1 with blind-trust Option B to enable)"
     fi
     echo "  Port range    : $LA_PORT_START - $LA_PORT_MAX"
-    echo "  Claude passthru: $([ ${#CLAUDE_PASSTHRU[@]} -gt 0 ] && echo "${CLAUDE_PASSTHRU[*]}" || echo "(none)")"
     echo "  Endpoint      : http://localhost:<port> (NO /v1 — Claude Code appends /v1/messages)"
     echo "  Auth token    : local (backend ignores)"
     echo "  Max output    : $LA_MAX_OUTPUT_TOKENS tokens"
     echo "  Timeouts      : API_TIMEOUT_MS=$LA_API_TIMEOUT_MS, FORCE_IDLE_TIMEOUT=0, STREAM_WATCHDOG=0"
     echo "  Session name  : ${SESSION_EMOJI_LOCAL} $MODEL_ALIAS"
     echo "  Prompt file   : $LA_AGENT_PROMPT_FILE"
+    if [ "${#CLAUDE_PASSTHRU[@]}" -gt 0 ]; then
+        printf '  claude flags :'
+        for _claude_flag in ${CLAUDE_PASSTHRU[@]+"${CLAUDE_PASSTHRU[@]}"}; do
+            printf ' %q' "$_claude_flag"
+        done
+        printf '\n'
+    else
+        echo "  claude flags : (none)"
+    fi
     [ -n "${LA_CLAUDE_SETTINGS:-}" ] && echo "  Settings      : $LA_CLAUDE_SETTINGS"
     [ -n "${LA_CLAUDE_TOOLS:-}" ] && echo "  Tools         : $LA_CLAUDE_TOOLS"
     [ -n "${LA_AUTO_COMPACT_WINDOW:-}" ] && echo "  Autocompact   : $LA_AUTO_COMPACT_WINDOW"

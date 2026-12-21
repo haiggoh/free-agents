@@ -223,6 +223,30 @@ Offline regression tests: `python3 tests/test_remote_session.py -v`. These cover
 all roster routes, proxy configs, catalog response/error shapes, credential
 handling, trial opt-in, and direct `csl remote` access without local model config.
 
+## Your own CUDA box (Extensa)
+
+`extensa` is a **self-hosted** provider: a [dialectmaterial/extensa](https://github.com/dialectmaterial/extensa)
+server (pinned upstream `v0.7.0`, Apache-2.0) that you run yourself on a Linux or WSL2 machine with
+an NVIDIA GPU. It serves one model, Qwen4-35B-A3B, so its only roster entry is
+`extensa-qwen4-35b` (model id `extensa-qwen4`). Upstream's speed figures (one RTX 5060 laptop)
+are **not measured by free-agents**; treat them as the README's claim until a hardware receipt
+exists.
+
+1. On the CUDA box, start the server with `--model-name extensa-qwen4` (default port 8087; add
+   `--api-key-file F` if the box is reachable by anyone else).
+2. From this machine, reach it through an SSH tunnel, because the provider's base URL is fixed
+   at `http://127.0.0.1:8087/v1` and plain-http LAN traffic would expose the bearer key:
+   `ssh -L 8087:127.0.0.1:8087 HOST`
+3. Create `~/.api_keys/extensa`. If the server runs without `--api-key-file`, any non-empty value
+   works; otherwise use that key. `bin/remote-keys.sh --check extensa` confirms it is usable.
+4. Sessions: pick *Qwen4 35B-A3B (your Extensa CUDA box)* in the picker. Dispatch: the lane is
+   last in the ladder and untested, so it runs only with `FA_DISPATCH_INCLUDE_UNTESTED=1`
+   (or pinned with `"lanes": ["extensa-qwen4-35b"]`, which also needs that variable).
+
+If the tunnel is down the lane fails in well under a second (`Connection refused`, class
+`conn`) and the dispatcher falls over to the next lane; it never waits out a timeout.
+`free-agent-tool.py --list` shows the lane as `not smoke-tested yet` until you opt in, and as `no key` once you opt in but have no `~/.api_keys/extensa`; either way it is never tried.
+
 ## Privacy
 
 A remote session sends prompts, file excerpts, and tool results to the provider.

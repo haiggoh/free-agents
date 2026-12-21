@@ -72,12 +72,17 @@ def test_host_to_portable_file_set_is_pinned():
     assert not (PORTABLE / "bin").exists(), "host-only bin/ must stay out of the guidance package"
 
 
-def test_handover_skill_verify_predicate_is_curl_liveliness():
-    """waypoint free-session-handover-launch: the --verify in the handover skill must be an
-    HTTP probe (curl .../health/liveliness = 200 on a NEW port in 4141-4151), never a
-    listener listing — the sandboxed shell cannot see listeners."""
+def test_handover_skill_verify_predicate_is_the_chosen_session_id():
+    """waypoint free-session-handover-launch: the --verify in the handover skill is never a
+    listener listing — the sandboxed shell cannot see listeners. obs 0157 (0.82.2): it was an
+    HTTP probe on "a NEW port", which needed a hand-built port snapshot; now the caller picks
+    the session id before launch and both checks key on it (registry grep, then
+    handover-verify.sh --session-id)."""
     text = (ROOT / "skills" / "free-session-handover" / "SKILL.md").read_text(encoding="utf-8")
-    assert "curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:<port>/health/liveliness" in text
+    assert "-- --session-id $sid" in text
+    assert '--verify "grep -rlF $sid ~/.claude/sessions"' in text
+    assert "--session-id\n   $sid --timeout 120" in text
+    assert "NEW port" not in text
     assert "LISTEN on 4141-4151" not in text
     assert "netstat" not in text and "lsof" not in text
 
