@@ -283,7 +283,10 @@ end tell"
     echo "  fix: System Settings > Privacy & Security > Automation: under that app, turn on Terminal, then run this again." >&2
     printf '%s\n' "FAILED terminal automation-denied"; exit 1
   fi
-  [ -s "$_oerr" ] && sed 's/^/spawn: osascript: /' "$_oerr" >&2
+  # 1.19.3 hardening (free-agents 0.88.2 review dispatch): an empty stderr made this && line
+  # return 1 — harmless under set -u today, a silent early-exit the day set -e or a
+  # reposition turns it into the function's last statement. Explicit if, same behaviour.
+  if [ -s "$_oerr" ]; then sed 's/^/spawn: osascript: /' "$_oerr" >&2; fi
   rm -f "$_oerr"
   printf '%s\n' "FAILED terminal osascript-failed"; exit 1
 }
