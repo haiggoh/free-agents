@@ -191,3 +191,61 @@ for the **session** chain changes: see Recommended ladder order.
 6. **Lineage corrected:** 4 real walls + 1 false-positive takeover (header).
 
 These corrections ride with the branch; the questions they raise go to the user with the PR.
+
+## 2026-12-21 quiet-window measurements (user-ordered; verified decisions in c84ce18f)
+
+Preflight per run: live-session count + one stream at a time behind `rate_limiter.py`.
+Queue driver: `harness/headtohead.sh` (per-stage receipts in `headtohead.log`).
+
+### MiniMax M3.1 Flash — session trial (user: "trial MiniMax first")
+
+2 upstream POSTs, both **HTTP 504 Gateway Timeout**, 0 model turns, killed at 2401 s
+(`sessions/minimax-m3-1-flash/try1/proxy.log`, `rc_wall.txt`). Availability finding — the same
+shape as step-5's 12-19 trial. It did not pass, so per the user's criterion it stays off the
+chain; a quiet-window retry is the discriminating experiment if its slot ever matters.
+
+### nemotron-3.5-super-vl vs nemotron-3-ultra — head-to-head (user: "genuinely better in quality")
+
+**Ultra is unservable upstream**: every generation call returns **HTTP 400 Bad Request** for
+`nvidia/nemotron-3-ultra-550b-a55b` — frozen suite 0.00 on all five dims (every task
+`runtime-error: HTTPError 400` in <1 s, `stageB/nemotron-3-ultra-550b-a55b/results.json`),
+probes 0/3 streams + both needles http-error (`probes/nemotron-3-ultra-550b-a55b.json`),
+session trial 3× api_error at turn 1 (`sessions/nemotron-3-ultra-550b/try1..3/`). The
+comparison the gate asks for cannot be measured: there is no Ultra quality to be better than.
+**Verdict recorded, decision left to the user**: super-vl's own evidence stands (below), but
+"genuinely better than Ultra" is unmeasurable today.
+
+**nemotron-3.5-super-vl quiet-window reruns (n=2 session trials):** Stage B **0.92 code,
+1.00 tools/extract/longctx/reason** (`stageB/nemotron-3.5-super-vl-120b-a12b.log`, fresh run);
+probes 3/3 stream (ttft 0.57 s), needles exact at both depths
+(`probes/…quiet.json`); session trial **completed, 30 turns, 3.4 s median turn, 0 API errors,
+0 tool errors — and a perfect grade: hidden 6/6, visible 7/7, score 1.0**
+(`sessions/nemotron-3-5-super-vl-quiet/try1/grade.json`; the session committed its fix as
+`bdc5167`, verified by re-running the grader's exact pytest commands against the trial repo).
+
+### qwen4 vs GLM 5.3 Flash — dispatch head-to-head (user: "decide that by this result")
+
+Clean quiet-window Stage B reruns of both: **qwen4 5×1.00** (reproduced from 12-18) vs
+**GLM 4.00 composite** (code 0.50, tools 1.00, extract 0.75, longctx 0.75, reason 1.00 —
+`stageB/glm-5.3-flash.log`). qwen4 takes the dispatch slot right after Gemini 3.8 Flash per
+the user's criterion; caveat carried: the frozen suite is a smoke test whose ceiling scores
+order strong models only weakly (user ruling 2026-12-16), so this decides the slot, not a
+quality ranking.
+
+### Grading-pipeline artifact found and fixed
+
+Trial-time grades of 2026-12-20/21 showed `[0,0]` test counts: `grade_trial.py` runs
+`sys.executable -m pytest`, and a pytest-less `python3` (e.g. /opt/homebrew/bin/python3) yields
+"No module named pytest" — which matches no count regex. Re-grading the super-vl quiet trial
+with the pytest venv produced the true 1.0. `session_trial.sh` now pins the grader to the
+pytest venv (fallback to python3). API-error/turn facts in earlier grades came from the result
+envelope and are unaffected.
+
+### Ladder state after these measurements (user decisions applied)
+
+- **Session chain (both surfaces, sync-pinned): glm-5.3-flash → step-5-preview.** qwen4 and the
+  Inklings are OUT until proven otherwise (user, 2026-12-21). **nemotron-3.5-super-vl waits
+  outside on the unmeasurable Ultra gate — the one open question for the user.**
+- **Dispatch order: gemini-3.8-flash → qwen4 → glm-5.3-flash → step-5-preview → locals →
+  cross-provider tail** (nemotron-3.5-super-vl at the tail; its dispatch promotion, if wanted,
+  rides the same user question).

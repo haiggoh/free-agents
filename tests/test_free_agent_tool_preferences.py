@@ -55,9 +55,13 @@ class LoadingTests(Base):
     def test_shipped_file_parses_in_the_maintainers_order(self):
         order = [e["id"] for e in fat.load_preferences({})["order"]]
         # 2026-12-08 dispatch guards: nvidia-nemotron-3-ultra moved to exclusions (ri-picked-up-92
-        # QC incident; user decision 2026-12-07) — the runtime ladder no longer contains it
-        self.assertEqual(order[:3], ["gemini-3.8-flash", "nvidia-glm-5.3-flash",
-                                     "nvidia-step5-preview"])
+        # QC incident; user decision 2026-12-07) — the runtime ladder no longer contains it.
+        # 2026-12-21 (user, verified c84ce18f L3339): qwen4 vs GLM dispatch head-to-head, quiet
+        # window — qwen4 5×1.00 vs GLM 4.00 composite (stageB/*.log, 2026-12-21 04:18-04:27Z);
+        # the winner takes the slot right after Gemini 3.8 Flash (smoke-test caveat: the suite's
+        # ceiling scores order strong models only weakly — user ruling 2026-12-16).
+        self.assertEqual(order[:3], ["gemini-3.8-flash", "nvidia-qwen4-35b",
+                                     "nvidia-glm-5.3-flash"])
         # nvidia-mistral-large4 left the ladder 2026-12-18: NVIDIA retired mistral-large-4
         # (410 EOL 2026-12-15T09:00:00Z, broken-nvidia-models.json) — a retired id never
         # stays in the ladder (same rule that removed deepseek-v4.1-flash, fe5a58f3)
@@ -65,12 +69,19 @@ class LoadingTests(Base):
         self.assertNotIn("nvidia-nemotron-3-ultra", order)
         self.assertIn("nvidia-nemotron-3-ultra",
                       [x["id"] for x in fat.load_preferences({}).get("exclusions", [])])
-        self.assertEqual(order[3:6], ["local-deepseek-v4-flash", "local-laguna-s", "local-kat-coder"])
+        # 2026-12-21: qwen4 holds dispatch #2 (head-to-head winner, user criterion) — the
+        # local block shifts to [4:7]; the remote-only tail rule below is unchanged.
+        self.assertEqual(order[4:7], ["local-deepseek-v4-flash", "local-laguna-s", "local-kat-coder"])
         # 0.62.0 C7: cross-provider dispatch entries ride at the END — derived from the shipped
         # file, never hardcoded, so removing a dead lane (openrouter-nemotron-lightning-free,
-        # OpenRouter HTTP 404 model_unavailable, re-tested 2026-11-29) cannot break this pin
-        tail = fat.load_preferences({})["order"][6:]
-        self.assertEqual(order[6:], [e["id"] for e in tail])
+        # OpenRouter HTTP 404 model_unavailable, re-tested 2026-11-29) cannot break this pin.
+        # 2026-12-21: the boundary derives from the LAST local entry — qwen4's head-to-head #2
+        # slot shifted the locals to [4:7], and a hardcoded index would re-break on every
+        # front-of-ladder change.
+        entries = fat.load_preferences({})["order"]
+        last_local = max(i for i, e in enumerate(entries) if e.get("kind") == "local")
+        tail = entries[last_local + 1:]
+        self.assertGreater(len(tail), 0, "the remote tail must not be empty")
         for e in tail:
             self.assertEqual(e["kind"], "remote", e["id"])
 

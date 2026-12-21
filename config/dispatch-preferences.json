@@ -21,6 +21,24 @@
       "note": "Strong all-rounder; fast. Leads stateless dispatches while its daily quota lasts (user 2026-10-31: superior and faster for that shape); free quota runs out fast in a full session, so use it for dispatch."
     },
     {
+      "id": "nvidia-qwen4-35b",
+      "kind": "remote",
+      "provider": "nvidia",
+      "model": "qwen/qwen4-35b-a3b",
+      "display": "Qwen4 35B-A3B (NVIDIA)",
+      "reasoning_effort": "high",
+      "max_tokens": 128000,
+      "smoke_tested": true,
+      "family": "alibaba",
+      "roles": [
+        "operator",
+        "reasoner",
+        "validator",
+        "utility"
+      ],
+      "note": "Tournament 2026-12-18/19 (docs/tournament-nvidia-2026-12.md): frozen suite 1.00 on all five dims; probes 3/3 stream (ttft 0.55 s median), exact needle retrieval at ~128K and ~245K prompt tokens. SESSION evidence contested (6 attributed stream-refusals incl. a quiet window vs 3/3 clean direct stateless streams) — session_fallbacks membership is a user question (2026-12-21 review); conservative dispatch slot below GLM and Step 5 pending that answer."
+    },
+    {
       "id": "nvidia-glm-5.3-flash",
       "kind": "remote",
       "provider": "nvidia",
@@ -168,24 +186,6 @@
       "note": "0.62.0 C7: Groq burst bucket (1000 rpm / 8000 tpm); 131k context is dispatch-fine (the 256k line is sessions-only). qwen/qwen3-32b 404s (measured 2026-11-23); gpt-oss-120b is the catalog id. Smoke-tested 2026-11-23 (PONG through the provider bucket)."
     },
     {
-      "id": "nvidia-qwen4-35b",
-      "kind": "remote",
-      "provider": "nvidia",
-      "model": "qwen/qwen4-35b-a3b",
-      "display": "Qwen4 35B-A3B (NVIDIA)",
-      "reasoning_effort": "high",
-      "max_tokens": 128000,
-      "smoke_tested": true,
-      "family": "alibaba",
-      "roles": [
-        "operator",
-        "reasoner",
-        "validator",
-        "utility"
-      ],
-      "note": "Tournament 2026-12-18/19 (docs/tournament-nvidia-2026-12.md): frozen suite 1.00 on all five dims; probes 3/3 stream (ttft 0.55 s median), exact needle retrieval at ~128K and ~245K prompt tokens. SESSION evidence contested (6 attributed stream-refusals incl. a quiet window vs 3/3 clean direct stateless streams) — session_fallbacks membership is a user question (2026-12-21 review); conservative dispatch slot below GLM and Step 5 pending that answer."
-    },
-    {
       "id": "nvidia-nemotron-35-super-vl",
       "kind": "remote",
       "provider": "nvidia",
@@ -245,10 +245,6 @@
       {
         "provider": "nvidia",
         "model": "stepfun-ai/step-5-preview"
-      },
-      {
-        "provider": "nvidia",
-        "model": "qwen/qwen4-35b-a3b"
       }
     ]
   },

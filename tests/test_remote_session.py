@@ -661,12 +661,14 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         # 2026-12-07) — removed from session_fallbacks in prefs, so the chain is two fallbacks.
         # 2026-12-18 (0.88.2): Mistral Large 4 is retired too (410 EOL 2026-12-15T09:00:00Z);
         # qwen/qwen4-35b-a3b appended as the LAST NVIDIA member (user decision 2026-12-18).
-        self.assertEqual(models, ['nvidia_nim/stepfun-ai/step-5-preview',
-                                  'nvidia_nim/qwen/qwen4-35b-a3b'])
+        # 2026-12-21 (user, verified c84ce18f L3153+L3260-3265): qwen4 and the Inklings are OUT
+        # of the session chain until proven otherwise — a glm session falls back to step5 only.
+        self.assertEqual(models, ['nvidia_nim/stepfun-ai/step-5-preview'])
         # Every spoofed id AND the generic "*" key (measured: a "claude-*" key does not match a
         # subagent id such as claude-haiku-9) list the chain in order.
-        self.assertIn('"*": ["la-fallback-1", "la-fallback-2"]', block)
-        self.assertIn('"claude-opus-5-5": ["la-fallback-1", "la-fallback-2"]', block)
+        # 2026-12-21: the chain is glm + step5, so a glm session has ONE fallback.
+        self.assertIn('"*": ["la-fallback-1"]', block)
+        self.assertIn('"claude-opus-5-5": ["la-fallback-1"]', block)
         self.assertNotIn('"claude-*":', block)
         # A throttled model fails over at once instead of retrying itself three times.
         self.assertIn('    RateLimitErrorRetries: 0\n', text)
