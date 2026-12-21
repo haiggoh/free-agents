@@ -9,6 +9,8 @@ import sys
 import threading
 from pathlib import Path
 
+import pytest
+
 MODULE_PATH = Path(__file__).resolve().parent.parent / "bin" / "fa_broker_ledger.py"
 spec = importlib.util.spec_from_file_location("fa_broker_ledger", MODULE_PATH)
 assert spec and spec.loader
@@ -73,3 +75,15 @@ def test_concurrent_appends_lose_no_line(tmp_path):
     assert len(lines) == 400
     rows = [json.loads(line) for line in lines]
     assert len({r["session_id"] for r in rows}) == 400
+
+def test_a_row_can_carry_the_retry_outcome_and_only_a_safe_one(tmp_path):
+    path = tmp_path / "l.jsonl"
+    base = dict(ts=1.0, session_id="s", model="claude-sonnet", route="claude-sonnet", kind="paid", served_by="gw.example",
+                in_tokens=None, out_tokens=None, status=200)
+    fa_broker_ledger.record(path, retry="rotated", **base)
+    fa_broker_ledger.record(path, retry="gave-up:4", **base)
+    fa_broker_ledger.record(path, **base)  # existing callers: no retry -> null
+    rows = [json.loads(ln) for ln in path.read_text().splitlines()]
+    assert [r["retry"] for r in rows] == ["rotated", "gave-up:4", None]
+    with pytest.raises(ValueError):
+        fa_broker_ledger.record(path, retry="Bearer sk-abc", **base)

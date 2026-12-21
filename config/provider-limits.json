@@ -282,7 +282,7 @@
       "released": null,
       "broken": null,
       "source": "OpenRouter catalogue 2026-12-18 (1M listing, same model id) + tournament probe floor 2026-12-18 (probes/nemotron-3.5-super-vl-120b-a12b.json: 469,283-token prompt accepted); NVIDIA 400 validation 'Max tokens must not exceed 1048576' (max_output ceiling)",
-      "reason": "tournament-verified 2026-12-18/19: context from the OpenRouter listing corroborated by the accepted-prompt floor; max_output from the provider's own validation error; session-proven (hidden 6/6, 27 turns) — see docs/tournament-nvidia-2026-12.md"
+      "reason": "tournament-verified 2026-12-18/19: context from the OpenRouter listing corroborated by the accepted-prompt floor; max_output is the request-validator bound (the model's real output limit is unknown); session pass is contended-day n=1, membership a user question — see docs/tournament-nvidia-2026-12.md"
     },
     "nvidia:nvidia/nv-embedqa-mistral-7b-v2": {
       "context": null,
@@ -4946,7 +4946,15 @@
       "released": null,
       "broken": false,
       "source": "tournament probes 2026-12-18 (probes/qwen4-35b-a3b.json): 489,850-token prompt accepted (context floor, conservative); NVIDIA 400 validation 'Max tokens must not exceed 1048576' (max_output ceiling)",
-      "reason": "tournament-verified 2026-12-18/19: context is the accepted-prompt floor (NVIDIA catalogue fields null), max_output from the provider's own validation error; session-unusable (per-model capacity) but dispatch-qualified — see docs/tournament-nvidia-2026-12.md"
+      "reason": "tournament-verified 2026-12-18/19: context is the accepted-prompt floor (NVIDIA catalogue fields null), max_output is the request-validator bound (NVIDIA accepts max_tokens <= 1048576; the model's real output limit is unknown); session evidence contested, user question pending — see docs/tournament-nvidia-2026-12.md"
+    },
+    "nvidia:thinkingmachines/inkling-2-small": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": false,
+      "source": "direct POST /v1/chat/completions 2026-12-19 (via the shared rate limiter)",
+      "reason": "live tool-call probe (HTTP 200 in 11.3 s, structured tool_call) but context/max_output/released unverified; broken=false because the probe answered"
     },
     "nvidia:moonshotai/kimi-k2.6": {
       "context": null,

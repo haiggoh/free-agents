@@ -661,12 +661,8 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         # 2026-12-07) — removed from session_fallbacks in prefs, so the chain is two fallbacks.
         # 2026-12-18 (0.88.2): Mistral Large 4 is retired too (410 EOL 2026-12-15T09:00:00Z);
         # qwen/qwen4-35b-a3b appended as the LAST NVIDIA member (user decision 2026-12-18).
-        # 2026-12-19 (tournament, docs/tournament-nvidia-2026-12.md): nemotron-3.5-super-vl
-        # inserted at #2 (only session-proven candidate); qwen4 removed from the chain —
-        # per-model capacity refuses streams even in a quiet window (3 tries ≤ 95 s) — and
-        # moved to the dispatch order only.
-        self.assertEqual(models, ['nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b',
-                                  'nvidia_nim/stepfun-ai/step-5-preview'])
+        self.assertEqual(models, ['nvidia_nim/stepfun-ai/step-5-preview',
+                                  'nvidia_nim/qwen/qwen4-35b-a3b'])
         # Every spoofed id AND the generic "*" key (measured: a "claude-*" key does not match a
         # subagent id such as claude-haiku-9) list the chain in order.
         self.assertIn('"*": ["la-fallback-1", "la-fallback-2"]', block)

@@ -49,6 +49,10 @@ class _Sandbox(unittest.TestCase):
         self.addCleanup(self._cleanup)
         (self.t / "stubs").mkdir()
         self.names_log = self.t / "env-names.txt"
+        # The spawn kit (rtc 1.19.0) prefers a Herdr tab whenever Herdr answers. These tests are about
+        # the TERMINAL route's environment, and the machine running them may really have Herdr, so
+        # model "installed but not answering": the kit announces it and opens a Terminal window.
+        self.stub("hc", "#!/bin/sh\nexit 1\n")
 
     def _cleanup(self):
         subprocess.run(["pkill", "-f", str(self.t / "stubs" / "litellm")], check=False)

@@ -25,15 +25,9 @@ class EolChainTests(unittest.TestCase):
         # 2026-12-08 T6-1: nemotron-3-ultra is excluded (user decision 2026-12-07) and no
         # longer in session_fallbacks. 2026-12-18 (0.88.2): qwen/qwen4-35b-a3b appended as
         # the LAST NVIDIA member (user decision 2026-12-18) — the chain is glm + step5 + qwen4.
-        # 2026-12-19 (tournament, docs/tournament-nvidia-2026-12.md): nemotron-3.5-super-vl
-        # inserted at #2 — the only session-proven candidate (hidden 6/6, 27 turns, 3.2 s
-        # median); qwen/qwen4-35b-a3b REMOVED — its per-model capacity refuses streams even in
-        # a quiet window (3 tries ≤ 95 s, proxy receipts), so it is session-unusable and moves
-        # to the dispatch order only. step-5 stays #3 (production-proven 2026-10-24; the
-        # 504-gateway deaths of 2026-12-19 are availability, not capability).
         self.assertEqual(chain, ["nvidia:z-ai/glm-5.3-flash",
-                                 "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b",
-                                 "nvidia:stepfun-ai/step-5-preview"])
+                                 "nvidia:stepfun-ai/step-5-preview",
+                                 "nvidia:qwen/qwen4-35b-a3b"])
         self.assertNotIn("nvidia:z-ai/glm-5.3", sf.chain("nvidia", "nvidia:x"))
         # retired 2026-11-18 (NVIDIA 410 EOL 2026-11-16T08:00:00Z, broken-nvidia-models.json)
         self.assertNotIn("nvidia:deepseek-ai/deepseek-v4.1-flash", sf.chain("nvidia", "nvidia:x"))

@@ -477,9 +477,11 @@ entries:
       the only candidate that completed the real remote-session trial — hidden 6/6, visible 7/7,
       27 turns, median turn 3.2 s, 0 tool errors, committed its own fix in the scratch repo.
       Probes 3/3 stream (ttft 0.47 s median), exact needle retrieval at ~128K and ~245K prompt
-      tokens; frozen suite code 0.75, other dims 1.00. Session_fallbacks #2, dispatch #4
-      (2026-12-19). The enable_thinking switch never reaches the wire through the LiteLLM proxy
-      (drop_params), so provider-default thinking applies.
+      tokens; frozen suite code 0.75, other dims 1.00. Dispatch #5, conservative (2026-12-21
+      review); session membership is a user question (one contended-day pass, n=1, plus the
+      nemotron-fragment scope in test_dispatch_exclusions). The enable_thinking switch is
+      UNVERIFIED either way — proxy logs carry no request bodies (reasoning_effort IS dropped,
+      measured 2026-12-18); provider-default thinking applies as far as receipts show.
     autocompact_default: "-"
 
   - alias: nvidia-step5-preview
@@ -601,6 +603,24 @@ entries:
     tier: unknown
     notes: >-
       session_fallbacks tail (0.88.2, user decision 2026-12-18): the penultimate choice before falling over to local since it is the same model but running it remotely is preferred. Probed 2026-12-18: HTTP 200 in 0.6 s. Session capability unverified until the tournament.
+    autocompact_default: "-"
+
+  - alias: nvidia-kimi-k3-1-pro
+    provider: nvidia
+    model_id: moonshotai/kimi-k3.1-pro
+    display: Moonshot Kimi K3.1 Pro
+    tier: unknown
+    notes: >-
+      Listed 2026-12-19 for manual testing (user request). NVIDIA tags it model_type vlm with supports_tools true, 1M context. NOT qualified: two tool-call probes timed out at 100 s while the shared NVIDIA limiter was crowded, so the result is inconclusive, not a failure (the retired Kimi K3 also timed out before NVIDIA ended it).
+    autocompact_default: "-"
+
+  - alias: nvidia-inkling-2-small
+    provider: nvidia
+    model_id: thinkingmachines/inkling-2-small
+    display: Thinking Machines Inkling 2 Small
+    tier: unknown
+    notes: >-
+      Listed 2026-12-19 (594B, Apache-2.0, thinks). Probed 2026-12-19 through the shared limiter: HTTP 200 in 11.3 s with a correct structured tool_call. Session capability unverified until a real session test.
     autocompact_default: "-"
 
   - alias: nvidia-kimi-k3

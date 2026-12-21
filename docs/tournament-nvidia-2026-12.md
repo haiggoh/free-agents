@@ -23,6 +23,11 @@ The 2026-12-18 tournament day overlapped ~18 live free sessions sharing ONE NVID
   multi-minute silence) is NOT capability evidence — it says nothing about quality. All such
   rows are marked INVALID-as-ranking.
 - Every **speed figure from 2026-12-18 is an upper bound under load**, never a baseline.
+- **Queue order matters** (the contamination signature, folded from cfe483a1's report): Stage B
+  ran sequentially — qwen4 10:16, inkling-2-mini 10:21, nemotron-3.5-super-vl 10:25,
+  nemotron-3-nano-omni 10:40, inkling-2-small 10:45, then glm / step-5 / kimi after 11:00
+  through the account's worst window. A score gradient that tracks run time instead of model
+  quality measures the account, not the models.
 
 ## Method
 
