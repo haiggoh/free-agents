@@ -25,7 +25,7 @@
 # exit: 0 done (or dry-run plan); 1 a step refused — the message names the missing thing; 2 usage.
 
 set -u
-DRY=0 SKIP_MODELS=0 SKIP_LAUNCH=0
+DRY=0 SKIP_MODELS=0 SKIP_LAUNCH=0 CAP=
 for a in "$@"; do
   case "$a" in
     --help|-h) sed -n '2,/^# exit:/s/^# \{0,1\}//p' "$0"; exit 0 ;;
@@ -46,18 +46,32 @@ run() {
   "$@" 2>&1 | tee -a "$RECEIPT"
   return "${PIPESTATUS[0]}"
 }
+# run_real CMD...: like run() but never dry-skips — for delegating to the repo's own tools WITH
+# their own --dry-run flag appended. A separate function instead of the `DRY=0 run` prefix: that
+# prefix persists after a function call in POSIX mode (POSIXLY_CORRECT) and would flip every
+# later [ "$DRY" = 1 ] gate in this script.
+run_real() {
+  log "\$ $*"
+  "$@" 2>&1 | tee -a "$RECEIPT"
+  return "${PIPESTATUS[0]}"
+}
 
 [ "$(uname -s)" = Linux ] || [ "$DRY" = 1 ] || fail "this runs inside Linux/WSL Ubuntu, not $(uname -s) — on Windows open the Ubuntu app first"
-command -v apt-get >/dev/null 2>&1 || [ "$DRY" = 1 ] || fail "apt-get not found — this script supports Ubuntu/Debian"
+command -v apt-get >/dev/null 2>&1 || [ "$DRY" = 1 ] || fail "apt-get not found — this script supports Ubuntu (incl. WSL Ubuntu)"
 log "== extensa setup $(date -u +%FT%TZ)  dry-run=$DRY"
 
 # 1. GPU ------------------------------------------------------------------------------------------
 log "== 1. GPU"
-command -v nvidia-smi >/dev/null 2>&1 || fail "nvidia-smi not found — on WSL install/update the NVIDIA driver on WINDOWS (never inside Ubuntu)"
-nvidia-smi 2>&1 | tee -a "$RECEIPT" >/dev/null
-CAP=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d ' ')
-log "GPU: $(nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader 2>/dev/null | head -1)  compute_cap=$CAP"
-[ -n "$CAP" ] || fail "nvidia-smi sees no GPU — check the Windows driver and 'wsl --update'"
+if command -v nvidia-smi >/dev/null 2>&1; then
+  nvidia-smi 2>&1 | tee -a "$RECEIPT" >/dev/null
+  CAP=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d ' ')
+  log "GPU: $(nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader 2>/dev/null | head -1)  compute_cap=$CAP"
+  [ -n "$CAP" ] || fail "nvidia-smi sees no GPU — check the Windows driver and 'wsl --update'"
+else
+  # --dry-run must plan on any host; a real run without nvidia-smi still refuses.
+  [ "$DRY" = 1 ] && log "  [dry-run] nvidia-smi not found on this host; GPU checks skipped"
+  [ "$DRY" = 1 ] || fail "nvidia-smi not found — on WSL install/update the NVIDIA driver on WINDOWS (never inside Ubuntu)"
+fi
 
 # 2. CUDA toolkit ---------------------------------------------------------------------------------
 log "== 2. CUDA toolkit"
@@ -67,6 +81,7 @@ if ! command -v nvcc >/dev/null 2>&1; then
   else distro="ubuntu$(. /etc/os-release 2>/dev/null; echo "${VERSION_ID:-}" | tr -d .)"; fi
   key=cuda-keyring_1.1-1_all.deb
   tmp=$(mktemp -d)
+  trap '[ -n "${tmp:-}" ] && rm -rf "$tmp"' EXIT
   run wget -q -O "$tmp/$key" "https://developer.download.nvidia.com/compute/cuda/repos/$distro/x86_64/$key" \
     || fail "could not fetch NVIDIA's apt keyring for '$distro' — check developer.nvidia.com/cuda/downloads for your distro"
   run sudo dpkg -i "$tmp/$key" || fail "dpkg -i $key failed"
@@ -79,9 +94,11 @@ if ! grep -q '/usr/local/cuda/bin' "$HOME/.bashrc" 2>/dev/null; then
   log "adding /usr/local/cuda/bin to PATH in ~/.bashrc"
   [ "$DRY" = 1 ] || printf '%s\n' '# CUDA toolkit (setup-wsl-extensa.sh)' \
     'export PATH=/usr/local/cuda/bin:$PATH' \
-    'export LD_LIBRARY_PATH=/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}' >> "$HOME/.bashrc"
+    'export LD_LIBRARY_PATH=/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}' >> "$HOME/.bashrc"
 fi
-export PATH LD_LIBRARY_PATH="/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}"
+# ${LD_LIBRARY_PATH:+:…} not ${LD_LIBRARY_PATH:-}: a trailing colon puts the CURRENT DIRECTORY on
+# the dynamic linker's search path (ld.so treats "a:b:" as "a:b:."), a code-injection hazard.
+export PATH LD_LIBRARY_PATH="/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 if [ "$DRY" = 1 ] && ! command -v nvcc >/dev/null 2>&1; then
   log "  [dry-run] nvcc would be installed above; version check skipped"
 else
@@ -113,14 +130,22 @@ cd "$ROOT" 2>/dev/null || [ "$DRY" = 1 ] || fail "cannot enter $ROOT"
 # 4. engine build ---------------------------------------------------------------------------------
 log "== 4. engine build (promote gated by upstream's extensa-test)"
 bdry=(); [ "$DRY" = 1 ] && bdry=(--dry-run)
-DRY=0 run ./install/install-backend.sh --backend cuda-extensa --extensa-version 0.7.0 ${bdry[@]+"${bdry[@]}"} \
-  || fail "the cuda-extensa build refused — its message above names the missing piece"
+if [ "$DRY" = 1 ] && [ ! -x ./install/install-backend.sh ]; then
+  log "  [dry-run] (the real run clones $ROOT first) \$ ./install/install-backend.sh --backend cuda-extensa --extensa-version 0.7.0"
+else
+  run_real ./install/install-backend.sh --backend cuda-extensa --extensa-version 0.7.0 ${bdry[@]+"${bdry[@]}"} \
+    || fail "the cuda-extensa build refused — its message above names the missing piece"
+fi
 
 # 5. models ---------------------------------------------------------------------------------------
 [ "$SKIP_MODELS" = 1 ] && { log "== stopping after the build (--skip-models). Receipt: $RECEIPT"; exit 0; }
 log "== 5. models (~45 GB)"
-DRY=0 run ./install/download-models.sh --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2 ${bdry[@]+"${bdry[@]}"} \
-  || fail "model download failed — its message above says why"
+if [ "$DRY" = 1 ] && [ ! -x ./install/download-models.sh ]; then
+  log "  [dry-run] (the real run clones $ROOT first) \$ ./install/download-models.sh --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2"
+else
+  run_real ./install/download-models.sh --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2 ${bdry[@]+"${bdry[@]}"} \
+    || fail "model download failed — its message above says why"
+fi
 
 # 6. launch + one real generation -----------------------------------------------------------------
 [ "$SKIP_LAUNCH" = 1 ] && { log "== stopping after the download (--skip-launch). Receipt: $RECEIPT"; exit 0; }
@@ -135,10 +160,16 @@ printf '%s\n' "$out" | tee -a "$RECEIPT"
 PORT=$(sed -n 's/^SUCCESS_PORT=//p' <<<"$out" | tail -1)
 ID=$(sed -n 's/^DISPATCH_MODEL=//p' <<<"$out" | tail -1)
 [ -n "$PORT" ] || fail "the launcher printed no SUCCESS_PORT"
+[ -n "$ID" ] || fail "the launcher printed no DISPATCH_MODEL"
 log "\$ POST /v1/chat/completions (port $PORT, model $ID)"
-curl -s --max-time 600 "http://127.0.0.1:$PORT/v1/chat/completions" -H 'Content-Type: application/json' \
-  -d '{"model":"'"$ID"'","messages":[{"role":"user","content":"Count from 1 to 20."}]}' | tee -a "$RECEIPT"; echo | tee -a "$RECEIPT"
+gen=$(curl -sSf --max-time 600 "http://127.0.0.1:$PORT/v1/chat/completions" -H 'Content-Type: application/json' \
+  -d '{"model":"'"$ID"'","messages":[{"role":"user","content":"Count from 1 to 20."}]}') \
+  || fail "the generation request failed (curl exit $?) — is the server on port $PORT actually serving? (launcher output above)"
+[ -n "$gen" ] || fail "the generation returned an empty response"
+printf '%s\n' "$gen" | tee -a "$RECEIPT"; echo | tee -a "$RECEIPT"
 log "\$ GET /metrics"
-curl -s --max-time 60 "http://127.0.0.1:$PORT/metrics" | tee -a "$RECEIPT"; echo | tee -a "$RECEIPT"
+metrics=$(curl -sSf --max-time 60 "http://127.0.0.1:$PORT/metrics") \
+  || log "⚠ /metrics failed (curl exit $?) — the generation evidence is in the receipt; metrics noted missing"
+printf '%s\n' "${metrics:-}" | tee -a "$RECEIPT"; echo | tee -a "$RECEIPT"
 log "== done. The server keeps running on port $PORT (it sleeps after 300 s idle)."
 log "== Bring back this receipt: $RECEIPT"

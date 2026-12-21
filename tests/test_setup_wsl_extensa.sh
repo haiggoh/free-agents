@@ -15,7 +15,7 @@ cp "$ROOT/install/setup-wsl-extensa.sh" "$S/repo/install/"
 CALLS="$S/calls.log"
 stub() { printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n%s\n' "$1" "$CALLS" "${2:-}" > "$3"; chmod +x "$3"; }
 for t in sudo wget dpkg apt-get git curl; do
-  case "$t" in sudo) body='"$@"' ;; *) body='' ;; esac
+  case "$t" in sudo) body='"$@"' ;; curl) body='echo {}' ;; *) body='' ;; esac
   stub "$t" "$body" "$S/stub/$t"
 done
 stub uname 'echo "${FAKE_UNAME:-Linux}"' "$S/stub/uname"
@@ -66,6 +66,41 @@ else bad "full run (rc=$rc): $(tail -3 <<<"$out")"; fi
 
 ARGS=--skip-models run >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 0 ] && called install-backend.sh && ! called download-models.sh && ok "--skip-models stops after the build" || bad "--skip-models rc=$rc"
+
+# --- QC-dispatch cases (2026-12-21): standalone dry-run, skip-launch, curl/ID checks, LD shape, no-nvidia-smi dry-run ---
+ARGS=--skip-launch run >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 0 ] && called download-models.sh && ! called hotswap \
+  && ok "--skip-launch stops after the download" || bad "--skip-launch rc=$rc"
+
+stub hotswap 'echo SUCCESS_PORT=2' "$S/repo/bin/local-llm-hotswap.sh"
+out=$(ARGS='' run 2>&1); rc=$?
+[ "$rc" -eq 1 ] && grep -q 'DISPATCH_MODEL' <<<"$out" \
+  && ok "a launcher that prints no DISPATCH_MODEL refuses" || bad "missing-DISPATCH_MODEL rc=$rc: $(tail -2 <<<"$out")"
+stub hotswap 'echo SUCCESS_PORT=1; echo DISPATCH_MODEL=fake-id' "$S/repo/bin/local-llm-hotswap.sh"
+
+stub curl 'exit 7' "$S/stub/curl"
+out=$(ARGS='' run 2>&1); rc=$?
+[ "$rc" -eq 1 ] && grep -q 'generation request failed' <<<"$out" \
+  && ok "a failed generation curl refuses (never reports done)" || bad "curl-failure rc=$rc: $(tail -2 <<<"$out")"
+stub curl 'echo {}' "$S/stub/curl"
+
+rm -f "$S/home/.bashrc"; out=$(ARGS='' run 2>&1)
+grep -q 'export LD_LIBRARY_PATH=/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}' "$S/home/.bashrc" \
+  && ! grep -q 'lib64:${LD_LIBRARY_PATH:-}' "$S/home/.bashrc" \
+  && ok "bashrc LD_LIBRARY_PATH has no trailing-colon cwd entry" || bad "bashrc LD shape: $(grep LD_LIBRARY_PATH "$S/home/.bashrc" 2>/dev/null)"
+
+mv "$S/stub/nvidia-smi" "$S/nvidia-smi.bak"
+out=$(ARGS=--dry-run run 2>&1); rc=$?
+[ "$rc" -eq 0 ] && grep -q 'GPU checks skipped' <<<"$out" \
+  && ok "--dry-run without nvidia-smi still plans (GPU checks skipped)" || bad "no-nvidia-smi dry-run rc=$rc: $(tail -2 <<<"$out")"
+mv "$S/nvidia-smi.bak" "$S/stub/nvidia-smi"
+
+rm -f "$S/repo/install/install-backend.sh"
+out=$( cd "$S/home" && ARGS=--dry-run run FA_SETUP_CHECKOUT="$S/no-repo" 2>&1 ); rc=$?
+[ "$rc" -eq 0 ] && ! called 'install-backend.sh' && ! called 'git clone' \
+  && ok "standalone --dry-run plans the clone, runs nothing, exits 0" \
+  || bad "standalone dry-run rc=$rc: $(tail -2 <<<"$out")"
+stub install-backend.sh '' "$S/repo/install/install-backend.sh"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
