@@ -15,6 +15,12 @@
   tier change; the hide/label behavior of the two rows is pinned instead, with the check names
   saying so.
 
+### Changed
+- **Qwen 4 joins the full-session ladder as the fourth fallback** (`nvidia-qwen4` after Inkling
+  2 Small): 1.2 s API tool probe and a 42 s headless session smoke with a Read-tool token round
+  trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
+  returned zero bytes across 5+ windows each, including the user's own manual launches.
+
 ## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
 
 ### Added
