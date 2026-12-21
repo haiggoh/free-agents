@@ -353,6 +353,8 @@ def _keys(state_file):
     return json.loads(Path(state_file).read_text())
 
 
+# load_sensitive: a last-moment timing window; failed the 0.92.1 gate at load ~25 and on pristine main too.
+@pytest.mark.load_sensitive
 def test_keystroke_in_the_last_moment_aborts_before_any_key(tmp_path):
     """Quiet during the window, then a key arrives right before the stash: nothing may be sent."""
     env, state_file = setup_test_env(tmp_path, initial_state={"box": "my draft", "fresh_from_display": 3})

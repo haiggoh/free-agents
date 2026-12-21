@@ -137,6 +137,8 @@ def test_once_released_when_hotswap_fails_after_registering(env, monkeypatch):
     assert gone_within(server_pid(meta)), "server left resident after hotswap exit 1"
 
 
+# load_sensitive: timeout-driven; failed the 0.92.1 gate at load ~25 and on pristine main too.
+@pytest.mark.load_sensitive
 def test_hotswap_timeout_stops_the_server_it_started(env, monkeypatch):
     fat, meta = env
     monkeypatch.setenv("STUB_HANG", "30")

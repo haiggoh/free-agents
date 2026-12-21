@@ -25,7 +25,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+import pytest
+
+ROOT =Path(__file__).resolve().parents[1]
 BIN = ROOT / "bin"
 IDENTITY = ("CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDECODE",
             "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
@@ -104,6 +106,8 @@ class RemoteLaunchScrubsTheIdentity(_Sandbox):
                        stderr=subprocess.DEVNULL, timeout=180)
         return self.names()
 
+    # load_sensitive: a full stub-proxy launch with a 180 s cap; failed the 0.92.1 gate at load ~25.
+    @pytest.mark.load_sensitive
     def test_an_interactive_remote_session_starts_without_another_sessions_identity(self):
         leaked = sorted(set(IDENTITY) & self._launch())
         self.assertEqual(leaked, [], f"identity vars reached the interactive claude: {leaked}")

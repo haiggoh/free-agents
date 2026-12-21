@@ -15,6 +15,13 @@
 - **`bin/fa-claude-flags.sh` is executable**, as its own `--help` / `--check` usage says (it was
   mode 644, so running it directly failed with "Permission denied").
 
+### Tests
+- **Four timing tests are now marked `load_sensitive`**, so the ship gate (`-m 'not load_sensitive'`)
+  skips them on a loaded box: the broker port-taken race, the hotswap-timeout stop, the
+  last-moment keystroke abort and the interactive remote launch identity scrub. All four failed
+  the first 0.92.1 gate at load ~25 and failed on unchanged main too (2 of 4 and 1 of 4 on
+  reruns), so they flaked on timing rather than regressing. They still run in a direct pytest run.
+
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
 ### Added
