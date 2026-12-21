@@ -234,6 +234,8 @@ The planted-bug prompt (use verbatim): `Code review task. Reply with a numbered 
 
 ### Task 4: "Antigravity (Google sign-in)" row in the API Keys menu (`free:session`)
 
+> ⚠️ **EXECUTOR CHANGE (2026-12-21 18:14 CET):** Tasks 4–8 are executed by session **c094a1ce** (GLM 5.3 Flash, user instruction). **fc2bf1fb must stop here** — do not write to the worktree; your Tasks 1–3 + M1 receipts stand (through `13692618`). Any driver recovering after this notice: re-read the handoff §6 tail before touching Task 4 files.
+
 > 🚫 **D1** the "Sign in" test asserts the argv the suspend path WOULD run, through a stub; it never runs the real `agy login`. **D5** pilot tests use a tmp `FREE_AGENTS_CONFIG_DIR`; the Phase 0 fingerprint is unchanged at task end. **D3** check the canonical checkout.
 
 **Files:**
