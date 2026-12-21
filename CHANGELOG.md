@@ -14,6 +14,17 @@
   after one emergency run, so it is never a double-click away. Runs happen off the UI thread; the
   RESULT line shows as a toast. `LA_ORPHAN_POLL=0` turns the poll off (the test harness does).
 
+### Fixed
+- **The live_proxy RPM gate no longer false-fails on a loaded box.** `test_bucket_counts` measured
+  the fake upstream's hit timestamps with a 59 s hit-anchored window; a hit lags its grant by the
+  proxy's forward latency, which is sub-second on a quiet machine but unbounded under load (it
+  killed the 0.87.2 ship as "10 <= 6" and the first 0.92.1 ship attempt as "7 <= 6" with proxies
+  ready in 376 s). The test now polls the limiter's own state file during the run and asserts the
+  invariant on GRANT stamps — no lag, exact invariant — cross-footed against the fake's
+  independent hit count so an under-booking limiter or a missed capture fails loudly. The
+  state file keeps only a rolling 60 s of stamps, hence the poll-and-merge. Stamp-window math
+  carries its own unit tests (`StampWindowMath`, no rig needed).
+
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
 ### Added
