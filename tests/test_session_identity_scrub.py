@@ -14,12 +14,15 @@ the env they receive):
   * fa-takeover runs osascript without the identity set, so a cold start cannot seed Terminal.app.
 
 Usage: python3 -m pytest tests/test_session_identity_scrub.py -v
-Environment: none required; stubs, keys and TMPDIR live in a temp dir; proxy ports 4170-4179.
+Environment: none required; stubs, keys and TMPDIR live in a temp dir; proxy ports are
+bind-probed per launch (never the live 4141-4190 band: measured 2026-12-21, two live
+sessions' proxies held the old fixed 4175/4179 and the child launch timed out, serially too).
 """
 import importlib.machinery
 import importlib.util
 import os
 import re
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -86,7 +89,19 @@ class _Sandbox(unittest.TestCase):
 class RemoteLaunchScrubsTheIdentity(_Sandbox):
     """remote-session.sh: the real launch choreography with a stub proxy and a stub claude."""
 
-    def _launch(self, *passthrough, ports=("4170", "4174")):
+    def _free_claim_port(self):
+        # bind-probe, above the live proxy band (cf. tests/test_proxy_band_single_source.py:
+        # "No fixed sandbox ports: derived by bind-probe; the live band is never bound by a
+        # test"). A lost close-then-rebind race fails fast — remote-session.sh prints
+        # "no free port in p-p" — it cannot hang the launch.
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = max(20000, s.getsockname()[1])
+        s.close()
+        return str(port)
+
+    def _launch(self, *passthrough):
+        proxy_port = self._free_claim_port()
         self.stub("claude", RECORDER)
         self.stub("litellm", STUB_PROXY)
         keys = self.t / "keys"
@@ -98,8 +113,8 @@ class RemoteLaunchScrubsTheIdentity(_Sandbox):
             argv += ["--", *passthrough]
         subprocess.run(argv, env=self.env(LA_LITELLM_CMD=str(self.t / "stubs" / "litellm"),
                                           LA_API_KEYS_DIR=str(keys), TMPDIR=str(self.t),
-                                          LA_REMOTE_PROXY_PORT_MIN=ports[0],
-                                          LA_REMOTE_PROXY_PORT_MAX=ports[1]),
+                                          LA_REMOTE_PROXY_PORT_MIN=proxy_port,
+                                          LA_REMOTE_PROXY_PORT_MAX=proxy_port),
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=180)
         return self.names()
@@ -109,7 +124,9 @@ class RemoteLaunchScrubsTheIdentity(_Sandbox):
         self.assertEqual(leaked, [], f"identity vars reached the interactive claude: {leaked}")
 
     def test_a_headless_child_keeps_the_identity(self):
-        kept = set(IDENTITY) & self._launch("-p", "hello", ports=("4175", "4179"))  # own range: -n auto
+        # port bind-probed: the old fixed 4175/4179 sat inside the live proxy band, where
+        # other sessions' proxies squat (2026-12-21 gate failure, 180 s child timeout).
+        kept = set(IDENTITY) & self._launch("-p", "hello")
         self.assertEqual(kept, set(IDENTITY), "a headless -p child must stay a child")
 
 
