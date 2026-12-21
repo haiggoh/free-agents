@@ -185,20 +185,20 @@ At least one test per chain drives the entry point itself (`run()` / the CLI / t
   - Exit 3 when agy is unavailable (not installed, not signed in, not eligible); the reason goes on stderr, redacted.
   - Exit 5 on failure: timeout, non-SUCCESS, empty answer. A one-line verdict starting `✖ AGY` goes on stderr.
 
-- [ ] **Step 1: Probe stdin delivery once (live, about 2% of the weekly meter).** From an empty temp dir, run `printf '%s\n' '{"type":"user","message":{"role":"user","content":"Reply with exactly: OK"}}' | agy --sandbox --input-format stream-json --output-format stream-json --print-timeout 60s`. Record the outcome in the task's commit message.
+- [x] **Step 1: Probe stdin delivery once (live, about 2% of the weekly meter).** From an empty temp dir, run `printf '%s\n' '{"type":"user","message":{"role":"user","content":"Reply with exactly: OK"}}' | agy --sandbox --input-format stream-json --output-format stream-json --print-timeout 60s`. Record the outcome in the task's commit message.
   - **Decision rule:** if it answers OK, deliver prompts on stdin with stream-json, and parse the final result event.
   - Otherwise use `--print=<prompt>` and refuse prompts over 100,000 bytes with exit 5 and `✖ AGY prompt too large for the command line (N bytes > 100000)`.
-- [ ] **Step 2: Write failing tests.** They run the real script with `AGY_BIN` pointed at `tests/fixtures/agy-stub.sh`; the stub records its argv and cwd to a file and prints a fixture envelope.
+- [x] **Step 2: Write failing tests.** They run the real script with `AGY_BIN` pointed at `tests/fixtures/agy-stub.sh`; the stub records its argv and cwd to a file and prints a fixture envelope.
   - `test_runs_in_fresh_empty_dir_with_sandbox`: the recorded cwd is empty and not the repo; argv contains `--sandbox`, `--output-format`, `--model gemini-4-hydrogen-high`.
   - `test_answer_written_to_output_txt`
   - `test_eligibility_error_exit_3_redacted`: the stub prints the Task 1 fixture → exit 3, stderr contains `not eligible`, no URL.
   - `test_timeout_exit_5`: the stub sleeps, `--timeout 1` → exit 5 within 3 s.
   - `test_prompt_with_quotes_and_newlines_round_trips`: the stub echoes back the prompt it received, which is compared byte for byte.
   - `test_help_and_unknown_flag`: `--help` exits 0 and runs nothing; `--bogus` exits 2.
-- [ ] **Step 3: Run** `~/.local/pipx/venvs/pytest/bin/pytest tests/test_agy_dispatch.py -v`. Expected: FAIL.
-- [ ] **Step 4: Implement** per the Step 1 decision.
-- [ ] **Step 5: Run.** Expected: PASS. Then **live smoke**: `bin/agy-dispatch.py --model gemini-4-hydrogen-high --prompt-file <the Task 2 planted-bug prompt> --outdir <tmp>`. The answer must mention `n == 0` or `-0`. Note `agy usage` before and after in the commit message.
-- [ ] **Step 6: Commit** `bin/agy-dispatch.py tests/test_agy_dispatch.py tests/fixtures/agy-stub.sh` with `feat(agy): dispatch program for the login lane`.
+- [x] **Step 3: Run** `~/.local/pipx/venvs/pytest/bin/pytest tests/test_agy_dispatch.py -v`. Expected: FAIL.
+- [x] **Step 4: Implement** per the Step 1 decision.
+- [x] **Step 5: Run.** Expected: PASS. Then **live smoke**: `bin/agy-dispatch.py --model gemini-4-hydrogen-high --prompt-file <the Task 2 planted-bug prompt> --outdir <tmp>`. The answer must mention `n == 0` or `-0`. Note `agy usage` before and after in the commit message.
+- [x] **Step 6: Commit** `bin/agy-dispatch.py tests/test_agy_dispatch.py tests/fixtures/agy-stub.sh` with `feat(agy): dispatch program for the login lane`.
 
 The planted-bug prompt (use verbatim): `Code review task. Reply with a numbered list of real bugs only (max 3), each with a one-sentence fix, or reply NONE. Code (Python): def tail_lines(path, n): """Return the last n lines of a text file."""; lines = open(path).readlines(); return lines[-n:]`
 
