@@ -2,11 +2,31 @@
 
 ## [Unreleased]
 
-## [0.92.3] — 2026-12-21 — csl resume = form, gate message, gate mode
+### Tests
+- **Mistral Medium 2604 / Small 2603 being `paid_only` is now pinned.** 0.92.0's registry fix
+  (`b6f7b2c3`) shipped without a test. The new check reads both committed artifacts with stdlib
+  (no pyyaml needed): the generated `remote-registry.json` AND the `LA_REMOTE_AGENTS` array in
+  `config/remote-agents.sh` — the roster `bin/remote-session.sh` actually executes, and the
+  drift/parity tests that would catch a desync there both skip without pyyaml. RED-proven
+  against the pre-fix tree and against a `.sh`-only revert; both artifacts must agree on
+  `paid_only`.
+- **Pinned the `--inventory` folding contract:** `_effective_tier` returns `paid` for every row
+  of a paid provider — even a `paid_only` row — so the inventory tier cannot discriminate a row
+  tier change; the hide/label behavior of the two rows is pinned instead, with the check names
+  saying so.
+
+### Changed
+- **Qwen 4 joins the full-session ladder as the fourth fallback** (`nvidia-qwen4` after Inkling
+  2 Small): 1.2 s API tool probe and a 42 s headless session smoke with a Read-tool token round
+  trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
+  returned zero bytes across 5+ windows each, including the user's own manual launches.
+
+## [0.93.0] — 2026-12-21 — csl resume = form, gate message, gate mode
 
 > Renumbered twice for version races: peers shipped v0.92.1 (WSL CUDA bootstrap hardening + launch-guard
-> marks) at 11:58 and v0.92.2 (csl Home la-evict rows) at 15:54 while this branch sat in its gate; the
-> version-claims rule sends the loser to the next free number. Content unchanged apart from the number.
+> marks) at 11:58 and v0.92.2 (csl Home la-evict rows) at 15:54 while this branch sat in its gate, and
+> three further ships were in flight at 19:00 - so this release takes the next MINOR for headroom over
+> the contested patch numbers. Content unchanged apart from the number.
 
 ### Fixed
 - **`csl --resume=<id>` works from the menu.** The `=` form of the forwarded claude flags
@@ -36,6 +56,7 @@
   ("node down") to contention. `test_cmd` now runs 12 workers on a quiet box and 6 when loadavg1
   is >= 10 — the same boundary the marker mechanism was built for — and a loadscale guard asserts
   the load probe stays in `test_cmd`.
+
 
 ## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
 
