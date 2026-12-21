@@ -1496,7 +1496,9 @@ class LocalModelNoteTests(unittest.TestCase):
             m._LOCAL_NOTES_PATH = path
             self.addCleanup(setattr, m, "_LOCAL_NOTES_PATH", original)
             text = self._lane("Qwen4-35B-A3B-MLX-AD-4bit").info_text("qwen4-35b-a3b")
-        self.assertTrue(text.endswith(self.NOTE), text)
+        # The note is its OWN last line (gemini review 2026-12-21: endswith alone survived a
+        # "\n"->" " mutant that merged the note into the backend line).
+        self.assertEqual(text.splitlines()[-1], self.NOTE, text)
 
     def test_row_without_a_note_renders_exactly_three_lines(self):
         # Fails if a note-less row grows an empty line or a placeholder: the box is an aid,
