@@ -2,36 +2,45 @@
 
 ## [Unreleased]
 
-## [0.92.1] — 2026-12-21 — csl Home: la-evict clean-up rows
-
-### Added
-- **csl Home can clean up model servers.** Two new rows run `la-evict.sh` from Home. `X` — "Clean up
-  orphans — stop idle model servers" runs `--orphans` (only servers no session uses; safe any time).
-  It shows the orphan count, greys out when none are left, and wakes again when a 15 s background
-  check finds new ones. `E` appears only after `X` has run once: "Free more RAM — stop 1 server,
-  sparing live sessions" (`--tier 1`). When tier 1 is held back (exit 3) the row becomes the labelled
-  "EMERGENCY — stop 1 server even if a live session is using it" (`--tier 2`), and resets to tier 1
-  after one emergency run, so it is never a double-click away. Runs happen off the UI thread; the
-  RESULT line shows as a toast. `LA_ORPHAN_POLL=0` turns the poll off (the test harness does).
+## [0.92.1] — 2026-12-21 — WSL CUDA bootstrap hardening (F1-F4)
 
 ### Fixed
-- **The live_proxy RPM gate no longer false-fails on a loaded box.** `test_bucket_counts` measured
-  the fake upstream's hit timestamps with a 59 s hit-anchored window; a hit lags its grant by the
-  proxy's forward latency, which is sub-second on a quiet machine but unbounded under load (it
-  killed the 0.87.2 ship as "10 <= 6" and the first 0.92.1 ship attempt as "7 <= 6" with proxies
-  ready in 376 s). The test now polls the limiter's own state file during the run and asserts the
-  invariant on GRANT stamps — no lag, exact invariant — cross-footed against the fake's
-  independent hit count so an under-booking limiter or a missed capture fails loudly. The
-  state file keeps only a rolling 60 s of stamps, hence the poll-and-merge. Stamp-window math
-  carries its own unit tests (`StampWindowMath`, no rig needed).
-- **The gate no longer false-times-out the remote launch-choreography tests on a loaded box.**
-  `RemoteLaunchScrubsTheIdentity` drives the real `remote-session.sh` choreography (stub proxy +
-  stub claude); its 180 s subprocess budget false-times-out at load ~27 — measured on this branch
-  AND on pristine origin/main on 2026-12-21, while the same tests passed at load ~24 that morning.
-  The lsof-heavy launch path in the shared proxy band is the cost. The class is now
-  `load_sensitive` — the repo's own deselect mechanism for real-process spawners — so the ship
-  gate skips it and full local runs still execute it. Home's design pins were updated for the new
-  clean-up row (`x` key; tools section 4 → 5).
+- **The Task 7 Windows bootstrap no longer shoots past an unsupported GPU.** The driver floor
+  (580 for CUDA 13.x, 570 for 12.x) is now enforced *before* the `wsl --install` mutation, so a box
+  whose driver can never run CUDA is refused without downloading gigabytes or demanding a reboot
+  (cross-family review finding 1). The gate also moves ahead of every other side effect.
+- **`Invoke-Expression` is gone from `-CudaPackage` handling.** The parameter is validated with
+  `[ValidatePattern]` at the declaration (F4) and the install steps run as direct `wsl -u root --
+  bash -c` commands; hostile values are refused before any `wsl` call (behavioural test with six
+  hostile inputs).
+- **The default toolkit is `cuda-toolkit-13-0`.** The old 12-8 default would install a toolkit
+  Blackwell laptops (RTX 5070) cannot run (F1).
+- **A `-DryRun` with WSL missing exits 0** after printing the plan — the old exit 1 contradicted
+  the documented exit codes (F3).
+- **The prerequisite install is one root `apt-get update && apt-get install` chain.** The old `;`
+  chain masked the update's exit code (review finding 4); the receipt no longer prints literal
+  quotes around package names (finding 3); dead lines dropped (findings 7, 8).
+
+### Added
+- **Behavioural tests for the bootstrap** (`tests/test_wsl_cuda_script.py`): the real script runs
+  under pwsh with shimmed `wsl`/`nvidia-smi` that log every call — 16 tests + 6 subtests assert
+  what would be sent to WSL, including multi-GPU first-line-decides and the previously-untested
+  missing-prerequisites branch. Each new guard is mutation-checked (3 planted mutations, 3 exact
+  reds).
+
+### Changed
+- **The two session-identity launch guards join `load_sensitive`.**
+  `tests/test_session_identity_scrub.py` spawns start-path children that contend for the proxy
+  band; with ~30 sessions live both died `-9` at their 180 s timeout — verified on clean main by
+  same-day A/B (identical 2 failed/4 passed, ~363 s, on main and the fix branch). The release gate
+  now deselects them like the other launch-heavy modules (the `test_extensa_lane` precedent); they
+  still run in full-suite runs.
+
+### Not in this release (deliberately)
+The `nvcc` PATH false-negative after a toolkit install (F5 — the receipt can still say
+MISSING-INSIDE-WSL on the first run; re-running after a login shell fixes the probe), the WSL
+distro check (F6) and the tag-vs-sha upstream pin (F7), per the user's F1-F4 scoping; the UTF-16
+null-byte quirk in the cosmetic `wsl -l -q` line under Windows PowerShell 5.1.
 
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
