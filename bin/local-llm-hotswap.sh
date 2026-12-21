@@ -819,6 +819,71 @@ if [ "$SERVE" = "mlx_vlm" ]; then
     exit 0
 fi
 
+# --- prism branch (serve=prism, M3): the PrismML llama.cpp fork serving ternary GGUFs -------
+# The engine installs from the Atomic registry (the prism manager's lane): the binary comes
+# from LA_PRISM_SERVER, else the newest ~/.local/prism-*/bin. The model is a GGUF, so the
+# Atomic serving profile (T5) and memguard's llama KV-precision flags apply unchanged — the
+# fork reads the same engine flags. An unpromoted machine refuses naming the remedy, never a
+# silent substitution to another backend (that is what a pin means).
+if [ "$SERVE" = "prism" ]; then
+    PRISM_ROOT="${LA_PRISM_SERVER:-}"
+    if [ -z "$PRISM_ROOT" ]; then
+        PRISM_ROOT="$(ls -d "$HOME"/.local/prism/*/bin 2>/dev/null | tail -n 1)"
+    fi
+    PRISM_SERVER="${PRISM_ROOT%/bin}/bin/llama-server"
+    if [ -z "$PRISM_ROOT" ] || [ ! -x "$PRISM_SERVER" ]; then
+        echo "❌ PrismML (llama-server) not found or not runnable: ${PRISM_SERVER:-<none installed>}" >&2
+        echo "   Install + approve with:  manage-backend.py --backend prism install <version>" >&2
+        echo "   (LA_PRISM_SERVER overrides the resolved binary)" >&2
+        exit 1
+    fi
+    if ! MG_KV_FLAGS="$(python3 "$HOTSWAP_DIR/la-memguard-window.py" kv-flags --backend llama --model-id "${LA_REPO[$MODEL_NAME]:-$MODEL_DIR}" --kv "$MG_KV")"; then
+        echo "🛑 Not launching $MODEL_NAME — the RAM usage out-of-memory protection refused its saved KV precision ($MG_KV)." >&2
+        echo "   Back to the backend default with:  session_menu_state.py kv-set $MODEL_NAME auto" >&2
+        exit 1
+    fi
+    PRISM_CMD=(
+        "$PRISM_SERVER"
+        -m "$MODEL_DIR"
+        --host 127.0.0.1
+        --port "$TARGET_PORT"
+        -c 32768
+        -ngl -1
+        --flash-attn auto
+        --cont-batching
+        --parallel 2
+        -kvu
+        --alias "$SPOOF_PRIMARY"
+    )
+    # shellcheck disable=SC2206  # our module's fixed flag spellings; no spaces inside a value
+    [ -n "$MG_KV_FLAGS" ] && PRISM_CMD+=($MG_KV_FLAGS)
+    PRISM_META="$CONFIG_DIR/server_${TARGET_PORT}.meta"
+    PRISM_META_TMP="${PRISM_META}.tmp.$$"
+
+    echo "🚀 Launching $MODEL_NAME via PrismML ($PRISM_SERVER) on port $TARGET_PORT  (served as $SPOOF_PRIMARY)..."
+    nohup "${PRISM_CMD[@]}" > "$LOG_FILE" 2>&1 &
+    PRISM_PID=$!
+
+    {
+        echo "backend=prism"
+        echo "alias=$MODEL_NAME"
+        echo "model_dir=$MODEL_DIR"
+        echo "served_id=$SPOOF_PRIMARY"
+        echo "kv_dtype=$MG_KV"
+        echo "pid=$PRISM_PID"
+        [ "$USE_PROFILE" = "true" ] && echo "profile_id=$PROFILE_ID"
+    } > "$PRISM_META_TMP"
+    mv -f "$PRISM_META_TMP" "$PRISM_META"
+
+    wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$PRISM_PID" "$SPOOF_PRIMARY"
+    tail -n 8 "$LOG_FILE"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
+    echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
+    _succeed "$TARGET_PORT" 1
+    [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
+    exit 0
+fi
+
 # --- llama.cpp / GGUF: recognised vocabulary, deliberately NOT launched from here -------------
 if [ "$SERVE" = "llama_cpp" ]; then
     echo "❌ $MODEL_NAME is registered serve=llama_cpp (GGUF). This script launches MLX backends only."
