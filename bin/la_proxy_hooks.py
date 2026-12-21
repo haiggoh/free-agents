@@ -698,7 +698,6 @@ class _StreamState:
     output_tokens = 0
     saw_message_stop = False
     last_chunk_at = 0.0
-    last_event = None           # the parsed type of the chunk _note saw last ("ping", ...)
 
     def __init__(self, **kw):
         for k, v in kw.items():
@@ -708,7 +707,6 @@ class _StreamState:
 def _note(chunk, st: _StreamState) -> None:
     """The ONE chunk parser (extended from the hook's former closure): bytes SSE lines or dict
     events. Updates st in place; never parses twice."""
-    st.last_event = None
     ev = chunk
     if isinstance(chunk, (bytes, bytearray)):
         for line in str(chunk, "utf-8", "replace").splitlines():
@@ -721,7 +719,6 @@ def _note(chunk, st: _StreamState) -> None:
     if not isinstance(ev, dict):
         return
     t = ev.get("type")
-    st.last_event = t
     if t == "message_start":
         st.saw_message_start = True
         try:
@@ -785,6 +782,24 @@ def _stream_is_alive(st: _StreamState) -> bool:
 # credentials: no key raised AuthenticationError (which replaced the 529 with a 401), any key
 # sent the session to Anthropic as a billed call. A server-side re-drive must go through the
 # router, never the SDK.
+
+
+def _is_ping(chunk) -> bool:
+    """A chunk made ONLY of whole SSE keep-alive frames: inert and order-free, so it is
+    forwarded at once even while the skeleton is held — the client (and any proxy between) must
+    see wire activity during a slow first token. LiteLLM's own rule (is_anthropic_ping_chunk,
+    native streaming_iterator, 1.114.2), copied rather than imported from an unpinned venv: the
+    chunk begins with `event: ping`, ends on a frame boundary, and every `event:` line in it is
+    `event: ping` — so a bare `event: ping` frame counts, while a ping coalesced with another
+    event, a split frame, or a content delta whose TEXT reads "ping" never jumps the held
+    events (a byte-substring test forwarded that delta ahead of message_start: 0.92.1 review)."""
+    if isinstance(chunk, dict):
+        return chunk.get("type") == "ping"
+    if not isinstance(chunk, (bytes, bytearray)):
+        return False
+    events = [line for line in chunk.splitlines() if line.startswith(b"event:")]
+    return (bool(events) and all(line == b"event: ping" for line in events)
+            and chunk.startswith(b"event: ping") and chunk.endswith((b"\n\n", b"\r\n\r\n")))
 
 
 def _midstream_tail(state: _StreamState, exc: BaseException, silence_s: float) -> list[bytes]:
@@ -1419,12 +1434,8 @@ class LAProxyHooks(CustomLogger):
                 yielded += 1
                 st.last_chunk_at = time.time()
                 _note(chunk, st)
-                if st.last_event == "ping":
-                    # a keep-alive is inert and order-free: forward it at once even while
-                    # holding, so a slow first token keeps wire activity. Judged by the PARSED
-                    # type: a byte substring forwarded a text delta reading "ping" ahead of the
-                    # held message_start (0.92.1 review)
-                    yield chunk
+                if _is_ping(chunk):
+                    yield chunk     # a whole keep-alive frame is forwarded even while holding
                 elif alive or _stream_is_alive(st):
                     alive = True
                     # The 1.114.0 skeleton is synthesized in milliseconds: hold every event
