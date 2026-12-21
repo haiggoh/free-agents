@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Tests
+- **Mistral Medium 2604 / Small 2603 being `paid_only` is now pinned.** 0.92.0's registry fix
+  (`b6f7b2c3`) shipped without a test. The new check reads both committed artifacts with stdlib
+  (no pyyaml needed): the generated `remote-registry.json` AND the `LA_REMOTE_AGENTS` array in
+  `config/remote-agents.sh` — the roster `bin/remote-session.sh` actually executes, and the
+  drift/parity tests that would catch a desync there both skip without pyyaml. RED-proven
+  against the pre-fix tree and against a `.sh`-only revert; both artifacts must agree on
+  `paid_only`.
+- **Pinned the `--inventory` folding contract:** `_effective_tier` returns `paid` for every row
+  of a paid provider — even a `paid_only` row — so the inventory tier cannot discriminate a row
+  tier change; the hide/label behavior of the two rows is pinned instead, with the check names
+  saying so.
+
+### Changed
+- **Qwen 4 joins the full-session ladder as the fourth fallback** (`nvidia-qwen4` after Inkling
+  2 Small): 1.2 s API tool probe and a 42 s headless session smoke with a Read-tool token round
+  trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
+  returned zero bytes across 5+ windows each, including the user's own manual launches.
+
 ## [0.92.3] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
 
 ### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect

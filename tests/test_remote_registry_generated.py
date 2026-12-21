@@ -537,6 +537,30 @@ printf "GITHUB_TOKEN=${{GITHUB_TOKEN:-unset}}\\n"
                              f"duplicate model {key}: '{seen.get(key)}' and '{e['alias']}'")
             seen[key] = e["alias"]
 
+    def test_mistral_medium_small_are_paid_only(self) -> None:
+        """2026-12-21: both rows answered HTTP 429 with x-ratelimit-limit-req-minute 0
+        on our key two days running (codestral-2508 still answers), so their own tier
+        is paid_only, not unknown. Read from the COMMITTED artifacts with stdlib (no
+        pyyaml): the generated json AND the LA_REMOTE_AGENTS array in
+        config/remote-agents.sh — the roster bin/remote-session.sh actually executes.
+        test_drift skips without pyyaml, so without this .sh pin a desynced roster
+        array would stay green. --inventory cannot discriminate here either —
+        _effective_tier folds every row of a paid provider to `paid`."""
+        registry = json.loads(
+            (ROOT / "config" / "remote-registry.json").read_text(encoding="utf-8"))
+        tiers = {e["alias"]: e.get("tier") for e in registry["entries"]
+                 if e["alias"] in ("mistral-medium", "mistral-small")}
+        self.assertEqual(tiers, {"mistral-medium": "paid_only", "mistral-small": "paid_only"})
+        rows = {}
+        for line in (ROOT / "config" / "remote-agents.sh").read_text(encoding="utf-8").splitlines():
+            s = line.strip()
+            for alias in ("mistral-medium", "mistral-small"):
+                if s.startswith(f'"{alias}|'):
+                    fields = s.strip('"').split("|")  # alias|provider|model_id|display|tier|notes|autocompact
+                    rows[alias] = fields[4]
+        self.assertEqual(rows, {"mistral-medium": "paid_only", "mistral-small": "paid_only"},
+                         "config/remote-agents.sh roster rows desynced from the yaml tier")
+
     def test_quoting(self) -> None:
         """Quoting handles single quotes properly in generated bash functions."""
         if not _has_pyyaml():
