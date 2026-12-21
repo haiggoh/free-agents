@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1471,5 +1472,45 @@ class ThinkingToggleTests(unittest.TestCase):
                 s.on_thinking_saved(s.thinking_session)
             import session_menu_state as sms
             self.assertIs(sms.load(tmp).thinking_session, False)
+
+
+class RecheckActionTests(unittest.TestCase):
+    """R5 "Re-check reachability" (waypoint free-agents-left-in-mutant): the action shipped
+    DEAD inside its own feature commit cbe18720 — an `if False:  # MUTANT: guard removed`
+    guard plus an undefined `model` name in the callback (F821). These tests pin the
+    visibility predicate (only a marked, selected row offers the key) and the callback
+    target (the SELECTED alias), so neither half can regress silently again."""
+
+    MARKS = {"nvidia-b": "unreachable"}
+
+    def _remote(self, selected):
+        r = m.RemoteScreen(m.Settings(), remote_agents())
+        r.accordion.selected_id = selected
+        return r
+
+    def test_recheck_row_shown_when_the_selected_row_is_marked(self):
+        with mock.patch.object(m, "_unreachable_marks", return_value=self.MARKS):
+            rows = [a for a in self._remote("nvidia-b").actions() if a.key == "r"]
+        self.assertEqual(len(rows), 1, "a marked selected row must offer the re-check key")
+        self.assertIn("Re-check reachability", rows[0].label)
+
+    def test_recheck_row_hidden_when_selection_is_not_marked(self):
+        with mock.patch.object(m, "_unreachable_marks", return_value=self.MARKS):
+            rows = [a for a in self._remote("nvidia-a").actions() if a.key == "r"]
+        self.assertEqual(rows, [], "the re-check row must only appear for a marked selection")
+
+    def test_recheck_callback_targets_the_selected_alias(self):
+        # The shipped residue referenced an undefined `model` (F821) — this catches any
+        # callback that does not target the selected row's alias.
+        calls = []
+        with mock.patch.object(m, "_unreachable_marks", return_value=self.MARKS), \
+             mock.patch.object(m.RemoteScreen, "_trigger_recheck",
+                               side_effect=calls.append):
+            remote = self._remote("nvidia-b")
+            rows = [a for a in remote.actions() if a.key == "r"]
+            self.assertEqual(len(rows), 1, "callback test needs the row to exist")
+            rows[0].run()  # inside the patch: the real _trigger_recheck is still broken (R5 half-built)
+        self.assertEqual(calls, ["nvidia-b"],
+                         "the re-check action must re-probe the SELECTED model's alias")
 
 
