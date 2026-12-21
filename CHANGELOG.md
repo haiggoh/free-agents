@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [0.94.0] — 2026-12-21 — local Qwen4 last-resort fallback with auto-start
+
+- A free session whose NVIDIA chain is exhausted now falls over to a LOCAL Qwen4 35B-A3B (oQ4e)
+  served by oMLX on 127.0.0.1:8060 — the last member of every NVIDIA session chain.
+  `config/local-fallback.json` is the single source (member id, port, base_url, state dir,
+  up-script, RAM alias). Closes the 0.89.0 re-scope item (user decisions 2026-12-18/20/21:
+  oMLX engine preferred, auto-start on first fallback, local is the last lane).
+- The server AUTO-STARTS on first fallback and is shared by every session: the proxy's pre-call
+  hook runs `bin/la-local-fallback-up.sh`, which serializes on a kernel flock, re-checks
+  /v1/models, refuses on RAM preflight, and waits for a REAL generation (`curl -f` — a 500 with
+  an empty body never counts as ready). It never restarts a running server and never stops one;
+  a FAILED start stops its own recorded pid. The lock fd is closed in the spawned server, so a
+  days-long server can never hold the fallback lock.
+- Readiness waits: 240 s to /v1/models, 300 s for the generation, under the proxy hook's 330 s
+  cap — past it, the member is skipped with a self-raised, never-booked error (L8) and the
+  session's own retry self-heals a slow first-ever load.
+- Opt-outs and probes: `LA_LOCAL_FALLBACK=off` disables the auto-start; `--check` probes
+  side-effect free; `LA_LOCAL_FALLBACK_CONFIG` overrides the config path (set but unreadable =
+  loud exit 3, never a silent fall-through).
+- Weights on disk (`~/.models/Qwen4-35B-A3B-oQ4e-mtp`, 33 GB) verified by a real Metal load:
+  cold 24.6 s, tool pass, ~41 tok/s (bench 2026-12-20); one real generation served by the spike
+  on port 8060 before this release.
+
 ## [0.93.0] — 2026-12-21 — csl resume = form, gate message, gate mode
 
 > Renumbered twice for version races: peers shipped v0.92.1 (WSL CUDA bootstrap hardening + launch-guard

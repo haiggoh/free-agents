@@ -142,7 +142,7 @@ wait_models() { # $1 = seconds
     return 1
 }
 
-if ! wait_models 90; then
+if ! wait_models 240; then
     log_line "failed: server did not come up (pid $OMLX_PID)"
     kill "$OMLX_PID" 2>/dev/null   # a start that never became ready is ours to stop
     exit 6
