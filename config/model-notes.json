@@ -11,5 +11,5 @@
   "Ternary-Bonsai-27B-mlx-2bit": "0.992 plain, the best of the non-tied entries at 8.5 GB (2-bit). Run it plain: the thinking run truncates (0.90).",
   "Qwen3-Coder-Next-4bit": "0.958; code (0.79) is its weak category and it has no thinking support by design (16.5 GB).",
   "Qwen3-Next-80B-A3B-Thinking-4bit": "Large-reasoner fallback with strong public anchors (MMLU-Pro 82.7) but a genuine broken tool loop (tools 0.62) and repeated truncation — not a session model.",
-  "agents-a1-kimi-bf16": "Rapid refuses this architecture (FAILED_to_start; no suite result exists). Deletion candidate pending the per-directory yes."
+  "agents-a1-kimi-bf16": "Deleted 2026-12-21 per the user's per-directory yes (RETIRED-FAILED: Rapid refuses the architecture; no suite result). Weights gone; catalog row stays."
 }
