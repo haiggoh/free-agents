@@ -14,6 +14,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
 BROKER = REPO / "bin" / "fa-broker"
 
@@ -666,6 +668,8 @@ def test_start_refuses_a_port_that_is_bound_but_not_listening(tmp_path):
     assert not (tmp_path / "litellm.argv").exists()
 
 
+# load_sensitive: a timed port race; failed the 0.92.1 gate at load ~25 and on pristine main too.
+@pytest.mark.load_sensitive
 def test_a_port_taken_while_local_routes_are_prepared_is_caught_before_the_spawn(tmp_path):
     # M-C F6: preparing local routes (the hotswap script) can take minutes; the check must run AGAIN right before the spawn
     with socket.socket() as probe:

@@ -58,14 +58,15 @@ class SessionPreferencesSyncTests(unittest.TestCase):
         since 2026-12-07); motion-pipeline's menu follows this order, so it must not return."""
         self.assertNotIn('nvidia-nemotron-ultra', self._prefs()['order'])
 
-    def test_session_order_is_glm_then_step5_then_inkling(self):
+    def test_session_order_is_glm_then_step5_then_inkling_then_qwen4(self):
         """User 2026-12-19: Inkling 2 Small joins as the THIRD fallback — below GLM 5.3 Flash
         and Step 5 Preview, never above them (evidence: one 11 s tool-call probe, not a session
-        test). Exact placement is pinned so a future edit must consciously rewrite this test to
-        promote it."""
+        test). Qwen 4 joined 2026-12-21 as the FOURTH fallback (1.2 s API tool probe + a 42 s
+        full session smoke with a Read-tool token round trip, af52c9be takeover). Exact
+        placement is pinned so a future edit must consciously rewrite this test to promote it."""
         self.assertEqual(
             self._prefs()['order'],
-            ['nvidia-glm53', 'nvidia-step5-preview', 'nvidia-inkling-2-small'],
+            ['nvidia-glm53', 'nvidia-step5-preview', 'nvidia-inkling-2-small', 'nvidia-qwen4'],
         )
 
 

@@ -23,6 +23,10 @@ def test_home_shows_where_a_launch_opens():
     assert LABELS["surface_line"].format(current="Terminal/Herdr") in home.policy
 
 
-def test_home_gains_no_shortcut_in_phase_k():
+def test_home_keys_are_pinned():
     keys = {a.key for a in m.HomeScreen(m.Settings()).actions()}
-    assert keys == set("cdhikloqrv")        # unchanged Home keys: no dead toggle key
+    # 0.92.1 (user request): Home gains the la-evict clean-up row as 'x' — the phase-K
+    # "Home gains no shortcut" pin held until then and is superseded. 'e' (escalation)
+    # stays hidden on a fresh Home: it only exists after 'x' ran once
+    # (tests/test_home_evict_rows.py owns that ladder).
+    assert keys == set("cdhikloqrvx")

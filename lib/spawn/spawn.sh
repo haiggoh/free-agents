@@ -36,7 +36,7 @@ spawn.sh — detect the native surface and open a spawn there (lib/spawn/CONTRAC
 Usage:
   spawn.sh detect
   spawn.sh open --surface auto|terminal|herdr|desktop --cwd DIR --title TEXT
-                [--prompt-file FILE] [--model ID] [--unattended]
+                [--prompt-file FILE] [--model ID] [--unattended] [--space NAME]
                 [--desktop-action start_session|set_session_model] -- ARGV...
   spawn.sh --help
 
@@ -368,7 +368,7 @@ sys.stdout.write(json.dumps(a, ensure_ascii=False))' "$CWD_R" "$PROMPT" "$_pick"
 }
 
 cmd_open() {
-  SURFACE=auto; CWD=""; TITLE=""; PROMPT_FILE=""; MODEL=""; UNATTENDED=0; DESKTOP_ACTION=""
+  SURFACE=auto; CWD=""; TITLE=""; PROMPT_FILE=""; MODEL=""; UNATTENDED=0; DESKTOP_ACTION=""; SPACE=""
   while [ $# -gt 0 ]; do
     case $1 in
       --) shift; break ;;
@@ -378,6 +378,7 @@ cmd_open() {
       --prompt-file)    [ $# -ge 2 ] || { printf '%s\n' "spawn.sh: --prompt-file needs a value" >&2; exit 2; }; PROMPT_FILE=$2; shift 2 ;;
       --model)          [ $# -ge 2 ] || { printf '%s\n' "spawn.sh: --model needs a value" >&2; exit 2; }; MODEL=$2; shift 2 ;;
       --unattended)     UNATTENDED=1; shift ;;
+      --space)          { [ $# -ge 2 ] && [ -n "$2" ] && case $2 in -*) false ;; esac; } || { printf '%s\n' "spawn.sh: --space needs a name (not empty, not starting with -)" >&2; exit 2; }; SPACE=$2; shift 2 ;;
       --desktop-action) [ $# -ge 2 ] || { printf '%s\n' "spawn.sh: --desktop-action needs a value" >&2; exit 2; }; DESKTOP_ACTION=$2; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) printf '%s\n' "spawn.sh: unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -414,7 +415,8 @@ cmd_open() {
     # No parent terminal id is needed: `hc run --no-parent` opens a tab on its own (probe P-H,
     # 2026-12-20, also from a launchd-like env -i). A live HC_TERMINAL_ID only lends its space.
     case $(herdr_state) in
-      up)     [ -z "${HC_TERMINAL_ID:-}" ] || hc_verify "$HC_TERMINAL_ID" || : ;;
+      up)     [ -z "${HC_TERMINAL_ID:-}" ] || hc_verify "$HC_TERMINAL_ID" || :
+              [ -z "$SPACE" ] || HC_SPACE=$SPACE ;;  # an explicit --space beats the parent's
       absent) [ "$PREFER" = 1 ] || { printf '%s\n' "FELL_BACK herdr terminal hc-not-installed"
                 notify "herdr requested but hc is not installed — opening a Terminal window"; }
               SURF=terminal ;;
