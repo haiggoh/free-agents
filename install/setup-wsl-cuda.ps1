@@ -83,6 +83,14 @@ if (-not $wslOk) {
 }
 Say "WSL present: $((wsl -l -q | Where-Object { $_.Trim() }) -join ', ')"
 
+# 1b. Ubuntu + WSL2 gate (review finding F6): the CUDA repo added below is the wsl-ubuntu one,
+# and WSL1 has no CUDA GPU support. Reads only — still precedes every mutation.
+$distro = (WslBash '. /etc/os-release 2>/dev/null; printf %s "${ID:-unknown}"').Trim()
+if ($distro -ne "ubuntu") { Fail "the default WSL distro is '$distro', not Ubuntu — the CUDA repo this script adds is the wsl-ubuntu one; run 'wsl --install -d Ubuntu' (and 'wsl --set-default Ubuntu' if you have several), then re-run" }
+$kernel = (WslBash 'uname -r').Trim()
+if ($kernel -notmatch 'WSL2') { Fail "WSL kernel '$kernel' is not WSL2 (WSL1 has no CUDA GPU support) — convert with 'wsl --set-version <distro> 2', then re-run" }
+Say "distro/kernel: $distro on $kernel"
+
 # 3. CUDA toolkit inside WSL
 $hasNvcc = (WslBash 'command -v nvcc >/dev/null 2>&1 && echo yes || echo no')
 if ("$hasNvcc".Trim() -ne "yes") {
