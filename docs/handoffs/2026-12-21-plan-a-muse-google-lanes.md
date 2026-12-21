@@ -1,0 +1,57 @@
+# Handoff: execute Plan A — Muse and Google-login lanes (free-agents 0.93.0)
+
+Written 2026-12-21 ~03:05 CET by session bcf878b3 (Claude Opus 5.5, paid). Successor: a free
+GLM 5.3 Flash session (`nvidia-glm53`).
+
+## 1. Why this exists
+
+The user approved a design and a hardened implementation plan in session bcf878b3. They then
+chose "Hand off to free": a free session executes the plan so the paid session stops spending.
+Nothing is broken and nothing needs diagnosing. This is a planned start, not a crash recovery.
+
+## 2. State
+
+- Worktree: `/Users/bra0002h/ClaudeWorkspace/.wt/fa-muse-google-lanes`, branch `feat/muse-google-lanes`, from `origin/main` at 0.92.0.
+- Commits so far, none pushed:
+  - `4a6da46a` docs: design (approved by the user)
+  - `cbb7ac3a` docs: Plan A
+  - plus this handoff's commit
+- No code task has started. Phase 0 of the plan has not run.
+- Muse Glimmer 1.5 is already downloaded and validated: `~/.models/muse-glimmer-1.5-30b-oq4e`, 19 GiB, "Validation PASSED … acquisition complete". Task 8 Step 5 can run.
+- The user's private catalog `~/.claude/free-agents/model-catalog.local.psv` has a row `glimmer-1.5-oq4e` (backup `.bak-glimmer15-20261221T015710`). Leave it; Task 9 removes it after release, with permission.
+- agy (Antigravity CLI 1.6.1) is installed and signed in: `agy usage` → `Weekly Limit Remaining 98%` at ~01:00 CET.
+- **Shipping depth: LOCAL COMMITS ONLY.** Push, merge, tag and release happen only after the user answers the Task 9 question. This is a stated depth (standing rule 3a): adopt it and never re-ask earlier.
+
+## 3. The goal, verbatim (the user, 2026-12-21)
+
+> "meta.ai (without login) as opt-in and marked experimental. also add support for muse ember through the official api but marked as paid lane. also add a local muse glimmer. also add the google agy lane (in the api key setup menu ADDITIONALLY to the API key setup for google) and we can allow to have both google access routes since they seem to be different each with their own quota"
+>
+> "make 'allow paid models as fallback options when free lanes are blocked' an explicit opt in option, that way the user has the choice but it's clear what they agree to if they so choose."
+
+Plan A covers everything except the meta.ai lane, which is Plan B and out of scope here.
+
+## 4. Standing rules (for the whole session)
+
+1. Autonomous: decide and record instead of asking. Stop only at the plan's Task 9 question or a fork that cannot be weighed.
+2. Work only in the worktree above. Never edit, or switch the branch of, `/Users/bra0002h/ClaudeWorkspace/free-agents`. The launcher you run on resolves through it.
+3. Commit each task staged **by path** (never `git add -A`), with exactly the trailer lines that memory `commit-attribution-by-model` prescribes for your running model (check your model before each commit). **Do not push** (shipping depth above).
+4. TDD every change: it fails for the right reason, then passes. Mutation-check each new guard. Never weaken a test to get green.
+5. At each milestone (M1–M4), review with an independent dispatch (`python3 bin/free-agent-tool.py`, `avoid_family` set as the plan says). Check every finding against the real code: reviewers hallucinate file names.
+6. Resolve model and roster facts when you need them, from the catalog or `--list`, never from memory.
+7. Never run `remote-session.sh --stop`, never start another remote session, and never kill anything on the proxy band 4141–4190 or on 8000–8010. One of them is the proxy you run on.
+8. Record progress in §6 below at every receipt or gate, in the same commit as the work.
+9. You are the successor. Never launch another session to pass this work on.
+10. **Do NOT invoke any Skill.** Not even the `superpowers:executing-plans` the plan header names: GLM sessions stall on skill loads. The plan is self-contained. Follow its Phase 0, tasks and steps directly, in order.
+11. The plan's own standing rules, authority matrix and Do-not list (D1–D7) bind you. Read them before Phase 0. Highlights:
+    - at most 3 live agy calls;
+    - never run `agy logout`/`agy login`;
+    - never keep agy's sign-in URL;
+    - tests use tmp dirs and stubs, never live settings or `~/.api_keys`.
+
+## 5. Next action
+
+Read the plan in full, from its first line to its last: `/Users/bra0002h/ClaudeWorkspace/.wt/fa-muse-google-lanes/docs/superpowers/plans/2026-12-21-muse-google-lanes-plan-a.md`. Read the spec it names, in the same worktree. Then run **Phase 0** and continue with Task 1.
+
+## 6. Progress log (append one line per receipt; newest last)
+
+- 2026-12-21 03:05 bcf878b3: handoff written; Phase 0 not started.

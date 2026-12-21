@@ -17,7 +17,7 @@
 **Playbooks applied:**
 - `~/.claude/plans/_PLAYBOOKS/Playbook-milestone-qc-offload-test-proof.md`: mandatory; folded into the QC milestones, playbook rules 3, 5 and 6 in Tasks 4, 6 and 7.
 - `Workflow — Feature Branches, Git Checkpoints, and Safe Work Preservation.md`: a worktree branch, staging by path, Phase 0's dirty check.
-- Skipped: `Playbook-portable-repos.md`. The new scripts resolve paths from their own location the way neighbouring `bin/` scripts do, and introduce no checkout path.
+- Skipped: `~/.claude/plans/_PLAYBOOKS/Playbook-portable-repos.md`. The new scripts resolve paths from their own location the way neighbouring `bin/` scripts do, and introduce no checkout path.
 - Found with `ls ~/.claude/plans/_PLAYBOOKS/` plus a header grep for provider|lane|dispatch|login|paid|catalog|milestone|qc|plan.
 
 **Out of scope:** Lane 4 (meta.ai guest, experimental) is a separate Plan B, written after this one ships. This plan must not add a `browser` kind.
@@ -77,7 +77,7 @@
 | Edit + commit in the worktree; run tests; read `agy usage`/`agy models` | allowed now |
 | Live agy dispatch | allowed within the 3-call budget (rule 3) |
 | Serve Glimmer on oMLX | allowed after the download is COMPLETE, on an allocator-given port outside 4141-4190 and 8000-8010, stopping only that pid |
-| Push the branch, merge to `main`, tag, `rtc-ship.sh`, refresh the installed plugin, remove the private catalog row | **needs separate user permission**: ask at Task 9 (wording there), then STOP |
+| Push the branch, merge to `main`, tag, the ship script `rtc-ship.sh` (on PATH via `~/.local/bin`, from the run-to-completion plugin), refresh the installed plugin, remove the private catalog row | **needs separate user permission**: ask at Task 9 (wording there), then STOP |
 | `agy logout`/`agy login` run by the executor; reading agy's credential files; writing `~/.api_keys/*`; any request to Meta Model API; editing a plugin cache; force-push; moving a tag; stopping a process the executor didn't start | **prohibited** |
 
 ## Phase 0: preflight (read-only; no mutation before it's done)
@@ -102,7 +102,7 @@
 ## Delegated work
 
 - **Who:** the driving session (resolved at Phase 0: this session or a free-lane successor launched by `free-session-handover`). There are no sub-delegates for code.
-- **Reviewers:** milestone QC dispatches (`free-agent-tool.py`, `avoid_family` set), stateless, with inputs via `"files"`.
+- **Reviewers:** milestone QC dispatches (`bin/free-agent-tool.py`, `avoid_family` set), stateless, with inputs via `"files"`.
 - **Rejoin:** commits on the branch. A successor resumes from the last task whose receipt is in the branch log.
 - **Checking:** a reviewer's finding is a hypothesis. Run its mutation; the receipt records RED/green per mutation.
 
@@ -118,12 +118,22 @@
 
 **Plan-level false success:** every test is green, but the INSTALLED free-agents never routes through agy (stale cache copy, or the entry is skipped). **Ruled out by** M4: `--list` plus one pinned dispatch through the installed copy, with `model_used` = `google-agy-hydrogen` in the envelope.
 
+## Reachability (shipped entry point → new state; line numbers as of 0.92.0)
+
+At least one test per chain drives the entry point itself (`run()` / the CLI / the csl app), not only the leaf function.
+
+- **cli lane skipped or available:** `bin/free-agent-tool.py` `main()` (:1809) → `run()` (:1291) → `--list` (:1512) or the filter (:753) → `availability()` (:707) → `agy_client.usage_cached()`.
+- **cli lane runs:** `run()` → `build_plan()` (:1115) → `execute_plan()` (:1142) → `dispatch_entry()` (:1222 → :853) → `bin/agy-dispatch.py`.
+- **paid gate:** `run()` → `build_plan()` (:1115) → `paid_lane_policy.apply_paid_gate()`. The `--background` and `--resume` routes reach `build_plan`/`execute_plan` too; the D6 test proves it.
+- **sign-in row and status:** csl → `bin/session_picker.py` Nav to `m.APIKeysScreen` (:2003/:2065) → `APIKeysScreen._rebuild_groups()` (`bin/session_picker_model.py` :3728) → the `login:agy` item → `session_picker.py` `run_tool()` (:3104) → `App.suspend()` → `agy login`.
+- **opt-in row and consent:** csl → `APIKeysScreen.actions()` (`bin/session_picker_model.py` :3632) → the new setting row → the confirm modal → `_put_local_registry_flag("paid_fallback_models", …)`.
+
 ## Adversarial review
 
 - Stub-only tests → green while real agy rejects the argv → lane dead in production → live smoke before `smoke_tested: true` → D4 receipt.
 - Redaction tested on one URL shape → a second shape leaks → token in logs → redact every `https://accounts.google.com/` URL → the two-URL test.
 - The display switch read as paid consent → spending without consent → separate keys and a test → Review Focus 4.
-- A rewrite of `dispatch-preferences.json` from a partial view → entries silently dropped → insert textually → `git diff` shows only added lines.
+- A rewrite of `config/dispatch-preferences.json` from a partial view → entries silently dropped → insert textually → `git diff` shows only added lines.
 - One entry point updated (picker) while the wizard isn't → the CLI path misses the row → Task 4 tests both.
 - A green-but-inert pilot test (asserting `.highlighted` or markup) → wrong UI shipped → assert rendered text plus screenshots → Task 4/7 receipts.
 
@@ -247,7 +257,7 @@ The planted-bug prompt (use verbatim): `Code review task. Reply with a numbered 
     - `test_install_item_only_when_missing`;
     - `test_gemini_key_row_unchanged`: the Gemini row still offers "Add Google Gemini key".
 - [ ] **Step 2: Run** the new and extended tests. Expected: FAIL.
-- [ ] **Step 3: Implement.** For an `auth == "login"` row, the group items are `login:agy` ("Sign in with Google (agy login)") and, when `agy_bin()` is None, `install:agy`, which shows the brew command in the info box and runs nothing. No "Add key" item. Cache the status per screen build, so one `agy usage` runs per render, not per row. The plain wizard (`setup-api-keys.py` run outside csl) prints the steps and runs `agy login` interactively.
+- [ ] **Step 3: Implement.** For an `auth == "login"` row, the group items are `login:agy` ("Sign in with Google (agy login)") and, when `agy_bin()` is None, `install:agy`, which shows the brew command in the info box and runs nothing. No "Add key" item. Cache the status per screen build, so one `agy usage` runs per render, not per row. The plain wizard (`install/setup-api-keys.py` run outside csl) prints the steps and runs `agy login` interactively.
 - [ ] **Step 4: Run.** Expected: PASS. Render screenshots of the API Keys screen in each status state (Textual `save_screenshot` → `rsvg-convert`) and look at them (playbook rule 5).
 - [ ] **Step 5: Commit** the five files with `feat(keys): Antigravity sign-in row beside the Gemini API key`.
 
@@ -260,7 +270,7 @@ The planted-bug prompt (use verbatim): `Code review task. Reply with a numbered 
 
 **Interfaces:**
 - Produces:
-  - Provider `meta`: `base_url: https://api.meta.ai/v1`, `chat_path: /chat/completions`, `models_path: /models`, `key_env: META_MODEL_API_KEY`, `tier: paid`, key file `~/.api_keys/meta`.
+  - Provider `meta`: `base_url: https://api.meta.ai/v1`, `chat_path: /chat/completions`, `models_path: /models`, `key_env: META_MODEL_API_KEY`, `tier: paid`. Its key file is `~/.api_keys/meta`, which does not exist on this machine (the user has no Meta key). Tests use a tmp `LA_API_KEYS_DIR` and never create the real one.
   - Roster `meta-muse-ember`: `model_id: muse-ember-1.1`, `display: Meta Muse Ember 1.1`, `tier: paid`.
   - Dispatch entry: `{"id": "meta-muse-ember", "kind": "remote", "provider": "meta", "model": "muse-ember-1.1", "display": "Meta Muse Ember 1.1 (paid)", "family": "meta", "paid": true, "price_per_mtok": {"in": 0.07, "out": 0.35}, "smoke_tested": false, "roles": ["operator", "utility"], "note": "Meta Model API, pay-as-you-go; runs only when named or with the paid-fallback opt-in"}`.
   - `Provider("meta", "Meta Model API (Muse)", "https://dev.meta.ai", "<steps>", ("meta",), paid=True)`. Steps: `Sign in at dev.meta.ai with a Meta account, open the Model API dashboard, add a payment method (pay-as-you-go), then Create API key; keys start with LLM_.`
@@ -354,7 +364,7 @@ The planted-bug prompt (use verbatim): `Code review task. Reply with a numbered 
 
 **Files:**
 - Modify: `config/model-catalog.acquisitions.omlx.psv` (one row)
-- Test: `tests/test_model_catalogs.py`, or the existing catalog-schema test (find it with `grep -l acquisitions tests/*.py`)
+- Create: `tests/test_acquisition_catalogs.py`. No test reads the `config/model-catalog.acquisitions.*.psv` files today (confirmed live 2026-12-21: `grep -l acquisitions tests/*.py` finds none). The new test covers every row of all three files, not just the new one.
 
 **Interfaces:**
 - Produces: the catalog row `glimmer-1.5-oq4e|Muse Glimmer 1.5 30B dense oQ4e — Meta, Apache 2.0, 1M ctx, distilled from Muse Wonder; muse_glimmer loads on oMLX only|mlx-community/Muse-Glimmer-1.5-30B-oQ4e|a1db109ecb5c61a0d95db69aa093311d5c7a0165|muse-glimmer-1.5-30b-oq4e|20.6|acquisition,omlx,muse,glimmer|evaluation||omlx`.
