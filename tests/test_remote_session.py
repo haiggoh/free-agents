@@ -56,6 +56,7 @@ class RemoteSessionTests(unittest.TestCase):
                     'config/emoji.sh', 'config/dispatch-preferences.json',
                     'config/broken-nvidia-models.json',
                     'bin/session-fallbacks.py', 'bin/fa_tls.py',   # 0.54.0: anthropic-route.py imports it
+                    'bin/local-fallback-config.py',   # 0.93.0: read by _write_fallbacks for the local member
                     'bin/fa_pre_trust.py',   # 0.59.0: pre-trust helper under test
                     'bin/la-result-envelope.py',   # obs 0226: --result-file envelope post-processor
                     # remote-session.sh sources the claude-flag gate at its launch path; a
@@ -740,6 +741,54 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         r = subprocess.run(['bash', '-c', 'source "$1"; _session_fallbacks nvidia z-ai/glm-5.3-flash',
                             'x', str(self.root / 'bin/library.sh')], env=self.env, text=True, capture_output=True)
         self.assertEqual(r.stdout.strip(), '')
+
+    def _local_cfg_fixture(self):
+        cfg = self.root / 'local-fallback.json'
+        cfg.write_text(json.dumps({
+            'member': 'local:Qwen4-35B-A3B-oQ4e-mtp',
+            'model_id': 'Qwen4-35B-A3B-oQ4e-mtp',
+            'provider': 'local',
+            'server': {'host': '127.0.0.1', 'port': 8060,
+                       'base_url': 'http://127.0.0.1:8060/v1'},
+            'state_dir': str(self.root / 'state'),
+            'up_script': 'bin/la-local-fallback-up.sh'}))
+        return str(cfg)
+
+    def test_local_member_passes_keyless_through_session_fallbacks(self):
+        """0.93.0: the keyless local tail member survives _session_fallbacks' key gate."""
+        cfg = self._local_cfg_fixture()
+        r = subprocess.run(['bash', '-c', 'source "$1"; _session_fallbacks nvidia z-ai/glm-5.3-flash',
+                            'x', str(self.root / 'bin/library.sh')],
+                           env=dict(self.env, LA_LOCAL_FALLBACK_CONFIG=cfg),
+                           text=True, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], 'local:Qwen4-35B-A3B-oQ4e-mtp')
+
+    def test_local_member_emits_openai_route_with_api_base(self):
+        """0.93.0: _write_fallbacks emits the local member as an openai route + api_base,
+        keyless, and after every remote member."""
+        cfg = self._local_cfg_fixture()
+        text, r = self._write_cfg({'LA_LOCAL_FALLBACK_CONFIG': cfg})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('      model: openai/Qwen4-35B-A3B-oQ4e-mtp', text)
+        self.assertIn('      api_base: http://127.0.0.1:8060/v1', text)
+        self.assertIn('      api_key: local-fallback', text)
+        self.assertGreater(text.index('api_key: local-fallback'),
+                           text.index('os.environ/'),
+                           'the local member must come after the remote members')
+
+    def test_local_config_reader_refuses_explicit_bad_override(self):
+        """An explicitly SET but unreadable LA_LOCAL_FALLBACK_CONFIG exits 3 naming the path
+        (repo rule: explicit overrides fail loudly; the default path alone fails open)."""
+        helper = self.root / 'bin' / 'local-fallback-config.py'
+        r = subprocess.run([sys.executable, str(helper), '--field', 'base_url'],
+                           env=dict(self.env, LA_LOCAL_FALLBACK_CONFIG=str(self.root / 'nope.json')),
+                           text=True, capture_output=True)
+        self.assertEqual(r.returncode, 3)
+        self.assertIn('nope.json', r.stderr)
+        r2 = subprocess.run([sys.executable, str(helper), '--help'],
+                            env=dict(self.env), text=True, capture_output=True)
+        self.assertEqual(r2.returncode, 0)
 
     def test_subagent_ids_are_routed_not_rejected(self):
         """Subagents ask for claude-haiku-5-5 / claude-sonnet-4-6 / ...; before 0.27.0 the proxy
