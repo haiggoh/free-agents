@@ -183,7 +183,9 @@ def user_texts(transcript: Path):
                     yield r["content"]
                 continue
             msg = r.get("message")
-            if r.get("type") != "user" or r.get("isMeta") \
+            # isCompactSummary: the harness's model-written recap of the session (it re-quotes the
+            # user's old words and is full of "never"/"not") — never the user's own typing
+            if r.get("type") != "user" or r.get("isMeta") or r.get("isCompactSummary") \
                     or (isinstance(msg, dict) and msg.get("isMeta")):
                 continue
             content = msg.get("content") if isinstance(msg, dict) else None
@@ -204,15 +206,20 @@ def check_quote(quote: str, transcript: Path) -> str | None:
         return "quote does not ask for paid agents (sonnet/opus/haiku/fable/paid agents)"
     if NEGATION_RE.search(q):
         return "quote contains a negation (no/not/don't/never/without/avoid) — not a request"
+    negated = False
     for text in user_texts(transcript):
         nt = _norm(text)
         if q in nt:
             # a negated sentence must not donate a non-negated substring ("don't use sonnet
-            # agents" must not prove "use sonnet agents") — check the containing message too
+            # agents" must not prove "use sonnet agents") — check the containing message too,
+            # but keep scanning: another typed message may state the request cleanly
             if NEGATION_RE.search(nt):
-                return ("the user's message containing the quote contains a negation "
-                        "(no/not/don't/never/without/avoid) — not a request")
+                negated = True
+                continue
             return None
+    if negated:
+        return ("the user's message containing the quote contains a negation "
+                "(no/not/don't/never/without/avoid) — not a request")
     return f"quote not found in the user's own messages of {transcript.name}"
 
 
