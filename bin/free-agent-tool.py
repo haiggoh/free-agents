@@ -712,6 +712,17 @@ def availability(entry, env, local_ok=None) -> str:
         return "" if _has_key(entry["provider"], env) else f"no key (~/.api_keys/{entry['provider']})"
     if entry.get("kind") == "local":
         return "" if (local_ok or local_on_disk)(entry["alias"]) else "weights not on disk"
+    if entry.get("kind") == "cli":
+        import agy_client
+        st = agy_client.usage_cached(env)
+        if st.state == "ready" and (st.remaining_pct or 0) >= 10:
+            return ""
+        if st.state == "ready":
+            return f"agy weekly quota below 10% ({st.remaining_pct}% left)"
+        return {"not_installed": "agy not installed (brew install --cask antigravity-cli)",
+                "not_signed_in": "agy not signed in (csl → API Keys → Antigravity)",
+                "not_eligible": "agy account not eligible (verify it in the browser)",
+                "unreachable": "agy unreachable"}[st.state]
     return f"unknown kind {entry.get('kind')!r}"
 
 
@@ -847,6 +858,8 @@ def degraded_candidates(prefs, env, role=None, avoid_family=None, local_ok=None,
 def route_of(entry) -> str:
     if entry.get("kind") == "remote":
         return f"remote {entry['provider']} · stateless dispatch"
+    if entry.get("kind") == "cli":
+        return f"cli {entry.get('provider', '?')} · login lane (weekly meter)"
     return f"local {entry['alias']} · stateless dispatch"
 
 
@@ -896,6 +909,33 @@ def dispatch_entry(entry, prompt: str, env, thinking_effort=_UNRESOLVED,
             # The dispatcher's verdict line ("✖ REMOTE ... failed: [...] HTTP 503 — ...") names
             # the cause; the last line is often only the tail of a multi-line JSON body.
             verdict = next((ln for ln in msg if "✖ REMOTE" in ln), msg[-1] if msg else "")
+            raise DispatchFailed(verdict.strip()[:240] or f"exit {r.returncode}, no answer")
+        return text
+    if entry.get("kind") == "cli":
+        import tempfile
+        outdir = tempfile.mkdtemp(prefix="fa-free-agent-")
+        pfile = Path(outdir) / "prompt.txt"
+        pfile.write_text(prompt, encoding="utf-8")
+        limit = entry.get("timeout") or 1800
+        if timeout_s is not None:
+            limit = min(limit, timeout_s)
+        cmd = [sys.executable, str(REPO_ROOT / "bin" / "agy-dispatch.py"),
+               "--model", entry["model"], "--prompt-file", str(pfile),
+               "--outdir", outdir, "--timeout", str(int(limit))]
+        try:
+            # env passed EXPLICITLY: dispatch_entry's env argument is otherwise ignored
+            # (the remote branch inherits os.environ — the leak that spent two live agy
+            # calls from inside the tests before this fix, 2026-12-21).
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=limit + 5,
+                               env=dict(env))
+        except subprocess.TimeoutExpired as err:
+            raise DispatchFailed(
+                f"timed out after {err.timeout:.0f}s (this attempt's budget)") from err
+        out = Path(outdir) / "output.txt"
+        text = out.read_text() if out.exists() else ""
+        if r.returncode != 0 or not text.strip():
+            msg = (r.stderr or r.stdout or "").strip().splitlines()
+            verdict = next((ln for ln in msg if "✖ AGY" in ln), msg[-1] if msg else "")
             raise DispatchFailed(verdict.strip()[:240] or f"exit {r.returncode}, no answer")
         return text
     _serve, spoof, _subdir, _repo = get_model_endpoint(entry["alias"])

@@ -218,19 +218,19 @@ The planted-bug prompt (use verbatim): `Code review task. Reply with a numbered 
   - In `bin/agy_client.py` (added by this task): `usage_cached(env, ttl_s=600, negative_ttl_s=120) -> UsageStatus`, stored in `$FA_STATE_DIR/agy-usage.json` (default `~/.local/state/free-agents`) with an `fcntl` lock, the same pattern as `bin/quota_ledger.py`.
   - `availability()` returns `''` for `kind: cli` only when the state is `ready` and `remaining_pct >= 10`. Otherwise it returns one of: `"agy not installed (brew install --cask antigravity-cli)"`, `"agy not signed in (csl → API Keys → Antigravity)"`, `"agy account not eligible (verify it in the browser)"`, `"agy weekly quota below 10% (N% left)"`, `"agy unreachable"`.
 
-- [ ] **Step 1: Write failing tests.** Use `monkeypatch.setenv` for env (memory: `dispatch_entry` ignores its env argument). Point `FA_STATE_DIR` at a tmp dir, and stub `agy_client.usage` or `AGY_BIN`.
+- [x] **Step 1: Write failing tests.** Use `monkeypatch.setenv` for env (memory: `dispatch_entry` ignores its env argument). Point `FA_STATE_DIR` at a tmp dir, and stub `agy_client.usage` or `AGY_BIN`.
   - `test_cli_entry_available_when_ready`
   - `test_quota_floor_and_reset`: 9% → reason contains `below 10%`. Advance the cache clock past ttl and stub 100% → `''`.
   - `test_hung_usage_times_out_and_skips`: the stub sleeps → availability returns `"agy unreachable"` within 25 s, and a second call within 120 s does not run the stub again.
   - `test_dispatch_entry_cli_runs_agy_dispatch`: argv contains `agy-dispatch.py --model gemini-4-hydrogen-high`; exit 3 or 5 raises `DispatchFailed` with the redacted verdict.
   - `test_ladder_position`: in the loaded `order[]`, `google-agy-hydrogen` sits directly after `gemini-3.8-flash`.
   - `test_unknown_kind_still_skipped`: the existing `unknown kind` reason is unchanged.
-- [ ] **Step 2: Run** `~/.local/pipx/venvs/pytest/bin/pytest tests/test_free_agent_tool_cli_kind.py -v`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Add the `order[]` entry, inserted textually:
+- [x] **Step 2: Run** `~/.local/pipx/venvs/pytest/bin/pytest tests/test_free_agent_tool_cli_kind.py -v`. Expected: FAIL.
+- [x] **Step 3: Implement.** Add the `order[]` entry, inserted textually:
   `{"id": "google-agy-hydrogen", "kind": "cli", "provider": "agy", "model": "gemini-4-hydrogen-high", "display": "Google Gemini 4 Hydrogen (agy sign-in)", "family": "google", "roles": ["operator", "reasoner", "validator"], "smoke_tested": true, "timeout": 300, "note": "Google login lane via Antigravity CLI; weekly meter, ~2% per QC dispatch (2026-12-21)"}`.
   `smoke_tested: true` is allowed only because Task 2 Step 5's live smoke passed; quote it in the commit.
-- [ ] **Step 4: Run** the targeted tests, then `tests/test_free_agent_tool_preferences.py` and `tests/test_free_agent_tool_provider.py`. Expected: PASS. Then `python3 bin/free-agent-tool.py --list`: the lane shows as available with its weekly %.
-- [ ] **Step 5: Commit** `bin/free-agent-tool.py config/dispatch-preferences.json tests/test_free_agent_tool_cli_kind.py` with `feat(dispatch): cli lane kind + Google agy login lane after Gemini 3.8 Flash`.
+- [x] **Step 4: Run** the targeted tests, then `tests/test_free_agent_tool_preferences.py` and `tests/test_free_agent_tool_provider.py`. Expected: PASS. Then `python3 bin/free-agent-tool.py --list`: the lane shows as available with its weekly %.
+- [x] **Step 5: Commit** `bin/free-agent-tool.py config/dispatch-preferences.json tests/test_free_agent_tool_cli_kind.py` with `feat(dispatch): cli lane kind + Google agy login lane after Gemini 3.8 Flash`.
 
 ### Task 4: "Antigravity (Google sign-in)" row in the API Keys menu (`free:session`)
 

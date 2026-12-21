@@ -22,7 +22,7 @@ if [ "$is_usage" = 1 ]; then
       sleep 30
       exit 0 ;;
     *)
-      printf 'Gemini Models\tWeekly Limit Remaining\t98%%\t2026-12-28T00:01:03Z\n'
+      printf 'Gemini Models\tWeekly Limit Remaining\t'"${AGY_STUB_PCT:-98}"'%%\t2026-12-28T00:01:03Z\n'
       exit 0 ;;
   esac
 fi

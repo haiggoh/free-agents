@@ -21,6 +21,22 @@
       "note": "Strong all-rounder; fast. Leads stateless dispatches while its daily quota lasts (user 2026-10-31: superior and faster for that shape); free quota runs out fast in a full session, so use it for dispatch."
     },
     {
+      "id": "google-agy-hydrogen",
+      "kind": "cli",
+      "provider": "agy",
+      "model": "gemini-4-hydrogen-high",
+      "display": "Google Gemini 4 Hydrogen (agy sign-in)",
+      "family": "google",
+      "roles": [
+        "operator",
+        "reasoner",
+        "validator"
+      ],
+      "smoke_tested": true,
+      "timeout": 300,
+      "note": "Google login lane via Antigravity CLI; weekly meter, ~2% per QC dispatch (2026-12-21)"
+    },
+    {
       "id": "nvidia-glm-5.3-flash",
       "kind": "remote",
       "provider": "nvidia",

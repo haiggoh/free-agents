@@ -10,6 +10,7 @@ Env: AGY_BIN (path to an agy binary; set-but-missing aborts, never falls back to
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -17,7 +18,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Mapping
 
 SIGNIN_URL_RE = re.compile(r"https://accounts\.google\.com/\S*")
@@ -104,6 +107,54 @@ def usage(env: Mapping[str, str], timeout_s: float = 20.0) -> UsageStatus:
     except OSError as exc:
         return UsageStatus("unreachable", None, None, redact(str(exc))[:DETAIL_CAP])
     return parse_usage(proc.stdout, proc.stderr, proc.returncode)
+
+
+def _state_path(env: Mapping[str, str]) -> Path:
+    base = env.get("FA_STATE_DIR") or "~/.local/state/free-agents"
+    return Path(os.path.expanduser(base)) / "agy-usage.json"
+
+
+def usage_cached(env: Mapping[str, str], ttl_s: float = 600.0,
+                 negative_ttl_s: float = 120.0) -> UsageStatus:
+    """usage() behind a file cache in $FA_STATE_DIR/agy-usage.json (fcntl-locked, the
+    quota_ledger pattern). Ready results live ttl_s; not-ready results negative_ttl_s, so a
+    hung or failing check does not re-probe on every ladder call. The re-probe runs INSIDE
+    the lock, so concurrent ladders serialise on one live check."""
+    now = time.time()
+    path = _state_path(env)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.lseek(fd, 0, os.SEEK_SET)
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        try:
+            st = json.loads(b"".join(chunks)) if chunks else {}
+        except ValueError:
+            st = {}
+        cached = st.get("status")
+        if isinstance(cached, dict) and {"state", "remaining_pct", "reset",
+                                         "detail"} <= set(cached):
+            ttl = ttl_s if cached.get("state") == "ready" else negative_ttl_s
+            if now - float(st.get("cached_at", 0)) < ttl:
+                return UsageStatus(cached["state"], cached["remaining_pct"],
+                                   cached["reset"], cached["detail"])
+        fresh = usage(env)
+        blob = {"cached_at": now, "status": {"state": fresh.state,
+                                             "remaining_pct": fresh.remaining_pct,
+                                             "reset": fresh.reset, "detail": fresh.detail}}
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.ftruncate(fd, 0)
+        os.write(fd, json.dumps(blob).encode())
+        return fresh
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
 
 
 def parse_envelope(text: str) -> str:
