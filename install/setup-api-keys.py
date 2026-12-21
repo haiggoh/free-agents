@@ -25,6 +25,7 @@ class Provider:
     note: str = "session available; choose model"
     optional: bool = False
     paid: bool = False   # 0.69.0: = registry tier paid (refused free use when re-probed 2026-12-02)
+    legacy_files: tuple = ()   # harmonica T1: pre-PAT credential files a provider outgrew (Kilo)
 
 
 def _paid_emoji() -> str:
@@ -76,7 +77,7 @@ PROVIDERS = (
              "quota (429 \"Daily token quota exceeded\").", ("llm7",), paid=True),
     Provider("kilo", "Kilo", "https://app.kilo.ai",
              "Sign in to your personal account. Open Your Profile; copy the API key at the bottom.",
-             ("kilo",)),
+             ("kilo",), legacy_files=("kilo-legacy-api-key",)),
     Provider("vercel", "Vercel AI Gateway",
              "https://vercel.com/d?title=AI+Gateway+API+Keys&to=%2F%5Bteam%5D%2F~%2Fai-gateway%2Fapi-keys",
              "Vercel requires a CREDIT CARD ON FILE before the gateway serves ANY request, "
@@ -177,6 +178,102 @@ class Store:
         finally:
             os.unlink(temp, dir_fd=self.fd)
         os.fsync(self.fd)
+
+    # --- harmonica T1 primitives (plan 2026-12-21-api-keys-harmonica-ux) ---
+
+    def _known_name(self, name):
+        """Refuse names outside the primary allowlist and the <known-slug>-<label>
+        secondary shape (T3 deletes secondaries individually; everything else stays
+        un-deletable so an arbitrary same-prefixed file is never removed)."""
+        if name in {n for p in PROVIDERS for n in p.files}:
+            return
+        for p in PROVIDERS:
+            prefix = p.slug + "-"
+            if name.startswith(prefix) and re.fullmatch(r"[a-z0-9-]{1,40}", name[len(prefix):]):
+                return
+        raise StoreError("Unknown credential filename.")
+
+    def delete(self, name):
+        """Remove one saved credential file. Missing/protected/unknown names raise;
+        the file is only ever unlinked after the same state() guard the UI shows."""
+        self._known_name(name)
+        if self.state(name) not in ("saved", "empty (kept)"):
+            raise StoreError("Nothing deletable: the file is missing or protected.")
+        os.unlink(name, dir_fd=self.fd)
+        os.fsync(self.fd)
+
+    def save_replace(self, name, value):
+        """Overwrite one PRIMARY credential atomically (temp + os.replace, 0600).
+        Reachable only from the double-confirmed dialog — never from the wizard."""
+        if name not in {n for p in PROVIDERS for n in p.files}:
+            raise StoreError("Unknown credential filename.")
+        validate_value(name, value)
+        if self.state(name) not in ("saved", "empty (kept)"):
+            raise StoreError("Refusing to replace: the file is missing or protected.")
+        temp = ".setup-" + secrets.token_hex(12)
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=self.fd)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(value.encode("ascii") + b"\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+        except OSError:
+            try:
+                os.unlink(temp, dir_fd=self.fd)
+            except FileNotFoundError:
+                pass
+            raise
+        os.fsync(self.fd)
+
+    def save_secondary(self, provider, label, value):
+        """Save an ADDITIONAL key as <provider>-<label>; the primary file is never
+        touched. No-replace (os.link): replacing a secondary goes delete -> re-add."""
+        if not re.fullmatch(r"[a-z0-9-]{1,40}", label):
+            raise StoreError("Key label: 1-40 characters, lowercase letters, digits, dashes.")
+        if provider not in {p.slug for p in PROVIDERS}:
+            raise StoreError("Unknown provider.")
+        name = f"{provider}-{label}"
+        validate_value(name, value)
+        if self.fd is None:
+            try:
+                self.path.mkdir(mode=0o700)
+            except FileExistsError:
+                pass
+            self.__enter__()
+        temp = ".setup-" + secrets.token_hex(12)
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=self.fd)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(value.encode("ascii") + b"\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Atomic publish without replacement, same as save_new.
+            os.link(temp, name, src_dir_fd=self.fd, dst_dir_fd=self.fd,
+                    follow_symlinks=False)
+        except FileExistsError:
+            raise StoreError("A file already exists; it was kept.") from None
+        finally:
+            os.unlink(temp, dir_fd=self.fd)
+        os.fsync(self.fd)
+
+    def secondary_names(self, provider):
+        """Existing <provider>-<label> files, sorted; primary files never appear even
+        when they share the prefix (e.g. cloudflare-account-id)."""
+        if provider not in {p.slug for p in PROVIDERS}:
+            raise StoreError("Unknown provider.")
+        if self.fd is None:
+            return []
+        prefix = provider + "-"
+        primaries = {n for p in PROVIDERS for n in p.files}
+        return sorted(
+            entry for entry in os.listdir(self.fd)
+            if entry.startswith(prefix)
+            and entry not in primaries
+            and re.fullmatch(r"[a-z0-9-]{1,40}", entry[len(prefix):])
+        )
 
 
 def validate_value(name, value):

@@ -386,5 +386,105 @@ class APIKeysPaidProvidersTests(unittest.TestCase):
         self.assertTrue(self._toggle(scr).label.endswith(": OFF"))
 
 
+# --- Store mutation primitives (plan 2026-12-21-api-keys-harmonica-ux, T1) ---
+
+import importlib.util  # noqa: E402
+
+import pytest  # noqa: E402
+
+_SAK_SCRIPT = ROOT / "install" / "setup-api-keys.py"
+_sak_spec = importlib.util.spec_from_file_location("setup_api_keys_t1", _SAK_SCRIPT)
+assert _sak_spec is not None and _sak_spec.loader is not None
+_sak = importlib.util.module_from_spec(_sak_spec)
+_sak_spec.loader.exec_module(_sak)
+Store, StoreError = _sak.Store, _sak.StoreError
+
+
+def make_store(tmp_path, **keys):
+    """Store over a 0700 dir with kilo + kilo-legacy-api-key saved (override per name=None)."""
+    tmp_path.chmod(0o700)
+    names = {"kilo": "test-key-value", "kilo-legacy-api-key": "legacy-key-value"}
+    names.update(keys)
+    for name, value in names.items():
+        if value is None:
+            continue
+        (tmp_path / name).write_text(value + "\n")
+        (tmp_path / name).chmod(0o600)
+    return Store(tmp_path)
+
+
+def make_protected(path):
+    """A file the store must refuse: mode 0644 -> state() == 'protected'."""
+    path.write_text("x\n")
+    path.chmod(0o644)
+
+
+def tmp_store(tmp_path):
+    """Store over a pytest tmp_path normalised to the store's 0700 requirement, so a
+    StoreError in a test comes from the behaviour under test, never from __enter__."""
+    tmp_path.chmod(0o700)
+    return Store(tmp_path)
+
+
+class TestStoreMutation:
+    """T1 primitives: delete / save_replace / save_secondary / secondary_names."""
+
+    def test_delete_removes_only_named_file(self, tmp_path):
+        store = make_store(tmp_path)
+        with store:
+            store.delete("kilo")
+        assert not (tmp_path / "kilo").exists()
+        assert (tmp_path / "kilo-legacy-api-key").exists()
+
+    def test_delete_refuses_protected_and_missing(self, tmp_path):
+        make_protected(tmp_path / "kilo")
+        with pytest.raises(StoreError):
+            with tmp_store(tmp_path) as store:
+                store.delete("kilo")
+        with pytest.raises(StoreError):
+            with tmp_store(tmp_path) as store:
+                store.delete("kilo-not-there")
+
+    def test_delete_accepts_secondary_names(self, tmp_path):
+        store = make_store(tmp_path)
+        with store:
+            store.save_secondary("kilo", "work", "second-pat")
+            store.delete("kilo-work")
+        assert not (tmp_path / "kilo-work").exists()
+        assert (tmp_path / "kilo").exists()
+
+    def test_save_replace_swaps_content_atomically(self, tmp_path):
+        store = make_store(tmp_path, **{"kilo-legacy-api-key": None})
+        with store:
+            store.save_replace("kilo", "new-pat")
+        assert (tmp_path / "kilo").read_text().strip() == "new-pat"
+
+    def test_save_secondary_never_touches_primary(self, tmp_path):
+        store = make_store(tmp_path, kilo="primary", **{"kilo-legacy-api-key": None})
+        with store:
+            store.save_secondary("kilo", "work", "second-pat")
+        assert (tmp_path / "kilo-work").exists()
+        assert (tmp_path / "kilo").read_text().strip() == "primary"
+        with tmp_store(tmp_path) as fresh:
+            assert fresh.secondary_names("kilo") == ["kilo-work"]
+
+    def test_save_secondary_refuses_existing_target(self, tmp_path):
+        store = make_store(tmp_path, **{"kilo-legacy-api-key": None})
+        with store:
+            store.save_secondary("kilo", "work", "second-pat")
+            with pytest.raises(StoreError):
+                store.save_secondary("kilo", "work", "other-pat")
+
+    def test_save_secondary_rejects_bad_labels(self, tmp_path):
+        with Store(tmp_path) as store:
+            with pytest.raises(StoreError):
+                store.save_secondary("kilo", "../evil", "x")
+
+    def test_kilo_provider_declares_legacy_files(self):
+        by_slug = {p.slug: p for p in _sak.PROVIDERS}
+        assert by_slug["kilo"].legacy_files == ("kilo-legacy-api-key",)
+        assert all(p.legacy_files == () for slug, p in by_slug.items() if slug != "kilo")
+
+
 if __name__ == "__main__":
     unittest.main()
