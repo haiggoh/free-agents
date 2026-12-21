@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+## [0.96.0] — 2026-12-21 — extensa review findings: pinned upstream clone, WSL Ubuntu/WSL2 gate
+
+### Fixed — the extensa engine can no longer be installed from a moved tag
+
+- `install/managers/_cuda.py` verifies the clone's HEAD against a pinned commit
+  (`v0.7.0` -> `92f6e3e1`, read via ls-remote); a moved upstream tag now refuses loudly,
+  names both hashes, and cleans the target, instead of silently changing the binary
+  users run (the same class 0.86.3 closed for the llama.cpp manifest).
+- The cross-lineage review's missed case is now guarded: with `LA_EXTENSA_NO_DFLASH=1`,
+  a set-but-nonexistent `LA_EXTENSA_DFLASH_DIR` still refuses — the explicit-override
+  check is the only gate that sees it, and deleting it meant extensa launched without
+  its drafter (the "behaviorally equivalent" mutant verdict in 0.87.0 was wrong).
+
+### Fixed — the Task 7 WSL bootstrap refuses hosts it cannot serve
+
+- `install/setup-wsl-cuda.ps1` gates on the default distro being Ubuntu and the kernel
+  being WSL2 before any mutation: the CUDA repo it adds is the wsl-ubuntu one, and WSL1
+  has no CUDA GPU support. Both gates are reads; refusals name the exact fix.
+- (F1-F4 + F8 — the 13.x toolkit default, the driver floor, the dry-run contract, the
+  parameter validation, the real NVIDIA keyring — shipped in the merge of
+  `fix/wsl-cuda-script-f1-f4`.)
+
+### Changed — Task 7 runbook
+
+- The model download step uses the working form
+  `download-models.sh --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2`
+  (a bare run opens the interactive picker), and the drafter is registered at its real
+  0.8 GB.
+
 ## [0.94.0] — 2026-12-21 — local Qwen4 last-resort fallback with auto-start
 
 - A free session whose NVIDIA chain is exhausted now falls over to a LOCAL Qwen4 35B-A3B (oQ4e)
