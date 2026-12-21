@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.92.2] — 2026-12-21 — broker config uses the registry's litellm prefix
+
+### Fixed
+- **The broker no longer skips its nvidia and extensa routes at start.** `_write_config` built each
+  LiteLLM model as `<provider id>/<model>`, but `nvidia` must be `nvidia_nim` and `extensa` must be
+  `openai` with a static `api_base`; LiteLLM answered "LLM Provider NOT provided" and dropped three free
+  routes at every broker start. The config now takes `litellm_prefix`, `key_env` and the static
+  `api_base` from `config/remote-registry.json` (providers it does not know keep the old naming).
+  Waypoint `broker-start-logs-error`. A running broker picks this up at its next restart.
+
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
 ### Added
