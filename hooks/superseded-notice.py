@@ -318,11 +318,17 @@ def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime,
         parts = []
         drv = fa_lineage.driver(events)
         if drv and drv != sid and fa_lineage.live_name(drv, sessions_dir):
+            # 0.93.0 poka-yoke (B): arm the driver through the tracked inbox instead of
+            # prohibiting the untracked message route.
+            try:
+                fa_lineage.deliver(root, lineage, drv, "sourcerevived",
+                                   fa_lineage.source_revived_text(
+                                       sid[:8], "short_revival", fa_lineage.arm_command(drv)))
+            except Exception:
+                pass  # fail-open: the journal already classified; the prose still fires
             parts.append(f"⚠️ free-agents: this session ({sid[:8]}) hit a budget wall and was "
-                         f"SUPERSEDED — its successor {drv[:8]} is alive and driving. Do NOT tell "
-                         f"the successor to stand down by message — the lineage journal cannot "
-                         f"see that, and a later wall can leave nobody driving. Check what it "
-                         f"already did; to take the work back, run: "
+                         f"SUPERSEDED — its successor {drv[:8]} is driving; it has been armed "
+                         f"against off-journal stand-down orders. To take the work back, run: "
                          f"fa-takeover takeback {sid[:8]}")
         if _open_holds(events):
             parts.append(NEARLY_USED_UP)

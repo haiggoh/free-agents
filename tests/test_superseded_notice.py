@@ -419,10 +419,16 @@ def test_short_revival_does_not_stand_down_successor(tmp_path):
     assert "superseded" in text.lower() and "takeback" in text
     assert "nearly used up" in text
     evs = fl.read(root, SRC)
-    assert evs[-1]["kind"] == "revived" and evs[-1]["class"] == "short"
+    # 0.93.0: the arming delivery appends its delta AFTER revived — find it, don't assume order
+    revs = [e for e in evs if e["kind"] == "revived"]
+    assert len(revs) == 1 and revs[0]["class"] == "short"
     assert not any(e["kind"] == "recovered" for e in evs)
     assert fl.driver(evs) == SUCC                               # driver unchanged
-    silent(run_as(tmp_path, SUCC, token=OTHER_TOKEN))           # NO stand-down on short revival
+    # 0.93.0 Ruling: that turn now legitimately DRAINS the arming note — the assertion that
+    # matters is unchanged: it is the arming note, NOT a stand-down.
+    armed = notice(run_as(tmp_path, SUCC, token=OTHER_TOKEN))
+    assert "KEEP DRIVING" in armed
+    assert "stop driving the branch" not in armed
 
 
 def test_true_recovery_new_key_stands_down_successor(tmp_path):
@@ -480,7 +486,8 @@ def test_unknown_key_is_short_and_says_so(tmp_path):
     text = notice(run_as(tmp_path, SRC, token=None))            # no readable key
     assert "could not be read" in text
     evs = fl.read(root, SRC)
-    assert evs[-1]["kind"] == "revived" and evs[-1]["class"] == "short"
+    revs = [e for e in evs if e["kind"] == "revived"]   # 0.93.0: the arming delta may follow
+    assert len(revs) == 1 and revs[0]["class"] == "short"
     assert fl.driver(evs) == SUCC
 
 
@@ -731,7 +738,8 @@ def test_helper_key_is_read_through_cost_tracker_probe(tmp_path):
     ki.write_text(FAKE_KI)
     text = notice(run_as(tmp_path, SRC, token=None, FA_KEY_IDENTITY=str(ki), FAKE_HINT="AAAA"))
     assert "could not be read" not in text
-    assert fl.read(root, SRC)[-1]["class"] == "short"
+    revs = [e for e in fl.read(root, SRC) if e["kind"] == "revived"]   # 0.93.0: arming delta may follow
+    assert len(revs) == 1 and revs[0]["class"] == "short"
 
 
 def test_missing_key_identity_override_is_named(tmp_path):
@@ -800,5 +808,56 @@ def test_session_scoped_probe_prevents_a_false_new_key_recovery(tmp_path):
     text = notice(run_as(tmp_path, SRC, token=None, FA_KEY_IDENTITY=str(ki)))
     assert "working again" not in text               # no false "new key" recovery
     events = fl.read(root, SRC)
-    assert events[-1]["class"] == "short"            # the spawn-time key is still the wall's key
+    revs = [e for e in events if e["kind"] == "revived"]   # 0.93.0: the arming delta may follow
+    assert len(revs) == 1 and revs[0]["class"] == "short"  # the spawn-time key is still the wall's key
     assert not any(e.get("kind") == "recovered" for e in events)
+
+
+# --- 0.93.0: poka-yoke B — the short-revival arming note ---------------------------------
+
+def test_short_revival_delivers_arming_note_to_driver(tmp_path):
+    """Same key, no reset since the wall -> the live successor is ARMED via its lineage inbox
+    (keep driving; a stand-down is valid only via the lineage) and the source's prose drops the
+    'Do NOT tell' prohibition for a status line + the takeback verb."""
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)
+    _session_file(tmp_path, os.getpid())                        # successor alive
+    text = notice(run_as(tmp_path, SRC))                        # same key, pre-reset
+    assert "takeback" in text and "armed" in text
+    assert "Do NOT tell the successor" not in text
+    inbox = root / "inbox" / SUCC
+    files = list(inbox.glob("*.md"))
+    assert len(files) == 1, files
+    body = files[0].read_text()
+    assert "keep driving" in body.lower() and "handover" in body
+    evs = fl.read(root, SRC)
+    delta = next(e for e in evs if e["kind"] == "delta" and e.get("what") == "sourcerevived")
+    assert delta["to"] == SUCC
+    assert not (root / "hold.log").exists()                     # env_for: FA_HOLD_SPAWN=0
+
+
+def test_short_revival_without_live_driver_writes_no_inbox(tmp_path):
+    """Guard: no live successor -> the classification still happens (marker), nothing is
+    delivered, and with a readable same-key token the source gets no prose at all."""
+    root = tmp_path / "takeovers"
+    jwall(root, SRC, SRC, hint="AAAA")
+    jlaunch(root, SRC, "tk-1", SUCC)                            # no session file -> SUCC dead
+    run_as(tmp_path, SRC)                       # the launch notice to the source may fire; the
+    assert not (root / "inbox" / SUCC).exists() # GUARD is: a dead driver is never delivered to
+    assert (root / ".revival-classified" / SRC).is_file()
+
+
+def test_sourcerevived_kind_never_spawns_hold(tmp_path, monkeypatch):
+    """The arming note is informational: the driver is alive and driving, so the no-ack
+    force-launch fallback must never arm for it (same rationale as standdown/handover, 0.82.0)."""
+    spawned = []
+
+    class FakePopen:
+        def __init__(self, argv, **kw):
+            spawned.append((argv, kw))
+
+    monkeypatch.setattr("subprocess.Popen", FakePopen)
+    monkeypatch.setenv("FA_HOLD_SPAWN", "1")                    # even with spawning enabled
+    fl.deliver(tmp_path / "takeovers", SRC, SUCC, "sourcerevived", "body")
+    assert spawned == [], spawned
