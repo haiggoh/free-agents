@@ -861,3 +861,14 @@ def test_sourcerevived_kind_never_spawns_hold(tmp_path, monkeypatch):
     monkeypatch.setenv("FA_HOLD_SPAWN", "1")                    # even with spawning enabled
     fl.deliver(tmp_path / "takeovers", SRC, SUCC, "sourcerevived", "body")
     assert spawned == [], spawned
+
+
+def test_legacy_notice_unifies_role_change_advice(tmp_path):
+    """0.93.0: the legacy (.launched) path must not advise raw SendMessage coordination while
+    the journal path prohibits it — one policy: coordinate by any channel; the driver role
+    moves only through the journal."""
+    plant(tmp_path)
+    text = notice(run(tmp_path, payload()))
+    assert "fa-takeover takeback" in text and "fa-takeover handover" in text
+    assert "SendMessage if it is alive" not in text
+    assert "handoff.md" in text

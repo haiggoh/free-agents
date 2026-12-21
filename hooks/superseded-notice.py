@@ -114,8 +114,9 @@ def notice_for(payload, root: Path, sessions_dir: Path, now: datetime):
             f"takeover {tk} launched a successor {_age(lj.get('launched_at'), now)} "
             f"({_successor_status(succ, sessions_dir)}). Before acting, check what the successor "
             f"already did — {root / tk / 'handoff.md'} and the repo's git log — and coordinate "
-            f"with it (SendMessage if it is alive) so the two sessions do not drive the same work. "
-            f"Shown once per successor.")
+            f"with it by any channel; the driver role changes only through the lineage journal "
+            f"(fa-takeover takeback / fa-takeover handover) — a stand-down asked by chat "
+            f"message is not a handover. Shown once per successor.")
     return text, tk
 
 
