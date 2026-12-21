@@ -1,7 +1,7 @@
 {
   "source": "run-to-completion",
   "kit": "tls",
-  "kit_version": "1.17.10",
+  "kit_version": "1.20.0",
   "sha256": {
     "tls_trust.py": "21bb6313e0878bf2bc167410f0be9fb7d3d90c681eda06d31dff5b03399e9aa9"
   }

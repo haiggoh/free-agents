@@ -15,11 +15,11 @@ Prints exactly one word and exits 0:
 ### `spawn.sh open`
 ```
 spawn.sh open --surface auto|terminal|herdr|desktop --cwd DIR --title TEXT
-              [--prompt-file FILE] [--model ID] [--unattended]
+              [--prompt-file FILE] [--model ID] [--unattended] [--space NAME]
               [--desktop-action start_session|set_session_model] -- ARGV...
 ```
 - `auto` = the `detect` result, EXCEPT (2026-12-20, user rule "Herdr whenever it is installed"): a `terminal` or `none` result becomes `herdr` when Herdr is usable — `hc` found (`SPAWN_HC_BIN`, else PATH, else `$HOME/.local/bin/hc`) AND `hc server status` answers within 5 s. A `desktop` result stays `desktop` (the caller owns the in-place / draft rung). The preferred rung prints NO `FELL_BACK`; Herdr not installed → `terminal`, silently (the right behaviour on machines without Herdr); installed but the server does not answer → `FELL_BACK herdr terminal unreachable`, then `terminal`.
-- `herdr` needs NO parent terminal id (probe P-H: `hc run --no-parent` opens a tab with none, also under a launchd-like `env -i`). A live `HC_TERMINAL_ID` only lends its `herdr.space`; otherwise the space is `default`. An explicit `--surface herdr` without `hc` → `FELL_BACK herdr terminal hc-not-installed`; with a down server → `FELL_BACK herdr terminal unreachable`. (Replaces `no-terminal-id` / `stale-terminal-id`.)
+- `herdr` needs NO parent terminal id (probe P-H: `hc run --no-parent` opens a tab with none, also under a launchd-like `env -i`). A live `HC_TERMINAL_ID` only lends its `herdr.space`; otherwise the space is `default`. `--space NAME` (herdr surface only; ignored elsewhere) overrides both: the tab goes to space NAME. An empty value, or one starting with `-`, is refused with exit 2. An explicit `--surface herdr` without `hc` → `FELL_BACK herdr terminal hc-not-installed`; with a down server → `FELL_BACK herdr terminal unreachable`. (Replaces `no-terminal-id` / `stale-terminal-id`.)
 - Terminal opens in the parent's OWN app (2026-12-14 addendum): `TERM_PROGRAM=Apple_Terminal` → Terminal.app via osascript `do script`; `iTerm.app` → iTerm2 via osascript `create window with default profile` + `write text`; `WezTerm`/`wezterm` → `wezterm cli spawn --cwd <realpath> -- /bin/zsh -lic <inner>` (pane id printed as the `SPAWNED terminal <id>`); any other `TERM_PROGRAM` (or none) → `FELL_BACK terminal Terminal.app TERM_PROGRAM-<x>-not-scriptable` line + notice, then the Terminal.app path. Final line keeps the `SPAWNED terminal <id>` shape either way.
 - `--cwd` is resolved to its real path first (`/tmp/x` → `/private/tmp/x`); a missing dir → `FAILED cwd-missing <dir>`.
 - Pre-trust: `pretrust.py <realpath>` runs before any open.
