@@ -26,10 +26,13 @@ class EolChainTests(unittest.TestCase):
         # longer in session_fallbacks. 2026-12-18 (0.88.2): qwen/qwen4-35b-a3b appended as
         # the LAST NVIDIA member (user decision 2026-12-18).
         # 2026-12-21 (user, verified c84ce18f L3153+L3260-3265): qwen4 and the Inklings are OUT
-        # of the session chain until proven otherwise; nemotron-3.5-super-vl waits OUTSIDE on a
-        # quality gate vs Ultra that is unmeasurable (NVIDIA answers HTTP 400 for the Ultra id,
-        # sessions/nemotron-3-ultra-550b/try1/proxy.log). Chain is glm + step5 pending the user.
+        # of the session chain until proven otherwise.
+        # 2026-12-21 16:49 (user rule, direct): with the Ultra gate unmeasurable (HTTP 400),
+        # nemotron-3.5-super-vl is tested against the INCUMBENTS strictly — and held up
+        # (battery + suite + session vs GLM/step-5, docs/tournament-nvidia-2026-12.md
+        # §Strict battery): it joins at #2.
         self.assertEqual(chain, ["nvidia:z-ai/glm-5.3-flash",
+                                 "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b",
                                  "nvidia:stepfun-ai/step-5-preview"])
         self.assertNotIn("nvidia:z-ai/glm-5.3", sf.chain("nvidia", "nvidia:x"))
         # retired 2026-11-18 (NVIDIA 410 EOL 2026-11-16T08:00:00Z, broken-nvidia-models.json)

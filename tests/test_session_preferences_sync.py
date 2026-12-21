@@ -58,18 +58,16 @@ class SessionPreferencesSyncTests(unittest.TestCase):
         since 2026-12-07); motion-pipeline's menu follows this order, so it must not return."""
         self.assertNotIn('nvidia-nemotron-ultra', self._prefs()['order'])
 
-    def test_session_order_is_glm_then_step5(self):
+    def test_session_order_is_glm_then_super_vl_then_step5(self):
         """User 2026-12-21: Inkling 2 Small and qwen4-on-NVIDIA are OUT of the session ladder
-        until proven otherwise (amendment to the 2026-12-19 placement; inkling's own quiet-window
-        family evidence is a valid negative for mini, and small's 12-18 session attempts failed).
-        Nemotron 3.5 Super VL also waits OUTSIDE: the user-ordered head-to-head vs
-        nvidia/nemotron-3-ultra-550b-a55b is unmeasurable (NVIDIA returned HTTP 400 for the Ultra
-        id on 2026-12-21, receipts sessions/nemotron-3-ultra-550b/try1/proxy.log), so the
-        "genuinely better in quality" gate is unmet. Exact placement is pinned so a future edit
-        must consciously rewrite this test."""
+        until proven otherwise (amendment to the 2026-12-19 placement). Nemotron 3.5 Super VL
+        joins at #2 under the 16:49 incumbent rule: with the Ultra gate unmeasurable (HTTP 400),
+        it was tested against the incumbents strictly — battery + suite + session vs GLM and
+        step-5 — and held up (docs/tournament-nvidia-2026-12.md §Strict battery). Exact
+        placement is pinned so a future edit must consciously rewrite this test."""
         self.assertEqual(
             self._prefs()['order'],
-            ['nvidia-glm53', 'nvidia-step5-preview'],
+            ['nvidia-glm53', 'nvidia-nemotron-35-super-vl', 'nvidia-step5-preview'],
         )
 
     def test_session_fallbacks_and_preferences_say_the_same_chain(self):
