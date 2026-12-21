@@ -685,9 +685,11 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
     def test_session_on_ultra_falls_back_to_the_others_in_order(self):
         text, _ = self._write_cfg()
         models, _ = self._fallbacks(text)
+        # 2026-12-21 (user, verified c84ce18f L3153+L3260-3265): qwen4 and the Inklings are OUT
+        # of the session chain until proven otherwise — an Ultra/default session falls back to
+        # glm + step5.
         self.assertEqual(models, ['nvidia_nim/z-ai/glm-5.3-flash',
-                                  'nvidia_nim/stepfun-ai/step-5-preview',
-                                  'nvidia_nim/qwen/qwen4-35b-a3b'])
+                                  'nvidia_nim/stepfun-ai/step-5-preview'])
 
     def test_pid_record_matches_across_locales(self):
         """0.88.2: a proxy launched from a German-locale Terminal stored 'Fr._18_Dez._01:44:06_2026_';
