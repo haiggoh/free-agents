@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# tests/test_launcher_passthrough.sh — launch-claude-agent.sh forwards args after `--` to claude
-# (headless trials: `launch-claude-agent.sh <alias> [effort] -- -p "<prompt>" --output-format json`).
+# tests/test_launcher_passthrough.sh — launch-claude-agent.sh forwards trailing args to claude.
+# Main's semantics (the merged implementation): alias, then an OPTIONAL exact effort word, then
+# an optional leading `--` (dropped), then everything else verbatim through the shared
+# fa_claude_flags_check gate. The dry-run shows them as `  claude flags :` (%q-escaped).
+# Headless trials: `launch-claude-agent.sh <alias> [effort] -- -p "<prompt>" --output-format json`.
 set -uo pipefail
 HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd -P "$HERE/.." && pwd)"
@@ -20,16 +23,27 @@ run() { LA_DRY_RUN_SKIP_PREFLIGHT=1 "$SB/bin/launch-claude-agent.sh" --dry-run-s
 
 out=$(run pt-model high -- -p "fix the tests" --output-format json); r=$?
 check $r "dry-run with passthrough exits 0"
-printf '%s\n' "$out" | grep -qF 'Claude passthru: -p fix the tests --output-format json'; check $? "args after -- are shown verbatim"
-printf '%s\n' "$out" | grep -qE 'Effort +: high'; check $? "effort before -- still applies"
+# %q escapes the space in the prompt argument; herestring, not a pipe — grep -q under
+# pipefail races against the writer (SC2337)
+grep -qF 'claude flags : -p fix\ the\ tests --output-format json' <<<"$out"; check $? "args after -- are shown verbatim"
+grep -qE 'Effort +: high' <<<"$out"; check $? "effort before -- still applies"
 
 out=$(run pt-model -- -p hi); r=$?
 check $r "passthrough without an effort exits 0"
-printf '%s\n' "$out" | grep -qE 'Effort +: --'; [ $? -ne 0 ]; check $? "-- is never taken as the effort"
-printf '%s\n' "$out" | grep -qF 'Claude passthru: -p hi'; check $? "passthrough without effort is forwarded"
+if grep -qE 'Effort +: --' <<<"$out"; then
+    check 1 "-- is never taken as the effort"
+else
+    check 0 "-- is never taken as the effort"
+fi
+grep -qF 'claude flags : -p hi' <<<"$out"; check $? "passthrough without effort is forwarded"
+
+# main's semantics: trailing args pass through WITHOUT a leading -- too (it is optional)
+out=$(run pt-model high -p hi); r=$?
+check $r "passthrough without the leading -- exits 0"
+grep -qF 'claude flags : -p hi' <<<"$out"; check $? "args after the effort word are forwarded verbatim"
 
 out=$(run pt-model high)
-printf '%s\n' "$out" | grep -qF 'Claude passthru: (none)'; check $? "no -- means no passthrough"
+grep -qF 'claude flags : (none)' <<<"$out"; check $? "no trailing args means no passthrough"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
