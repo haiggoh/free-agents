@@ -1,6 +1,7 @@
 # Changelog
 
-## [0.92.1] — 2026-12-21 — the serve=prism lane: vocabulary pin + the hotswap branch
+## [0.93.1] — 2026-12-21 — the serve=prism lane + the race-reap guard (the stalled 0.92.1 claim, landed)
+
 
 ### Added — the PrismML engine's serve lane (plan M3, final third)
 
