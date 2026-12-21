@@ -288,3 +288,28 @@ pass is not clean off-vector (negative-price rounding bug the pinned tests never
 two passes disagree with each other), which is exactly the liability shape the rule names —
 the three-way control comparison decides whether that is nemotron-family behaviour or lane
 behaviour, and the ladder call follows.
+
+### Control results (2026-12-21 evening) and the applied chain
+
+- **GLM 5.3 Flash**: first gradable trial — visible 7/7, hidden **2/6**, session_score 0.5,
+  173 s median turn (`sessions/glm-5-3-flash-strict/try1/`); battery on its (uncommitted)
+  repo: **core semantics clean and general (negatives correct, BULK-at-scale correct), but
+  the CLI is broken** — empty-file/CRLF/BOM all rc=1 silent (`/tmp/battery-glm-*.json`);
+  quiet suite 4.00 composite (`stageB/glm-5.3-flash.log`).
+- **Step 5 Preview**: trial scored the 0.157 floor (nothing beyond the base); its quiet
+  Stage B and probes are **VOID by instrument** — the direct-path TLS broke this evening
+  (`SSL: CERTIFICATE_VERIFY_FAILED` on every urlopen call, both models' probes); its
+  session-trial proxy path answered 2× 200 + 2× 504. No measurable step-5 presence today;
+  its October production record stands.
+- **Three-way**: super-vl leads every valid surface — session (2 passes vs 0.5-partial vs
+  floor), suite (4.92 vs 4.00 vs void), battery (2 fails, both shared-or-worse on the
+  controls: GLM's CLI is strictly worse; nobody produced a cleaner negative-price result
+  than the 12-18 repo).
+
+**Applied (user pre-authorization "if it holds up it goes on the ladder"): the session chain
+is `glm-5.3-flash → nemotron-3.5-super-vl → step-5-preview` on both surfaces
+(session_fallbacks + session-preferences, sync-pinned); qwen4 and the Inklings stay out;
+qwen4 keeps dispatch #2.** Known defects carried, not hidden: super-vl's off-vector
+negative-price rounding (quiet repo) and the malformed-line CLI crash are documented above
+and awaited by the Sonnet 5.5 anchor (2026-12-22) — if the paid anchor handles them cleanly,
+they are candidate-specific fixes to request; if not, they are instrument-calibration.
