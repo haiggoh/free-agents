@@ -76,7 +76,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "be2f75273f6f28b8d25c5668ffecddc675b14a13829e811f232beae1a69df7a7",
+    ".claude-plugin/plugin.json": "d94f1faa527124331b9926dba243641462d3998351ed6dab295d4e53b13855ca",
     "door/fa-door": "7fc8a11dc110d035707b43531f0baa1204d5f02a32684592944b4df3c1c28dd0",
     "hooks/cloud-agent-intercept.py": "dcbbfdb15d840c5578b9cf7d7c386a895c1e5b4d2bfb8fac26ac7ce9c72c025f",
     "hooks/ensure-path-wrappers.sh": "596c9bd8dd44d57e337eb36ec819c009aab736339d1d09343c152cac6fe771cf",

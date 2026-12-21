@@ -2,25 +2,7 @@
 
 ## [Unreleased]
 
-## [0.93.0] — 2026-12-21 — csl resume = form, gate message, gate mode
-
-> Renumbered twice for version races: peers shipped v0.92.1 (WSL CUDA bootstrap hardening + launch-guard
-> marks) at 11:58 and v0.92.2 (csl Home la-evict rows) at 15:54 while this branch sat in its gate, and
-> three further ships were in flight at 19:00 - so this release takes the next MINOR for headroom over
-> the contested patch numbers. Content unchanged apart from the number.
-
-### Fixed
-- **`csl --resume=<id>` works from the menu.** The `=` form of the forwarded claude flags
-  (`--resume=`, `--name=`, `--session-id=`, `--add-dir=`, `--worktree=`, `--from-pr=`, `--agent=`,
-  `--debug=`) was rejected as "unrecognised option" when no alias followed; only the space form
-  worked. The id after `=` now drives the same wrong-folder check as the space form.
-- **A launcher-owned flag on the menu path says why it is refused.** `csl --model x` (or
-  `--permission-mode`, `--settings`, …) now gets the shared gate's "set by the free launcher"
-  message instead of a generic "unrecognised option".
-- **`bin/fa-claude-flags.sh` is executable**, as its own `--help` / `--check` usage says (it was
-  mode 644, so running it directly failed with "Permission denied").
-
-## [0.92.4] — 2026-12-21 — broker config uses the registry's litellm prefix
+## [0.93.1] — 2026-12-21 — broker config uses the registry's litellm prefix
 
 ### Fixed
 - **The broker no longer skips its nvidia and extensa routes at start.** `_write_config` built each
@@ -73,6 +55,24 @@
   2 Small): 1.2 s API tool probe and a 42 s headless session smoke with a Read-tool token round
   trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
   returned zero bytes across 5+ windows each, including the user's own manual launches.
+
+## [0.93.0] — 2026-12-21 — csl resume = form, gate message, gate mode
+
+> Renumbered twice for version races: peers shipped v0.92.1 (WSL CUDA bootstrap hardening + launch-guard
+> marks) at 11:58 and v0.92.2 (csl Home la-evict rows) at 15:54 while this branch sat in its gate, and
+> three further ships were in flight at 19:00 - so this release takes the next MINOR for headroom over
+> the contested patch numbers. Content unchanged apart from the number.
+
+### Fixed
+- **`csl --resume=<id>` works from the menu.** The `=` form of the forwarded claude flags
+  (`--resume=`, `--name=`, `--session-id=`, `--add-dir=`, `--worktree=`, `--from-pr=`, `--agent=`,
+  `--debug=`) was rejected as "unrecognised option" when no alias followed; only the space form
+  worked. The id after `=` now drives the same wrong-folder check as the space form.
+- **A launcher-owned flag on the menu path says why it is refused.** `csl --model x` (or
+  `--permission-mode`, `--settings`, …) now gets the shared gate's "set by the free launcher"
+  message instead of a generic "unrecognised option".
+- **`bin/fa-claude-flags.sh` is executable**, as its own `--help` / `--check` usage says (it was
+  mode 644, so running it directly failed with "Permission denied").
 
 ## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
 
