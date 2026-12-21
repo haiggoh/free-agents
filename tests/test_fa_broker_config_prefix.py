@@ -29,3 +29,24 @@ def test_extensa_is_openai_with_static_api_base():
 def test_plain_provider_unchanged():
     cfg = _cfg("groq/openai/gpt-oss-120b")
     assert "model: groq/openai/gpt-oss-120b" in cfg and "api_base" not in cfg
+
+
+def test_registry_key_env_wins_over_pid_fallback():
+    # github's key_env is GITHUB_TOKEN, not GITHUB_API_KEY: a mutation that ignores the
+    # registry's key_env (always PID_API_KEY) must go red here (adversarial review finding 4)
+    cfg = _cfg("github/test-model")
+    assert "os.environ/GITHUB_TOKEN" in cfg
+    assert "model: openai/test-model" in cfg
+
+
+def test_non_dict_registry_falls_back(monkeypatch, tmp_path):
+    # a valid-JSON but non-object registry must fall back to provider-id naming,
+    # not crash with AttributeError (adversarial review finding 2)
+    # BIN mirrors the real layout: BIN.parent/config/remote-registry.json
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "remote-registry.json").write_text("[]")
+    monkeypatch.setattr(fa_broker, "BIN", tmp_path / "bin")
+    cfg = _cfg("nvidia/stepfun-ai/step-5-preview")
+    assert "model: nvidia/stepfun-ai/step-5-preview" in cfg
+    assert "os.environ/NVIDIA_API_KEY" in cfg

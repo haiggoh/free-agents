@@ -163,7 +163,8 @@ def _registry_providers() -> Mapping[str, Mapping]:
     """providers table of the generated config/remote-registry.json ({} if unreadable: callers fall back to provider-id naming)."""
     try:
         return json.loads((BIN.parent / "config" / "remote-registry.json").read_text(encoding="utf-8")).get("providers", {})
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
+        # AttributeError: valid JSON that is not an object (e.g. a list) — fall back like an unreadable registry
         return {}
 
 
