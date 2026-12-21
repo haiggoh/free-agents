@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.97.1] — 2026-12-22 — ack-on-supersede: lineage deltas acked when a successor is superseded
+
+> Renumbered four times for version races: peers shipped v0.94.0, v0.96.0, v0.96.1 and v0.97.0
+> while this release sat in its gates and rebases, so it takes the next free number past v0.97.0.
+> Content unchanged apart from the number.
+
+### Fixed
+
 ## [0.97.0] — 2026-12-21 — proxy: the 1.114.0 zero-content bridge is survived, not relayed
 
 > Renumbered twice for version races: v0.96.0 (serve=prism + race-reap) landed while this
