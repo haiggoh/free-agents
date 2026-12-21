@@ -109,7 +109,7 @@
     "skills/verify-delegated-work/SKILL.md": "84a75f05b51f8979639232afc153108a210470d2b2f8f6fdd687e7b8c031970e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "056b1ab51a6dc865dc502f257fb58d9917d24523",
+  "source_commit": "2a9f6038ca0202c871baf23383249d698872578e",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "2"
 }
