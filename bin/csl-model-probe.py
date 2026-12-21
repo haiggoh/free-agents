@@ -81,6 +81,72 @@ def save_mark(cfg: Path | None, alias: str, state: str, ttl_s: float, now: float
     os.replace(tmp, f)
 
 
+def delete_mark(cfg: Path | None, alias: str) -> None:
+    """Remove ONE alias's mark (the re-check path: a recovered model loses its mark at
+    once, not at TTL). A missing alias or marks file is a no-op."""
+    f = marks_file(cfg)
+    try:
+        marks = json.loads(f.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(marks, dict) or alias not in marks:
+        return
+    marks.pop(alias, None)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(marks, indent=2), encoding="utf-8")
+    os.replace(tmp, f)
+
+
+def expired_aliases(cfg: Path | None = None, now: float | None = None) -> list:
+    """Aliases whose stored mark is past its TTL (still ON DISK — load_marks drops them,
+    so this is the one place expiry is still visible). The picker uses it to re-probe on
+    TTL expiry without a periodic sweep."""
+    now = time.time() if now is None else now
+    try:
+        doc = json.loads(marks_file(cfg).read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    out = []
+    for alias, m in (doc or {}).items():
+        if not isinstance(m, dict):
+            continue
+        try:
+            if now - float(m.get("since", 0)) > float(m.get("ttl", DEFAULT_TTL_S)):
+                out.append(str(alias))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def sweep(agents, *, cfg: Path | None = None, send_for=None, gate=None,
+          deadline_s: float = DEFAULT_DEADLINE_S, ttl_s: float = DEFAULT_TTL_S,
+          clock=time.monotonic) -> dict:
+    """R5 Task 3: probe the listed-but-UNMARKED models and store each result. `agents` is
+    an iterable of (alias, provider, model_id). At most one probe in flight per provider
+    (sequential loop); a mark on disk — including a fresh one from an earlier result —
+    means the alias is not probed again; an EXPIRED mark reads as unmarked (load_marks
+    drops it), so the sweep re-probes it. A gate-refused probe saves "unknown", never
+    "unreachable". Returns {alias: state}."""
+    cfg = cfg or config_dir()
+    now = clock()
+    marks = load_marks(cfg, now=now)
+    results = {}
+    g = gate or limiter_gate
+    for alias, provider, model_id in agents:
+        if alias in marks:
+            continue
+        if send_for is None:
+            send = (lambda p=provider, m=model_id:
+                    send_for_provider(p, m, deadline_s=deadline_s))
+        else:
+            send = (lambda p=provider, m=model_id: send_for(p, m))
+        r = probe_alias(alias, send=send, gate=(lambda p=provider: g(p)),
+                        deadline_s=deadline_s, clock=clock)
+        results[alias] = r["state"]
+        save_mark(cfg, alias, r["state"], ttl_s=ttl_s, now=clock())
+    return results
+
+
 def classify_send(result, exc) -> str:
     """200 -> reachable; timeout at the provider -> unreachable; 429/other -> unknown."""
     if exc is not None:

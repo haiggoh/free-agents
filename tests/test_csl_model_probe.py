@@ -91,5 +91,89 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(doc["a"]["state"], "reachable")
 
 
+class DeleteMarkTests(unittest.TestCase):
+    """R5 deeper half: a recovered model's mark must be REMOVABLE (the re-check key drops
+    it) — the module shipped without any way to delete, so a recovered model stayed greyed
+    until its TTL ran out."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = Path(self.tmp.name)
+
+    def test_delete_mark_removes_only_its_alias(self):
+        probe.save_mark(self.cfg, "a1", "unreachable", ttl_s=900.0, now=1000.0)
+        probe.save_mark(self.cfg, "a2", "unreachable", ttl_s=900.0, now=1000.0)
+        probe.delete_mark(self.cfg, "a1")
+        marks = probe.load_marks(self.cfg, now=1000.0)
+        self.assertNotIn("a1", marks)
+        self.assertIn("a2", marks, "deleting one alias must not touch the others")
+
+    def test_delete_mark_on_missing_alias_is_a_noop(self):
+        probe.delete_mark(self.cfg, "never-marked")   # must not raise, must not create a file
+        self.assertFalse((self.cfg / probe.MARKS_NAME).exists())
+
+
+class SweepTests(unittest.TestCase):
+    """R5 Task 3: the background sweeper — probes ONLY listed-but-unmarked models, one in
+    flight per provider (sequential here), saves each result; an expired mark reads as
+    unmarked, so the sweep re-probes it; a gate-refused probe saves "unknown", never
+    "unreachable"."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = Path(self.tmp.name)
+        self.clock = FakeClock()
+        self.sent = []
+        self.gated = []
+
+    def _agents(self):
+        return [("a1", "prov-x", "m1"), ("a2", "prov-x", "m2"), ("b1", "prov-y", "m3")]
+
+    def _sweep(self, agents=None, gate=None):
+        return probe.sweep(agents or self._agents(), cfg=self.cfg,
+                           send_for=lambda p, m: self.sent.append((p, m)) or ("200", b"ok"),
+                           gate=(lambda p: self.gated.append(p) or True) if gate is None else gate,
+                           clock=self.clock.monotonic)
+
+    def test_sweep_probes_only_unmarked_and_saves(self):
+        probe.save_mark(self.cfg, "a1", "unreachable", ttl_s=900.0, now=self.clock.now)
+        self._sweep()
+        self.assertEqual(sorted(self.sent), [("prov-x", "m2"), ("prov-y", "m3")],
+                         "a marked model must not be re-probed by the sweep")
+        marks = probe.load_marks(self.cfg, now=self.clock.now)
+        self.assertEqual(marks["a2"]["state"], "reachable")
+        self.assertEqual(marks["b1"]["state"], "reachable")
+
+    def test_sweep_reprobes_an_expired_mark(self):
+        probe.save_mark(self.cfg, "a1", "unreachable", ttl_s=900.0, now=self.clock.now)
+        self.clock.now += 901.0                     # past the TTL: the mark reads as gone
+        self._sweep()
+        self.assertIn(("prov-x", "m1"), self.sent, "an expired mark must be re-probed")
+
+    def test_sweep_gate_refused_saves_unknown(self):
+        self._sweep(gate=lambda p: False)
+        marks = probe.load_marks(self.cfg, now=self.clock.now)
+        self.assertEqual(marks["a1"]["state"], "unknown",
+                         "a probe that could not be sent is unknown, never unreachable")
+
+    def test_sweep_consults_the_gate_once_per_probe(self):
+        self._sweep()
+        self.assertEqual(sorted(self.gated), ["prov-x", "prov-x", "prov-y"],
+                         "bucket accounting: one gate check per probe, per provider")
+
+
+class ExpiredAliasTests(unittest.TestCase):
+    def test_expired_aliases_lists_only_past_ttl(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cfg = Path(tmp.name)
+        probe.save_mark(cfg, "fresh", "unreachable", ttl_s=900.0, now=1000.0)
+        probe.save_mark(cfg, "stale", "unreachable", ttl_s=10.0, now=1000.0)
+        self.assertEqual(probe.expired_aliases(cfg, now=1005.0), [])
+        self.assertEqual(probe.expired_aliases(cfg, now=1011.0), ["stale"])
+
+
 if __name__ == "__main__":
     unittest.main()
