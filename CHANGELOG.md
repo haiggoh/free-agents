@@ -14,6 +14,11 @@
 - **A registry that is valid JSON but not an object no longer crashes the broker start** — it falls
   back to provider-id naming like an unreadable registry (adversarial dispatch review finding; both
   new guards mutation-verified).
+- **The conftest launch-env guard joins `load_sensitive`** (0.92.1's precedent, third launch-heavy
+  guard): its outer test spawns a child pytest run that contended for the proxy band under load and
+  timed out at 120 s in this release's first gate (same box, passed hours earlier); the gate now
+  deselects it like its siblings, it still runs in full-suite runs. `PORTABLE-BUILD.json`'s
+  source_commit is also restamped as a full sha (the C2 schema test caught a short-sha stamp).
 ## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
 
 ### Added
