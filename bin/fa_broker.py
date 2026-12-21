@@ -159,6 +159,14 @@ def _prepare_local_routes(catalog: Mapping, routes: list[Route]) -> list[str]:
     return warnings
 
 
+def _registry_providers() -> Mapping[str, Mapping]:
+    """providers table of the generated config/remote-registry.json ({} if unreadable: callers fall back to provider-id naming)."""
+    try:
+        return json.loads((BIN.parent / "config" / "remote-registry.json").read_text(encoding="utf-8")).get("providers", {})
+    except (OSError, ValueError):
+        return {}
+
+
 def _write_config(state: Path, routes: list[Route]) -> Path:
     """LiteLLM's config carries the FREE routes only. Paid traffic goes through the broker's own passthrough
     (fa_broker_paid.py, 0.90.0): LiteLLM dropped Default's headers, fixed the JoyIA key at start (D8) and cannot
@@ -177,9 +185,15 @@ def _write_config(state: Path, routes: list[Route]) -> Path:
             lines.append(f"      api_base: {r.upstream}")
             lines.append("      api_key: local-no-key")
         elif r.kind == "free":
-            lines.append(f"      model: {r.upstream}")
-            provider = r.upstream.split("/", 1)[0].upper()
-            lines.append(f"      api_key: os.environ/{provider}_API_KEY")
+            # the registry's litellm_prefix/key_env/base_url are the truth: a provider id is NOT always
+            # LiteLLM's provider name (nvidia -> nvidia_nim; extensa -> openai + a static api_base)
+            pid, _, model = r.upstream.partition("/")
+            prov = _registry_providers().get(pid, {})
+            prefix = prov.get("litellm_prefix") or pid
+            lines.append(f"      model: {prefix}/{model}")
+            lines.append(f"      api_key: os.environ/{prov.get('key_env') or pid.upper() + '_API_KEY'}")
+            if prov.get("api_base_mode") == "static" and prov.get("base_url"):
+                lines.append(f"      api_base: {prov['base_url']}")
     lines += [
         "litellm_settings:",
         "  drop_params: true",
