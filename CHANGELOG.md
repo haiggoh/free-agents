@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [0.92.3] — 2026-12-21 — the grant check ignores compaction summaries
+
+### Fixed
+- **`fa_paid_grant.py` refused a real, typed request after a context compaction.** The quote check
+  scanned the transcript and stopped at the first record containing the quote. After a compaction
+  that record is the harness's own recap (`isCompactSummary: true`), a model-written user-role
+  record that re-quotes every earlier user message and is full of "never"/"not"/"without". The
+  tool reported "the user's message containing the quote contains a negation" and never reached
+  the message the user had actually typed. Two defects, both fixed in `bin/fa_paid_grant.py`:
+  `user_texts` now skips `isCompactSummary` records, and `check_quote` keeps scanning past a
+  negated match and reports the negation only when no clean message proves the quote.
+- **A compaction summary can no longer forge a grant.** A recap is model-authored; before this fix
+  a quote that appeared only in the recap, without a negation word, would have been accepted as the
+  user's own words. It is now refused as "not found in the user's own messages".
+
+### Tests
+- Three provenance tests: a recap alone never proves a quote; a negation-heavy recap does not hide
+  the typed message; a later clean message beats an earlier negated one. Each was red before the
+  fix, and reverting either half of the fix turns its own test red again. Checked against the
+  session that hit it: the user's typed line is accepted, a quote only the recap holds is refused.
+
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
 ### Added
