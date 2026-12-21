@@ -276,6 +276,28 @@ la_retired_hint() {
   return 0
 }
 
+# la_prism_server -> prints the PrismML llama-server the serve=prism lane launches; exit 1 if none.
+# LA_PRISM_SERVER (a dir, its bin/llama-server) wins; else the highest-NUMBERED build under
+# ~/.local/prism/b<N>/ (a lexical sort would rank b9999 above b12368), in either layout the
+# prism manager accepts: <build>/bin/llama-server or a flat <build>/llama-server.
+la_prism_server() {
+  if [ -n "${LA_PRISM_SERVER:-}" ]; then
+    local o="${LA_PRISM_SERVER%/bin}/bin/llama-server"
+    [ -x "$o" ] && { printf '%s\n' "$o"; return 0; }
+    return 1
+  fi
+  local d n best=-1 hit="" s
+  for d in "$HOME"/.local/prism/b*/; do
+    n="${d%/}"; n="${n##*/b}"
+    case "$n" in ''|*[!0-9]*) continue ;; esac
+    for s in "${d}bin/llama-server" "${d}llama-server"; do
+      if [ -x "$s" ] && [ "$n" -gt "$best" ]; then best="$n"; hit="$s"; break; fi
+    done
+  done
+  [ -n "$hit" ] && { printf '%s\n' "$hit"; return 0; }
+  return 1
+}
+
 # la_backend_bin_health <binary> -> exit 0 when the backend binary can actually RUN; else exit 1
 # with one "broken: <reason>" line on stderr. `[ -x ]` is not enough: a Homebrew upgrade deletes
 # the patch keg a venv was built on and leaves bin/<backend> executable (measured 2026-10-30,

@@ -5,7 +5,7 @@
 # proven serving profile (--flash-attn auto --cont-batching --parallel 2 -kvu, the T5 preset)
 # and memguard's llama KV-precision flags, ending on the shared readiness tail. The binary
 # comes from the promoted manager install (LA_PRISM_SERVER override, else the newest
-# ~/.local/prism-*/bin); no binary refuses naming the install remedy, never a silent fallback.
+# ~/.local/prism/b<N>, via la_prism_server); no binary refuses naming the install remedy, never a silent fallback.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 HOTSWAP="bin/local-llm-hotswap.sh"
@@ -43,10 +43,11 @@ if [ -n "$branch_line" ]; then
   else
     bad "no LA_PRISM_SERVER override"
   fi
-  if grep -q '.local/prism' <<< "$cmd_block"; then
-    ok "the binary resolution reads the manager's install root"
+  # the install-root walk itself is exercised against real dirs by test_prism_server_resolve.sh
+  if grep -q 'PRISM_SERVER="$(la_prism_server)"' <<< "$cmd_block"; then
+    ok "the binary resolves through la_prism_server (the tested resolver)"
   else
-    bad "the binary resolution never reads the manager's install root"
+    bad "the branch does not resolve the binary through la_prism_server"
   fi
   if grep -q 'mlx-vlm\|prism install\|--backend prism install' <<< "$cmd_block"; then
     ok "a missing binary refuses naming an install remedy"
