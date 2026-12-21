@@ -780,7 +780,12 @@ _port_attached() { # _port_attached <port> -> 0 if a LIVE claude process has ANT
     # (ps -Eww exposes a same-user process's environment; only the port is ever matched, never printed)
     local cpid p="$1" env_lines
     for cpid in $(pgrep -x claude 2>/dev/null); do
-        env_lines="$(ps -Eww -p "$cpid" 2>/dev/null | tr ' ' '\n')"
+        if ! env_lines="$(ps -Eww -p "$cpid" 2>/dev/null)"; then
+            return 0
+        fi
+        # A FAILED ps read (load, sandbox) is a blind spot, not an absence: assume attached —
+        # the reclaim path must never act on one (2026-12-21 outage: pidless corpses).
+        env_lines="$(printf '%s\n' "$env_lines" | tr ' ' '\n')"
         if grep -qxE "ANTHROPIC_BASE_URL=https?://(localhost|127\.0\.0\.1|\[::1\]):$p(/.*)?" <<<"$env_lines"; then
             return 0
         fi
@@ -816,6 +821,7 @@ _scan_free_port() { # called UNDER the alloc lock: echo a free port (claimed) or
                 waited=0
                 while lsof -ti tcp:"$p" >/dev/null 2>&1 && (( waited < 50 )); do sleep 0.1; waited=$((waited + 1)); done
                 echo "remote-session: reclaimed :$p — dead launcher, no session attached (proxy pid $pid)" >&2
+                _tombstone "$p" "alloc-reclaim"
                 rm -f "$pf" "$RUNDIR/proxy-$p.owner"
                 echo "$$ $(_proc_start $$)" > "$RUNDIR/proxy-$p.owner"   # the CLAIM, still inside the lock
                 echo "$p"; return 0
@@ -1029,6 +1035,24 @@ _is_our_proxy() { # _is_our_proxy <"pid [start]"> <port> — 0.50.0 F5: a stored
     [[ ( "$cmd" == *litellm* || "$cmd" == *litellm-with-trust* ) && "$cmd" == *"proxy-$port.yaml"* ]]
 }
 
+_is_our_proxy_cmd() { # _is_our_proxy_cmd <pid> <port> — cmdline-only identity, for a proxy whose
+    # pid record is GONE (a flap leftover): the pidfile checks of _is_our_proxy cannot apply.
+    local cmd
+    cmd="$(ps -o command= -p "$1" 2>/dev/null)" || return 1
+    [[ "$cmd" == *litellm* && "$cmd" == *"proxy-$2.yaml"* ]]
+}
+
+_tombstone() { # _tombstone <port> <reason> — dated audit line for every proxy kill / record clear
+    # 2026-12-21 outage: 15 proxies died leaving NO trace anywhere (stop output dies with the
+    # session, the reaper pipes to /dev/null, the kernel logged nothing) and the pidless corpses
+    # cost an afternoon plus 9 stranded sessions. Every kill leaves one grep-able line here.
+    local port="${1:-}" reason="${2:-}" owner
+    [[ -n "$port" && -n "$RUNDIR" ]] || return 0
+    owner="$(head -1 "$RUNDIR/proxy-$port.owner" 2>/dev/null)"
+    printf '%s port=%s killer_pid=%s owner=%s reason=%s\n' \
+        "$(date -u +%FT%TZ)" "$port" "$$" "${owner:-none}" "$reason" >> "$RUNDIR/stops.log" 2>/dev/null || true
+}
+
 stop_one_proxy() { # stop_one_proxy <port> — the EXIT-trap teardown: only the proxy THIS run owns
     local port="${1:-}" pf pid owner
     [[ -n "$port" ]] || return 0
@@ -1044,6 +1068,7 @@ stop_one_proxy() { # stop_one_proxy <port> — the EXIT-trap teardown: only the 
     if _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port"; then
         kill "$pid" 2>/dev/null && echo "   proxy    : stopped (pid $pid, port $port)"
     fi
+    _tombstone "$port" "exit-trap"
     rm -f "$pf" "$RUNDIR/proxy-$port.owner" "$RUNDIR/proxy-$port.keep"
     return 0
 }
@@ -1102,6 +1127,7 @@ stop_proxy() { # stop_proxy [<port>] [--force]
         pid="$(awk '{print $1}' "$pf" 2>/dev/null)"
         owner="$(cat "$RUNDIR/proxy-$port.owner" 2>/dev/null)"
         if ! _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port"; then
+            _tombstone "$port" "stale-records-cleared"
             rm -f "$pf" "$RUNDIR/proxy-$port.owner"; continue
         fi
         if [[ $force -eq 0 ]]; then
@@ -1118,9 +1144,33 @@ stop_proxy() { # stop_proxy [<port>] [--force]
         fi
         kill "$pid" 2>/dev/null && killed=$((killed+1))
         echo "remote-session: stopped proxy pid $pid (port $port)"
+        if [[ $force -eq 1 ]]; then _tombstone "$port" "force"
+        elif [[ -n "$want" ]]; then _tombstone "$port" "explicit-stop"
+        else _tombstone "$port" "orphan-sweep"; fi
         rm -f "$pf" "$RUNDIR/proxy-$port.owner" "$RUNDIR/proxy-$port.keep"
     done
     shopt -u nullglob
+    # 2026-12-21: a flap can leave a LISTENING proxy with no pid record (an earlier kill
+    # removed its pidfile) — the loop above iterates pidfiles and cannot see the port at
+    # all. An explicit --stop <port> still reaches it: kept without --force (unknown is
+    # not orphaned — it may serve a live session), stopped with --force after its command
+    # line identifies it as one of ours.
+    if [[ -n "$want" ]] && [[ ! -e "$RUNDIR/proxy-$want.pid" ]]; then
+        local listener
+        listener="$(lsof -ti tcp:"$want" 2>/dev/null | head -1)"
+        if [[ -n "$listener" ]]; then
+            if [[ $force -eq 1 ]] && _is_our_proxy_cmd "$listener" "$want"; then
+                kill "$listener" 2>/dev/null && killed=$((killed+1))
+                echo "remote-session: stopped pidless proxy listener pid $listener (port $want)"
+                _tombstone "$want" "force-pidless"
+                rm -f "$RUNDIR/proxy-$want.keep"
+            else
+                echo "remote-session: kept proxy on port $want: LISTENING with no pid record" \
+                     "— it may serve a live session; verify, then retry with --force" >&2
+                kept=$((kept+1))
+            fi
+        fi
+    fi
     [[ $killed -eq 0 && $kept -eq 0 ]] && echo "remote-session: no proxy of ours was running"
     return 0
 }
