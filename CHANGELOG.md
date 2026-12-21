@@ -24,6 +24,14 @@
   independent hit count so an under-booking limiter or a missed capture fails loudly. The
   state file keeps only a rolling 60 s of stamps, hence the poll-and-merge. Stamp-window math
   carries its own unit tests (`StampWindowMath`, no rig needed).
+- **The gate no longer false-times-out the remote launch-choreography tests on a loaded box.**
+  `RemoteLaunchScrubsTheIdentity` drives the real `remote-session.sh` choreography (stub proxy +
+  stub claude); its 180 s subprocess budget false-times-out at load ~27 — measured on this branch
+  AND on pristine origin/main on 2026-12-21, while the same tests passed at load ~24 that morning.
+  The lsof-heavy launch path in the shared proxy band is the cost. The class is now
+  `load_sensitive` — the repo's own deselect mechanism for real-process spawners — so the ship
+  gate skips it and full local runs still execute it. Home's design pins were updated for the new
+  clean-up row (`x` key; tools section 4 → 5).
 
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
