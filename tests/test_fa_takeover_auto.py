@@ -442,9 +442,10 @@ def test_no_launch_time_name(tmp_path, monkeypatch):
     assert ft.main(["auto", pkg.takeover_id]) == 0
     argv = win_argv(sink)
     assert not any(a in ("-n", "--name") for a in argv)
-    r = subprocess.run(["git", "-C", str(REPO), "diff", "--quiet", "origin/main", "--",
-                        "hooks/session-title-prefix.py"], capture_output=True)
-    assert r.returncode == 0, "hooks/session-title-prefix.py must stay byte-identical to origin/main"
+    # 0.92.0: a "title hook byte-identical to origin/main" assertion used to live here. It was
+    # the takeover PR's own scope guard: it can never fail on main and it fails every later
+    # branch that legitimately edits the hook (0.92.0 added the swap relabel). The behaviour
+    # it protected, no launch-time name, is the argv assertion above.
 
 
 # --- D11: launch.json records the ACTUAL model from the successor's marker ----------
@@ -1007,9 +1008,44 @@ def test_incident_launch_line_fits_the_tty_1024_limit():
     assert len(line.encode()) <= ft.TTY_LINE_MAX, len(line.encode())
 
 
-def test_overlong_launch_line_fails_loudly_not_silently(tmp_path, monkeypatch):
+def _no_herdr(tmp_path, monkeypatch):
+    """Herdr INSTALLED but not answering (the machine running the test may really have it):
+    the kit announces the fallback and takes the Terminal route."""
+    hcdir = tmp_path / "hcdown"
+    hcdir.mkdir()
+    (hcdir / "hc").write_text("#!/bin/sh\nexit 1\n")
+    (hcdir / "hc").chmod(0o755)
+    (tmp_path / "home").mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PATH", f"{hcdir}:{os.environ['PATH']}")
+    for k in ("HC_TERMINAL_ID", "SPAWN_HC_BIN", "TERM_PROGRAM"):
+        monkeypatch.delenv(k, raising=False)
+
+
+def test_overlong_launch_line_is_carried_by_the_kit_not_refused(tmp_path, monkeypatch):
+    """1.19.0: an `auto` launch no longer hits fa-takeover's 1000-byte guard. The vendored kit
+    (>= 1.18.1) writes a command over 700 bytes to a private script and types only the short
+    `. script` line; Herdr takes argv. Refusing it here would reject launches the kit can carry."""
+    sink = tmp_path / "sink.jsonl"
+    monkeypatch.setenv("FA_NOTIFY_SINK", str(sink))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    (tmp_path / "cfg").mkdir()
+    _no_herdr(tmp_path, monkeypatch)
+    monkeypatch.setattr(ft, "_kit_detect", lambda env: "none")
+    final = ft._open_terminal_window(["/bin/launcher", "--prompt", "x" * 1100], cwd=str(tmp_path))
+    assert final.startswith("SPAWNED terminal"), final
+    recs = [json.loads(ln) for ln in sink.read_text().splitlines() if ln.strip()]
+    (kit,) = [r for r in recs if "surface" in r]
+    assert "x" * 1100 not in kit["command"], "the long argv was TYPED into the window"
+    assert ". '" in kit["command"], kit["command"][:200]  # the trampoline: source a private script
+
+
+def test_overlong_launch_line_is_still_refused_for_an_explicit_terminal_request(tmp_path, monkeypatch):
+    """The guard stays where it is true: a Desktop parent with no Herdr falls to surface=terminal."""
     monkeypatch.setenv("FA_NOTIFY_SINK", str(tmp_path / "sink.jsonl"))
-    monkeypatch.setattr(ft, "_kit_detect", lambda env: "none")  # a typed surface, not herdr
+    _no_herdr(tmp_path, monkeypatch)
+    monkeypatch.setattr(ft, "_kit_detect", lambda env: "desktop")
+    monkeypatch.setattr(ft.fa_capture, "resolve_hc_bin", lambda: None)  # no Herdr to prefer
     with pytest.raises(RuntimeError, match="1024"):
         ft._open_terminal_window(["/bin/launcher", "--prompt", "x" * 1100], cwd=str(tmp_path))
 
@@ -1040,6 +1076,13 @@ def test_arm_command_survives_window_quoting(tmp_path, monkeypatch):
     monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
     monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
     monkeypatch.delenv("SPAWN_HC_BIN", raising=False)
+    # this test is about the TERMINAL route's AppleScript quoting; rtc 1.19.0 prefers Herdr whenever it
+    # answers, and the machine running the test may have it: model "installed but not answering"
+    hcdir = tmp_path / "hcdown"
+    hcdir.mkdir()
+    (hcdir / "hc").write_text("#!/bin/sh\nexit 1\n")
+    (hcdir / "hc").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{hcdir}:{os.environ['PATH']}")
     handoff = tmp_path / 'odd "dir" x' / "handoff.md"
     prompt = ft._auto_prompt("t", handoff, "proj", "br", arm=fl.arm_command(SID_FIXED))
     argv = ["/bin/launcher", "route", "--prompt", prompt, "--", "--session-id", SID_FIXED]

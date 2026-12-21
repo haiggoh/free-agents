@@ -1639,6 +1639,13 @@ _spawn_proxy_on() { # _spawn_proxy_on <port> <cfg> <log> <prov> -> background pi
     # all launch through here, so a swapped session runs exactly what a fresh one would.
     # Only THIS provider's credential (plus the subagent pool's) enters the proxy env.
     local port="$1" cfg="$2" log="$3" prov="$4"
+    # 0.89.0 forensics: the redirect below truncates the live log, so first append what it
+    # holds to <log>.1 (capped at the last 20000 lines). The live log must still start fresh:
+    # the 0.88.2 swap healthy check reads "only startup lines" off it.
+    if [[ -s "$log" ]]; then
+        cat "$log" >> "$log.1" 2>/dev/null \
+            && tail -n 20000 "$log.1" > "$log.1.tmp.$$" 2>/dev/null && mv -f "$log.1.tmp.$$" "$log.1"
+    fi
     local -a cmd=()
     if [[ -n "${LA_LITELLM_CMD:-}" ]]; then
         # shellcheck disable=SC2206
@@ -1785,6 +1792,7 @@ start_proxy() { # start_proxy <provider> <model> <thinking> [effort] [temperatur
     _prepare_runtime_dir || return 1
     port="$(free_port)" || return 1
     cfg="$RUNDIR/proxy-$port.yaml"; log="$RUNDIR/proxy-$port.log"; pidf="$RUNDIR/proxy-$port.pid"
+    rm -f "$RUNDIR/proxy-$port.label"   # 0.89.0: a reused port must not inherit the last session's swap label
     _decide_native_route "$prov" "$model"
     write_proxy_config "$cfg" "$prov" "$model" "$thinking" "$effort" "$temperature" || return 1
     # 0.40.0: the hooks fast-fail a cooling model to this chain instead of queueing; with no
@@ -2033,6 +2041,9 @@ swap_model() { # swap_model <port> <alias> [force]
     if [[ -r "$ownerf" ]]; then
         tty="$(ps -o tty= -p "$(awk '{print $1}' "$ownerf")" 2>/dev/null | tr -d ' ')"
     fi
+    # 0.89.0: the title hook reads this on the session's next prompt and relabels it (only on a
+    # SUCCESSFUL swap: after a revert the old model still serves). Best effort.
+    _field "$entry" 4 > "$RUNDIR/proxy-$port.label" 2>/dev/null || true
     echo "remote-session: swapped :$port to $model ($alias). The session there is idle: press Enter (or send any message) in it to resume."
     [[ -n "$tty" && "$tty" != "?" && "$tty" != "??" ]] && \
         echo "  (its terminal: $tty)"

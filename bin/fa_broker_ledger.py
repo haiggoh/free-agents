@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Optional
 
 ALLOWED_KEYS = frozenset(
-    {"ts", "session_id", "model", "route", "kind", "served_by", "in_tokens", "out_tokens", "status"}
+    {"ts", "session_id", "model", "route", "kind", "served_by", "in_tokens", "out_tokens", "status", "retry"}
 )
 
 # Credential shapes, and an allow-list for string values: route/model/session
@@ -52,6 +52,7 @@ def record(
     in_tokens: Optional[int],
     out_tokens: Optional[int],
     status: int,
+    retry: Optional[str] = None,  # paid lane: none | rotated | already-rotated | gave-up:<why>
 ) -> None:
     row = {
         "ts": ts,
@@ -63,6 +64,7 @@ def record(
         "in_tokens": in_tokens,
         "out_tokens": out_tokens,
         "status": status,
+        "retry": retry,
     }
     _validate(row)
     line = json.dumps(row, separators=(",", ":")) + "\n"
