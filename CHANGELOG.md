@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.92.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
+
+### Fixed — three findings from the adversarial review of the 0.87.0 extensa work
+
+- `tests/test_hotswap_extensa_branch.sh` case 10: `LA_EXTENSA_NO_DFLASH=1` with a set-but-missing
+  `LA_EXTENSA_DFLASH_DIR` must refuse. 0.87.0 recorded the override check's deletion mutant as
+  behaviorally equivalent; it is not — with `NO_DFLASH=1` the generic drafter gate is skipped, so
+  the mutant launched drafterless with exit 0. That mutant is now RED.
+- Task 7 runbook: a bare `install/download-models.sh` opens the interactive picker; Step 2 now
+  passes `--select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2` (dry-run verified).
+- The dflash2 drafter's registered size is 0.8 GB (measured 790.3 MB), not 2 GB.
+
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
 ### Added
