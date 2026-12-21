@@ -11,7 +11,7 @@
 #   6. launch + probe   local-llm-hotswap.sh, one real generation, /metrics
 # Everything printed is ALSO appended to the receipt file — bring that file back.
 #
-# Fetched on its own (curl ... | bash, or saved anywhere) it clones free-agents into
+# Fetched on its own (curl -fsSLO, then bash it — not curl | bash) it clones free-agents into
 # ~/free-agents first; run from a checkout, it uses that checkout.
 #
 # usage: setup-wsl-extensa.sh [--dry-run] [--skip-models] [--skip-launch] [--help]

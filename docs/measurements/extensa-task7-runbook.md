@@ -10,10 +10,11 @@ driver is current, run this INSIDE Ubuntu; it installs the CUDA toolkit + prereq
 downloads, launches, probes, and writes everything into one receipt file to bring back:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/haiggoh/free-agents/main/install/setup-wsl-extensa.sh | bash
+curl -fsSLO https://raw.githubusercontent.com/haiggoh/free-agents/main/install/setup-wsl-extensa.sh
+bash setup-wsl-extensa.sh            # add --dry-run first to see the plan
 ```
 
-(`--dry-run` first if you want the plan; `bash -s -- --dry-run` after the pipe passes it through.)
+(Download, then run — never `curl | bash`: a step that reads stdin would swallow the rest of the script.)
 Step 5 (`bench_ab.py`) stays manual.
 
 ## Step -1 — one-time Windows setup (skip what already answers)
