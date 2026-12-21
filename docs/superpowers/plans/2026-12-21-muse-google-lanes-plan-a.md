@@ -82,14 +82,14 @@
 
 ## Phase 0: preflight (read-only; no mutation before it's done)
 
-- [ ] Write three sentences linking Task 1 to the final outcome: an installed free-agents in which `free-agent-tool.py --list` shows the agy lane, and a pinned dispatch answers through it.
-- [ ] `git -C ~/ClaudeWorkspace/.wt/fa-muse-google-lanes status --porcelain` → empty; `rev-parse --abbrev-ref HEAD` → `feat/muse-google-lanes`.
-- [ ] `git -C ~/ClaudeWorkspace/free-agents rev-parse --abbrev-ref HEAD` → `main`, status clean. Record it; re-check it at every task end.
-- [ ] `git fetch origin && git log --oneline HEAD..origin/main | wc -l`. If main moved, merge `origin/main` into the branch (never rebase a pushed branch).
-- [ ] Baseline: run `~/.local/pipx/venvs/pytest/bin/pytest -n auto` and record the red set. Those reds are inherited; only new reds are this plan's.
-- [ ] Tools: `agy --version`; `agy usage` exit 0 with its %; `~/.local/pipx/venvs/pytest/bin/pytest --version`. Missing agy pauses Tasks 2–4 (Task 1 runs on stubs).
-- [ ] Live-state fingerprint: `shasum` of the session-menu settings file and `ls ~/.api_keys | wc -l`. Re-check both after every task (Do-not D5).
-- [ ] Glimmer download: is `~/.models/muse-glimmer-1.5-30b-oq4e` COMPLETE? It decides Task 8 Step 5.
+- [x] Write three sentences linking Task 1 to the final outcome: an installed free-agents in which `free-agent-tool.py --list` shows the agy lane, and a pinned dispatch answers through it.
+- [x] `git -C ~/ClaudeWorkspace/.wt/fa-muse-google-lanes status --porcelain` → empty; `rev-parse --abbrev-ref HEAD` → `feat/muse-google-lanes`.
+- [x] `git -C ~/ClaudeWorkspace/free-agents rev-parse --abbrev-ref HEAD` → `main`, status clean. Record it; re-check it at every task end.
+- [x] `git fetch origin && git log --oneline HEAD..origin/main | wc -l`. If main moved, merge `origin/main` into the branch (never rebase a pushed branch). → moved 2; merged as 87fecd85.
+- [x] Baseline: run `~/.local/pipx/venvs/pytest/bin/pytest -n auto` and record the red set. Those reds are inherited; only new reds are this plan's. → 3942 passed / 6 inherited red / 335 skipped.
+- [x] Tools: `agy --version`; `agy usage` exit 0 with its %; `~/.local/pipx/venvs/pytest/bin/pytest --version`. Missing agy pauses Tasks 2–4 (Task 1 runs on stubs). → agy 1.6.1, 98%, pytest 9.2.0.
+- [x] Live-state fingerprint: `shasum` of the session-menu settings file and `ls ~/.api_keys | wc -l`. Re-check both after every task (Do-not D5). → ece332bc… / 30.
+- [x] Glimmer download: is `~/.models/muse-glimmer-1.5-30b-oq4e` COMPLETE? It decides Task 8 Step 5. → COMPLETE (19G, .la-download-complete).
 
 ## Side effects (and how each is kept safe)
 
@@ -157,7 +157,7 @@ At least one test per chain drives the entry point itself (`run()` / the CLI / t
   - `parse_envelope(text: str) -> str`: returns `response` when `status == "SUCCESS"`, else raises `AgyError(redact(...))`.
   - `class AgyError(RuntimeError)`
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_agy_client.py`, using the literal fixture strings below.
+- [x] **Step 1: Write the failing tests** in `tests/test_agy_client.py`, using the literal fixture strings below.
   - `test_parse_usage_ready`: stdout `"Gemini Models\tWeekly Limit Remaining\t98%\t2026-12-28T00:01:03Z\n"`, rc 0 → `state=="ready"`, `remaining_pct==98`, `reset=="2026-12-28T00:01:03Z"`.
   - `test_parse_usage_not_eligible`: stderr `"Error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.\n\nPlease verify your account in your browser to continue:\nhttps://accounts.google.com/v3/signin/continue?plt=SECRET123&continue=x\n"`, rc 1 → `state=="not_eligible"`.
   - `test_error_text_never_keeps_signin_url`: for the eligibility fixture, `"SECRET123" not in s.detail` and `"accounts.google.com" not in s.detail`. Also `redact()` applied to a two-URL string removes both.
@@ -165,10 +165,10 @@ At least one test per chain drives the entry point itself (`run()` / the CLI / t
   - `test_agy_bin_override_missing_aborts`: `AGY_BIN=/nonexistent` raises `ValueError` whose message contains `AGY_BIN`.
   - `test_usage_timeout_is_unreachable`: a stub `agy` that runs `sleep 5` with `timeout_s=0.5` → `state=="unreachable"` in under 2 s.
   - `test_parse_envelope_success` returns the `response` value. `test_parse_envelope_failure_redacts` raises `AgyError` for `status:"ERROR"`, and the message contains no sign-in URL.
-- [ ] **Step 2: Run** `~/.local/pipx/venvs/pytest/bin/pytest tests/test_agy_client.py -v`. Expected: FAIL (module missing).
-- [ ] **Step 3: Implement `bin/agy_client.py`** with `--help` (prints the module purpose and `AGY_BIN`). **Never run `agy logout` to capture the signed-out text:** agy keeps the user's real login under `~/.gemini/antigravity-cli`. Classify as `not_signed_in` any non-zero `agy usage` whose output contains `sign in`, `login` or `not signed` (case-insensitive) and does NOT contain `Eligibility check failed`. The test fixture uses `"Please sign in"`.
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `bin/agy_client.py tests/test_agy_client.py` with `feat(agy): client helpers — usage parsing, envelope parsing, sign-in URL redaction`.
+- [x] **Step 2: Run** `~/.local/pipx/venvs/pytest/bin/pytest tests/test_agy_client.py -v`. Expected: FAIL (module missing).
+- [x] **Step 3: Implement `bin/agy_client.py`** with `--help` (prints the module purpose and `AGY_BIN`). **Never run `agy logout` to capture the signed-out text:** agy keeps the user's real login under `~/.gemini/antigravity-cli`. Classify as `not_signed_in` any non-zero `agy usage` whose output contains `sign in`, `login` or `not signed` (case-insensitive) and does NOT contain `Eligibility check failed`. The test fixture uses `"Please sign in"`.
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `bin/agy_client.py tests/test_agy_client.py` with `feat(agy): client helpers — usage parsing, envelope parsing, sign-in URL redaction`.
 
 ### Task 2: `bin/agy-dispatch.py` (`free:session`)
 
