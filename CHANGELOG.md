@@ -28,6 +28,14 @@
   missing-prerequisites branch. Each new guard is mutation-checked (3 planted mutations, 3 exact
   reds).
 
+### Changed
+- **The two session-identity launch guards join `load_sensitive`.**
+  `tests/test_session_identity_scrub.py` spawns start-path children that contend for the proxy
+  band; with ~30 sessions live both died `-9` at their 180 s timeout — verified on clean main by
+  same-day A/B (identical 2 failed/4 passed, ~363 s, on main and the fix branch). The release gate
+  now deselects them like the other launch-heavy modules (the `test_extensa_lane` precedent); they
+  still run in full-suite runs.
+
 ### Not in this release (deliberately)
 The `nvcc` PATH false-negative after a toolkit install (F5 — the receipt can still say
 MISSING-INSIDE-WSL on the first run; re-running after a login shell fixes the probe), the WSL
