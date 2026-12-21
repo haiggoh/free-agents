@@ -104,6 +104,7 @@ def test_once_success_stops_the_server_it_started(env, monkeypatch):
     assert sh.live(PORT) == []
 
 
+@pytest.mark.load_sensitive  # 0.92.1 gate 2026-12-21 (load ~21): the failed server was still resident past the exit wait; passes solo
 def test_once_released_on_failure(env, monkeypatch):
     fat, meta = env
 

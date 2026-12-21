@@ -126,6 +126,9 @@ class LoadSensitiveMarkerTests(unittest.TestCase):
         self.assertIn("-m", cmd)
         self.assertIn("not load_sensitive", cmd.replace('"', "'"),
                       "rtc-ship.json test_cmd must deselect load_sensitive for a loaded gate")
+        self.assertIn("os.getloadavg", cmd,
+                      "workers must stay load-derived (0.92.1: 12 -> 6 at loadavg1 >= 10; both "
+                      "0.92.1 gates lost subprocess-timing tests and xdist workers to contention)")
 
     def test_preflight_venv_gates_also_deselect_load_sensitive(self):
         # Same waypoint: the venv gates (litellm/picker) run files that CONTAIN load_sensitive

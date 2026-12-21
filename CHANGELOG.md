@@ -23,6 +23,15 @@
   reruns), so they flaked on timing rather than regressing. They still run in a direct pytest run.
   The loadscale guard that pins memguard's marked set now expects the keystroke abort too, and
   asserts every marked test drops from the gate's `-m 'not load_sensitive'` collection.
+- **Seven more subprocess-timing tests are marked `load_sensitive`** after the second 0.92.1 gate
+  run lost them at load ~21 while each passed solo immediately after: the conftest env-scrub
+  nested probe (120 s cap), both cloud-agent-intercept hook runs (30 s / 10 s caps), the
+  budget-wall consult timeout assert (28.5 s > the 15 s margin), the free-agent-tool `--list`
+  probe (60 s cap), the dispatch-holder server-exit wait and the swap pre-flight stub race.
+- **The gate's worker count is load-derived.** Both 0.92.1 gate runs also lost xdist workers
+  ("node down") to contention. `test_cmd` now runs 12 workers on a quiet box and 6 when loadavg1
+  is >= 10 — the same boundary the marker mechanism was built for — and a loadscale guard asserts
+  the load probe stays in `test_cmd`.
 
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
