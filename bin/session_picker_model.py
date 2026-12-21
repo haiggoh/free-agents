@@ -2423,9 +2423,9 @@ class RemoteScreen(Screen):
         # R5: re-check key for a marked unreachable model (only shows when the selected row is marked)
         marks = _unreachable_marks()
         sel = self.accordion.selected_id
-        if False:  # MUTANT: guard removed
-                acts.append(Action("p", f"{ec.gap(ec.EMOJI_REFRESH_STR)}Re-check reachability",
-                                   lambda: self._trigger_recheck(model), section="models"))
+        if sel in marks:
+            acts.append(Action("r", f"{ec.gap(ec.EMOJI_REGISTRY_SYNC_STR)}Re-check reachability",
+                               lambda: self._trigger_recheck(sel), section="models"))
         acts += self.nav_actions()
         check_action_table(acts)
         return acts
