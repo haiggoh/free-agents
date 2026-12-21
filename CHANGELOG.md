@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.92.1] — 2026-12-21 — csl Home: la-evict clean-up rows
+
+### Added
+- **csl Home can clean up model servers.** Two new rows run `la-evict.sh` from Home. `X` — "Clean up
+  orphans — stop idle model servers" runs `--orphans` (only servers no session uses; safe any time).
+  It shows the orphan count, greys out when none are left, and wakes again when a 15 s background
+  check finds new ones. `E` appears only after `X` has run once: "Free more RAM — stop 1 server,
+  sparing live sessions" (`--tier 1`). When tier 1 is held back (exit 3) the row becomes the labelled
+  "EMERGENCY — stop 1 server even if a live session is using it" (`--tier 2`), and resets to tier 1
+  after one emergency run, so it is never a double-click away. Runs happen off the UI thread; the
+  RESULT line shows as a toast. `LA_ORPHAN_POLL=0` turns the poll off (the test harness does).
+
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
 ### Added
