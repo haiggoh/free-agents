@@ -12,6 +12,12 @@
   gap (measured 2026-12-21: a catalog-listed free-tier model refused every real payload with a
   402 too-large error while `--verify <alias>` passed).
 
+- **Re-vendored `lib/spawn` + `lib/tls` from run-to-completion (1.20.1 kit).** The
+  door-kit staleness gate refused the ship: fa's vendored spawn.sh predated the
+  Herdr-space selection and the osascript empty-stderr hardening. Refreshed with
+  `door-kit vendor` (the gate's own named command); the vendored SHAs now match the
+  rtc source and the gate passes.
+
 ## [0.96.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
 
 ### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect
