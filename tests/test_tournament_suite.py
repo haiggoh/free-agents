@@ -183,6 +183,59 @@ def test_tool_loop_threads_results_and_grades_the_chain(server, tmp_path):
     assert json.loads(tool_msgs[0]["content"]) == {"city": "Oslo"}
 
 
+def test_tool_loop_serves_duplicate_calls_in_order(server, tmp_path):
+    """v2 tools-03 (found 2026-12-21 while preparing its blind solve): the task's design is a
+    repeated IDENTICAL poll (STARTED, then DONE+token), but _lookup's first-match semantics
+    served STARTED forever — the DONE entry was unreachable data, so the key (submit TK-445)
+    was unsatisfiable and no model could score above 0.5. Identical repeated calls must walk
+    the matching entries in order; extra repeats clamp to the last (idempotent)."""
+    task = {"id": "t", "category": "tools", "prompt": "run job j1 to completion",
+            "tools": [{"type": "function", "function": {"name": "job", "parameters": {"type": "object"}}}],
+            "tool_results": [
+                {"name": "job", "args": {"id": "j1"}, "result": {"status": "STARTED"}},
+                {"name": "job", "args": {"id": "j1"}, "result": {"status": "DONE", "token": "TK-1"}}],
+            "grader": {"type": "tool_chain", "order": "sequential",
+                       "expected_calls": [{"name": "job", "args": {"id": "j1"}},
+                                          {"name": "job", "args": {"id": "j1"}}],
+                       "final_answer_contains": ["TK-1"]}}
+    p = tmp_path / "tasks.json"; p.write_text(json.dumps([task]))
+    Fake.script = [{"content": None, "tool_calls": [{"id": "c1", "function": {"name": "job", "arguments": '{"id": "j1"}'}}]},
+                   {"content": None, "tool_calls": [{"id": "c2", "function": {"name": "job", "arguments": '{"id": "j1"}'}}]},
+                   {"content": "Done with token TK-1."}]
+    row = ts.run_suite(server, "m", str(p))["tasks"][0]
+    assert (row["score"], row["status"]) == (1.0, "ok"), row
+    # Each request carries the accumulated history: turn 2 saw STARTED; turn 3's tool
+    # messages are [STARTED, DONE+token] — the second identical poll got the SECOND entry.
+    # Under first-match semantics both polls saw STARTED and DONE was unreachable data.
+    per_turn = [[json.loads(m["content"]) for m in turn["messages"] if m["role"] == "tool"]
+                for turn in Fake.seen[-2:]]
+    assert per_turn[0] == [{"status": "STARTED"}], per_turn
+    assert per_turn[1] == [{"status": "STARTED"}, {"status": "DONE", "token": "TK-1"}], per_turn
+
+
+def test_lookup_without_cursor_keeps_first_match():
+    # No duplicate (name,args) entry exists in any v1 task, and _lookup's only caller passes a
+    # cursor since 2026-12-21 — but the 2-arg call keeps the historical first-match behavior
+    # for any external caller, so v1 rows and replays are untouched by the cursor change.
+    task = {"tool_results": [
+        {"name": "job", "args": {"id": "j1"}, "result": {"status": "STARTED"}},
+        {"name": "job", "args": {"id": "j1"}, "result": {"status": "DONE"}}]}
+    assert ts._lookup(task, "job", {"id": "j1"}) == {"status": "STARTED"}
+    assert ts._lookup(task, "job", {"id": "j1"}) == {"status": "STARTED"}
+
+
+def test_lookup_cursor_walks_and_clamps():
+    # A model that keeps polling after DONE (the 80B's measured failure mode) must get the
+    # last entry again, never an IndexError from walking past the list.
+    task = {"tool_results": [
+        {"name": "job", "args": {"id": "j1"}, "result": {"status": "STARTED"}},
+        {"name": "job", "args": {"id": "j1"}, "result": {"status": "DONE", "token": "TK-1"}}]}
+    cursor = {}
+    assert ts._lookup(task, "job", {"id": "j1"}, cursor) == {"status": "STARTED"}
+    assert ts._lookup(task, "job", {"id": "j1"}, cursor) == {"status": "DONE", "token": "TK-1"}
+    assert ts._lookup(task, "job", {"id": "j1"}, cursor) == {"status": "DONE", "token": "TK-1"}
+
+
 def test_run_suite_rows_keep_full_raw_output(server, tmp_path):
     t = {"id": "r", "category": "reason", "prompt": "p", "grader": {"type": "exact", "expected": "42"}}
     p = tmp_path / "tasks.json"; p.write_text(json.dumps([t]))

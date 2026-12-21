@@ -163,11 +163,22 @@ def _post(port, payload, timeout_s, api_base=None, api_key=None):
         return json.loads(r.read())
 
 
-def _lookup(task, name, args):
-    for tr in task.get("tool_results", []):
-        if tr["name"] == name and _canon(tr["args"]) == _canon(args):
-            return tr["result"]
-    return {"error": "unknown arguments"}
+def _lookup(task, name, args, cursor=None):
+    """The mock environment's answer to one tool call. cursor (a per-task dict the tool loop
+    owns) makes IDENTICAL repeated calls walk the matching entries in order — v2 tools-03's
+    design is poll-same-args until DONE, which first-match semantics made unsatisfiable
+    (found 2026-12-21). Extra repeats clamp to the last entry; no cursor keeps the
+    historical first-match behavior."""
+    matches = [tr["result"] for tr in task.get("tool_results", [])
+               if tr["name"] == name and _canon(tr["args"]) == _canon(args)]
+    if not matches:
+        return {"error": "unknown arguments"}
+    if cursor is None:
+        return matches[0]
+    key = (name, _canon(args))
+    i = cursor.get(key, 0)
+    cursor[key] = i + 1
+    return matches[min(i, len(matches) - 1)]
 
 
 class NeedsTools(Exception):
@@ -181,6 +192,7 @@ def _run_task(port, model_id, task, timeout_s, max_tokens, ask=None, api_base=No
             raise NeedsTools()
         return ask(prompt, max_tokens, timeout_s), [], 0, None
     msgs, calls, out_tokens, finish = [{"role": "user", "content": prompt}], [], 0, None
+    cursor = {}  # per-task: identical repeated calls walk duplicate tool_results entries in order
     for _ in range(10 if task.get("tools") else 1):
         payload = {"model": model_id, "messages": msgs, "temperature": 0, "max_tokens": max_tokens}
         if task.get("tools"):
@@ -201,7 +213,7 @@ def _run_task(port, model_id, task, timeout_s, max_tokens, ask=None, api_base=No
                 args = {"_unparseable": fn.get("arguments")}
             calls.append({"name": fn["name"], "args": args})
             msgs.append({"role": "tool", "tool_call_id": tc.get("id", ""),
-                         "content": json.dumps(_lookup(task, fn["name"], args))})
+                         "content": json.dumps(_lookup(task, fn["name"], args, cursor))})
     return "", calls, out_tokens, finish  # never stopped calling tools
 
 
