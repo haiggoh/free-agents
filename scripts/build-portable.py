@@ -80,6 +80,7 @@ COPY_FILES = [
     "hooks/midstream-nudge.py",
     "hooks/superseded-notice.py",
     "hooks/inbox-notice.py",
+    "hooks/lineage-message-log.py",
     "hooks/ensure-path-wrappers.sh",
     "hooks/reap-holders.sh",
     # the floor door + the vendored door kit (lib/door) ship with the portable package so
@@ -94,7 +95,8 @@ COPY_FILES = [
 HOST_TO_PORTABLE = {"door/fa-door": "bin/fa-door"}
 
 
-HOST_ONLY_HOOK_MARKERS = ("budget-wall", "superseded-notice", "inbox-notice")  # takeover feature
+HOST_ONLY_HOOK_MARKERS = ("budget-wall", "superseded-notice", "inbox-notice",
+                          "lineage-message-log")  # takeover feature
 
 
 def _drop_host_bin_hooks(hooks_doc):
