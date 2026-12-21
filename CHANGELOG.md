@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.92.3] — 2026-12-21 — broker config uses the registry's litellm prefix
+## [0.92.4] — 2026-12-21 — broker config uses the registry's litellm prefix
 
 ### Fixed
 - **The broker no longer skips its nvidia and extensa routes at start.** `_write_config` built each
