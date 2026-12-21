@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.92.1] — 2026-12-21 — csl resume = form, gate message, gate mode
+
 ### Fixed
 - **`csl --resume=<id>` works from the menu.** The `=` form of the forwarded claude flags
   (`--resume=`, `--name=`, `--session-id=`, `--add-dir=`, `--worktree=`, `--from-pr=`, `--agent=`,
