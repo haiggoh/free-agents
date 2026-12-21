@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.97.0] — 2026-12-22 — the Qwen tournament: graded local-model ranking, picker verdict notes, R5 surface fix
+
+### Added — the tournament harness (feat/qwen4-35b-a3b-catalog)
+
+- **Stage B task suite + graders** (`bin/tournament_suite.py`, `config/tournament-suite/`):
+  20 graded tasks in 5 categories (code via hidden pytest, tool chains against a mock
+  environment, JSON extraction, long-context needle retrieval, reasoning), a frozen sha per
+  suite, and `--tasks-file` to run any frozen suite. Suite v2 (harder, re-frozen three times
+  through adversarial review + independent blind solves) is the field-run instrument; every
+  category's keys are independently verified, and the mock now serves duplicate identical tool
+  calls in order (tools-03's poll-until-DONE design was unsatisfiable under first-match).
+- **Field plumbing**: `--suite`/`--tasks`/`--rerun-*` on `bin/tournament-dispatch.py`, a rerun
+  driver (`bin/tournament-reruns.sh`) with per-alias idempotency, a results merge tool that
+  only ever replaces truncations/runtime-errors (never answers), and a cross-transport ranker
+  (`bin/tournament_rank.py`, Spearman vs the dispatch ladder).
+- **Picker verdict notes** (Task 10): `config/model-notes.json` carries one verdict note per
+  weights subdir for the whole tournament field; the local info box appends it as its last
+  line (safe-empty contract, name-echo strip). A completeness guard fails any field model
+  shipped note-less.
+- **R5 surface fix + residue barrier** (session b06d54dd's 00371974): the "Re-check
+  reachability" key shipped dead inside its own feature commit (an `if False:  # MUTANT` guard,
+  2026-11-27); the guard is restored and `tests/test_no_mutant_residue.py` now fails any
+  left-in mutation marker under `bin/`. The full R5 (sweeper + probe plumbing) remains its own
+  release per the 2026-12-11 decision.
+- **Launcher passthrough test** aligned to the merged implementation (shared
+  `fa_claude_flags_check` gate, optional leading `--`), race-free assertions (herestring).
+- **Docs**: `docs/measurements/2026-12-qwen-tournament.md` — the 24-entry field table,
+  thinking-mode findings, the Rapid-504 root cause (Rapid's own 1800 s default), verdicts.
+
 ## [0.96.0] — 2026-12-21 — the serve=prism lane + the race-reap guard (the stalled claim, landed)
 
 ### Added — the PrismML engine's serve lane (plan M3, final third)
