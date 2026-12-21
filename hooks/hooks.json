@@ -132,6 +132,16 @@
         ]
       },
       {
+        "matcher": "SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/lineage-message-log.py\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "matcher": "Agent|Workflow",
         "hooks": [
           {
