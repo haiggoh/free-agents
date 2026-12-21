@@ -1,6 +1,8 @@
 # NVIDIA free-session ladder qualification tournament — 2026-12-18/19
 
-Driver lineage: source session `a9288f3e` (died 5× on 422 budget walls) → successor `4b9535fb`.
+Driver lineage: source session `a9288f3e` (hit 4 real 422 budget walls 2026-12-18/19 across three
+Joyia keys, plus one false-positive takeover at 2026-12-18 10:44Z — quoted transcript text, waypoint
+`free-agents-false-positive`) → successor `4b9535fb`.
 Receipts root: `~/.claude/logs/tournament-nvidia-2026-12/` (`harness/`, `stageB/`, `probes/`, `sessions/`).
 
 ## Contamination statement (read this first)
@@ -74,7 +76,9 @@ finish reasons) and needle retrieval are valid where `ok`.
 | step-5-preview (baseline) | **0/3** (325 s zero-chunk hang, then 429s) | — | — | **HTTP 500 ×2** | **HTTP 500 ×2** | `probes/step-5-preview.json` |
 
 Max-output: every model rejects `max_tokens=2,000,000` with `Max tokens must not exceed 1048576`
-(HTTP 400) — catalogue fact, cap ≤ 1,048,576 (visible in every `probes/*.json` `maxout` field).
+(HTTP 400) — that is a **request-validator bound** (NVIDIA accepts `max_tokens` ≤ 1,048,576), not a
+measured model output limit; the real per-model output ceiling is unknown from these receipts
+(visible in every `probes/*.json` `maxout` field).
 
 Valid-vs-load reading: the Inklings' 245 K needle failure and nano-omni's output-budget burn are
 **quality/behaviour findings, not load artifacts** (their streams completed); kimi's and
@@ -112,9 +116,12 @@ Score floor 0.157 = visible-only credit (0.6·0 + 0.2·2/7 + 0.1·1 + 0.1·0).
    ~line 2073). Every trial ran at provider-default effort — uniform across models. This is in
    tension with memory `nvidia-nim-serving-profiles` ("reasoning_effort the ONLY honored
    thinking dial", direct-path context) — resolve by source before quoting either.
-3. **The Nemotron thinking switch (`chat_template_kwargs`) never appears on the wire** — no
-   such line in either Nemotron trial's proxy log (grep, full file). Provider defaults applied;
-   a "thinking-on" rerun is meaningless until the switch is first proven to reach NVIDIA.
+3. **The Nemotron thinking switch (`chat_template_kwargs`) is UNVERIFIED either way** — the
+   proxy logs carry no request-body or debug lines (grep for `detailed_debug|set_verbose|Request
+   Sent|POST Request` = 0), so the absence of such lines in the logs is not evidence the switch
+   was or was not sent. Provider defaults were in effect as far as the receipts show; whether
+   the code path's `chat_template_kwargs` reaches NVIDIA needs a proxy run with request logging
+   (a quiet-window item — the user asked for thinking-on runs 2026-12-18; they stay pending).
 4. Transcripts' `modelUsage`/cost fields are CLI-side synthetic labels (see Method).
 
 ## 2026-12-19 quiet-window reruns (sequential, one stream at a time)
@@ -147,3 +154,35 @@ door-charge shape from memory `nvidia-nim-serving-profiles`), not a load artifac
 and needle capability are real; its session-carrier capability is the weak point. Combined
 with nemotron-3.5-super-vl's clean 1.0 pass (27 turns in 5.5 min), the quality-first ranking
 for the **session** chain changes: see Recommended ladder order.
+
+## Corrections (adversarial review by a9288f3e, 2026-12-21 — applied verbatim)
+
+1. **Mini/Small are distinct models and must not be conflated.** Only `inkling-2-mini` was
+   quiet-window-rerun (3× api_error at 2 turns). There is NO inkling-2-small rerun in this
+   tournament; its 2026-12-18 session attempts are marked INVALID-as-ranking above, so main's
+   placement of inkling-2-small as third session fallback (commit `7196e736`, user decision
+   2026-12-19: never above Step 5 or GLM) is **not contradicted by valid evidence here**. A
+   same-load `bench.py` control run by another session (memory
+   `nvidia-contention-profiles-model-size`, 2026-12-20 addendum) measured inkling-2-small
+   decoding at 2.7–4.5 tok/s vs GLM 5.3 Flash's 65–86 tok/s through the identical path — a
+   usability datum, not a session-capability verdict. A small-specific quiet-window attempt
+   remains the discriminating experiment.
+2. **qwen4's session_fallbacks membership is the USER's call, not this branch's.** The 0.88.2
+   decision (user, 2026-12-18) kept `qwen/qwen4-35b-a3b` in the chain; this tournament's
+   contrary evidence (6 attributed stream-refusals) is contested — the same
+   "stream died before any chunk" shape is read as *capacity* for qwen4 but as *capability* for
+   Inkling, while qwen4's direct stateless streams went 3/3 clean
+   (`probes/qwen4-35b-a3b.json`), and the per-model-capacity hypothesis is untested against the
+   alternative (session-sized ~33K-token prompts + tools). The merged branch therefore restores
+   main's chain (qwen4 stays) and ASKS.
+3. **Dispatch #2 for qwen4 is withdrawn as a placement.** The frozen suite is a smoke test
+   whose ceiling scores do not order strong models (user ruling 2026-12-16), and the user
+   expects GLM/Step 5 to outclass qwen4 (2026-12-18). The merged branch places qwen4
+   conservatively below both; where it should sit is asked, not decided.
+4. **"Quiet-window pass" was a mislabel.** Nemotron 3.5 Super VL's session PASS ran on the
+   contended day (2026-12-18 11:46–11:55Z, `rc_wall.txt`). It remains valid capability evidence
+   under this report's own rule — and it is n=1 for any session-chain slot.
+5. **Max-output figures are request-validator bounds, not model limits** (see Probes section).
+6. **Lineage corrected:** 4 real walls + 1 false-positive takeover (header).
+
+These corrections ride with the branch; the questions they raise go to the user with the PR.
