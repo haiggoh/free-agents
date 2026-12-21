@@ -58,7 +58,9 @@ case "$cmd" in
   *) exit "${SHIM_APT_EXIT:-0}" ;;
 esac
 """
-SHIM_SMI = '#!/bin/bash\necho "NVIDIA GeForce RTX 5070 Laptop GPU, ${SHIM_DRIVER:-590.10}"\n'
+SHIM_SMI = ('#!/bin/bash\necho "NVIDIA GeForce RTX 5070 Laptop GPU, ${SHIM_DRIVER:-590.10}"\n'
+            '[ -n "${SHIM_DRIVER2:-}" ] && echo "NVIDIA GeForce RTX 4060 Laptop, ${SHIM_DRIVER2}"\n'
+            'exit 0\n')
 
 
 def run_ps1(*args: str, **env: str):
@@ -149,12 +151,37 @@ class Behaviour(unittest.TestCase):
                         SHIM_HAS_NVCC="no")
         self.assertEqual(r2.returncode, 1, out(r2))
 
+    def test_multi_gpu_first_line_decides_the_floor_f2(self) -> None:
+        # review finding 5: [0]->[-1] must not stay green — the FIRST GPU line decides
+        r, _ = run_ps1("-DryRun", SHIM_DRIVER="590.10", SHIM_DRIVER2="400.00", SHIM_HAS_NVCC="no")
+        self.assertEqual(r.returncode, 0, out(r))
+        r2, _ = run_ps1("-DryRun", SHIM_DRIVER="400.00", SHIM_DRIVER2="590.10", SHIM_HAS_NVCC="no")
+        self.assertEqual(r2.returncode, 1, out(r2))
+
+    def test_no_wsl_with_an_old_driver_is_refused_before_the_wsl_install_f2(self) -> None:
+        # review finding 1: the driver gate must precede the wsl --install mutation
+        r, calls = run_ps1(SHIM_WSL_STATUS="1", SHIM_DRIVER="572.16", SHIM_HAS_NVCC="no")
+        self.assertEqual(r.returncode, 1, out(r))
+        self.assertIn("580", out(r))
+        self.assertEqual(calls, [], f"driver gate must precede every wsl call: {calls}")
+
     # ---- F3: dry run -----------------------------------------------------------------
     def test_dry_run_with_wsl_missing_plans_the_install_and_exits_0_f3(self) -> None:
         r, calls = run_ps1("-DryRun", SHIM_WSL_STATUS="1")
         self.assertEqual(r.returncode, 0, out(r))
         self.assertIn("[DRY-RUN] would run: wsl --install", out(r))
         self.assertFalse([c for c in calls if "--install" in c], f"dry run installed WSL: {calls}")
+
+    def test_missing_prerequisites_install_as_root_in_one_chained_call(self) -> None:
+        # review findings 4+6: the branch was dead in the suite, and update must not be
+        # maskable by a semicolon — one root bash -c chains apt-get update && install
+        r, calls = run_ps1(SHIM_HAS_NVCC="yes", SHIM_MISSING="liburing-dev", SHIM_DRIVER="590.10")
+        self.assertEqual(r.returncode, 0, out(r))
+        inst = [c for c in calls if "apt-get install" in c and "liburing-dev" in c]
+        self.assertEqual(len(inst), 1, f"expected exactly one install call: {calls}")
+        self.assertIn("[-u] [root]", inst[0], inst)
+        self.assertIn("apt-get update &&", inst[0], inst)
+        self.assertIn("apt-get install -y liburing-dev", inst[0], inst)
 
     # ---- F4: injection ---------------------------------------------------------------
     def test_hostile_cuda_package_never_reaches_wsl_f4(self) -> None:

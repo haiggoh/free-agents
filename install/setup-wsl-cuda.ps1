@@ -2,8 +2,9 @@
 setup-wsl-cuda.ps1 — one-time Windows bootstrap for the extensa CUDA backend (plan Task 7).
 
 Prepares a plain Windows box for free-agents' bash installer, which cannot run in PowerShell:
-1. WSL2 itself (installs it if missing; needs admin + a reboot)
-2. the NVIDIA driver (CHECKED on Windows, never installed — get it from nvidia.com)
+1. the NVIDIA driver (CHECKED on Windows, never installed — get it from nvidia.com; checked
+   BEFORE anything is installed so an unsupported box is refused without side effects)
+2. WSL2 itself (installs it if missing; needs admin + a reboot)
 3. the CUDA toolkit inside WSL (installs via NVIDIA's WSL repo if missing)
 4. the build prerequisites inside WSL (ninja-build g++ pkg-config liburing-dev libpcre2-dev git)
 
@@ -34,7 +35,6 @@ param(
 $ErrorActionPreference = "Stop"
 
 if ($Help) {
-    Get-Content $PSCommandPath | Select-String -Pattern '^<#','^usage','^switches','^exit codes' -Context 0,0 | Out-Null
     # print the comment-based help verbatim
     $inHelp = $false
     foreach ($line in Get-Content $PSCommandPath) {
@@ -55,9 +55,20 @@ function WslBash([string]$cmd, [switch]$AsRoot) {
 # 0. this runs on Windows only — refuse loudly anywhere else
 if ($env:OS -ne "Windows_NT") { Fail "this script runs on Windows (PowerShell); on macOS/Linux follow docs/measurements/extensa-task7-runbook.md directly" }
 
-# 1. WSL2
-$null = Get-Command wsl.exe -ErrorAction SilentlyContinue
-$wslStatus = $null
+# 1. NVIDIA driver on Windows (checked, never installed) — BEFORE any mutation: a box whose
+#    driver can never run CUDA must not be sent to download WSL (review finding 1)
+$nvsmi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
+if (-not $nvsmi) { Fail "no nvidia-smi on Windows — install the NVIDIA GeForce/Studio driver from nvidia.com/drivers first (it carries the WSL GPU support); then re-run" }
+$driverLine = (nvidia-smi --query-gpu=name,driver_version --format=csv,noheader) 2>$null
+Say "GPU (Windows side): $driverLine"
+# the driver floor follows the toolkit (this repo's DRIVER_TO_CUDA: 580 -> CUDA 13.0, 570 -> 12.8). Unreadable
+# output is a failure, never a pass; with several GPUs the first line decides.
+$minDriver = if ($CudaPackage -match '^cuda-toolkit-13-') { 580 } else { 570 }
+$driverVer = ("$(@($driverLine)[0])" -split ',')[-1].Trim()
+if ($driverVer -notmatch '^(\d+)\.\d+') { Fail "cannot read the NVIDIA driver version from nvidia-smi (got '$driverLine') — reinstall the driver from nvidia.com/drivers, then re-run" }
+if ([int]$Matches[1] -lt $minDriver) { Fail "NVIDIA driver $driverVer is older than the $minDriver that $CudaPackage needs — update it from nvidia.com/drivers (then re-run); the toolkit would install but fail at run time" }
+
+# 2. WSL2
 try { wsl.exe --status *> $null; $wslOk = ($LASTEXITCODE -eq 0) } catch { $wslOk = $false }
 if (-not $wslOk) {
     # a dry run changes nothing, so it needs no elevation and ends here: the later steps can only be
@@ -71,18 +82,6 @@ if (-not $wslOk) {
     Fail "WSL installed — REBOOT Windows now, then re-run this script to continue"
 }
 Say "WSL present: $((wsl -l -q | Where-Object { $_.Trim() }) -join ', ')"
-
-# 2. NVIDIA driver on Windows (checked, never installed)
-$nvsmi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
-if (-not $nvsmi) { Fail "no nvidia-smi on Windows — install the NVIDIA GeForce/Studio driver from nvidia.com/drivers first (it carries the WSL GPU support); then re-run" }
-$driverLine = (nvidia-smi --query-gpu=name,driver_version --format=csv,noheader) 2>$null
-Say "GPU (Windows side): $driverLine"
-# the driver floor follows the toolkit (this repo's DRIVER_TO_CUDA: 580 -> CUDA 13.0, 570 -> 12.8). Unreadable
-# output is a failure, never a pass; with several GPUs the first line decides.
-$minDriver = if ($CudaPackage -match '^cuda-toolkit-13-') { 580 } else { 570 }
-$driverVer = ("$(@($driverLine)[0])" -split ',')[-1].Trim()
-if ($driverVer -notmatch '^(\d+)\.\d+') { Fail "cannot read the NVIDIA driver version from nvidia-smi (got '$driverLine') — reinstall the driver from nvidia.com/drivers, then re-run" }
-if ([int]$Matches[1] -lt $minDriver) { Fail "NVIDIA driver $driverVer is older than the $minDriver that $CudaPackage needs — update it from nvidia.com/drivers (then re-run); the toolkit would install but fail at run time" }
 
 # 3. CUDA toolkit inside WSL
 $hasNvcc = (WslBash 'command -v nvcc >/dev/null 2>&1 && echo yes || echo no')
@@ -108,7 +107,7 @@ if ($missing.Count -gt 0) {
     if ($DryRun) { Say "[DRY-RUN] would run: wsl -u root -- apt-get install -y $pkgs" }
     else {
         Say "installing missing prerequisites: $pkgs"
-        wsl -u root -- apt-get update; wsl -u root -- bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y $pkgs"
+        wsl -u root -- bash -c "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y $pkgs"
         if ($LASTEXITCODE -ne 0) { Fail "apt-get install failed (exit $LASTEXITCODE)" }
     }
 } else { Say "all build prerequisites present inside WSL" }
@@ -117,7 +116,7 @@ if ($missing.Count -gt 0) {
 Say "---- receipt (quote these) ----"
 Say "GPU/driver: $driverLine"
 Say "nvcc: $((WslBash 'nvcc --version 2>/dev/null | grep release || echo MISSING-INSIDE-WSL').Trim())"
-Say "prereqs: $((WslBash 'for p in ninja-build g++ pkg-config liburing-dev libpcre2-dev git; do dpkg -s $p >/dev/null 2>&1 && printf \"%s \" $p; done; echo').Trim())"
+Say "prereqs: $((WslBash 'for p in ninja-build g++ pkg-config liburing-dev libpcre2-dev git; do dpkg -s $p >/dev/null 2>&1 && printf "%s " $p; done; echo').Trim())"
 Say "---- next ----"
 Say "clone the repo inside WSL and follow docs/measurements/extensa-task7-runbook.md from Step 1:"
 Say "  wsl -- git clone https://github.com/haiggoh/free-agents.git && wsl -- bash -c 'cd free-agents && ./install/install-backend.sh --backend cuda-extensa --extensa-version 0.7.0'"
