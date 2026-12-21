@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [0.92.4] — 2026-12-21 — broker config uses the registry's litellm prefix
+
+### Fixed
+- **The broker no longer skips its nvidia and extensa routes at start.** `_write_config` built each
+  LiteLLM model as `<provider id>/<model>`, but `nvidia` must be `nvidia_nim` and `extensa` must be
+  `openai` with a static `api_base`; LiteLLM answered "LLM Provider NOT provided" and dropped three free
+  routes at every broker start. The config now takes `litellm_prefix`, `key_env` and the static
+  `api_base` from `config/remote-registry.json` (providers it does not know keep the old naming).
+  Waypoint `broker-start-logs-error`. A running broker picks this up at its next restart.
+- **A registry that is valid JSON but not an object no longer crashes the broker start** — it falls
+  back to provider-id naming like an unreadable registry (adversarial dispatch review finding; both
+  new guards mutation-verified).
+- **The conftest launch-env guard joins `load_sensitive`** (0.92.1's precedent, third launch-heavy
+  guard): its outer test spawns a child pytest run that contended for the proxy band under load and
+  timed out at 120 s in this release's first gate (same box, passed hours earlier); the gate now
+  deselects it like its siblings, it still runs in full-suite runs. `PORTABLE-BUILD.json`'s
+  source_commit is also restamped as a full sha (the C2 schema test caught a short-sha stamp).
 ### Tests
 - **Mistral Medium 2604 / Small 2603 being `paid_only` is now pinned.** 0.92.0's registry fix
   (`b6f7b2c3`) shipped without a test. The new check reads both committed artifacts with stdlib
@@ -21,23 +38,6 @@
   trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
   returned zero bytes across 5+ windows each, including the user's own manual launches.
 
-## [0.92.4] — 2026-12-21 — broker config uses the registry's litellm prefix
-
-### Fixed
-- **The broker no longer skips its nvidia and extensa routes at start.** `_write_config` built each
-  LiteLLM model as `<provider id>/<model>`, but `nvidia` must be `nvidia_nim` and `extensa` must be
-  `openai` with a static `api_base`; LiteLLM answered "LLM Provider NOT provided" and dropped three free
-  routes at every broker start. The config now takes `litellm_prefix`, `key_env` and the static
-  `api_base` from `config/remote-registry.json` (providers it does not know keep the old naming).
-  Waypoint `broker-start-logs-error`. A running broker picks this up at its next restart.
-- **A registry that is valid JSON but not an object no longer crashes the broker start** — it falls
-  back to provider-id naming like an unreadable registry (adversarial dispatch review finding; both
-  new guards mutation-verified).
-- **The conftest launch-env guard joins `load_sensitive`** (0.92.1's precedent, third launch-heavy
-  guard): its outer test spawns a child pytest run that contended for the proxy band under load and
-  timed out at 120 s in this release's first gate (same box, passed hours earlier); the gate now
-  deselects it like its siblings, it still runs in full-suite runs. `PORTABLE-BUILD.json`'s
-  source_commit is also restamped as a full sha (the C2 schema test caught a short-sha stamp).
 ## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
 
 ### Added
