@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [0.94.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
+
+### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect
+
+- `tests/test_hotswap_extensa_branch.sh` case 10: `LA_EXTENSA_NO_DFLASH=1` with a set-but-missing
+  `LA_EXTENSA_DFLASH_DIR` must refuse. 0.87.0 recorded the override check's deletion mutant as
+  behaviorally equivalent; it is not — with `NO_DFLASH=1` the generic drafter gate is skipped, so
+  the mutant launched drafterless with exit 0. That mutant is now RED.
+- Task 7 runbook: a bare `install/download-models.sh` opens the interactive picker; Step 2 now
+  passes `--select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2` (dry-run verified).
+- The dflash2 drafter's registered size is 0.8 GB (measured 790.3 MB), not 2 GB.
+- `tests/test_session_identity_scrub.py` launches bind-probe their proxy port
+  (`MIN=MAX=<probed>`) instead of the fixed 4175–4179, which sit inside the live proxy band
+  (4141–4190) where other sessions' proxies squat — twice measured as a 180 s child-timeout
+  gate failure, serially reproducible. 6/6 pass with the squatters live; coexists with the
+  `load_sensitive` marks (those address gate selection, this the cause).
+- Version note: v0.92.1, v0.92.2, v0.93.0 and v0.94.0 were published mid-flight by independent
+  lines (WSL-CUDA hardening; csl Home evict rows; csl resume; ladder Qwen4 — all
+  ancestry-verified); this release re-bumped four times per the immutability rule, landing
+  above 0.94.0.
+
 ## [0.94.0] — 2026-12-21 — local Qwen4 last-resort fallback with auto-start
 
 - A free session whose NVIDIA chain is exhausted now falls over to a LOCAL Qwen4 35B-A3B (oQ4e)
