@@ -28,6 +28,7 @@ def test_inner_probe_sees_no_inherited_launcher_vars():
     assert "LA_LIVE_CONFIG_DIR=" not in out, "a spawned suite still inherits LA_LIVE_CONFIG_DIR"
 
 
+@pytest.mark.load_sensitive  # 0.92.1 gate 2026-12-21 (load ~21): its nested pytest probe hit the 120 s cap; passes solo
 def test_conftest_scrubs_launcher_env_from_the_run_and_its_children():
     env = {**os.environ, **PLANTED, PROBE: "1"}
     r = subprocess.run(

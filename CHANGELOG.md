@@ -2,24 +2,41 @@
 
 ## [Unreleased]
 
-## [0.92.3] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
+## [0.93.0] — 2026-12-21 — csl resume = form, gate message, gate mode
 
-### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect
+> Renumbered twice for version races: peers shipped v0.92.1 (WSL CUDA bootstrap hardening + launch-guard
+> marks) at 11:58 and v0.92.2 (csl Home la-evict rows) at 15:54 while this branch sat in its gate, and
+> three further ships were in flight at 19:00 - so this release takes the next MINOR for headroom over
+> the contested patch numbers. Content unchanged apart from the number.
 
-- `tests/test_hotswap_extensa_branch.sh` case 10: `LA_EXTENSA_NO_DFLASH=1` with a set-but-missing
-  `LA_EXTENSA_DFLASH_DIR` must refuse. 0.87.0 recorded the override check's deletion mutant as
-  behaviorally equivalent; it is not — with `NO_DFLASH=1` the generic drafter gate is skipped, so
-  the mutant launched drafterless with exit 0. That mutant is now RED.
-- Task 7 runbook: a bare `install/download-models.sh` opens the interactive picker; Step 2 now
-  passes `--select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2` (dry-run verified).
-- The dflash2 drafter's registered size is 0.8 GB (measured 790.3 MB), not 2 GB.
-- `tests/test_session_identity_scrub.py` launches bind-probe their proxy port
-  (`MIN=MAX=<probed>`) instead of the fixed 4175–4179, which sit inside the live proxy band
-  (4141–4190) where other sessions' proxies squat — twice measured as a 180 s child-timeout
-  gate failure, serially reproducible. 6/6 pass with the squatters live; coexists with
-  0.92.1's `load_sensitive` mark (that addressed gate selection, this the cause).
+### Fixed
+- **`csl --resume=<id>` works from the menu.** The `=` form of the forwarded claude flags
+  (`--resume=`, `--name=`, `--session-id=`, `--add-dir=`, `--worktree=`, `--from-pr=`, `--agent=`,
+  `--debug=`) was rejected as "unrecognised option" when no alias followed; only the space form
+  worked. The id after `=` now drives the same wrong-folder check as the space form.
+- **A launcher-owned flag on the menu path says why it is refused.** `csl --model x` (or
+  `--permission-mode`, `--settings`, …) now gets the shared gate's "set by the free launcher"
+  message instead of a generic "unrecognised option".
+- **`bin/fa-claude-flags.sh` is executable**, as its own `--help` / `--check` usage says (it was
+  mode 644, so running it directly failed with "Permission denied").
 
 ### Tests
+- **Four timing tests are now marked `load_sensitive`**, so the ship gate (`-m 'not load_sensitive'`)
+  skips them on a loaded box: the broker port-taken race, the hotswap-timeout stop, the
+  last-moment keystroke abort and the interactive remote launch identity scrub. All four failed
+  the first 0.92.1 gate at load ~25 and failed on unchanged main too (2 of 4 and 1 of 4 on
+  reruns), so they flaked on timing rather than regressing. They still run in a direct pytest run.
+  The loadscale guard that pins memguard's marked set now expects the keystroke abort too, and
+  asserts every marked test drops from the gate's `-m 'not load_sensitive'` collection.
+- **Seven more subprocess-timing tests are marked `load_sensitive`** after the second 0.92.1 gate
+  run lost them at load ~21 while each passed solo immediately after: the conftest env-scrub
+  nested probe (120 s cap), both cloud-agent-intercept hook runs (30 s / 10 s caps), the
+  budget-wall consult timeout assert (28.5 s > the 15 s margin), the free-agent-tool `--list`
+  probe (60 s cap), the dispatch-holder server-exit wait and the swap pre-flight stub race.
+- **The gate's worker count is load-derived.** Both 0.92.1 gate runs also lost xdist workers
+  ("node down") to contention. `test_cmd` now runs 12 workers on a quiet box and 6 when loadavg1
+  is >= 10 — the same boundary the marker mechanism was built for — and a loadscale guard asserts
+  the load probe stays in `test_cmd`.
 - **Mistral Medium 2604 / Small 2603 being `paid_only` is now pinned.** 0.92.0's registry fix
   (`b6f7b2c3`) shipped without a test. The new check reads both committed artifacts with stdlib
   (no pyyaml needed): the generated `remote-registry.json` AND the `LA_REMOTE_AGENTS` array in
@@ -31,6 +48,8 @@
   of a paid provider — even a `paid_only` row — so the inventory tier cannot discriminate a row
   tier change; the hide/label behavior of the two rows is pinned instead, with the check names
   saying so.
+
+
 
 ### Changed
 - **Qwen 4 joins the full-session ladder as the fourth fallback** (`nvidia-qwen4` after Inkling
