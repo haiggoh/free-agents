@@ -1,8 +1,6 @@
 # Changelog
 
-## [0.94.1] — 2026-12-21 — the serve=prism lane + the race-reap guard (the stalled claim, landed)
-## [0.93.1] — 2026-12-21 — the serve=prism lane + the race-reap guard (the stalled 0.92.1 claim, landed)
-
+## [0.96.0] — 2026-12-21 — the serve=prism lane + the race-reap guard (the stalled claim, landed)
 
 ### Added — the PrismML engine's serve lane (plan M3, final third)
 
@@ -14,10 +12,20 @@
   --parallel 2 -kvu`, `-ngl -1` for Metal) + memguard's llama KV-precision flags + `--alias`
   for the spoof id, ending on the shared readiness tail with the holder meta the reuse
   machinery needs. The vocabulary lists `prism` (a pin, not a generic-MLX resolver).
-- Tests: section 19 in the resolution suite (red first — the loader refused
-  "serve='prism', which is not a backend") + 17 branch checks; both guards mutation-drilled
-  red (the first -kvu drill "passed" spuriously — the drill's own comment self-matched the
-  assertion's substring; re-drilled clean).
+
+### Fixed — the race reap fails a slow-crashing worker instead of leaking queues.Empty
+
+- The peer's 0.88.3 review found the rate-limiter reap guard flaky: under the spawn start
+  method a slow-crashing child's exitcode reads None at join time, so the old None-tolerant
+  dead-check treated it as healthy and fell through to `q.get`, which raised
+  `queues.Empty` (not the guard's AssertionError) under load. Any exitcode != 0
+  (including None) now means "did not finish and report"; a finished-but-unreported worker
+  converts `queues.Empty` into AssertionError. Red at load 22-33 with the peer's trace;
+  green after.
+
+- Tests: 17 prism checks (the vocabulary pin, the hotswap branch, the sha-before-unpack
+  transport seam, the candidate/approved selection, the extraction quirks) + the race-reap
+  planted positive (a module-level slow-exit child).
 
 ## [Unreleased]
 
