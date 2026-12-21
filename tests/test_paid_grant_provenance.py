@@ -166,6 +166,25 @@ class Provenance(unittest.TestCase):
             assert why is not None, sent
             self.assertIn("negat", why, sent)
 
+    def test_compaction_summary_is_not_the_users_text(self):
+        # 2026-12-21 false positive: the harness writes the compaction summary as a user-role record
+        # (isCompactSummary) that re-quotes the user's old messages; it is model-authored, so it must
+        # never prove a quote, even a clean one (a summary could forge "use opus agents")
+        t = self.transcript([user_str("This session is being continued. The user said: " + Q,
+                                      isCompactSummary=True)])
+        self.assertIn("not found", pg.check_quote(Q, t) or "")
+
+    def test_negation_filled_summary_does_not_hide_the_typed_message(self):
+        summary = user_str("This session is being continued. Never kill X; do not Y. User: " + Q,
+                           isCompactSummary=True)
+        t = self.transcript([summary, user_str("yes, " + Q)])
+        self.assertIsNone(pg.check_quote(Q, t))
+
+    def test_a_later_clean_message_beats_an_earlier_negated_one(self):
+        # one negated mention must not end the scan when another typed message proves the quote
+        t = self.transcript([user_str("don't " + Q), user_str("ok, " + Q)])
+        self.assertIsNone(pg.check_quote(Q, t))
+
     def test_default_transcripts_root(self):
         # QC gap 13: with FA_TRANSCRIPTS_DIR unset the root is ~/.claude/projects
         os.environ.pop("FA_TRANSCRIPTS_DIR", None)
