@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.96.2] — 2026-12-22 — Task 7 in one script: setup-wsl-extensa.sh (Linux/WSL2)
+
+### Added — `install/setup-wsl-extensa.sh`: Task 7 in one script (Linux/WSL2, inside Ubuntu)
+- Checks the GPU (`nvidia-smi`), installs the CUDA toolkit from NVIDIA's apt repo when `nvcc` is
+  missing (`wsl-ubuntu` on WSL; `cuda-toolkit` only — never `cuda`/`cuda-drivers`, which would
+  replace WSL's Windows-driver passthrough), adds it to PATH once, refuses CUDA < 13 on Blackwell
+  (compute cap 12+), installs the build prerequisites, then runs the shipped installer, downloader
+  and hotswap, one real generation and `/metrics` — all output appended to one receipt file.
+  Fetched alone it clones free-agents first. `--dry-run` (delegates run their own `--dry-run`),
+  `--skip-models`, `--skip-launch`, `--help`. Tests: `tests/test_setup_wsl_extensa.sh` (stubbed
+  system tools; the CUDA-13 gate and the toolkit-only install are mutation-checked).
+- `install/setup-wsl-cuda.ps1`: default `-CudaPackage` is now `cuda-toolkit` (newest) instead of
+  `cuda-toolkit-12-8`, which is older than the CUDA 13 upstream extensa requires on Blackwell.
+## [0.92.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
+## [0.88.0] — 2026-12-18 — csl resume + claude flag passthrough
+### Added — `csl` resume flow
+
+- Version note: v0.92.1 through v0.96.0 landed mid-flight from five independent lines while
+  this branch waited; the merged main carries all of them, and the PowerShell half of this
+  release is main's reviewed 0.96.1 state (this branch's earlier 5-line default touch was
+  superseded by the cross-family-reviewed F1-F4 + follow-up round).
+
 ## [0.96.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
 
 ### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect
