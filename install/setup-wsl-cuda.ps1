@@ -17,7 +17,8 @@ usage (from PowerShell):
 switches:
   -Help             print this text and exit (never touches the system)
   -DryRun           print every action with [DRY-RUN], change nothing, exit 0
-  -CudaPackage <n>  the apt metapackage for the in-WSL toolkit (default: cuda-toolkit-12-8;
+  -CudaPackage <n>  the apt metapackage for the in-WSL toolkit (default: cuda-toolkit, the newest —
+                    Blackwell/RTX 50xx needs CUDA 13+;
                     if the name is rejected, check NVIDIA's WSL guide for the current one)
 
 exit codes: 0 ready (or dry-run plan); 1 blocked (admin/reboot/driver/OS) — the refusal
@@ -26,7 +27,7 @@ always names the exact missing thing.
 param(
     [switch]$Help,
     [switch]$DryRun,
-    [string]$CudaPackage = "cuda-toolkit-12-8"
+    [string]$CudaPackage = "cuda-toolkit"
 )
 
 $ErrorActionPreference = "Stop"
