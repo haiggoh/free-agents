@@ -152,6 +152,29 @@
   (WSL-CUDA hardening; csl Home evict rows — both ancestry-verified); this release re-bumped
   twice per the immutability rule.
 
+## [0.93.0] — 2026-12-21 — proxy: the 1.114.0 zero-content bridge is survived, not relayed
+
+- proxy: a complete-looking EMPTY message from the 1.114.0 /v1/messages bridge is now
+  HELD, never delivered. Every event is held until the stream is alive; an empty end
+  surfaces the retriable 529 with nothing delivered, and the client's own retry — through
+  the router — is the re-drive. The planned in-process re-drive was withdrawn before
+  shipping: litellm.anthropic_messages called from the hook is the bare SDK, not the
+  router, so a spoofed claude-* model resolved to Anthropic with the proxy's AMBIENT
+  credentials (AuthenticationError with no key, a billed call with any key; measured on
+  1.114.2).
+- proxy: keep-alives are judged by the whole-frame rule copied from LiteLLM's
+  is_anthropic_ping_chunk: a bare `event: ping` frame (no data line) still keeps wire
+  activity during a slow first token, while a ping coalesced with another event — or a
+  text delta whose text reads "ping" — never jumps the held skeleton (the byte-substring
+  check forwarded that delta ahead of message_start; caught in the 0.92.1 review).
+- tests: the zero-content suite pins the contract by outcome (10 checks): held events
+  flush in order, the retriable 529 floor with nothing delivered, the bare SDK never
+  called (a tripwire patch in every drain), 429 + Retry-After preserved, malformed
+  streams surface their error. Mutation receipts: six mutants, all RED by assertion —
+  bytes-ping rule, historical substring predicate, hold removal, flush trigger, 529
+  floor, 429 construction; the malformed-path mutant M7 aborted on its anchor guard and
+  is covered by the suite's RuntimeError assertion instead.
+
 ## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
 
 ### Added
