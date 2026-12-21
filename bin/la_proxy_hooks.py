@@ -55,7 +55,6 @@ Environment:
 """
 from __future__ import annotations
 
-import contextvars
 import json
 import os
 import re
@@ -699,6 +698,7 @@ class _StreamState:
     output_tokens = 0
     saw_message_stop = False
     last_chunk_at = 0.0
+    last_event = None           # the parsed type of the chunk _note saw last ("ping", ...)
 
     def __init__(self, **kw):
         for k, v in kw.items():
@@ -708,6 +708,7 @@ class _StreamState:
 def _note(chunk, st: _StreamState) -> None:
     """The ONE chunk parser (extended from the hook's former closure): bytes SSE lines or dict
     events. Updates st in place; never parses twice."""
+    st.last_event = None
     ev = chunk
     if isinstance(chunk, (bytes, bytearray)):
         for line in str(chunk, "utf-8", "replace").splitlines():
@@ -720,6 +721,7 @@ def _note(chunk, st: _StreamState) -> None:
     if not isinstance(ev, dict):
         return
     t = ev.get("type")
+    st.last_event = t
     if t == "message_start":
         st.saw_message_start = True
         try:
@@ -768,85 +770,21 @@ def _stream_is_alive(st: _StreamState) -> bool:
     return bool(st.saw_text or st.saw_thinking or st.saw_tool_use or (st.input_tokens or 0) > 0)
 
 
-# --- fix 9: the 1.114.0 zero-content bridge --------- re-drive instead of an empty client
+# --- fix 9: the 1.114.0 zero-content bridge ------------- hold the skeleton, never deliver it
 # Measured 2026-12-17 on LiteLLM 1.114.0: the /v1/messages bridge intermittently delivers a
 # complete-looking EMPTY message (message_start with usage 0, message_delta, message_stop — no
 # text, no echoed usage) for a completion that streams fine when re-driven: the SAME request on
-# the OpenAI lane is clean 8/8, including the slowest first-token cases. Nothing about the
-# request or NVIDIA changed at the 1.114.0 boundary — only the bridge. So a stream that ends
-# empty is not a fact to relay to the client, it is a condition to retry.
-_RESCUE_ATTEMPTS = 2
-_RESCUE_DEPTH = contextvars.ContextVar("la_rescue_depth", default=0)
-# The Anthropic request keys a re-drive forwards. Anything else (litellm's own call bookkeeping)
-# stays out of the bridge call — but the content-shaping keys matter: dropping tools/top_k/stop_
-# sequences changes what the re-drive returns, and a tool_result history 400s without tools
-# (review findings, 2026-12-17).
-_RESCUE_KEYS = ("model", "messages", "max_tokens", "system", "temperature", "top_p", "top_k",
-                "tools", "tool_choice", "stop_sequences", "thinking", "metadata")
-
-
-def _rescue_payload(request_data):
-    d = dict(request_data or {})
-    if not d.get("model") or not d.get("messages"):
-        return None
-    payload = {k: d[k] for k in _RESCUE_KEYS if d.get(k) is not None}
-    payload["stream"] = True
-    return payload
-
-
-def _is_ping(chunk) -> bool:
-    """An SSE keep-alive: inert, order-free, and safe to forward even while buffering — the
-    client (and any proxy between) must see wire activity during a slow first token."""
-    if isinstance(chunk, (bytes, bytearray)):
-        return b'"ping"' in chunk or b"event: ping" in chunk
-    return isinstance(chunk, dict) and chunk.get("type") == "ping"
-
-
-async def _rescue_zero_content(request_data):
-    """Re-drive the SAME bridge call and stream the REAL events; yields nothing when every
-    attempt is empty (the caller then raises the 529 as before). The rescue is streamed LIVE
-    (never fully buffered — re-buffering would turn the rescued first-token time into the full
-    generation time) but keeps its own hold-until-alive buffer, so an attempt's own skeleton
-    is discarded instead of delivered. The depth contextvar blocks a rescued stream's own
-    (nested) hook from re-rescuing: one request's rescue lives and dies at its own level."""
-    import litellm
-    payload = _rescue_payload(request_data)
-    if payload is None or _RESCUE_DEPTH.get() >= 1:
-        return
-    for attempt in range(1, _RESCUE_ATTEMPTS + 1):
-        token = _RESCUE_DEPTH.set(_RESCUE_DEPTH.get() + 1)
-        try:
-            stream = await litellm.anthropic_messages(**payload)
-            st = _StreamState(last_chunk_at=time.time())
-            held: list = []
-            try:
-                async for chunk in stream:
-                    _note(chunk, st)
-                    if _is_ping(chunk):
-                        yield chunk
-                    elif _stream_is_alive(st):
-                        for h in held:
-                            yield h
-                        held = []
-                        yield chunk
-                    else:
-                        held.append(chunk)
-            except Exception as exc:
-                # a death AFTER real content: the nested hook already ended the message
-                # validly (its tail path), so the delivered partial is the answer — stop. A
-                # death before any content: discard the held skeleton and try the next attempt.
-                print(f"la_proxy_hooks: rescue attempt {attempt} died: "
-                      f"{type(exc).__name__}", file=sys.stderr)
-                if _stream_is_alive(st):
-                    return
-                held = []
-                continue
-            if _stream_is_alive(st):
-                print(f"la_proxy_hooks: zero-content stream on {payload.get('model')} "
-                      f"— rescued by re-drive {attempt}", file=sys.stderr)
-                return
-        finally:
-            _RESCUE_DEPTH.reset(token)
+# the OpenAI lane is clean 8/8, including the slowest first-token cases. The hook used to YIELD
+# that skeleton as it arrived, so the client had the empty message before the die0 529 fired —
+# that delivery is what stuck turns. The streaming hook now holds every event until the stream
+# is alive, so a stream that never comes alive ends as the retriable 529 with nothing delivered:
+# the client's own retry is the re-drive.
+# NOT re-driven in-process (0.92.1 review, measured on LiteLLM 1.114.2): litellm.anthropic_
+# messages called from this hook is the bare SDK, not the proxy's router — for a spoofed
+# `claude-*` model name it resolves to the Anthropic provider with the proxy's AMBIENT
+# credentials: no key raised AuthenticationError (which replaced the 529 with a 401), any key
+# sent the session to Anthropic as a billed call. A server-side re-drive must go through the
+# router, never the SDK.
 
 
 def _midstream_tail(state: _StreamState, exc: BaseException, silence_s: float) -> list[bytes]:
@@ -1481,7 +1419,11 @@ class LAProxyHooks(CustomLogger):
                 yielded += 1
                 st.last_chunk_at = time.time()
                 _note(chunk, st)
-                if _is_ping(chunk):
+                if st.last_event == "ping":
+                    # a keep-alive is inert and order-free: forward it at once even while
+                    # holding, so a slow first token keeps wire activity. Judged by the PARSED
+                    # type: a byte substring forwarded a text delta reading "ping" ahead of the
+                    # held message_start (0.92.1 review)
                     yield chunk
                 elif alive or _stream_is_alive(st):
                     alive = True
@@ -1516,7 +1458,7 @@ class LAProxyHooks(CustomLogger):
             # R3: mid-stream death AFTER >=1 DELIVERED chunk — end the Anthropic stream VALIDLY
             # with a [free-agents] hint text block instead of letting the 500 surface. No
             # retry: the same oversized call would be cut again (plan D1). A death while still
-            # buffering (nothing alive yet delivered) falls through to the re-drive below.
+            # holding (nothing alive yet delivered) surfaces its error below instead.
             if alive and st.saw_message_start:
                 if st.saw_message_stop:
                     # R3 review (important): the message was already closed — appending a tail
@@ -1533,18 +1475,8 @@ class LAProxyHooks(CustomLogger):
                 print(f"la_proxy_hooks: mid-stream death after {yielded} chunks "
                       f"({type(exc).__name__}) -> clean end ({kind})", file=sys.stderr)
                 return
-            if alive:
-                # content without a message_start is a malformed stream: appending a re-drive
-                # after delivered content would DUPLICATE the message — surface it as before
-                raise
-            # nothing alive was delivered: the 1.114.0 skeleton never reached the client — try
-            # the re-drive, and surface this exception only when every attempt is empty
-            rescued_st = _StreamState(last_chunk_at=time.time())
-            async for chunk in _rescue_zero_content(request_data):
-                _note(chunk, rescued_st)
-                yield chunk
-            if _stream_is_alive(rescued_st):
-                return
+            # content without a message_start (malformed), or a death before any content (the
+            # held skeleton never reached the client): surface the error
             raise
         if not alive:
             # die0 (measured 2026-11-22): the upstream socket dies before any SSE data and
@@ -1553,14 +1485,9 @@ class LAProxyHooks(CustomLogger):
             # and the client gets a silent empty 200. Discriminant: no text delta AND the
             # echoed prompt usage is 0 — a real answer always carries input_tokens > 0.
             # On 1.114.0's /v1/messages bridge this shape is a TRANSIENT (measured 2026-12-17:
-            # the same completion streams fine when re-driven), so re-drive first — the 529
-            # remains the floor, never a silent empty 200 (invariant 4).
-            rescued_st = _StreamState(last_chunk_at=time.time())
-            async for chunk in _rescue_zero_content(request_data):
-                _note(chunk, rescued_st)
-                yield chunk
-            if _stream_is_alive(rescued_st):
-                return
+            # the same completion streams fine when re-driven) and none of it was delivered
+            # (held above), so the retriable 529 lets the client re-drive it — never a silent
+            # empty 200 (invariant 4).
             e3 = litellm.APIConnectionError(
                 message="upstream stream ended before any content (empty, unterminated)",
                 llm_provider="anthropic",
