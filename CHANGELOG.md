@@ -21,6 +21,8 @@
   last-moment keystroke abort and the interactive remote launch identity scrub. All four failed
   the first 0.92.1 gate at load ~25 and failed on unchanged main too (2 of 4 and 1 of 4 on
   reruns), so they flaked on timing rather than regressing. They still run in a direct pytest run.
+  The loadscale guard that pins memguard's marked set now expects the keystroke abort too, and
+  asserts every marked test drops from the gate's `-m 'not load_sensitive'` collection.
 
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 

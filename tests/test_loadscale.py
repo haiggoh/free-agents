@@ -142,12 +142,17 @@ class LoadSensitiveMarkerTests(unittest.TestCase):
         out = self._collect("-m", "load_sensitive", "test_memguard_inject.py")
         names = {line.split("::")[-1].split("[")[0] for line in out.splitlines() if "::" in line}
         self.assertEqual(names, {"test_late_restore_is_waited_for_and_never_restashed",
-                                 "test_8_keybindings_remap"}, out[:400])  # 2026-11-22 flake added
+                                 "test_8_keybindings_remap",
+                                 "test_keystroke_in_the_last_moment_aborts_before_any_key"},
+                         out[:400])  # 2026-11-22 + 2026-12-21 (0.92.1 gate) flakes added
         out2 = self._collect("-m", "not load_sensitive", "test_memguard_inject.py")
         modules = {line.split("::")[0].split("/")[-1] for line in out2.splitlines() if "::" in line}
         self.assertIn("test_memguard_inject.py", modules, "the rest of the module must still collect")
         names2 = {line.split("::")[-1].split("[")[0] for line in out2.splitlines() if "::" in line}
-        self.assertNotIn("test_late_restore_is_waited_for_and_never_restashed", names2)
+        self.assertEqual(names2 & {"test_late_restore_is_waited_for_and_never_restashed",
+                                   "test_8_keybindings_remap",
+                                   "test_keystroke_in_the_last_moment_aborts_before_any_key"},
+                         set(), "every marked test must drop from the not-load_sensitive run")
 
     def test_2026_11_22_gate_load_flakes_are_marked(self):
         # Flaked in the 2026-11-22 loaded gate (waypoint full-suite-load-flakes-seen; each passes
