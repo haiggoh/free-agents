@@ -2098,6 +2098,11 @@ class Picker(PointerShapeMixin, App):
             self.screen_model = m.RemoteScreen(s, remote, nav.owner)
             if remote is not None:
                 self._hydrate_catalogs(self.screen_model)   # cached lists paint at once
+            if remote:                       # R5 Task 3: the startup sweep (worker thread)
+                threading.Thread(
+                    target=m.run_sweeper,
+                    args=([(a.alias, a.provider, a.model_id) for a in remote],),
+                    daemon=True, name="csl-r5-sweeper").start()
         elif nav.target == "lowkey":
             local = self.cache.get("local")
             self.screen_model = m.LowkeyScreen(s, local, nav.owner,
