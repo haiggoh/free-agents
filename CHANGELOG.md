@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.96.1] — 2026-12-21 — the Bonsai GGUF acquisitions + the serve=prism lane (M3's model half)
+### Added — the Bonsai 2.5 GGUF acquisitions (M3's model half)
+
+- Three selective acquisitions from `prism-ml/Ternary-Bonsai-2.5-27B-GGUF` (apache-2.0): the
+  **PTQ1_0 ternary flagship** (5.6 GB — PrismML's own 1-bit ternary format), the **PQ2_0
+  quality ternary** (6.8 GB), and the **mmproj-Q8_0 vision sidecar** (0.6 GB). The PrismML
+  engine (0.88.1/0.88.3) reads these quants; the vanilla engine cannot.
+- Root-level files: the subdir is the quant's acquisition identity; the mmproj sidecar pairs
+  with the main GGUF for vision. Validated clean by `acquisition_catalog.py --strict`.
+- The actual fetch (~6 GB) is the follow-up action — the serve=prism lane (0.96.0) launches
+  the GGUF once it lands in `~/.models`.
+
+- (release notes go here)
+
 ## [0.96.0] — 2026-12-21 — the serve=prism lane + the race-reap guard (the stalled claim, landed)
 
 ### Added — the PrismML engine's serve lane (plan M3, final third)
