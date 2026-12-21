@@ -129,8 +129,8 @@ LA_REMOTE_AGENTS=(
   "mistral|mistral|SELECT|Mistral (choose model)|unknown|Select a catalog model; free experiment and paid plans differ. Tool session untested.|-"
   # Mistral: explicit working models (verified 2026-10-10)
   "mistral-codestral|mistral|codestral-2508|Mistral Codestral 2508|unknown|WORKING - coding specialist, 256K context, tools confirmed|256k"
-  "mistral-medium|mistral|mistral-medium-2604|Mistral Medium 2604|unknown|WORKING - general purpose, 262K context, tools confirmed|256k"
-  "mistral-small|mistral|mistral-small-2603|Mistral Small 2603|unknown|Catalog listed - smaller/faster, 262K context, tools confirmed|256k"
+  "mistral-medium|mistral|mistral-medium-2604|Mistral Medium 2604|paid_only|Paid-only on our key: 2026-12-21 live chat/completions = HTTP 429 with x-ratelimit-limit-req-minute 0 (same on 2026-12-20). 262K context, tools confirmed.|256k"
+  "mistral-small|mistral|mistral-small-2603|Mistral Small 2603|paid_only|Paid-only on our key: 2026-12-21 live chat/completions = HTTP 429 with x-ratelimit-limit-req-minute 0 (same on 2026-12-20). 262K context, tools confirmed.|256k"
   "mistral-large-4|mistral|mistral-large-4-0|Mistral Large 4|paid_only|Catalog listed - flagship, 1M context, tools confirmed, requires paid subscription|1m"
   "zai|zai|SELECT|ZAI general API (choose model)|unknown|Explicit model required. General API billing; not the GLM Coding Plan endpoint. Tool session untested.|-"
   "zai-glm-4.5-flash|zai|glm-4.5-flash|Z.ai GLM 4.5 Flash (free)|renewing_free|FREE on the general API (docs.z.ai pricing: \$0 in/out). Re-probe 2026-12-02 answered 200, including a 29 766-token request. Context is below the 262K session floor, so it suits dispatch; tool session untested.|-"
