@@ -2,17 +2,45 @@
 
 ## [Unreleased]
 
-## [0.92.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
+## [0.92.1] — 2026-12-21 — WSL CUDA bootstrap hardening (F1-F4)
 
-### Fixed — three findings from the adversarial review of the 0.87.0 extensa work
+### Fixed
+- **The Task 7 Windows bootstrap no longer shoots past an unsupported GPU.** The driver floor
+  (580 for CUDA 13.x, 570 for 12.x) is now enforced *before* the `wsl --install` mutation, so a box
+  whose driver can never run CUDA is refused without downloading gigabytes or demanding a reboot
+  (cross-family review finding 1). The gate also moves ahead of every other side effect.
+- **`Invoke-Expression` is gone from `-CudaPackage` handling.** The parameter is validated with
+  `[ValidatePattern]` at the declaration (F4) and the install steps run as direct `wsl -u root --
+  bash -c` commands; hostile values are refused before any `wsl` call (behavioural test with six
+  hostile inputs).
+- **The default toolkit is `cuda-toolkit-13-0`.** The old 12-8 default would install a toolkit
+  Blackwell laptops (RTX 5070) cannot run (F1).
+- **A `-DryRun` with WSL missing exits 0** after printing the plan — the old exit 1 contradicted
+  the documented exit codes (F3).
+- **The prerequisite install is one root `apt-get update && apt-get install` chain.** The old `;`
+  chain masked the update's exit code (review finding 4); the receipt no longer prints literal
+  quotes around package names (finding 3); dead lines dropped (findings 7, 8).
 
-- `tests/test_hotswap_extensa_branch.sh` case 10: `LA_EXTENSA_NO_DFLASH=1` with a set-but-missing
-  `LA_EXTENSA_DFLASH_DIR` must refuse. 0.87.0 recorded the override check's deletion mutant as
-  behaviorally equivalent; it is not — with `NO_DFLASH=1` the generic drafter gate is skipped, so
-  the mutant launched drafterless with exit 0. That mutant is now RED.
-- Task 7 runbook: a bare `install/download-models.sh` opens the interactive picker; Step 2 now
-  passes `--select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2` (dry-run verified).
-- The dflash2 drafter's registered size is 0.8 GB (measured 790.3 MB), not 2 GB.
+### Added
+- **Behavioural tests for the bootstrap** (`tests/test_wsl_cuda_script.py`): the real script runs
+  under pwsh with shimmed `wsl`/`nvidia-smi` that log every call — 16 tests + 6 subtests assert
+  what would be sent to WSL, including multi-GPU first-line-decides and the previously-untested
+  missing-prerequisites branch. Each new guard is mutation-checked (3 planted mutations, 3 exact
+  reds).
+
+### Changed
+- **The two session-identity launch guards join `load_sensitive`.**
+  `tests/test_session_identity_scrub.py` spawns start-path children that contend for the proxy
+  band; with ~30 sessions live both died `-9` at their 180 s timeout — verified on clean main by
+  same-day A/B (identical 2 failed/4 passed, ~363 s, on main and the fix branch). The release gate
+  now deselects them like the other launch-heavy modules (the `test_extensa_lane` precedent); they
+  still run in full-suite runs.
+
+### Not in this release (deliberately)
+The `nvcc` PATH false-negative after a toolkit install (F5 — the receipt can still say
+MISSING-INSIDE-WSL on the first run; re-running after a login shell fixes the probe), the WSL
+distro check (F6) and the tag-vs-sha upstream pin (F7), per the user's F1-F4 scoping; the UTF-16
+null-byte quirk in the cosmetic `wsl -l -q` line under Windows PowerShell 5.1.
 
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
