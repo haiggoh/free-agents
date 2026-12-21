@@ -8,26 +8,31 @@
   (`v0.7.0` -> `92f6e3e1`, read via ls-remote); a moved upstream tag now refuses loudly,
   names both hashes, and cleans the target, instead of silently changing the binary
   users run (the same class 0.86.3 closed for the llama.cpp manifest).
-- The cross-lineage review's missed case is now guarded: with `LA_EXTENSA_NO_DFLASH=1`,
-  a set-but-nonexistent `LA_EXTENSA_DFLASH_DIR` still refuses — the explicit-override
-  check is the only gate that sees it, and deleting it meant extensa launched without
-  its drafter (the "behaviorally equivalent" mutant verdict in 0.87.0 was wrong).
-
 ### Fixed — the Task 7 WSL bootstrap refuses hosts it cannot serve
 
 - `install/setup-wsl-cuda.ps1` gates on the default distro being Ubuntu and the kernel
   being WSL2 before any mutation: the CUDA repo it adds is the wsl-ubuntu one, and WSL1
   has no CUDA GPU support. Both gates are reads; refusals name the exact fix.
-- (F1-F4 + F8 — the 13.x toolkit default, the driver floor, the dry-run contract, the
-  parameter validation, the real NVIDIA keyring — shipped in the merge of
-  `fix/wsl-cuda-script-f1-f4`.)
+## [0.96.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
 
-### Changed — Task 7 runbook
+### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect
 
-- The model download step uses the working form
-  `download-models.sh --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2`
-  (a bare run opens the interactive picker), and the drafter is registered at its real
-  0.8 GB.
+- `tests/test_hotswap_extensa_branch.sh` case 10: `LA_EXTENSA_NO_DFLASH=1` with a set-but-missing
+  `LA_EXTENSA_DFLASH_DIR` must refuse. 0.87.0 recorded the override check's deletion mutant as
+  behaviorally equivalent; it is not — with `NO_DFLASH=1` the generic drafter gate is skipped, so
+  the mutant launched drafterless with exit 0. That mutant is now RED.
+- Task 7 runbook: a bare `install/download-models.sh` opens the interactive picker; Step 2 now
+  passes `--select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2` (dry-run verified).
+- The dflash2 drafter's registered size is 0.8 GB (measured 790.3 MB), not 2 GB.
+- `tests/test_session_identity_scrub.py` launches bind-probe their proxy port
+  (`MIN=MAX=<probed>`) instead of the fixed 4175–4179, which sit inside the live proxy band
+  (4141–4190) where other sessions' proxies squat — twice measured as a 180 s child-timeout
+  gate failure, serially reproducible. 6/6 pass with the squatters live; coexists with the
+  `load_sensitive` marks (those address gate selection, this the cause).
+- Version note: v0.92.1 through v0.96.0 were published mid-gate by independent lines
+  (WSL-CUDA hardening; csl Home evict rows; csl resume; ladder Qwen4; serve=prism + race-reap
+  guard — all ancestry-verified); this release re-bumped five times per the immutability rule,
+  landing above 0.96.0.
 
 ## [0.96.0] — 2026-12-21 — the serve=prism lane + the race-reap guard (the stalled claim, landed)
 
@@ -57,6 +62,27 @@
   planted positive (a module-level slow-exit child).
 
 ## [Unreleased]
+
+## [0.94.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
+
+### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect
+
+- `tests/test_hotswap_extensa_branch.sh` case 10: `LA_EXTENSA_NO_DFLASH=1` with a set-but-missing
+  `LA_EXTENSA_DFLASH_DIR` must refuse. 0.87.0 recorded the override check's deletion mutant as
+  behaviorally equivalent; it is not — with `NO_DFLASH=1` the generic drafter gate is skipped, so
+  the mutant launched drafterless with exit 0. That mutant is now RED.
+- Task 7 runbook: a bare `install/download-models.sh` opens the interactive picker; Step 2 now
+  passes `--select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2` (dry-run verified).
+- The dflash2 drafter's registered size is 0.8 GB (measured 790.3 MB), not 2 GB.
+- `tests/test_session_identity_scrub.py` launches bind-probe their proxy port
+  (`MIN=MAX=<probed>`) instead of the fixed 4175–4179, which sit inside the live proxy band
+  (4141–4190) where other sessions' proxies squat — twice measured as a 180 s child-timeout
+  gate failure, serially reproducible. 6/6 pass with the squatters live; coexists with the
+  `load_sensitive` marks (those address gate selection, this the cause).
+- Version note: v0.92.1, v0.92.2, v0.93.0 and v0.94.0 were published mid-flight by independent
+  lines (WSL-CUDA hardening; csl Home evict rows; csl resume; ladder Qwen4 — all
+  ancestry-verified); this release re-bumped four times per the immutability rule, landing
+  above 0.94.0.
 
 ## [0.94.0] — 2026-12-21 — local Qwen4 last-resort fallback with auto-start
 
@@ -135,6 +161,9 @@
   2 Small): 1.2 s API tool probe and a 42 s headless session smoke with a Read-tool token round
   trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
   returned zero bytes across 5+ windows each, including the user's own manual launches.
+- Version note: v0.92.1 and v0.92.2 were published mid-flight by independent lines
+  (WSL-CUDA hardening; csl Home evict rows — both ancestry-verified); this release re-bumped
+  twice per the immutability rule.
 
 ## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
 
