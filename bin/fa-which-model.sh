@@ -74,9 +74,10 @@ timeout="${LA_FA_TIMEOUT:-120}"
 case "$timeout" in
     ''|*[!0-9]*) echo "fa-which-model: LA_FA_TIMEOUT must be numeric, got '$timeout'" >&2; exit 2 ;;
 esac
-# one round trip; -w appends "\n<http_code>" after the body
-raw=$(curl -sS --max-time "$timeout" -X POST "http://127.0.0.1:$port/v1/messages" \
-    -H "x-api-key: $KEY" \
+# one round trip; -w appends "\n<http_code>" after the body. The key goes to curl via
+# --config - (stdin), never as -H argv — argv is ps-readable for the whole probe.
+raw=$(printf 'header = "x-api-key: %s"\n' "$KEY" | curl -sS --config - \
+    --max-time "$timeout" -X POST "http://127.0.0.1:$port/v1/messages" \
     -H "anthropic-version: 2023-06-01" \
     -H "content-type: application/json" \
     --data "$body" -w '\n%{http_code}' 2>/dev/null) || {

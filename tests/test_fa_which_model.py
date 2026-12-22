@@ -153,6 +153,33 @@ class WhichModelTests(unittest.TestCase):
         self.assertIn("timed out", r.stderr)
         self.assertNotIn("proxy down?", r.stderr)
 
+    def test_key_never_reaches_the_curl_argv(self):
+        # review finding 2026-12-22 (Gemini 3.8 Flash): -H "x-api-key: $KEY" puts the key on
+        # the curl argv, ps-visible for the whole probe. The key must travel via --config -
+        # (stdin), not argv.
+        tmp = _rundir(self._tmp(), self.port)
+        shim = tmp / "shim"
+        shim.mkdir()
+        argv_file = tmp / "curl-argv.txt"
+        fake_curl = shim / "curl"
+        # record argv, then emit a canned response shaped like `curl -w '\n%{http_code}'`
+        # output (body, newline, code, NO trailing newline)
+        fake_curl.write_text(
+            '#!/bin/sh\n'
+            'printf "%s\\n" "$@" > "$FA_CURL_ARGV_FILE"\n'
+            'printf \'{"model":"%s"}\\n%s\' "$FA_SERVED" 200\n')
+        fake_curl.chmod(0o755)
+        r = self.run_script([str(self.port)], tmp, {
+            "PATH": f"{shim}:{os.environ['PATH']}",
+            "FA_CURL_ARGV_FILE": str(argv_file),
+            "FA_SERVED": SERVED,
+        })
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(SERVED, r.stdout)
+        argv_text = argv_file.read_text()
+        self.assertNotIn(KEY, argv_text, "the master key must not sit on the curl argv (ps-visible)")
+        self.assertIn("--config", argv_text, "the key must travel via --config - (stdin)")
+
 
 if __name__ == "__main__":
     unittest.main()
