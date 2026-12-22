@@ -781,6 +781,8 @@ _port_attached() { # _port_attached <port> -> 0 if a LIVE claude process has ANT
     local cpid p="$1" env_lines
     for cpid in $(pgrep -x claude 2>/dev/null); do
         if ! env_lines="$(ps -Eww -p "$cpid" 2>/dev/null)"; then
+            # Exited between pgrep and ps = gone, not a blind spot (2026-12-22 review F1).
+            kill -0 "$cpid" 2>/dev/null || continue
             return 0
         fi
         # A FAILED ps read (load, sandbox) is a blind spot, not an absence: assume attached —
@@ -1021,15 +1023,18 @@ _band_full_report() {
 # started from OUR config path before signalling it.
 _is_our_proxy() { # _is_our_proxy <"pid [start]"> <port> — 0.50.0 F5: a stored start time
     # must match the live process; a recycled pid (same number, different start) is refused.
-    local content="${1:-}" port="${2:-}" pid start cmd
+    # rc 0 = ours, 1 = not ours (gone / recycled / foreign), 2 = UNKNOWN: the pid runs but ps
+    # could not be read (load, sandbox) — callers must never clear records or kill on 2.
+    local content="${1:-}" port="${2:-}" pid start cmd now
     pid="${content%% *}"; start="${content#* }"
     [[ -n "$pid" && -n "$port" ]] || return 1
     kill -0 "$pid" 2>/dev/null || return 1
-    if [[ "$start" != "$content" && -n "$start" ]] \
-            && [[ "$(_start_key "$(_proc_start "$pid")")" != "$(_start_key "$start")" ]]; then
-        return 1
+    if [[ "$start" != "$content" && -n "$start" ]]; then
+        now="$(_proc_start "$pid")"
+        if [[ -z "$now" ]]; then kill -0 "$pid" 2>/dev/null && return 2; return 1; fi
+        [[ "$(_start_key "$now")" == "$(_start_key "$start")" ]] || return 1
     fi
-    cmd="$(ps -o command= -p "$pid" 2>/dev/null)" || return 1
+    cmd="$(ps -o command= -p "$pid" 2>/dev/null)" || { kill -0 "$pid" 2>/dev/null && return 2; return 1; }
     # Match either the wrapper or a bare litellm (older running proxies predate the
     # wrapper). The config path is what actually identifies OUR proxy on THIS port.
     [[ ( "$cmd" == *litellm* || "$cmd" == *litellm-with-trust* ) && "$cmd" == *"proxy-$port.yaml"* ]]
@@ -1120,7 +1125,7 @@ stop_proxy() { # stop_proxy [<port>] [--force]
     #   --stop <port>       that one proxy, and it too refuses while its owner is alive
     #   --stop <port> --force   the explicit override
     # A proxy with NO owner record (started by an older launcher) is kept: unknown is not orphaned.
-    local want="" force=0 a killed=0 kept=0 pf port pid owner
+    local want="" force=0 a killed=0 kept=0 pf port pid owner rc stopped_want=0
     for a in "$@"; do
         case "$a" in --force) force=1 ;; *) want="$a" ;; esac
     done
@@ -1131,7 +1136,13 @@ stop_proxy() { # stop_proxy [<port>] [--force]
         [[ -n "$want" && "$port" != "$want" ]] && continue
         pid="$(awk '{print $1}' "$pf" 2>/dev/null)"
         owner="$(cat "$RUNDIR/proxy-$port.owner" 2>/dev/null)"
-        if ! _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port"; then
+        _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port"; rc=$?
+        if [[ $rc -eq 2 ]]; then
+            # A blind read is not "not ours": clearing here manufactured pidless corpses (2026-12-22).
+            echo "remote-session: kept proxy on port $port: its process (pid $pid) could not be read" \
+                 "(ps failed — load?); records kept, retry shortly" >&2
+            kept=$((kept+1)); continue
+        elif [[ $rc -ne 0 ]]; then
             _tombstone "$port" "stale-records-cleared"
             rm -f "$pf" "$RUNDIR/proxy-$port.owner"; continue
         fi
@@ -1148,6 +1159,7 @@ stop_proxy() { # stop_proxy [<port>] [--force]
             fi
         fi
         kill "$pid" 2>/dev/null && killed=$((killed+1))
+        [[ "$port" == "$want" ]] && stopped_want=1
         echo "remote-session: stopped proxy pid $pid (port $port)"
         if [[ $force -eq 1 ]]; then _tombstone "$port" "force"
         elif [[ -n "$want" ]]; then _tombstone "$port" "explicit-stop"
@@ -1160,9 +1172,14 @@ stop_proxy() { # stop_proxy [<port>] [--force]
     # all. An explicit --stop <port> still reaches it: kept without --force (unknown is
     # not orphaned — it may serve a live session), stopped with --force after its command
     # line identifies it as one of ours.
-    if [[ -n "$want" ]] && [[ ! -e "$RUNDIR/proxy-$want.pid" ]]; then
-        local listener
-        listener="$(lsof -ti tcp:"$want" 2>/dev/null | head -1)"
+    # stopped_want: the loop just killed this port's tracked proxy (and removed its pidfile) —
+    # a SIGTERM-slow proxy still listening is NOT pidless (2026-12-22 review F2).
+    if [[ -n "$want" && $stopped_want -eq 0 ]] && [[ ! -e "$RUNDIR/proxy-$want.pid" ]]; then
+        local listener="" cand
+        # LISTEN only: plain `lsof -ti tcp:<port>` also lists CLIENT sockets of the port (F3).
+        for cand in $(lsof -ti tcp:"$want" -sTCP:LISTEN 2>/dev/null); do
+            listener="$cand"; _is_our_proxy_cmd "$cand" "$want" && break
+        done
         if [[ -n "$listener" ]]; then
             if [[ $force -eq 1 ]] && _is_our_proxy_cmd "$listener" "$want"; then
                 kill "$listener" 2>/dev/null && killed=$((killed+1))
