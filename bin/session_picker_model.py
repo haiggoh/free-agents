@@ -748,6 +748,25 @@ def strip_leading_name(display: str, note: str) -> str:
     return note
 
 
+_LOCAL_NOTES_PATH = Path(__file__).resolve().parent.parent / "config" / "model-notes.json"
+
+
+def local_model_note(subdir: str, path: Path | None = None) -> str:
+    """Short note for the local info box, keyed by the weights subdir (aliases and profiles
+    vary per registration; the directory is the stable identity — Task 10, 2026-12-20).
+    Same contract as model_note(): a missing or malformed file, an unlisted subdir or a
+    non-string value yields "" — the box is an aid, never a reason the picker fails."""
+    import json
+    if not subdir:
+        return ""
+    try:
+        notes = json.loads((path or _LOCAL_NOTES_PATH).read_text())
+    except (OSError, ValueError):
+        return ""
+    note = notes.get(subdir)
+    return note if isinstance(note, str) else ""
+
+
 PAID_TIERS = ("paid", "paid_only")
 PAID_LABEL = f"{ec.EMOJI_PAID_STR} paid — fails without credits"   # same text as remote-session.sh PAID_LABEL
 
@@ -1871,9 +1890,13 @@ class LocalScreen(Screen):
             return "Highlight a model to see its alias and backend."
         serve = (f"Backend: {mdl.backend}" + (", thinking" if mdl.thinking else "")
                  if mdl.backend else "Backend: not registered yet")
-        # Roles omitted from the session picker's info box too (user 2026-10-31) — they only
-        # matter for delegate dispatch, not for choosing a session launch model.
-        return f"{model_names.readable(mdl.alias)}\nAlias: {mdl.alias}\n{serve}"
+        body = f"{model_names.readable(mdl.alias)}\nAlias: {mdl.alias}\n{serve}"
+        # Task 10 (2026-12-20): the tournament verdict rides along as the last line, keyed by
+        # the weights subdir; no note -> exactly the old three lines.
+        note = local_model_note(mdl.subdir)
+        if note:
+            note = strip_leading_name(model_names.readable(mdl.alias), note)   # 0.49.3 (H4)
+        return f"{body}\n{note}" if note else body
 
     def actions(self):
         s = self.settings
@@ -2535,9 +2558,9 @@ class RemoteScreen(Screen):
         # R5: re-check key for a marked unreachable model (only shows when the selected row is marked)
         marks = _unreachable_marks()
         sel = self.accordion.selected_id
-        if False:  # MUTANT: guard removed
-                acts.append(Action("p", f"{ec.gap(ec.EMOJI_REFRESH_STR)}Re-check reachability",
-                                   lambda: self._trigger_recheck(model), section="models"))
+        if sel in marks:
+            acts.append(Action("r", f"{ec.gap(ec.EMOJI_REGISTRY_SYNC_STR)}Re-check reachability",
+                               lambda: self._trigger_recheck(sel), section="models"))
         acts += self.nav_actions()
         check_action_table(acts)
         return acts

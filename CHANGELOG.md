@@ -1,18 +1,58 @@
 # Changelog
 
+## [0.99.0] — 2026-12-22 — the Qwen tournament: graded local-model ranking, picker verdict notes, R5 surface fix
+
+> Renumbered for the third version race in this queue: v0.98.0 (csl Home infobox + nvcc probe)
+> landed while this branch sat in gates — re-derived from tags at bump time.
+
+> Renumbered for a version race: another session's v0.97.0 (the proxy bridge fix) landed while
+> this branch sat in its gates — same precedent as 0.97.0's own note.
+
+### Added — the tournament harness (feat/qwen4-35b-a3b-catalog)
+
+- **Stage B task suite + graders** (`bin/tournament_suite.py`, `config/tournament-suite/`):
+  20 graded tasks in 5 categories (code via hidden pytest, tool chains against a mock
+  environment, JSON extraction, long-context needle retrieval, reasoning), a frozen sha per
+  suite, and `--tasks-file` to run any frozen suite. Suite v2 (harder, re-frozen three times
+  through adversarial review + independent blind solves) is the field-run instrument; every
+  category's keys are independently verified, and the mock now serves duplicate identical tool
+  calls in order (tools-03's poll-until-DONE design was unsatisfiable under first-match).
+- **Field plumbing**: `--suite`/`--tasks`/`--rerun-*` on `bin/tournament-dispatch.py`, a rerun
+  driver (`bin/tournament-reruns.sh`) with per-alias idempotency, a results merge tool that
+  only ever replaces truncations/runtime-errors (never answers), and a cross-transport ranker
+  (`bin/tournament_rank.py`, Spearman vs the dispatch ladder).
+- **Picker verdict notes** (Task 10): `config/model-notes.json` carries one verdict note per
+  weights subdir for the whole tournament field; the local info box appends it as its last
+  line (safe-empty contract, name-echo strip). A completeness guard fails any field model
+  shipped note-less.
+- **R5 surface fix + residue barrier** (session b06d54dd's 00371974): the "Re-check
+  reachability" key shipped dead inside its own feature commit (an `if False:  # MUTANT` guard,
+  2026-11-27); the guard is restored and `tests/test_no_mutant_residue.py` now fails any
+  left-in mutation marker under `bin/`. The full R5 (sweeper + probe plumbing) remains its own
+  release per the 2026-12-11 decision.
+- **Launcher passthrough test** aligned to the merged implementation (shared
+  `fa_claude_flags_check` gate, optional leading `--`), race-free assertions (herestring).
+- **Docs**: `docs/measurements/2026-12-qwen-tournament.md` — the 24-entry field table,
+  thinking-mode findings, the Rapid-504 root cause (Rapid's own 1800 s default), verdicts.
 ## [Unreleased]
 
+## [0.98.2] — 2026-12-21 — broker config uses the registry's litellm prefix
+
 ### Fixed
-
-- **csl Home: the OOM escalation row is reachable when there are no orphans.** The
-  "Clean up orphans" row greys out at zero orphaned servers, and the escalation row
-  ("Free more RAM — stop 1 server…") only appeared after that row had run once — with no
-  orphans, a user under memory pressure had no way to reach the emergency stop at all
-  (found by free-agents-38 during its 0.98.1 ship, 2026-12-22). The escalation row now
-  appears once the sweep has run, or immediately when the orphan count reads 0; an
-  unmeasured count (None) still hides it, and orphans-present still hides it
-  (harmless-first, unchanged).
-
+- **The broker no longer skips its nvidia and extensa routes at start.** `_write_config` built each
+  LiteLLM model as `<provider id>/<model>`, but `nvidia` must be `nvidia_nim` and `extensa` must be
+  `openai` with a static `api_base`; LiteLLM answered "LLM Provider NOT provided" and dropped three free
+  routes at every broker start. The config now takes `litellm_prefix`, `key_env` and the static
+  `api_base` from `config/remote-registry.json` (providers it does not know keep the old naming).
+  Waypoint `broker-start-logs-error`. A running broker picks this up at its next restart.
+- **A registry that is valid JSON but not an object no longer crashes the broker start** — it falls
+  back to provider-id naming like an unreadable registry (adversarial dispatch review finding; both
+  new guards mutation-verified).
+- **The conftest launch-env guard joins `load_sensitive`** (0.92.1's precedent, third launch-heavy
+  guard): its outer test spawns a child pytest run that contended for the proxy band under load and
+  timed out at 120 s in this release's first gate (same box, passed hours earlier); the gate now
+  deselects it like its siblings, it still runs in full-suite runs. `PORTABLE-BUILD.json`'s
+  source_commit is also restamped as a full sha (the C2 schema test caught a short-sha stamp).
 
 ## [0.98.1] — 2026-12-22 — free-session-handover: launch --verify predicates assert growth, not existence
 
@@ -25,7 +65,6 @@
   4000 bytes, and step 3 names the existence-only trap plus the lane-verify-is-not-generation
   gap (measured 2026-12-21: a catalog-listed free-tier model refused every real payload with a
   402 too-large error while `--verify <alias>` passed).
-
 
 ## [0.98.0] — 2026-12-21 — csl Home infobox + F5 nvcc probe
 
@@ -57,7 +96,6 @@
   `test_time_queued_in_the_limiter...` while the same test passed serially on the same box
   minutes later. Mechanism sound, timing flaky — the repo gate and pre-flight both deselect
   the marker; full-suite runs keep it. Same treatment as the takeover-hold family.
-
 ## [0.97.1] — 2026-12-22 — ack-on-supersede: lineage deltas acked when a successor is superseded
 
 > Renumbered four times for version races: peers shipped v0.94.0, v0.96.0, v0.96.1 and v0.97.0
@@ -65,7 +103,6 @@
 > Content unchanged apart from the number.
 
 ### Fixed
-
 ## [0.97.0] — 2026-12-21 — proxy: the 1.114.0 zero-content bridge is survived, not relayed
 
 > Renumbered twice for version races: v0.96.0 (serve=prism + race-reap) landed while this
@@ -151,8 +188,6 @@
   transport seam, the candidate/approved selection, the extraction quirks) + the race-reap
   planted positive (a module-level slow-exit child).
 
-## [Unreleased]
-
 ## [0.94.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
 
 ### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect
@@ -214,46 +249,6 @@
   message instead of a generic "unrecognised option".
 - **`bin/fa-claude-flags.sh` is executable**, as its own `--help` / `--check` usage says (it was
   mode 644, so running it directly failed with "Permission denied").
-
-### Tests
-- **Four timing tests are now marked `load_sensitive`**, so the ship gate (`-m 'not load_sensitive'`)
-  skips them on a loaded box: the broker port-taken race, the hotswap-timeout stop, the
-  last-moment keystroke abort and the interactive remote launch identity scrub. All four failed
-  the first 0.92.1 gate at load ~25 and failed on unchanged main too (2 of 4 and 1 of 4 on
-  reruns), so they flaked on timing rather than regressing. They still run in a direct pytest run.
-  The loadscale guard that pins memguard's marked set now expects the keystroke abort too, and
-  asserts every marked test drops from the gate's `-m 'not load_sensitive'` collection.
-- **Seven more subprocess-timing tests are marked `load_sensitive`** after the second 0.92.1 gate
-  run lost them at load ~21 while each passed solo immediately after: the conftest env-scrub
-  nested probe (120 s cap), both cloud-agent-intercept hook runs (30 s / 10 s caps), the
-  budget-wall consult timeout assert (28.5 s > the 15 s margin), the free-agent-tool `--list`
-  probe (60 s cap), the dispatch-holder server-exit wait and the swap pre-flight stub race.
-- **The gate's worker count is load-derived.** Both 0.92.1 gate runs also lost xdist workers
-  ("node down") to contention. `test_cmd` now runs 12 workers on a quiet box and 6 when loadavg1
-  is >= 10 — the same boundary the marker mechanism was built for — and a loadscale guard asserts
-  the load probe stays in `test_cmd`.
-- **Mistral Medium 2604 / Small 2603 being `paid_only` is now pinned.** 0.92.0's registry fix
-  (`b6f7b2c3`) shipped without a test. The new check reads both committed artifacts with stdlib
-  (no pyyaml needed): the generated `remote-registry.json` AND the `LA_REMOTE_AGENTS` array in
-  `config/remote-agents.sh` — the roster `bin/remote-session.sh` actually executes, and the
-  drift/parity tests that would catch a desync there both skip without pyyaml. RED-proven
-  against the pre-fix tree and against a `.sh`-only revert; both artifacts must agree on
-  `paid_only`.
-- **Pinned the `--inventory` folding contract:** `_effective_tier` returns `paid` for every row
-  of a paid provider — even a `paid_only` row — so the inventory tier cannot discriminate a row
-  tier change; the hide/label behavior of the two rows is pinned instead, with the check names
-  saying so.
-
-
-
-### Changed
-- **Qwen 4 joins the full-session ladder as the fourth fallback** (`nvidia-qwen4` after Inkling
-  2 Small): 1.2 s API tool probe and a 42 s headless session smoke with a Read-tool token round
-  trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
-  returned zero bytes across 5+ windows each, including the user's own manual launches.
-- Version note: v0.92.1 and v0.92.2 were published mid-flight by independent lines
-  (WSL-CUDA hardening; csl Home evict rows — both ancestry-verified); this release re-bumped
-  twice per the immutability rule.
 
 ## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
 
@@ -4160,6 +4155,8 @@ ROADMAP rules.)
   the resume waypoint and committing this fix. `mask_quoted()` now masks quoted
   contents before the verb regexes run; the port search and the launch detection
   stay on the raw command, so a quoted pattern naming the endpoint port inside a
+  real process-ending command still denies. Self-test 40/40, subprocess tests
+  24/24, mutation-checked (mask removed -> FP cases deny again).
 
 ## [0.49.6] — 2026-10-31
 
@@ -4210,20 +4207,6 @@ ROADMAP rules.)
   Mutation-checked: stripping the mark turns 10 pins red; restored (cmp-identical) all 68 green.
 - Session picker (Textual) untouched — its lane emojis already shipped; no emoji inside
   markup-processed strings.
-
-## [0.49.2] — 2026-10-31
-
-### Fixed — own-endpoint guard false positive on quoted prose
-
-- `hooks/guard-own-endpoint.py`: verb regexes (kill-family, service-stop,
-  `remote-session.sh --stop`) scanned the RAW command, so a quoted argument of an
-  unrelated command that merely quoted the standing rule (a waypoints `--point`
-  string, a commit message) was DENIED — measured live 2026-10-31 while writing
-  the resume waypoint and committing this fix. `mask_quoted()` now masks quoted
-  contents before the verb regexes run; the port search and the launch detection
-  stay on the raw command, so a quoted pattern naming the endpoint port inside a
-  real process-ending command still denies. Self-test 40/40, subprocess tests
-  24/24, mutation-checked (mask removed -> FP cases deny again).
 
 ## [0.49.1] — 2026-10-31
 
@@ -7729,11 +7712,6 @@ Groundwork for separating downloadable artifact identity from runnable model pro
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
 # Changelog
-
-## [0.59.2] — 2026-11-15 — Wave D: portable guidance package (C1/C2)
-
-
-All notable changes to `free-agents` are documented in this file.
 
 ## [0.22.5] — 2026-10-04
 
