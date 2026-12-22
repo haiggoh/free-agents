@@ -128,7 +128,13 @@ def grade(task, text, calls=None):
             calls_ok = all(w in it for w in want)  # in-order subsequence
         else:
             calls_ok = all(w in got for w in want)
+        if g.get("max_calls") is not None and len(got) > g["max_calls"]:
+            calls_ok = False   # the frozen suites claim a call budget; over-calling fails
         final_ok = all(_norm(s) in text.lower() for s in g.get("final_answer_contains", []))
+        if g.get("final_answer_exact") is not None:
+            # stricter than contains: the last FINAL line must BE the answer ("TK-12" contains "TK-1")
+            finals = re.findall(r"FINAL:\s*(.+)", text, flags=re.I)
+            final_ok = final_ok and bool(finals) and _norm(finals[-1]) == _norm(g["final_answer_exact"])
         score = 0.5 * calls_ok + 0.5 * final_ok
         return score, "ok" if score == 1.0 else "wrong"
     raise ValueError(f"unknown grader type {kind!r} in task {task.get('id')}")

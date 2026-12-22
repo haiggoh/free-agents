@@ -80,6 +80,23 @@ def test_driver_reruns_only_the_truncated_ids_and_merges_once_idempotently(tmp_p
     assert (tmp_path / "out" / "merged-A.json").exists()
 
 
+def test_driver_never_deletes_a_preexisting_results_file(tmp_path):
+    # the 0.99.0 pre-ship review finding: on the FIRST loop iteration PREV picked the newest
+    # pre-existing full-suite results.json and `rm -f`'d it — the whole field's rows, gone
+    # before any rerun existed to replace them. The alias-verify check already guards
+    # misidentification; the driver must never delete.
+    wt, out = _tree(tmp_path)
+    # _run sets HOME=tmp_path (not tmp_path/home): the driver's glob must actually SEE the plant
+    field_dir = tmp_path / ".claude" / "logs" / "tournament-20260101-suite"
+    field_dir.mkdir(parents=True)
+    planted = field_dir / "results.json"
+    planted.write_text(json.dumps([{"alias": "FIELD", "rows": "the whole field run"}]))
+    r, _ = _run(tmp_path, wt, out)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(planted.read_text())[0]["alias"] == "FIELD", \
+        "a pre-existing results file must survive the driver run"
+
+
 def test_driver_never_merges_a_row_for_another_alias(tmp_path):
     wt, out = _tree(tmp_path)                                       # stub dispatch writes a row aliased B
     r, _ = _run(tmp_path, wt, out, alias="B")
