@@ -13,6 +13,16 @@
 - `install/setup-wsl-cuda.ps1` gates on the default distro being Ubuntu and the kernel
   being WSL2 before any mutation: the CUDA repo it adds is the wsl-ubuntu one, and WSL1
   has no CUDA GPU support. Both gates are reads; refusals name the exact fix.
+
+### Changed — the one-line installer asks instead of refusing
+
+- With `claude` missing on Linux/WSL2 the installer now offers to install it
+  (`claude.com/download` has no Linux answer; `apt-get install claude` does not exist):
+  the official native installer runs, lands `claude` in `~/.local/bin`, and the flow
+  continues — verified end to end by `tests/test_install_free_agents.sh` with a stubbed
+  installer and plugin cache. `python3` is offered the same way on the known
+  distributions. The README's install section now routes by platform and documents the
+  WSL2/Linux/CUDA story.
 ## [0.96.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
 
 ### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect

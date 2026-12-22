@@ -117,13 +117,44 @@ check_prereqs() {
         Linux)  if grep -qi microsoft /proc/version 2>/dev/null; then ok "Linux (WSL2)"; else ok "Linux"; fi ;;
         *) err "Unsupported platform: $(uname -s). Native Windows needs WSL2."; return 1 ;;
     esac
-    command -v claude >/dev/null 2>&1 || {
-        err "Claude Code (the 'claude' command) is not on PATH."
-        info "Install it first: https://claude.com/download, then re-run this installer."
-        return 1
-    }
+    local distro distro_id
+    distro=$(. /etc/os-release 2>/dev/null; printf '%s' "${PRETTY_NAME:-${NAME:-the system}}")
+    distro_id=$(. /etc/os-release 2>/dev/null; printf '%s' "${ID:-unknown}")
+    if ! command -v claude >/dev/null 2>&1; then
+        # claude.com/download has no Linux answer and `apt-get install claude` does not
+        # exist — the official install route on Linux/WSL2 is the native installer, which
+        # lands in ~/.local/bin (home-dir install, refuses sudo).
+        if ask "Claude Code is not yet detected in this installation of ${distro}. Install it now?" y; then
+            step "Installing Claude Code (official installer — lands in ~/.local/bin)"
+            curl -fsSL https://claude.ai/install.sh | bash || {
+                err "the Claude Code installer failed — run it yourself: curl -fsSL https://claude.ai/install.sh | bash"
+                return 1
+            }
+            command -v claude >/dev/null 2>&1 || {
+                [ -x "$HOME/.local/bin/claude" ] || { err "installed, but 'claude' is still not on PATH — open a new shell and re-run"; return 1; }
+                export PATH="$HOME/.local/bin:$PATH"
+            }
+        else
+            err "Claude Code is required for the plugin — install later with: curl -fsSL https://claude.ai/install.sh | bash, then re-run"
+            return 1
+        fi
+    fi
     ok "Claude Code $(claude --version 2>/dev/null | head -1)"
-    command -v python3 >/dev/null 2>&1 || { err "python3 not found (macOS: brew install python)"; return 1; }
+    if ! command -v python3 >/dev/null 2>&1; then
+        local py_install=""
+        case "$distro_id" in
+            ubuntu|debian)            py_install="sudo apt-get update && sudo apt-get install -y python3" ;;
+            fedora|rhel|rocky|alma)   py_install="sudo dnf install -y python3" ;;
+        esac
+        if [ -n "$py_install" ] && ask "python3 is not yet detected in this installation of ${distro}. Install it now?" y; then
+            step "Installing python3"
+            bash -c "$py_install" || { err "python3 install failed — run it yourself: $py_install"; return 1; }
+        elif [ -z "$py_install" ]; then
+            err "python3 not found (macOS: brew install python; otherwise use your distribution's package manager), then re-run"
+            return 1
+        fi
+    fi
+    ok "Python $(python3 --version 2>&1 | cut -d' ' -f2)"
     ok "Python $(python3 --version 2>&1 | cut -d' ' -f2)"
 }
 
