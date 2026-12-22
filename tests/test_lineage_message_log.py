@@ -76,6 +76,11 @@ def test_journals_member_to_member_message(tmp_path):
     assert len(hit) == 1, hit
     assert hit[0]["from"] == SID and hit[0]["to"] == SUCC
     assert hit[0]["excerpt"] == "please stand down"
+    # QC 0.93.0 finding 2: a journaled stand-down MESSAGE must never move the driver role —
+    # the fold moves only on launch/recovered, whatever the message says (a message TO the
+    # source must not hand the role back)
+    fl.append(root, SID, {"kind": "messaged", "from": SUCC, "to": SID, "excerpt": "take it back"})
+    assert fl.driver(fl.read(root, SID)) == SUCC
 
 
 def test_unresolvable_recipient_is_silent(tmp_path):

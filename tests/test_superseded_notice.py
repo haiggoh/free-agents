@@ -831,6 +831,8 @@ def test_short_revival_delivers_arming_note_to_driver(tmp_path):
     assert len(files) == 1, files
     body = files[0].read_text()
     assert "keep driving" in body.lower() and "handover" in body
+    # QC 0.93.0 finding 1: the clause that arms the recipient against the exact threat
+    assert "not a handover" in body
     evs = fl.read(root, SRC)
     delta = next(e for e in evs if e["kind"] == "delta" and e.get("what") == "sourcerevived")
     assert delta["to"] == SUCC
