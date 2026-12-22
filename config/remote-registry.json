@@ -536,7 +536,7 @@
       "model_id": "z-ai/glm-5.3",
       "display": "Z.ai GLM 5.3",
       "tier": "unknown",
-      "notes": "⚠️ RETIRED: NVIDIA returns 410 Gone — \"reached its end of life on 2026-10-28T08:00:00Z\" (session error, 2026-10-31). Live catalog check 2026-10-31 (remote-session.sh --models, GET only): z-ai/glm-5.3 no longer listed, only z-ai/glm-5.3-flash. Hidden via broken-nvidia-models.json. Was: SLOW LANE — ~1min NVIDIA-side door charge before first token + reasoning volume; excellent quality. Use nvidia-mistral-large4 (Le Chonk) or nvidia-glm53.",
+      "notes": "⚠️ RETIRED: NVIDIA returns 410 Gone — \"reached its end of life on 2026-10-28T08:00:00Z\" (session error, 2026-10-31). Live catalog check 2026-10-31 (remote-session.sh --models, GET only): z-ai/glm-5.3 no longer listed, only z-ai/glm-5.3-flash. Hidden via broken-nvidia-models.json. Was: SLOW LANE — ~1min NVIDIA-side door charge before first token + reasoning volume; excellent quality. Use nvidia-glm53 (Flash) or nvidia-step5-preview; Mistral Large 4 was retired 2026-12-15, so do not use it.",
       "autocompact_default": "-"
     },
     {

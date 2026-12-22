@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """A retirement entry must never advise using another RETIRED alias ("Use <alias> or <alias>").
 
+Guarded surfaces: config/broken-nvidia-models.json (reason/evidence) and the registry
+source config/remote-registry.yaml — the generated artifacts (remote-agents.sh,
+remote-registry.json) inherit its notes, so guarding the source propagates.
+
 Heuristic limit: it reads the sentence that starts at "Use "; other phrasings
 ("switch to ...") are not scanned. The canary below proves the detector fires on the real
 pre-0.91.1 text, so a reworded entry cannot turn the guard silently vacuous.
@@ -26,11 +30,28 @@ def test_detector_catches_the_pre_fix_text_and_every_alias_in_a_list():
     assert "nvidia-mistral-large4" in advised("Use nvidia-glm53 or nvidia-mistral-large4.")
 
 
-def test_no_entry_advises_a_retired_alias():
-    models = json.loads((ROOT / "config" / "broken-nvidia-models.json").read_text())["models"]
-    broken = {m["alias"] for m in models if m.get("status") == "broken" and m.get("alias")}
+def broken_models():
+    return json.loads((ROOT / "config" / "broken-nvidia-models.json").read_text())["models"]
+
+
+def broken_aliases():
+    broken = {m["alias"] for m in broken_models() if m.get("status") == "broken" and m.get("alias")}
     assert "nvidia-mistral-large4" in broken  # the set is not empty/vacuous
+    return broken
+
+
+def test_no_entry_advises_a_retired_alias():
+    broken = broken_aliases()
+    models = broken_models()
     bad = [(m.get("alias"), field, a)
            for m in models for field in ("reason", "evidence")
            for a in advised(m.get(field, "")) if a in broken]
     assert not bad, bad
+
+
+def test_registry_yaml_advises_no_retired_alias():
+    # the generated artifacts inherit the yaml notes; a stale "Use nvidia-<retired>" in the
+    # source re-reaches every picker even when the broken-list copy was fixed (0.91.1 miss)
+    yaml_text = (ROOT / "config" / "remote-registry.yaml").read_text()
+    bad = sorted(set(advised(yaml_text)) & broken_aliases())
+    assert not bad, "registry yaml advises retired aliases: %s" % bad
