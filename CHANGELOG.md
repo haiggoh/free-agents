@@ -1,6 +1,22 @@
 # Changelog
 
-<<<<<<< HEAD
+## [Unreleased]
+
+### Fixed
+
+- **remote-session.sh refuses a retired (410 EOL) alias on the launch path.** `--swap-model`
+  has refused since 0.49.3 and `--verify` reports rc 3, but a plain launch (and `--dry-run`)
+  printed a full plan and only 410'd at runtime — silently served by the fallback chain
+  (measured 2026-12-22: `--dry-run nvidia-mistral-large4` exited 0; the 13:4x mistaken
+  coordinator-successor launch on that alias spawned exactly so). The main path now runs the
+  same `_eol_reason` check after model resolution. Tests: `LaunchPathRefusalTests` in
+  `tests/test_glm53_retired_0493.py` (watched RED first; mutation-drilled; live-alias negative
+  control).
+- **CHANGELOG repair for [0.99.1]:** that release's file shipped with unresolved
+  merge-conflict markers (both sides of a CHANGELOG merge added a top section) and stale
+  `[0.92.1]`/`[0.88.0]` heading ghosts from a divergent base. Markers removed, section order
+  restored; fixed forward, the tag stays put (installer manifests were clean).
+
 ## [0.99.1] — 2026-12-22 — Task 7 in one script + the evict-escalation hotfix (Linux/WSL2)
 
 ### Added — `install/setup-wsl-extensa.sh`: Task 7 in one script (Linux/WSL2, inside Ubuntu)
@@ -14,15 +30,12 @@
   system tools; the CUDA-13 gate and the toolkit-only install are mutation-checked).
 - `install/setup-wsl-cuda.ps1`: default `-CudaPackage` is now `cuda-toolkit` (newest) instead of
   `cuda-toolkit-12-8`, which is older than the CUDA 13 upstream extensa requires on Blackwell.
-## [0.92.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
-## [0.88.0] — 2026-12-18 — csl resume + claude flag passthrough
-### Added — `csl` resume flow
 
 ### Fixed — the evict-escalation hotfix rides this release (merged per the coordinator)
 
 - csl Home's OOM-escalation row is reachable again when zero orphans exist
   (merged from `fix/csl-evict-escalation-reach`; that branch carries its own
-  TDD + mutation-drill receipts and its `[Unreleased]` entry above).
+  TDD + mutation-drill receipts).
 
 ### Changed
 - Version note: v0.98.1, v0.98.2 and v0.99.0 landed mid-queue from the other
@@ -63,40 +76,6 @@
   `fa_claude_flags_check` gate, optional leading `--`), race-free assertions (herestring).
 - **Docs**: `docs/measurements/2026-12-qwen-tournament.md` — the 24-entry field table,
   thinking-mode findings, the Rapid-504 root cause (Rapid's own 1800 s default), verdicts.
-## [Unreleased]
-
-## [0.98.2] — 2026-12-21 — broker config uses the registry's litellm prefix
-
-### Fixed
-- **The broker no longer skips its nvidia and extensa routes at start.** `_write_config` built each
-  LiteLLM model as `<provider id>/<model>`, but `nvidia` must be `nvidia_nim` and `extensa` must be
-  `openai` with a static `api_base`; LiteLLM answered "LLM Provider NOT provided" and dropped three free
-  routes at every broker start. The config now takes `litellm_prefix`, `key_env` and the static
-  `api_base` from `config/remote-registry.json` (providers it does not know keep the old naming).
-  Waypoint `broker-start-logs-error`. A running broker picks this up at its next restart.
-- **A registry that is valid JSON but not an object no longer crashes the broker start** — it falls
-  back to provider-id naming like an unreadable registry (adversarial dispatch review finding; both
-  new guards mutation-verified).
-- **The conftest launch-env guard joins `load_sensitive`** (0.92.1's precedent, third launch-heavy
-  guard): its outer test spawns a child pytest run that contended for the proxy band under load and
-  timed out at 120 s in this release's first gate (same box, passed hours earlier); the gate now
-  deselects it like its siblings, it still runs in full-suite runs. `PORTABLE-BUILD.json`'s
-  source_commit is also restamped as a full sha (the C2 schema test caught a short-sha stamp).
-=======
-## [Unreleased]
-
-### Fixed
-
-- **csl Home: the OOM escalation row is reachable when there are no orphans.** The
-  "Clean up orphans" row greys out at zero orphaned servers, and the escalation row
-  ("Free more RAM — stop 1 server…") only appeared after that row had run once — with no
-  orphans, a user under memory pressure had no way to reach the emergency stop at all
-  (found by free-agents-38 during its 0.98.1 ship, 2026-12-22). The escalation row now
-  appears once the sweep has run, or immediately when the orphan count reads 0; an
-  unmeasured count (None) still hides it, and orphans-present still hides it
-  (harmless-first, unchanged).
-
->>>>>>> origin/fix/csl-evict-escalation-reach
 
 ## [0.98.1] — 2026-12-22 — free-session-handover: launch --verify predicates assert growth, not existence
 
