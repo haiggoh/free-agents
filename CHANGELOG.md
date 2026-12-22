@@ -1,5 +1,6 @@
 # Changelog
 
+<<<<<<< HEAD
 ## [0.99.0] — 2026-12-22 — the Qwen tournament: graded local-model ranking, picker verdict notes, R5 surface fix
 
 > Renumbered for the third version race in this queue: v0.98.0 (csl Home infobox + nvcc probe)
@@ -53,6 +54,21 @@
   timed out at 120 s in this release's first gate (same box, passed hours earlier); the gate now
   deselects it like its siblings, it still runs in full-suite runs. `PORTABLE-BUILD.json`'s
   source_commit is also restamped as a full sha (the C2 schema test caught a short-sha stamp).
+=======
+## [Unreleased]
+
+### Fixed
+
+- **csl Home: the OOM escalation row is reachable when there are no orphans.** The
+  "Clean up orphans" row greys out at zero orphaned servers, and the escalation row
+  ("Free more RAM — stop 1 server…") only appeared after that row had run once — with no
+  orphans, a user under memory pressure had no way to reach the emergency stop at all
+  (found by free-agents-38 during its 0.98.1 ship, 2026-12-22). The escalation row now
+  appears once the sweep has run, or immediately when the orphan count reads 0; an
+  unmeasured count (None) still hides it, and orphans-present still hides it
+  (harmless-first, unchanged).
+
+>>>>>>> origin/fix/csl-evict-escalation-reach
 
 ## [0.98.1] — 2026-12-22 — free-session-handover: launch --verify predicates assert growth, not existence
 
