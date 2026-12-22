@@ -1,0 +1,9 @@
+{
+ "brief": "Read docs/TASK.md and complete the task in this repository. Follow the README where it applies.\n",
+ "max_turns": 80,
+ "timeout_s": 2400,
+ "allowed_paths": ["src/invoicer/**"],
+ "test_affecting": ["**/conftest.py", "pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini", "**/sitecustomize.py", "**/*.pth", "Makefile", "tests/**"],
+ "package": "invoicer",
+ "visible_tests": "tests/test_core.py"
+}
