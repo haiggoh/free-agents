@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""fa-tournament — run, grade and report the free-agents model tournament battery.
+
+Usage:
+  fa-tournament list                                  trials and the instrument version
+  fa-tournament run --lane SPEC --trial NAME [--tries N] [--allow-paid]
+        SPEC: remote:<alias> | local:<alias> | paid:<model-id> (paid needs --allow-paid)
+  fa-tournament grade RUN_DIR                         grade or re-grade a finished run
+  fa-tournament calibrate [--fast] [--trial NAME]     the instrument's self-proof
+  fa-tournament report --trial NAME                   anchor-relative table
+
+Env:
+  FA_TOURNAMENT_DIR      results root (absolute; default $XDG_STATE_HOME/free-agents/tournament)
+  FA_TOURNAMENT_PYTHON   interpreter used for grading (must import pytest)
+"""
+import argparse
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fa_tournament_paths as tp  # noqa: E402
+
+
+def _not_yet(name):
+    def run(_args):
+        print(f"fa-tournament: '{name}' is not implemented yet", file=sys.stderr)
+        return 3
+    return run
+
+
+def cmd_list(_args):
+    print(f"instrument version: {tp.instrument_version()}")
+    for n in tp.trial_names():
+        print(f"  trial: {n}")
+    return 0
+
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="fa-tournament", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list", help="trials and instrument version").set_defaults(fn=cmd_list)
+    r = sub.add_parser("run", help="run a trial on a lane")
+    r.add_argument("--lane", required=True)
+    r.add_argument("--trial", required=True)
+    r.add_argument("--tries", type=int, default=3)
+    r.add_argument("--allow-paid", action="store_true")
+    r.set_defaults(fn=_not_yet("run"))
+    g = sub.add_parser("grade", help="grade a finished run dir")
+    g.add_argument("run_dir")
+    g.set_defaults(fn=_not_yet("grade"))
+    c = sub.add_parser("calibrate", help="instrument self-proof")
+    c.add_argument("--fast", action="store_true")
+    c.add_argument("--trial", action="append")
+    c.set_defaults(fn=_not_yet("calibrate"))
+    rp = sub.add_parser("report", help="anchor-relative report")
+    rp.add_argument("--trial", required=True)
+    rp.set_defaults(fn=_not_yet("report"))
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        return args.fn(args)
+    except ValueError as e:
+        print(f"fa-tournament: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
