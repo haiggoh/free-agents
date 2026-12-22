@@ -51,7 +51,16 @@ case "$1" in
 esac
 cmd="${@: -1}"
 case "$cmd" in
-  *"command -v nvcc"*) echo "${SHIM_HAS_NVCC:-no}" ;;
+  *"command -v nvcc"*)
+    # the script resolves nvcc by PATH or the toolkit's standard location; SHIM_HAS_NVCC=yes|no
+    # forces the answer, auto models "installed but off the non-login PATH" via SHIM_CUDA_PATH
+    case "${SHIM_HAS_NVCC:-auto}" in
+      yes) echo /usr/bin/nvcc ;;
+      no) : ;;
+      auto) if [ "${SHIM_CUDA_PATH:-no}" = "yes" ] && [[ "$cmd" == *"/usr/local/cuda"* ]]; then
+              echo /usr/local/cuda/bin/nvcc
+            fi ;;
+    esac ;;
   *"nvcc --version"*) echo "Cuda compilation tools, release 13.0, V13.0.48" ;;
   *"&& printf"*) echo "ninja-build g++ pkg-config liburing-dev libpcre2-dev git" ;;  # receipt: present
   *"dpkg -s"*) printf '%s' "${SHIM_MISSING:-}" ;;                                   # probe: missing
@@ -182,6 +191,19 @@ class Behaviour(unittest.TestCase):
         self.assertIn("[-u] [root]", inst[0], inst)
         self.assertIn("apt-get update &&", inst[0], inst)
         self.assertIn("apt-get install -y liburing-dev", inst[0], inst)
+
+    # ---- F5: nvcc off the non-login PATH ---------------------------------------------
+    def test_toolkit_at_the_standard_path_is_not_reinstalled_f5(self) -> None:
+        # F5: after an install nvcc lives at /usr/local/cuda*/bin/nvcc but is NOT on the
+        # non-login PATH a bare `wsl -- bash -c` gets — the probe must find it there, or
+        # every re-run re-downloads the multi-GB toolkit and the receipt says MISSING
+        r, calls = run_ps1(SHIM_HAS_NVCC="auto", SHIM_CUDA_PATH="yes", SHIM_DRIVER="590.10")
+        self.assertEqual(r.returncode, 0, out(r))
+        self.assertIn("CUDA toolkit already present inside WSL", out(r))
+        self.assertIn("release 13.0", out(r))  # the version is resolved via the found path
+        self.assertIn("/usr/local/cuda/bin", out(r))  # and the script says where it sits
+        self.assertFalse([c for c in calls if "apt-get" in c or "wget" in c or "dpkg -i" in c],
+                         f"re-ran the toolkit install: {calls}")
 
     # ---- F4: injection ---------------------------------------------------------------
     def test_hostile_cuda_package_never_reaches_wsl_f4(self) -> None:
