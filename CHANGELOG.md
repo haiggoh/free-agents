@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.100.0] — 2026-12-22 — extensa review findings: pinned upstream clone, WSL gates, interactive installer
+
+### Fixed — the extensa engine can no longer be installed from a moved tag
+
+- `install/managers/_cuda.py` verifies the clone's HEAD against a pinned commit
+  (`v0.7.0` -> `92f6e3e1`, read via ls-remote); a moved upstream tag now refuses loudly,
+  names both hashes, and cleans the target, instead of silently changing the binary
+  users run (the same class 0.86.3 closed for the llama.cpp manifest).
+
+### Fixed — the Task 7 WSL bootstrap refuses hosts it cannot serve
+
+- `install/setup-wsl-cuda.ps1` gates on the default distro being Ubuntu and the kernel
+  being WSL2 before any mutation: the CUDA repo it adds is the wsl-ubuntu one, and WSL1
+  has no CUDA GPU support. Both gates are reads; refusals name the exact fix.
+
+### Changed — the one-line installer asks instead of refusing
+
+- With `claude` missing on Linux/WSL2 the installer now offers to install it
+  (`claude.com/download` has no Linux answer; `apt-get install claude` does not exist):
+  the official native installer runs, lands `claude` in `~/.local/bin`, and the flow
+  continues — verified end to end by `tests/test_install_free_agents.sh` with a stubbed
+  installer and plugin cache. `python3` is offered the same way on the known
+  distributions, and a DECLINED offer stops the installer instead of falling through to
+  a success line (cross-family pre-release review finding; `FA_INSTALLER_REPLY` gives
+  scripted installs deterministic answers). The README's install section now routes by
+  platform and documents the WSL2/Linux/CUDA story.
+
+### Fixed — csl Home: the OOM escalation row is reachable at zero orphans
+
+- `6370ec29` (folded in from `fix/csl-evict-escalation-reach`): the orphan row greys out
+  at zero orphaned servers and the escalation row only appeared after it had run once —
+  under memory pressure with no orphans there was no way to reach
+  "Free more RAM / EMERGENCY — stop 1 server" at all. The escalation row now appears
+  once the sweep has run, or immediately when the orphan count reads 0; the
+  harmless-first ladder is unchanged (found by free-agents-38 during its 0.98.1 ship).
+
 ## [Unreleased]
 
 ## [0.99.1] — 2026-12-22 — Task 7 in one script + the evict-escalation hotfix (Linux/WSL2)
