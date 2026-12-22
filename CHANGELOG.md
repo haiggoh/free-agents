@@ -1,25 +1,12 @@
 # Changelog
 
-## [0.97.1] — 2026-12-22 — Task 7 in one script: setup-wsl-extensa.sh (Linux/WSL2)
+## [0.97.1] — 2026-12-22 — ack-on-supersede: lineage deltas acked when a successor is superseded
 
-### Added — `install/setup-wsl-extensa.sh`: Task 7 in one script (Linux/WSL2, inside Ubuntu)
-- Checks the GPU (`nvidia-smi`), installs the CUDA toolkit from NVIDIA's apt repo when `nvcc` is
-  missing (`wsl-ubuntu` on WSL; `cuda-toolkit` only — never `cuda`/`cuda-drivers`, which would
-  replace WSL's Windows-driver passthrough), adds it to PATH once, refuses CUDA < 13 on Blackwell
-  (compute cap 12+), installs the build prerequisites, then runs the shipped installer, downloader
-  and hotswap, one real generation and `/metrics` — all output appended to one receipt file.
-  Fetched alone it clones free-agents first. `--dry-run` (delegates run their own `--dry-run`),
-  `--skip-models`, `--skip-launch`, `--help`. Tests: `tests/test_setup_wsl_extensa.sh` (stubbed
-  system tools; the CUDA-13 gate and the toolkit-only install are mutation-checked).
-- `install/setup-wsl-cuda.ps1`: default `-CudaPackage` is now `cuda-toolkit` (newest) instead of
-  `cuda-toolkit-12-8`, which is older than the CUDA 13 upstream extensa requires on Blackwell.
-## [0.92.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
-## [0.88.0] — 2026-12-18 — csl resume + claude flag passthrough
-### Added — `csl` resume flow
+> Renumbered four times for version races: peers shipped v0.94.0, v0.96.0, v0.96.1 and v0.97.0
+> while this release sat in its gates and rebases, so it takes the next free number past v0.97.0.
+> Content unchanged apart from the number.
 
-- Version note: v0.92.1 through v0.97.0 landed mid-gate from six independent lines while this
-  branch lapped (immutability rule, every refusal safe); the PowerShell half of this release is
-  main's reviewed state.
+### Fixed
 
 ## [0.97.0] — 2026-12-21 — proxy: the 1.114.0 zero-content bridge is survived, not relayed
 
