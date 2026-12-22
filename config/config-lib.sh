@@ -284,6 +284,8 @@ la_prism_server() {
   if [ -n "${LA_PRISM_SERVER:-}" ]; then
     local o="${LA_PRISM_SERVER%/bin}/bin/llama-server"
     [ -x "$o" ] && { printf '%s\n' "$o"; return 0; }
+    # the override is set but unusable — say so, never render it as "nothing installed"
+    echo "LA_PRISM_SERVER override not runnable: $o" >&2
     return 1
   fi
   local d n best=-1 hit="" s

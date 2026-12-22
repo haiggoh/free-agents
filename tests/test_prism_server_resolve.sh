@@ -36,7 +36,12 @@ r="$(resolve "$h" "$T/custom/bin")"
 
 h="$T/none"; mkdir -p "$h"
 r="$(resolve "$h")"
-[ "${r%% *}" != "0" ] && ok "nothing installed -> non-zero (the branch refuses with the remedy)" || bad "none installed: got '$r'"
+# the EXACT contract: rc 1, empty path — a 127 (a broken source) must not pass vacuously
+if [ "$r" = "1 " ]; then
+  ok "nothing installed -> refused rc 1 with no path (the exact contract)"
+else
+  bad "none installed: got '$r' (expected '1 ' — a 127/other rc means the resolver itself broke)"
+fi
 
 printf 'la_prism_server: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
