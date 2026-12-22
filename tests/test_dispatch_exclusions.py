@@ -102,7 +102,10 @@ def test_session_fallbacks_never_contain_excluded_models():
     for entry in prefs["session_fallbacks"]["order"]:
         model = entry.get("model", "")
         assert not any(frag in model for frag in excluded), (entry, excluded)
-        assert "nemotron" not in model.lower(), entry
+        # 2026-12-21 (user decision + adversarial review finding): the ban narrows to the id the
+        # 2026-12-07 exclusion actually named (nvidia/nemotron-3-ultra-550b-a55b) — the previous
+        # whole-"nemotron" fragment ban over-reached to every Nemotron generation.
+        assert "nemotron-3-ultra" not in model.lower(), entry
 
 
 def test_pinning_an_excluded_id_is_refused(monkeypatch, tmp_path):

@@ -43,7 +43,7 @@ until then the figure is "per upstream README" (their RTX 5060 laptop, 137–166
 
 ```bash
 nvidia-smi        # GPU model, driver, CUDA version — goes into the receipt verbatim
-df -h ~           # need ~55 GB free: 44 GB model + 2 GB drafter + build + clone
+df -h ~           # need ~55 GB free: 44 GB model + 0.8 GB drafter + build + clone
 nvcc --version    # CUDA toolkit must be installed INSIDE WSL (the Windows driver is not enough)
 ```
 
@@ -73,7 +73,8 @@ package — install it and re-run; do not skip the gate.
 ## Step 2 — models (through free-agents, not by hand)
 
 ```bash
-./install/download-models.sh     # fetches extensa-qwen4-35b (44 GB) + its dflash2 drafter (2 GB)
+./install/download-models.sh --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2
+# fetches the model (44 GB) + its dflash2 drafter (0.8 GB); a bare run opens the interactive picker
 ```
 
 The two `la_register` lines ship in `config/config.example.sh` (the fallback config a fresh
