@@ -1629,7 +1629,8 @@ class R5SweeperTests(unittest.TestCase):
     def _stub(self):
         calls = {}
         return types.SimpleNamespace(
-            sweep=lambda agents, cfg=None, **k: calls.setdefault("swept", []).append(list(agents)) or {},
+            sweep=lambda agents, cfg=None, **k: calls.setdefault("swept", []).append(list(agents))
+                or calls.setdefault("sweep_kwargs", k) or {},
             expired_aliases=lambda cfg, now=None: calls.setdefault("expired", ["nvidia-a"]),
             probe_alias=lambda alias, **k: calls.setdefault("reprobed", []).append(alias) or {"alias": alias, "state": "unknown"},
             send_for_provider=lambda *a, **k: ("200", b""),
@@ -1642,14 +1643,15 @@ class R5SweeperTests(unittest.TestCase):
         stub, calls = self._stub()
         agents = remote_agents()
         listed = [(a.alias, a.provider, a.model_id) for a in agents]
-        env = {}
-        with mock.patch.object(m, "_load_csl_probe", return_value=stub), \
-             mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("LA_LIMITER_PRIORITY", None)
+        m._R5_SWEEP_DONE = False
+        os.environ.pop("LA_LIMITER_PRIORITY", None)
+        with mock.patch.object(m, "_load_csl_probe", return_value=stub):
             m.run_sweeper(listed, Path("/tmp/unused"))
-            env["lane"] = os.environ.get("LA_LIMITER_PRIORITY")
         self.assertEqual(calls["swept"], [listed], "the sweep must receive the listed agents")
-        self.assertEqual(env["lane"], "1", "probes run in the HIGH priority lane")
+        self.assertIsNone(os.environ.get("LA_LIMITER_PRIORITY"),
+                          "the lane must NOT travel via the process environment (F6)")
+        self.assertEqual(calls["sweep_kwargs"].get("priority"), True,
+                         "the HIGH lane travels as a per-call sweep argument")
 
     def test_expiry_triggers_one_reprobe_and_no_repeat(self):
         stub, calls = self._stub()
@@ -1666,6 +1668,75 @@ class R5SweeperTests(unittest.TestCase):
             r.maybe_reprobe_expired()
         self.assertEqual(calls.get("reprobed"), ["nvidia-a"],
                          "an expired mark re-probes once, not on every render")
+
+
+class Review2PickerTests(unittest.TestCase):
+    """The GLM 5.3 re-review's picker findings: F1 catalog route, F3 dead wiring,
+    F5 once-per-process sweep, F6 no process-wide env."""
+
+    def test_catalog_pick_refused_when_the_pinned_alias_is_marked(self):
+        # F1: the catalog route returned through _request_for before any mark check.
+        r = m.RemoteScreen(m.Settings(), remote_agents())
+        r.catalogs = {"nvidia": [m.CatalogModel("vendor/m1")]}
+        r.accordion.selected_id = "cat:nvidia:vendor/m1"
+        mark = {"state": "unreachable", "since": 0, "ttl": 900.0}
+        with mock.patch.object(m, "_unreachable_marks", return_value={"nvidia-a": mark}):
+            self.assertIsNone(r.activate_selected(),
+                              "a catalog pick through a marked alias must refuse too")
+
+    def test_expiry_reprobe_wired_into_the_render(self):
+        # F3: maybe_reprobe_expired had no caller — the TTL re-probe was dead in prod.
+        stub, calls = R5SweeperTests._stub(self)
+        r = m.RemoteScreen(m.Settings(), remote_agents())
+        class _ImmediateThread:
+            def __init__(self, target=None, args=(), daemon=None, name=None):
+                self.target, self.args = target, args
+            def start(self):
+                self.target(*self.args)
+        with mock.patch.object(m, "_load_csl_probe", return_value=stub), \
+             mock.patch.object(m.sms, "config_dir", return_value=Path("/tmp/unused")), \
+             mock.patch.object(m.threading, "Thread", _ImmediateThread):
+            r.actions()
+        self.assertEqual(calls.get("reprobed"), ["nvidia-a"],
+                         "the render path must trigger the expiry re-probe")
+
+    def test_sweep_starts_at_most_once_per_process(self):
+        # F5: every navigation into the remote screen started another sweeper thread.
+        stub, calls = R5SweeperTests._stub(self)
+        m._R5_SWEEP_DONE = False
+        listed = [(a.alias, a.provider, a.model_id) for a in remote_agents()]
+        with mock.patch.object(m, "_load_csl_probe", return_value=stub):
+            m.run_sweeper(listed)
+            m.run_sweeper(listed)
+        self.assertEqual(len(calls["swept"]), 1, "one sweep per process, not one per nav")
+
+    def test_sweeper_leaves_the_process_env_alone(self):
+        # F6: LA_LIMITER_PRIORITY=1 was set process-wide; launched children inherited it.
+        stub, calls = self._stub()
+        m._R5_SWEEP_DONE = False
+        os.environ.pop("LA_LIMITER_PRIORITY", None)
+        with mock.patch.object(m, "_load_csl_probe", return_value=stub):
+            m.run_sweeper([(a.alias, a.provider, a.model_id) for a in remote_agents()])
+        self.assertIsNone(os.environ.get("LA_LIMITER_PRIORITY"),
+                          "the sweep must not leak its lane into the process env")
+        self.assertEqual(calls["sweep_kwargs"].get("priority"), True,
+                         "the lane must travel as a per-call argument")
+
+    def _stub(self):
+        calls = {}
+        stub = types.SimpleNamespace(
+            sweep=lambda agents, cfg=None, **k: calls.setdefault("swept", []).append(list(agents))
+                or calls.setdefault("sweep_kwargs", k) or {},
+            expired_aliases=lambda cfg, now=None: calls.setdefault("expired", ["nvidia-a"]),
+            probe_alias=lambda alias, **k: calls.setdefault("reprobed", []).append(alias)
+                or {"alias": alias, "state": "unknown"},
+            send_for_provider=lambda *a, **k: ("200", b""),
+            limiter_gate=lambda p, **k: True,
+            load_marks=lambda cfg, now=None: {},
+            save_mark=lambda *a, **k: None,
+            delete_mark=lambda *a, **k: None)
+        return stub, calls
+
 
 
 

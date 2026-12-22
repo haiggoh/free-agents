@@ -1082,17 +1082,27 @@ class Group:
     style: str = ""     # a Rich style for the header; a styled empty group is an ACTION row
 
 
+_R5_SWEEP_DONE = False
+
+
 def run_sweeper(listed, cfg=None):
-    """R5 Task 3: the startup sweep, in a worker thread. Probes the listed-but-unmarked
-    models through the real probe module in the HIGH limiter-priority lane; writes marks
-    to disk; never touches the UI (the next render reads the marks file).
+    """R5 Task 3: the startup sweep, in a worker thread — AT MOST ONE per process (the
+    nav handler fires on every entry into the remote screen; overlapping sweeps would
+    double-probe the same providers, review N-2b F5). Probes the listed-but-unmarked
+    models through the real probe module in the HIGH limiter-priority lane, which travels
+    as a per-call argument — the process environment is never touched (F6: launched
+    children must not inherit the probe lane). Writes marks to disk; never touches the
+    UI (the next render reads the marks file).
     Test seam: FA_CSL_SWEEP_OFF=1 disables the sweep (the PTY harness drives the real
     picker and must touch no provider)."""
+    global _R5_SWEEP_DONE
     if os.environ.get("FA_CSL_SWEEP_OFF"):
         return
-    os.environ["LA_LIMITER_PRIORITY"] = "1"   # the probe lane (probe module contract)
+    if _R5_SWEEP_DONE:
+        return
+    _R5_SWEEP_DONE = True
     csl = _load_csl_probe()
-    csl.sweep(listed, cfg=cfg or sms.config_dir())
+    csl.sweep(listed, cfg=cfg or sms.config_dir(), priority=True)
 
 
 class Accordion:
@@ -2542,6 +2552,7 @@ class RemoteScreen(Screen):
         return "Choose model…" if not self._choose_model_visible else "Choose model (shown)"
 
     def actions(self):
+        self.maybe_reprobe_expired()         # R5 Task 3: the once-per-alias expiry trigger
         s = self.settings
         acts = [
             *model_settings_rows(s, effort_get=lambda: s.remote_effort, effort_set=self._set_effort,
@@ -2675,12 +2686,12 @@ class RemoteScreen(Screen):
         agent = next((a for a in self.agents if a.alias == sel and self._visible(a)), None)
         if agent is None:
             return None
-        mark = _unreachable_marks().get(agent.alias)
-        if mark is not None and mark.get("state") == "unreachable":
-            return None                      # greyed row: launch refused, infobox explains
         return self._request_for(agent.alias, agent.tier)
 
     def _request_for(self, alias: str, tier: str, remote_model: str = ""):
+        mark = _unreachable_marks().get(alias)
+        if mark is not None and mark.get("state") == "unreachable":
+            return None                      # greyed alias: EVERY launch route refuses here
         s = self.settings
         # A catalog pick is remembered as "<alias>@<model>" so Go launch repeats the same model.
         remembered = f"{alias}@{remote_model}" if remote_model else alias

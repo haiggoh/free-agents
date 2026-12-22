@@ -208,5 +208,51 @@ class ReviewFindingsTests(unittest.TestCase):
         self.assertEqual(len(seen), 1, "a fresh mark must dedupe within one sweep")
 
 
+class Review2FindingsTests(unittest.TestCase):
+    """The GLM 5.3 pre-release re-review (N-2b): F2 concurrency, F4 the 3.9 timeout
+    alias, F6 the per-call priority lane."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = Path(self.tmp.name)
+
+    def test_socket_timeout_is_unreachable_on_the_39_floor(self):
+        # socket.timeout is NOT TimeoutError before 3.10 (this plugin's floor is 3.9):
+        # a real urlopen timeout arrives as socket.timeout and must read unreachable.
+        import socket
+        self.assertEqual(probe.classify_send(None, socket.timeout("timed out")),
+                         "unreachable")
+
+    def test_concurrent_save_and_delete_do_not_lose_updates(self):
+        # Reviewer recipe: a saver and a deleter race on the marks file; the deletion
+        # must not be resurrected by a stale snapshot, and neither write may be lost.
+        import threading
+        probe.save_mark(self.cfg, "a2", "unreachable", ttl_s=900.0, now=1000.0)
+        def saver():
+            for i in range(60):
+                probe.save_mark(self.cfg, "a1", "unreachable", ttl_s=900.0, now=1000.0 + i)
+        def deleter():
+            for i in range(60):
+                probe.delete_mark(self.cfg, "a2")
+        t1, t2 = threading.Thread(target=saver), threading.Thread(target=deleter)
+        t1.start(); t2.start(); t1.join(); t2.join()
+        doc = json.loads((self.cfg / probe.MARKS_NAME).read_text())
+        self.assertIn("a1", doc, "the saver's last write must not be lost")
+        self.assertNotIn("a2", doc, "a deletion must not be resurrected by a stale snapshot")
+
+    def test_sweep_requests_the_priority_lane_per_call(self):
+        seen = {}
+        real_gate = probe.limiter_gate
+        probe.limiter_gate = lambda p, **k: seen.setdefault("kwargs", k) or True
+        try:
+            probe.sweep([("a1", "prov-x", "m1")], cfg=self.cfg, priority=True,
+                        send_for=lambda p, m: ("200", b"ok"))
+        finally:
+            probe.limiter_gate = real_gate
+        self.assertEqual(seen["kwargs"].get("priority"), True,
+                         "the sweep must request HIGH priority per call, not via the env")
+
+
 if __name__ == "__main__":
     unittest.main()

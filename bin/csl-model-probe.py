@@ -25,7 +25,9 @@ from __future__ import annotations  # 3.9-safe
 import argparse
 import json
 import os
+import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -69,32 +71,61 @@ def load_marks(cfg: Path | None = None, now: float | None = None) -> dict:
     return out
 
 
+_MARKS_LOCK = threading.Lock()
+
+
+def _marks_write_lock(cfg: Path | None):
+    """The marks store is written by the sweeper thread, the expiry re-probe thread and
+    the UI-thread re-check key — serialize read-modify-write in-process (threading.Lock)
+    AND across processes (flock on a lockfile); every writer re-reads under the lock so
+    no snapshot goes stale, and each writes its own temp file (review N-2b F2)."""
+    import fcntl
+    fd = open(marks_file(cfg).with_suffix(".lock"), "a+")
+    fcntl.flock(fd.fileno(), fcntl.LOCK_EX)
+    return fd
+
+
 def save_mark(cfg: Path | None, alias: str, state: str, ttl_s: float, now: float) -> None:
     if state not in STATES:
         raise ValueError(f"unknown probe state {state!r} (one of {STATES})")
     f = marks_file(cfg)
-    marks = load_marks(cfg, now=now)
-    marks[alias] = {"state": state, "since": now, "ttl": ttl_s}
     f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(marks, indent=2), encoding="utf-8")
-    os.replace(tmp, f)
+    with _MARKS_LOCK:
+        fd = _marks_write_lock(cfg)
+        try:
+            marks = load_marks(cfg, now=now)
+            marks[alias] = {"state": state, "since": now, "ttl": ttl_s}
+            tmp = f.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_text(json.dumps(marks, indent=2), encoding="utf-8")
+            os.replace(tmp, f)
+        finally:
+            import fcntl
+            fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
+            fd.close()
 
 
 def delete_mark(cfg: Path | None, alias: str) -> None:
     """Remove ONE alias's mark (the re-check path: a recovered model loses its mark at
-    once, not at TTL). A missing alias or marks file is a no-op."""
+    once, not at TTL). A missing alias or marks file is a no-op. Serialized exactly like
+    save_mark — a deletion must never be resurrected by a stale snapshot."""
     f = marks_file(cfg)
-    try:
-        marks = json.loads(f.read_text(encoding="utf-8"))
-    except Exception:
-        return
-    if not isinstance(marks, dict) or alias not in marks:
-        return
-    marks.pop(alias, None)
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(marks, indent=2), encoding="utf-8")
-    os.replace(tmp, f)
+    with _MARKS_LOCK:
+        fd = _marks_write_lock(cfg)
+        try:
+            try:
+                marks = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                return
+            if not isinstance(marks, dict) or alias not in marks:
+                return
+            marks.pop(alias, None)
+            tmp = f.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_text(json.dumps(marks, indent=2), encoding="utf-8")
+            os.replace(tmp, f)
+        finally:
+            import fcntl
+            fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
+            fd.close()
 
 
 def expired_aliases(cfg: Path | None = None, now: float | None = None) -> list:
@@ -120,7 +151,7 @@ def expired_aliases(cfg: Path | None = None, now: float | None = None) -> list:
 
 def sweep(agents, *, cfg: Path | None = None, send_for=None, gate=None,
           deadline_s: float = DEFAULT_DEADLINE_S, ttl_s: float = DEFAULT_TTL_S,
-          clock=time.monotonic, epoch=time.time) -> dict:
+          clock=time.monotonic, epoch=time.time, priority: bool = False) -> dict:
     """R5 Task 3: probe the listed-but-UNMARKED models and store each result. `agents` is
     an iterable of (alias, provider, model_id). At most one probe in flight per provider
     (sequential loop); a mark on disk — including a fresh one from an earlier result —
@@ -134,7 +165,7 @@ def sweep(agents, *, cfg: Path | None = None, send_for=None, gate=None,
     now = epoch()
     marks = load_marks(cfg, now=now)
     results = {}
-    g = gate or limiter_gate
+    g = gate or (lambda p: limiter_gate(p, priority=priority))
     for alias, provider, model_id in agents:
         if alias in marks:
             continue
@@ -154,10 +185,12 @@ def sweep(agents, *, cfg: Path | None = None, send_for=None, gate=None,
 def classify_send(result, exc) -> str:
     """200 -> reachable; timeout at the provider -> unreachable; 429/other -> unknown."""
     if exc is not None:
-        if isinstance(exc, TimeoutError):
+        import socket
+        timeouts = (TimeoutError, socket.timeout)   # aliased only from 3.10; floor is 3.9
+        if isinstance(exc, timeouts):
             return "unreachable"
         import urllib.error
-        if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError):
+        if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, timeouts):
             return "unreachable"      # urlopen wraps the socket timeout in URLError
         return "unknown"
     status = result[0] if isinstance(result, tuple) else "200"
@@ -166,15 +199,16 @@ def classify_send(result, exc) -> str:
     return "unknown"          # 429 throttled, 5xx, anything else: not evidence of unreachable
 
 
-def limiter_gate(provider):
+def limiter_gate(provider, priority: bool = False):
     """NON-BLOCKING limiter gate for one probe: True when the request may leave for the
     provider now, False when the bucket refuses (cooling/queue budget) — a refused probe
-    is "unknown", never "unreachable" (the request never left). HIGH priority comes from
-    the caller's environment (LA_LIMITER_PRIORITY=1), never set here."""
+    is "unknown", never "unreachable" (the request never left). HIGH priority is a
+    PER-CALL argument (never the environment: a process-wide env var would leak the
+    probe lane into every launched child)."""
     try:
         import rate_limiter as rl
         limiter = rl.get_limiter(provider=provider)
-        return limiter is None or limiter.try_acquire()
+        return limiter is None or limiter.try_acquire(priority=True if priority else None)
     except Exception:
         return True            # limiter absent/broken must never invent "unreachable"
 
