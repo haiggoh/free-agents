@@ -33,3 +33,12 @@ def test_free_slots_boundaries():
 def test_free_slots_unsorted_bookings():
     assert free_slots(0, 60, [(30, 40), (10, 20)], 10) == [(0, 10), (20, 30), (40, 60)]
     assert free_slots(0, 100, [(50, 60), (10, 20), (80, 90)], 15) == [(20, 50), (60, 80)]
+
+
+def test_free_slots_nested_bookings():
+    assert free_slots(0, 60, [(10, 60), (20, 30)], 5) == [(0, 10)]
+    assert free_slots(0, 100, [(10, 80), (30, 40), (50, 60)], 10) == [(0, 10), (80, 100)]
+
+
+def test_free_slots_whole_day_exactly_min_len():
+    assert free_slots(0, 60, [], 60) == [(0, 60)]

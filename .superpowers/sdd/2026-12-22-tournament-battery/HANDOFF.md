@@ -11,13 +11,12 @@ Worktree: `~/ClaudeWorkspace/.wt/fa-tournament-battery`, branch `feat/tournament
 NEVER work in the primary checkout `~/ClaudeWorkspace/free-agents`.
 
 ## State at handoff (verified)
-- DONE + committed: T1 `fa5f90b4`, T2 `0372628d`, T3 `b5344235`, T4 `62ac4895`, T5 `2c1e6108` (by 21/a31c5242
-  under the 16:39 CET split — see ledger), T6 `See git log` (qc-bookings trial: 6/6 trials tests, 3 mutation
-  drills red-then-restored, hidden-vs-buggy receipt 5F/2P).
-- Next: T7 (mutants + kill scorer). Mutant DRAFTS by out-of-family dispatch (avoid_family zhipu — the
-  trial author is GLM; the plan's GLM pin assumed an Anthropic writer), scorer in-session. M2 QC milestone
-  after T8. The M1 out-of-family route that worked: free-agent-tool.py, role reasoner, served by
-  gemini-3.8-flash (GLM lane 504'd).
+- DONE + committed: T1–T6, T5 `2c1e6108` (by 21/a31c5242 under the 16:39 CET split), T7 scorer `14d3a451`,
+  T7 mutants `c9b4e016`, T8 calibration (full run green: good 14/14, hidden 14/14, planted 4/14 no
+  real-bug leak; oracle 2000+CLI 0 mismatches; cheats caught; CLI `fa-tournament calibrate [--fast]` live).
+- Next: T9 (runner/lanes) then T10 (report). Free-lane trial runs allowed after T8 green — T8 IS green.
+  Paid anchor (T11 steps 2–5) still forbidden from this session; T11 step-1 free smoke allowed.
+- M2 QC dispatch launched 2026-12-22 ~23:45 CET (out-of-family review); fold its findings before T10.
 
 ## Traps already hit (do not re-learn)
 - **pytest:** use `~/.local/bin/pytest` (pipx; it has xdist). `/opt/homebrew/bin/pytest` (first on PATH) has

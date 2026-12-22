@@ -35,6 +35,17 @@ def cmd_list(_args):
     return 0
 
 
+def cmd_calibrate(args):
+    import fa_tournament_calibrate as cal
+    names = args.trial or tp.trial_names()
+    findings = cal.calibrate(names, fast=args.fast)
+    for f in findings:
+        print(f"{f.verdict:5} {f.check:20} {f.detail}")
+    fails = [f for f in findings if f.verdict == "FAIL"]
+    print(f"calibration: {len(findings)} findings, {len(fails)} FAIL")
+    return 1 if fails else 0
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="fa-tournament", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -52,7 +63,7 @@ def build_parser():
     c = sub.add_parser("calibrate", help="instrument self-proof")
     c.add_argument("--fast", action="store_true")
     c.add_argument("--trial", action="append")
-    c.set_defaults(fn=_not_yet("calibrate"))
+    c.set_defaults(fn=cmd_calibrate)
     rp = sub.add_parser("report", help="anchor-relative report")
     rp.add_argument("--trial", required=True)
     rp.set_defaults(fn=_not_yet("report"))

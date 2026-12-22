@@ -36,3 +36,8 @@ def test_free_slots_multiple_and_filter():
 
 def test_free_slots_no_bookings():
     assert free_slots(0, 60, [], 60) == [(0, 60)]
+
+
+def test_free_slots_unsorted_and_nested():
+    assert free_slots(0, 60, [(30, 40), (10, 20)], 10) == [(0, 10), (20, 30), (40, 60)]
+    assert free_slots(0, 60, [(10, 60), (20, 30)], 5) == [(0, 10)]
