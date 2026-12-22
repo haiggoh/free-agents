@@ -120,7 +120,7 @@ def expired_aliases(cfg: Path | None = None, now: float | None = None) -> list:
 
 def sweep(agents, *, cfg: Path | None = None, send_for=None, gate=None,
           deadline_s: float = DEFAULT_DEADLINE_S, ttl_s: float = DEFAULT_TTL_S,
-          clock=time.monotonic) -> dict:
+          clock=time.monotonic, epoch=time.time) -> dict:
     """R5 Task 3: probe the listed-but-UNMARKED models and store each result. `agents` is
     an iterable of (alias, provider, model_id). At most one probe in flight per provider
     (sequential loop); a mark on disk — including a fresh one from an earlier result —
@@ -128,7 +128,10 @@ def sweep(agents, *, cfg: Path | None = None, send_for=None, gate=None,
     drops it), so the sweep re-probes it. A gate-refused probe saves "unknown", never
     "unreachable". Returns {alias: state}."""
     cfg = cfg or config_dir()
-    now = clock()
+    # TWO clocks: `clock` (monotonic) times the SEND deadline; `epoch` (wall time) stamps
+    # the marks store — every reader expires against time.time(), so a monotonic `since`
+    # would read as expired ~1.74 billion seconds ago (cross-family review finding).
+    now = epoch()
     marks = load_marks(cfg, now=now)
     results = {}
     g = gate or limiter_gate
@@ -143,7 +146,8 @@ def sweep(agents, *, cfg: Path | None = None, send_for=None, gate=None,
         r = probe_alias(alias, send=send, gate=(lambda p=provider: g(p)),
                         deadline_s=deadline_s, clock=clock)
         results[alias] = r["state"]
-        save_mark(cfg, alias, r["state"], ttl_s=ttl_s, now=clock())
+        save_mark(cfg, alias, r["state"], ttl_s=ttl_s, now=now)
+        marks[alias] = r["state"]           # dedupe within one sweep (review finding 3)
     return results
 
 
@@ -152,6 +156,9 @@ def classify_send(result, exc) -> str:
     if exc is not None:
         if isinstance(exc, TimeoutError):
             return "unreachable"
+        import urllib.error
+        if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError):
+            return "unreachable"      # urlopen wraps the socket timeout in URLError
         return "unknown"
     status = result[0] if isinstance(result, tuple) else "200"
     if str(status) == "200":

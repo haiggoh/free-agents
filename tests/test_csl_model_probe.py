@@ -135,7 +135,7 @@ class SweepTests(unittest.TestCase):
         return probe.sweep(agents or self._agents(), cfg=self.cfg,
                            send_for=lambda p, m: self.sent.append((p, m)) or ("200", b"ok"),
                            gate=(lambda p: self.gated.append(p) or True) if gate is None else gate,
-                           clock=self.clock.monotonic)
+                           clock=self.clock.monotonic, epoch=self.clock.monotonic)
 
     def test_sweep_probes_only_unmarked_and_saves(self):
         probe.save_mark(self.cfg, "a1", "unreachable", ttl_s=900.0, now=self.clock.now)
@@ -173,6 +173,39 @@ class ExpiredAliasTests(unittest.TestCase):
         probe.save_mark(cfg, "stale", "unreachable", ttl_s=10.0, now=1000.0)
         self.assertEqual(probe.expired_aliases(cfg, now=1005.0), [])
         self.assertEqual(probe.expired_aliases(cfg, now=1011.0), ["stale"])
+
+
+class ReviewFindingsTests(unittest.TestCase):
+    """The cross-family review (Gemini 3.8 Flash, 2026-12-22) found two clock/exception
+    domain bugs the self-consistent fake clocks could not see. Each test here fails on
+    the pre-fix code."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = Path(self.tmp.name)
+
+    def test_sweep_marks_read_back_with_real_epoch_expiry(self):
+        # sweep's clock default was monotonic; load_marks expires against time.time().
+        # With REAL clocks everywhere, a just-swept mark must still be alive on load.
+        probe.sweep([("a1", "prov-x", "m1")], cfg=self.cfg,
+                    send_for=lambda p, m: ("200", b"ok"))
+        marks = probe.load_marks(self.cfg)          # default now=time.time()
+        self.assertIn("a1", marks,
+                      "a fresh swept mark must survive an epoch-based expiry check")
+
+    def test_urlopen_wrapped_timeout_is_unreachable(self):
+        # urllib raises URLError(reason=socket.timeout) for a silent provider; the
+        # classify must look INSIDE the wrapper, not only at the exception itself.
+        import urllib.error
+        exc = urllib.error.URLError(TimeoutError("timed out"))
+        self.assertEqual(probe.classify_send(None, exc), "unreachable")
+
+    def test_sweep_never_probes_the_same_alias_twice(self):
+        seen = []
+        probe.sweep([("a1", "prov-x", "m1"), ("a1", "prov-x", "m1")], cfg=self.cfg,
+                    send_for=lambda p, m: seen.append(1) or ("200", b"ok"))
+        self.assertEqual(len(seen), 1, "a fresh mark must dedupe within one sweep")
 
 
 if __name__ == "__main__":
