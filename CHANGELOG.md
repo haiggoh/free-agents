@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [0.98.2] — 2026-12-21 — broker config uses the registry's litellm prefix
+
+### Fixed
+- **The broker no longer skips its nvidia and extensa routes at start.** `_write_config` built each
+  LiteLLM model as `<provider id>/<model>`, but `nvidia` must be `nvidia_nim` and `extensa` must be
+  `openai` with a static `api_base`; LiteLLM answered "LLM Provider NOT provided" and dropped three free
+  routes at every broker start. The config now takes `litellm_prefix`, `key_env` and the static
+  `api_base` from `config/remote-registry.json` (providers it does not know keep the old naming).
+  Waypoint `broker-start-logs-error`. A running broker picks this up at its next restart.
+- **A registry that is valid JSON but not an object no longer crashes the broker start** — it falls
+  back to provider-id naming like an unreadable registry (adversarial dispatch review finding; both
+  new guards mutation-verified).
+- **The conftest launch-env guard joins `load_sensitive`** (0.92.1's precedent, third launch-heavy
+  guard): its outer test spawns a child pytest run that contended for the proxy band under load and
+  timed out at 120 s in this release's first gate (same box, passed hours earlier); the gate now
+  deselects it like its siblings, it still runs in full-suite runs. `PORTABLE-BUILD.json`'s
+  source_commit is also restamped as a full sha (the C2 schema test caught a short-sha stamp).
+
 ## [0.98.1] — 2026-12-22 — free-session-handover: launch --verify predicates assert growth, not existence
 
 ### Docs
@@ -44,63 +62,6 @@
   `test_time_queued_in_the_limiter...` while the same test passed serially on the same box
   minutes later. Mechanism sound, timing flaky — the repo gate and pre-flight both deselect
   the marker; full-suite runs keep it. Same treatment as the takeover-hold family.
-## [0.98.0] — 2026-12-21 — broker config uses the registry's litellm prefix
-
-### Fixed
-- **The broker no longer skips its nvidia and extensa routes at start.** `_write_config` built each
-  LiteLLM model as `<provider id>/<model>`, but `nvidia` must be `nvidia_nim` and `extensa` must be
-  `openai` with a static `api_base`; LiteLLM answered "LLM Provider NOT provided" and dropped three free
-  routes at every broker start. The config now takes `litellm_prefix`, `key_env` and the static
-  `api_base` from `config/remote-registry.json` (providers it does not know keep the old naming).
-  Waypoint `broker-start-logs-error`. A running broker picks this up at its next restart.
-- **A registry that is valid JSON but not an object no longer crashes the broker start** — it falls
-  back to provider-id naming like an unreadable registry (adversarial dispatch review finding; both
-  new guards mutation-verified).
-- **The conftest launch-env guard joins `load_sensitive`** (0.92.1's precedent, third launch-heavy
-  guard): its outer test spawns a child pytest run that contended for the proxy band under load and
-  timed out at 120 s in this release's first gate (same box, passed hours earlier); the gate now
-  deselects it like its siblings, it still runs in full-suite runs. `PORTABLE-BUILD.json`'s
-  source_commit is also restamped as a full sha (the C2 schema test caught a short-sha stamp).
-### Tests
-- **Four timing tests are now marked `load_sensitive`**, so the ship gate (`-m 'not load_sensitive'`)
-  skips them on a loaded box: the broker port-taken race, the hotswap-timeout stop, the
-  last-moment keystroke abort and the interactive remote launch identity scrub. All four failed
-  the first 0.92.1 gate at load ~25 and failed on unchanged main too (2 of 4 and 1 of 4 on
-  reruns), so they flaked on timing rather than regressing. They still run in a direct pytest run.
-  The loadscale guard that pins memguard's marked set now expects the keystroke abort too, and
-  asserts every marked test drops from the gate's `-m 'not load_sensitive'` collection.
-- **Seven more subprocess-timing tests are marked `load_sensitive`** after the second 0.92.1 gate
-  run lost them at load ~21 while each passed solo immediately after: the conftest env-scrub
-  nested probe (120 s cap), both cloud-agent-intercept hook runs (30 s / 10 s caps), the
-  budget-wall consult timeout assert (28.5 s > the 15 s margin), the free-agent-tool `--list`
-  probe (60 s cap), the dispatch-holder server-exit wait and the swap pre-flight stub race.
-- **The gate's worker count is load-derived.** Both 0.92.1 gate runs also lost xdist workers
-  ("node down") to contention. `test_cmd` now runs 12 workers on a quiet box and 6 when loadavg1
-  is >= 10 — the same boundary the marker mechanism was built for — and a loadscale guard asserts
-  the load probe stays in `test_cmd`.
-- **Mistral Medium 2604 / Small 2603 being `paid_only` is now pinned.** 0.92.0's registry fix
-  (`b6f7b2c3`) shipped without a test. The new check reads both committed artifacts with stdlib
-  (no pyyaml needed): the generated `remote-registry.json` AND the `LA_REMOTE_AGENTS` array in
-  `config/remote-agents.sh` — the roster `bin/remote-session.sh` actually executes, and the
-  drift/parity tests that would catch a desync there both skip without pyyaml. RED-proven
-  against the pre-fix tree and against a `.sh`-only revert; both artifacts must agree on
-  `paid_only`.
-- **Pinned the `--inventory` folding contract:** `_effective_tier` returns `paid` for every row
-  of a paid provider — even a `paid_only` row — so the inventory tier cannot discriminate a row
-  tier change; the hide/label behavior of the two rows is pinned instead, with the check names
-  saying so.
-
-
-
-### Changed
-- **Qwen 4 joins the full-session ladder as the fourth fallback** (`nvidia-qwen4` after Inkling
-  2 Small): 1.2 s API tool probe and a 42 s headless session smoke with a Read-tool token round
-  trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
-  returned zero bytes across 5+ windows each, including the user's own manual launches.
-- Version note: v0.92.1 and v0.92.2 were published mid-flight by independent lines
-  (WSL-CUDA hardening; csl Home evict rows — both ancestry-verified); this release re-bumped
-  twice per the immutability rule.
-
 ## [0.97.1] — 2026-12-22 — ack-on-supersede: lineage deltas acked when a successor is superseded
 
 > Renumbered four times for version races: peers shipped v0.94.0, v0.96.0, v0.96.1 and v0.97.0
