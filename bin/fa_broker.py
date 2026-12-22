@@ -187,6 +187,7 @@ def _write_config(state: Path, routes: list[Route]) -> Path:
     never enters the LiteLLM process at all."""
     cfg = state / "config.yaml"
     lines = ["model_list:"]
+    registry = _registry_providers()  # read ONCE per config: a torn re-read mid-loop could mix naming styles
     for r in routes:
         if r.kind != "free":
             continue
@@ -201,14 +202,23 @@ def _write_config(state: Path, routes: list[Route]) -> Path:
             # the registry's litellm_prefix/key_env/base_url are the truth: a provider id is NOT always
             # LiteLLM's provider name (nvidia -> nvidia_nim; extensa -> openai + a static api_base)
             pid, _, model = r.upstream.partition("/")
-            prov = _registry_providers().get(pid, {})
+            prov = registry.get(pid, {})
             if not isinstance(prov, dict):  # a provider entry that is not an object falls back per-provider
                 prov = {}
             prefix = prov.get("litellm_prefix") or pid
-            lines.append(f"      model: {prefix}/{model}")
+            if model:
+                lines.append(f"      model: {prefix}/{model}")
+            else:
+                # a slash-less upstream cannot be split: write it verbatim (old behaviour)
+                lines.append(f"      model: {r.upstream}")
             lines.append(f"      api_key: os.environ/{prov.get('key_env') or pid.upper() + '_API_KEY'}")
             if prov.get("api_base_mode") == "static" and prov.get("base_url"):
                 lines.append(f"      api_base: {prov['base_url']}")
+            elif prefix != pid:
+                # a non-pid prefix without an api_base sends the model to LiteLLM's default
+                # endpoint with a foreign key - say so instead of failing silently
+                print(f"fa_broker: route {r.name}: registry prefix '{prefix}' without an api_base "
+                      f"- LiteLLM will use its own default endpoint", file=sys.stderr)
     lines += [
         "litellm_settings:",
         "  drop_params: true",

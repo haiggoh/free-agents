@@ -81,3 +81,41 @@ def test_non_dict_provider_entry_falls_back(monkeypatch, tmp_path):
     cfg = _cfg("nvidia/stepfun-ai/step-5-preview")
     assert "model: nvidia/stepfun-ai/step-5-preview" in cfg
     assert "os.environ/NVIDIA_API_KEY" in cfg
+
+
+def test_registry_read_once_per_config(monkeypatch, tmp_path):
+    # the registry is read ONCE per config, not once per route: a torn re-read
+    # mid-config could mix naming styles across routes (GLM review F2)
+    _write_registry(monkeypatch, tmp_path,
+                    '{"providers": {"nvidia": {"litellm_prefix": "nvidia_nim", "key_env": "NVIDIA_API_KEY"}}}')
+    calls = []
+    real = fa_broker._registry_providers
+    monkeypatch.setattr(fa_broker, "_registry_providers", lambda: (calls.append(1), real())[1])
+    with tempfile.TemporaryDirectory() as d:
+        routes = [Route(name=f"claude-free-{i}", label=str(i), kind="free",
+                        upstream=f"nvidia/model-{i}", window=1000) for i in range(3)]
+        fa_broker._write_config(Path(d), routes)
+    assert len(calls) == 1, f"registry read {len(calls)}x for 3 routes"
+
+
+def test_slashless_upstream_keeps_old_naming(monkeypatch, tmp_path):
+    # an upstream without "/" cannot be split: the old code wrote it verbatim with
+    # PID-based key naming - the registry branch must not emit "model: nvidia_nim/"
+    # (GLM review F3)
+    _write_registry(monkeypatch, tmp_path,
+                    '{"providers": {"nvidia": {"litellm_prefix": "nvidia_nim", "key_env": "NVIDIA_API_KEY"}}}')
+    cfg = _cfg("nvidia")
+    assert "model: nvidia\n" in cfg
+    assert "os.environ/NVIDIA_API_KEY" in cfg
+    assert "model: nvidia_nim/" not in cfg
+    assert "os.environ/_API_KEY" not in cfg
+
+
+def test_openai_prefix_without_base_url_warns(monkeypatch, tmp_path, capsys):
+    # a non-pid prefix without an api_base silently routes to LiteLLM's default
+    # endpoint with a foreign key (GLM review F1) - the config must say so on stderr
+    _write_registry(monkeypatch, tmp_path,
+                    '{"providers": {"github": {"litellm_prefix": "openai", "key_env": "GITHUB_TOKEN",'
+                    ' "api_base_mode": "static"}}}')
+    _cfg("github/test-model")
+    assert "without an api_base" in capsys.readouterr().err
