@@ -245,6 +245,13 @@ suite. Each check is a known-bad or known-good control:
 - The battery is a durable, shipped part of free-agents, runnable on future and local
   models (12:47 CET).
 - The anchor is Sonnet 5.5 on the paid lane (2026-12-21 plan, confirmed 12:34/12:38 CET).
+- **Anchor scores ship in the repo** (2026-12-22, answered in this design's review). That
+  means one `tournament/anchors/<instrument-version>.json` holding per-axis numbers per try,
+  plus model_used, settings and date. No transcripts, repos or keys. Any user gets ratios
+  without a paid run. A new instrument version needs a fresh anchor run by the maintainer
+  before its anchor file exists. `report` uses the shipped file for the SAME instrument
+  version only. For any other version it prints raw numbers and says why. A local anchor
+  run, if present, takes precedence and is labelled as such.
 
 ## Answers from the builder check (GLM 5.3 Flash, 2026-12-22)
 
