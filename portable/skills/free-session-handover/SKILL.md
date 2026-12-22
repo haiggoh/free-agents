@@ -67,8 +67,9 @@ for the whole session, then continue autonomously from its Next action."*
      `csl remote` — refuses headless from an agent Bash tool;
    - when the agent shell has no TTY, drive a REAL window via
      `~/.claude/scripts/sudo-in-terminal.sh --command "launch-remote-window.sh <alias>
-     --prompt 'Read <handoff.md> first…' --effort <level> -- --session-id $sid" --verify "grep -rlF $sid ~/.claude/sessions" --label '<t>'`
-     (never a listener listing);
+     --prompt 'Read <handoff.md> first…' --effort <level> -- --session-id $sid" --verify "f=\$(find \"\$HOME/.claude/projects\" -maxdepth 2 -name \"$sid.jsonl\" -size +4000c 2>/dev/null | head -1); [ -n \"\$f\" ]" --label '<t>'`
+     (never a listener listing; run-in-terminal re-evaluates the --verify value each poll
+     in the invoking user's context — the \$ escapes are what make it sample live);
    - omitting `--effort` uses the saved lane default — never an unset default when the
      saved one is higher;
    - **invoking this skill IS the launch authorization** — name concerns (blind-trust, branch
@@ -79,7 +80,15 @@ for the whole session, then continue autonomously from its Next action."*
    string only INSIDE the handoff doc — its H1 title, never the handoff PATH>' --session-id
    $sid --timeout 120` — VERIFIED only when the transcript contains that text (transcript by
    globbing). A PATH match proves prompt DELIVERY alone, not that the doc was read — see
-   `references/operational-notes.md`.
+   `references/operational-notes.md`. An existence-only predicate (`test -f`, `find -name`,
+   `grep -rl`) passes on a corpse — the launcher creates the transcript even when the
+   session dies at a trust prompt; assert growth or a downstream artifact (size threshold
+   on the transcript), and remember a lane/catalog check is not generation: a catalog-listed
+   model can still refuse every real payload (measured 2026-12-21: free-tier 402 too-large
+   on a full-stack prompt). The byte floor is a first-stage corpse filter only — it catches
+   trust-prompt deaths, whose transcripts stay tiny; a session that connects but refuses
+   every payload still grows its transcript and clears it. Step 3's `--expect` content
+   check remains the started-work proof.
    Never print process argv, which can contain keys.
    For the long wait, arm the transient watcher once via `run_in_background` (commands and
    the QC-before-claiming-done rules in `references/operational-notes.md`); never a
