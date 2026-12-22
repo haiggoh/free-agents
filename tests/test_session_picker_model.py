@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1471,5 +1472,110 @@ class ThinkingToggleTests(unittest.TestCase):
                 s.on_thinking_saved(s.thinking_session)
             import session_menu_state as sms
             self.assertIs(sms.load(tmp).thinking_session, False)
+
+
+class LocalModelNoteTests(unittest.TestCase):
+    """Task 10 (2026-12-20): the local info box appends a one-two-sentence note per weights
+    subdir (config/model-notes.json) — the same safe-empty contract as the remote model_note(),
+    and the same name-echo strip (0.49.3). A row without a note renders exactly as before."""
+
+    NOTE = "Won the local tournament; the default pick for graded sessions."
+
+    def _lane(self, subdir, alias="qwen4-35b-a3b"):
+        return m.LocalScreen(m.Settings(),
+                             [m.LocalModel(alias=alias, subdir=subdir)],
+                             owner=m.DIRECT_ROOT)
+
+    def test_note_appended_as_last_line(self):
+        # Fails if the box stays note-less: the tournament verdicts must be visible where
+        # the model is picked, not only in the measurement doc. info_text reads the module
+        # default path, so the test repoints it (info_text passes no path of its own).
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "model-notes.json"
+            path.write_text(json.dumps({"Qwen4-35B-A3B-MLX-AD-4bit": self.NOTE}))
+            original = m._LOCAL_NOTES_PATH
+            m._LOCAL_NOTES_PATH = path
+            self.addCleanup(setattr, m, "_LOCAL_NOTES_PATH", original)
+            text = self._lane("Qwen4-35B-A3B-MLX-AD-4bit").info_text("qwen4-35b-a3b")
+        # The note is its OWN last line (gemini review 2026-12-21: endswith alone survived a
+        # "\n"->" " mutant that merged the note into the backend line).
+        self.assertEqual(text.splitlines()[-1], self.NOTE, text)
+
+    def test_row_without_a_note_renders_exactly_three_lines(self):
+        # Fails if a note-less row grows an empty line or a placeholder: the box is an aid,
+        # never a change for models nobody annotated. (No _LOCAL_NOTES_PATH patch: the row
+        # has no subdir, so no note can load — the default path is irrelevant here.)
+        text = self._lane("").info_text("qwen4-35b-a3b")   # no subdir -> no note
+        self.assertEqual(len(text.splitlines()), 3, text)
+
+    def test_loader_contract_safe_empty(self):
+        # Fails if a missing/malformed file, a non-string value or an empty subdir can crash
+        # the picker or leak a wrong-typed note: model_note() yields "" in all of these.
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            self.assertEqual(m.local_model_note("Some-Dir", path=p / "absent.json"), "")
+            (p / "bad.json").write_text("{not json")
+            self.assertEqual(m.local_model_note("Some-Dir", path=p / "bad.json"), "")
+            (p / "types.json").write_text(json.dumps({"Some-Dir": {"note": "dict"}, "": "x"}))
+            self.assertEqual(m.local_model_note("Some-Dir", path=p / "types.json"), "")
+            # An empty subdir never matches, even if a "" key exists — every unkeyed row
+            # would otherwise inherit it.
+            self.assertEqual(m.local_model_note("", path=p / "types.json"), "")
+
+    def test_note_echoing_the_name_is_stripped(self):
+        # 0.49.3 (H4) parity: the box already prints the readable name on line 1, so a note
+        # that repeats it must not echo it on the last line. Uses a known readable mapping
+        # (deepseek-r1-architect -> "DeepSeek R1 Architect") so the strip is what's tested,
+        # not an alias that readable() happens to pass through. Patches the module path like
+        # the append test does — info_text passes no path of its own.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "model-notes.json"
+            path.write_text(json.dumps({"Some-Dir": "DeepSeek R1 Architect — won the tournament."}))
+            original = m._LOCAL_NOTES_PATH
+            m._LOCAL_NOTES_PATH = path
+            self.addCleanup(setattr, m, "_LOCAL_NOTES_PATH", original)
+            lane = self._lane("Some-Dir", alias="deepseek-r1-architect")
+            text = lane.info_text("deepseek-r1-architect")
+        self.assertFalse(text.splitlines()[-1].startswith("DeepSeek R1 Architect"), text)
+
+
+class RecheckActionTests(unittest.TestCase):
+    """R5 "Re-check reachability" (waypoint free-agents-left-in-mutant): the action shipped
+    DEAD inside its own feature commit cbe18720 — an `if False:  # MUTANT: guard removed`
+    guard plus an undefined `model` name in the callback (F821). These tests pin the
+    visibility predicate (only a marked, selected row offers the key) and the callback
+    target (the SELECTED alias), so neither half can regress silently again."""
+
+    MARKS = {"nvidia-b": "unreachable"}
+
+    def _remote(self, selected):
+        r = m.RemoteScreen(m.Settings(), remote_agents())
+        r.accordion.selected_id = selected
+        return r
+
+    def test_recheck_row_shown_when_the_selected_row_is_marked(self):
+        with mock.patch.object(m, "_unreachable_marks", return_value=self.MARKS):
+            rows = [a for a in self._remote("nvidia-b").actions() if a.key == "r"]
+        self.assertEqual(len(rows), 1, "a marked selected row must offer the re-check key")
+        self.assertIn("Re-check reachability", rows[0].label)
+
+    def test_recheck_row_hidden_when_selection_is_not_marked(self):
+        with mock.patch.object(m, "_unreachable_marks", return_value=self.MARKS):
+            rows = [a for a in self._remote("nvidia-a").actions() if a.key == "r"]
+        self.assertEqual(rows, [], "the re-check row must only appear for a marked selection")
+
+    def test_recheck_callback_targets_the_selected_alias(self):
+        # The shipped residue referenced an undefined `model` (F821) — this catches any
+        # callback that does not target the selected row's alias.
+        calls = []
+        with mock.patch.object(m, "_unreachable_marks", return_value=self.MARKS), \
+             mock.patch.object(m.RemoteScreen, "_trigger_recheck",
+                               side_effect=calls.append):
+            remote = self._remote("nvidia-b")
+            rows = [a for a in remote.actions() if a.key == "r"]
+            self.assertEqual(len(rows), 1, "callback test needs the row to exist")
+            rows[0].run()  # inside the patch: the real _trigger_recheck is still broken (R5 half-built)
+        self.assertEqual(calls, ["nvidia-b"],
+                         "the re-check action must re-probe the SELECTED model's alias")
 
 
