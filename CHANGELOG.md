@@ -29,7 +29,8 @@
 
 ### Fixed — csl Home: the OOM escalation row is reachable at zero orphans
 
-- `6370ec29` (folded in from `fix/csl-evict-escalation-reach`): the orphan row greys out
+- `6370ec29` (authored for `fix/csl-evict-escalation-reach`; already carried by v0.99.1's
+  fallback route — this release's fold-in merge was content-neutral): the orphan row greys out
   at zero orphaned servers and the escalation row only appeared after it had run once —
   under memory pressure with no orphans there was no way to reach
   "Free more RAM / EMERGENCY — stop 1 server" at all. The escalation row now appears
