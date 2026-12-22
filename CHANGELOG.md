@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **`bin/fa-which-model.sh <port>` — one command asks a session proxy what actually served.**
+  Waypoint `nvidia-mistral-large4-is-eol` Action 2: a session launched on a retired alias is
+  silently served by the fallback chain, and the serving model can change between turns — the
+  /v1/messages response's `.model` field proves what served where the fallback chain only
+  predicts. Reads the master key from `proxy-<port>.yaml` into a variable and never echoes it
+  (tests assert both); `--json` for the envelope; `LA_FA_TIMEOUT` for slow lanes (the GLM
+  lane's door charge + 429 cooling outran the first hardcoded 120 s); rc-differentiated
+  errors (timed out / nothing listening / curl failure / unparsable). Mutation-proven red.
+
+### Fixed
+- **A retirement note can no longer advise another retired alias from the registry source.**
+  The 0.91.1 advice fix (1046e3b3) patched only `config/broken-nvidia-models.json`; the same
+  "Use nvidia-mistral-large4" sentence survived in the `remote-registry.yaml` glm53-full note
+  and propagated to the generated `remote-agents.sh`. `test_broken_list_advice` now scans the
+  registry source too (the generated artifacts inherit its notes), mutation-proven; the stale
+  "Mistral Large 4 leads the visible order" roster comment is corrected.
+
 ## [0.98.0] — 2026-12-21 — csl Home infobox + F5 nvcc probe
 
 ### Added
