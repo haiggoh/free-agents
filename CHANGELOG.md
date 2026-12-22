@@ -7,7 +7,9 @@
   now, and instructs the model to re-derive the remaining budget against any deadline before
   building at the old plan's scale. Measured 2026-12-21 (arm A, 2 h box): the 1200 s cut
   silently consumed ~50 min and the recovery prompt's "continue from where it stopped" read as
-  the pre-cut plan's pace — the main deliverable never fit again (observation 334).
+  the pre-cut plan's pace — the main deliverable never fit again (observation 334). A note
+  with an absent or malformed "at" is dropped quietly (the old stale-note semantics), never
+  a crash (review glm/O-5b-midstream F2).
 
 ## [0.98.0] — 2026-12-21 — csl Home infobox + F5 nvcc probe
 

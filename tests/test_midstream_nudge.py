@@ -63,6 +63,22 @@ class MidstreamNudgeTests(unittest.TestCase):
         self.assertIn("re-derive the remaining budget", out["reason"])
         self.assertRegex(out["reason"], r"stream died at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC")
         self.assertRegex(out["reason"], r"it is now \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC")
+
+    def test_malformed_at_is_dropped_quietly_never_crashes(self):
+        # Review F2 (glm/O-5b-midstream): a note whose "at" is null or non-numeric must be
+        # dropped quietly (old stale-note semantics), never raise — a raised hook prints no
+        # block JSON and the auto-resume never happens.
+        for bad in (None, "2026-12-21T10:00:00Z", "not-a-number"):
+            (self.rundir / f"proxy-{PORT}.midstream.json").write_text(json.dumps(
+                {"at": bad, "reason": "Timeout", "secs": 601, "agent": "[free-agents] cut."}))
+            env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_BASE_URL"}
+            env["LA_REMOTE_RUNDIR"] = str(self.rundir)
+            env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{PORT}"
+            r = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(
+                {"session_id": "s-bad", "hook_event_name": "Stop", "stop_hook_active": False}),
+                env=env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(r.returncode, 0, f"at={bad!r}: {r.stderr}")
+            self.assertEqual(r.stdout, "", f"at={bad!r}: {r.stdout}")
         self.assertFalse((self.rundir / f"proxy-{PORT}.midstream.json").exists(),
                          "the note is consumed once")
 

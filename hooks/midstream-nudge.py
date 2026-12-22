@@ -48,7 +48,11 @@ def main() -> int:
     except OSError:
         pass
     now = time.time()
-    if now - float(data.get("at", 0)) > FRESH_S:
+    try:
+        at = float(data.get("at"))
+    except (TypeError, ValueError):
+        at = None  # absent/malformed — old stale-note semantics: drop quietly, never crash
+    if at is None or now - at > FRESH_S:
         return 0
     yel, rst = "\x1b[33m", "\x1b[0m"
     head = (f"{yel}⚠️  [free-agents] the provider closed the last response mid-stream "
@@ -63,10 +67,11 @@ def main() -> int:
                                            f"already — reply \"continue\" to resume by hand.{rst}"}))
         return 0
     agent = str(data.get("agent", "")) or "[free-agents] the last response was cut mid-stream."
-    # 0.97.1: the cut can consume far more wall time than the turn suggests (measured: ~50 min of
-    # a 2 h box) — hand the model the clock so it re-derives the remaining budget before building.
+    # (observation 334): the cut can consume far more wall time than the turn suggests (measured:
+    # ~50 min of a 2 h box) — hand the model the clock so it re-derives the remaining budget
+    # before building at the old plan's scale.
     utc = time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(now))
-    cut = time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(float(data.get("at", now))))
+    cut = time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(at))
     print(json.dumps({"decision": "block",
                       "reason": (agent + f" The stream died at {cut}; it is now {utc} — the cut may "
                                  "have consumed more wall time than the turn suggests. FIRST "
