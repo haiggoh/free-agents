@@ -1,28 +1,108 @@
 # Changelog
 
-## [0.98.0] — 2026-12-21 — extensa review findings: pinned upstream clone, WSL Ubuntu/WSL2 gate
+## [Unreleased]
 
-### Fixed — the extensa engine can no longer be installed from a moved tag
+### Fixed
 
-- `install/managers/_cuda.py` verifies the clone's HEAD against a pinned commit
-  (`v0.7.0` -> `92f6e3e1`, read via ls-remote); a moved upstream tag now refuses loudly,
-  names both hashes, and cleans the target, instead of silently changing the binary
-  users run (the same class 0.86.3 closed for the llama.cpp manifest).
-### Fixed — the Task 7 WSL bootstrap refuses hosts it cannot serve
+- **csl Home: the OOM escalation row is reachable when there are no orphans.** The
+  "Clean up orphans" row greys out at zero orphaned servers, and the escalation row
+  ("Free more RAM — stop 1 server…") only appeared after that row had run once — with no
+  orphans, a user under memory pressure had no way to reach the emergency stop at all
+  (found by free-agents-38 during its 0.98.1 ship, 2026-12-22). The escalation row now
+  appears once the sweep has run, or immediately when the orphan count reads 0; an
+  unmeasured count (None) still hides it, and orphans-present still hides it
+  (harmless-first, unchanged).
 
-- `install/setup-wsl-cuda.ps1` gates on the default distro being Ubuntu and the kernel
-  being WSL2 before any mutation: the CUDA repo it adds is the wsl-ubuntu one, and WSL1
-  has no CUDA GPU support. Both gates are reads; refusals name the exact fix.
 
-### Changed — the one-line installer asks instead of refusing
+## [0.98.1] — 2026-12-22 — free-session-handover: launch --verify predicates assert growth, not existence
 
-- With `claude` missing on Linux/WSL2 the installer now offers to install it
-  (`claude.com/download` has no Linux answer; `apt-get install claude` does not exist):
-  the official native installer runs, lands `claude` in `~/.local/bin`, and the flow
-  continues — verified end to end by `tests/test_install_free_agents.sh` with a stubbed
-  installer and plugin cache. `python3` is offered the same way on the known
-  distributions. The README's install section now routes by platform and documents the
-  WSL2/Linux/CUDA story.
+### Docs
+
+- **`skills/free-session-handover/SKILL.md`: the sudo-in-terminal fallback recipe's `--verify`
+  no longer proves mere existence.** `grep -rlF $sid ~/.claude/sessions` passed when the
+  launcher had merely created a transcript — even if the session died seconds later at a trust
+  prompt (obs 0304's corpse-verify). The recipe now requires the matched file to exceed
+  4000 bytes, and step 3 names the existence-only trap plus the lane-verify-is-not-generation
+  gap (measured 2026-12-21: a catalog-listed free-tier model refused every real payload with a
+  402 too-large error while `--verify <alias>` passed).
+
+
+## [0.98.0] — 2026-12-21 — csl Home infobox + F5 nvcc probe
+
+### Added
+- **csl Home has a per-row infobox.** Hover (or arrow onto) any Home row and the info box —
+  which the lane screens have had since R5 — now explains what the row opens, what it costs
+  and what is protected. Home only needed to opt in plus an actions-row hop in the front end:
+  the keyboard branch there was a literal `pass`, and the hover path knew `#rows` only (empty
+  on Home), so an actions hover always fell back to the screen header. The router is gated on
+  `HOME_ROW_INFO` so the lane screens' model-id `info_text` contract is untouched (13 lane
+  Pilot tests still green).
+- **The orphan row names its domain.** "Clean up orphans" (0.92.2) became "Active local model
+  servers: Clean up orphans — stop idle ones" — the row says what it acts on before what it
+  does (user 2026-12-21).
+
+### Fixed
+- **F5: the WSL CUDA bootstrap no longer re-downloads the toolkit on every re-run, and the
+  receipt no longer says MISSING-INSIDE-WSL after a successful install.** `nvcc` lands in
+  `/usr/local/cuda-13.0/bin/`, which the non-login PATH a bare `wsl -- bash -c` gets never
+  includes; the probe now resolves nvcc by PATH first and by the toolkit's standard install
+  location second, the version display and receipt use the resolved path, and when nvcc was
+  found off-PATH the script prints NVIDIA's post-install PATH hint for interactive builds.
+  Also null-safe: a `wsl` call returning nothing crashed the receipt under
+  `$ErrorActionPreference = "Stop"` (latent in the old code too). Mutation-checked both ways.
+- **`tests/live_proxy/test_stream_timeout.py` joins `load_sensitive`.** Every test drives real
+  LiteLLM proxies (cold starts measured 5.6–63 s shared-box) against wall-clock asserts
+  (client timeouts 40–60 s, cooldown queues, `elapsed < 30`); under ~20 concurrent sessions a
+  proxy start alone can eat the client's budget, so the pre-flight gate flaked on
+  `test_time_queued_in_the_limiter...` while the same test passed serially on the same box
+  minutes later. Mechanism sound, timing flaky — the repo gate and pre-flight both deselect
+  the marker; full-suite runs keep it. Same treatment as the takeover-hold family.
+
+## [0.97.1] — 2026-12-22 — ack-on-supersede: lineage deltas acked when a successor is superseded
+
+> Renumbered four times for version races: peers shipped v0.94.0, v0.96.0, v0.96.1 and v0.97.0
+> while this release sat in its gates and rebases, so it takes the next free number past v0.97.0.
+> Content unchanged apart from the number.
+
+### Fixed
+
+## [0.97.0] — 2026-12-21 — proxy: the 1.114.0 zero-content bridge is survived, not relayed
+
+> Renumbered twice for version races: v0.96.0 (serve=prism + race-reap) landed while this
+> branch sat in its gates, after v0.93.0/v0.94.0 — this release takes the next minor for
+> headroom, same precedent as the 0.96.0 note.
+
+### Fixed
+- proxy: a complete-looking EMPTY message from the 1.114.0 /v1/messages bridge is now
+  HELD, never delivered. Every event is held until the stream is alive; an empty end
+  surfaces the retriable 529 with nothing delivered, and the client's own retry — through
+  the router — is the re-drive. The planned in-process re-drive was withdrawn before
+  shipping: litellm.anthropic_messages called from the hook is the bare SDK, not the
+  router, so a spoofed claude-* model resolved to Anthropic with the proxy's AMBIENT
+  credentials (AuthenticationError with no key, a billed call with any key; measured on
+  1.114.2).
+- proxy: keep-alives are judged by the whole-frame rule copied from LiteLLM's
+  is_anthropic_ping_chunk: a bare `event: ping` frame (no data line) still keeps wire
+  activity during a slow first token, while a ping coalesced with another event — or a
+  text delta whose text reads "ping" — never jumps the held skeleton (the byte-substring
+  check forwarded that delta ahead of message_start; caught in the 0.92.1 review).
+
+### Tests
+- tests: the zero-content suite pins the contract by outcome (10 checks): held events
+  flush in order, the retriable 529 floor with nothing delivered, the bare SDK never
+  called (a tripwire patch in every drain), 429 + Retry-After preserved, malformed
+  streams surface their error. Mutation receipts: six mutants, all RED by assertion —
+  bytes-ping rule, historical substring predicate, hold removal, flush trigger, 529
+  floor, 429 construction; the malformed-path mutant M7 aborted on its anchor guard and
+  is covered by the suite's RuntimeError assertion instead.
+- tests: the two registry-driven guards that flaked in the ship gate under -n 12 with ~30
+  sessions live (the EOL-alias swap refusal; the broken-models visibility of the retired
+  Le Chonk row) join `load_sensitive` — both green serially on this branch and on clean
+  main, so this is gate load, not a code regression. They keep running in serial and
+  manual suites (the swap module carries the file-level mark, house pattern
+  test_remote_session.py; the shell suite joins HEAVY_SUITES).
+
+
 ## [0.96.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
 
 ### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect

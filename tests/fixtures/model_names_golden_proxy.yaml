@@ -38,13 +38,15 @@ model_list:
       stream_timeout: 1200
   - model_name: "la-fallback-2"
     litellm_params:
-      model: nvidia_nim/stepfun-ai/step-5-preview
+      model: nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b
       api_key: os.environ/NVIDIA_API_KEY
+      chat_template_kwargs:
+        enable_thinking: true
       num_retries: 1
       stream_timeout: 1200
   - model_name: "la-fallback-3"
     litellm_params:
-      model: nvidia_nim/qwen/qwen4-35b-a3b
+      model: nvidia_nim/stepfun-ai/step-5-preview
       api_key: os.environ/NVIDIA_API_KEY
       num_retries: 1
       stream_timeout: 1200

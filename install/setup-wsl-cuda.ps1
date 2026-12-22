@@ -92,8 +92,12 @@ if ($kernel -notmatch 'WSL2') { Fail "WSL kernel '$kernel' is not WSL2 (WSL1 has
 Say "distro/kernel: $distro on $kernel"
 
 # 3. CUDA toolkit inside WSL
-$hasNvcc = (WslBash 'command -v nvcc >/dev/null 2>&1 && echo yes || echo no')
-if ("$hasNvcc".Trim() -ne "yes") {
+# F5: a bare `wsl -- bash -c` gets a non-login PATH that lacks /usr/local/cuda/bin, so resolve
+# nvcc by PATH first and by the toolkit's standard install location second — otherwise every
+# re-run re-downloads the multi-GB toolkit and the receipt says MISSING-INSIDE-WSL.
+$nvccOut = (WslBash 'command -v nvcc 2>/dev/null || ls /usr/local/cuda*/bin/nvcc 2>/dev/null | head -1')
+$nvccPath = "$nvccOut".Trim()
+if (-not $nvccPath) {
     # NVIDIA's documented route: their cuda-keyring .deb installs the signing key AND the apt source.
     # The repo index lives under /x86_64/ (the bare wsl-ubuntu root and its /keyring path do not work).
     $steps = @(
@@ -106,7 +110,11 @@ if ("$hasNvcc".Trim() -ne "yes") {
         Say "nvcc missing inside WSL — installing the CUDA toolkit ($CudaPackage, NVIDIA WSL repo)"
         foreach ($s in $steps) { wsl -u root -- bash -c $s; if ($LASTEXITCODE -ne 0) { Fail "CUDA install step failed (exit $LASTEXITCODE): $s`nIf '$CudaPackage' does not exist in NVIDIA's WSL repo, pass -CudaPackage cuda-toolkit-<major>-<minor> for one that does" } }
     }
-} else { Say "CUDA toolkit already present inside WSL: $((WslBash 'nvcc --version | tail -1').Trim())" }
+} else {
+    $nvccVersion = (WslBash "$nvccPath --version 2>/dev/null | tail -1")
+    Say "CUDA toolkit already present inside WSL: $("$nvccVersion".Trim())"
+    if ($nvccPath -like '/usr/local/*') { Say 'nvcc sits outside the default PATH here — for interactive builds add "export PATH=/usr/local/cuda/bin:$PATH" to ~/.bashrc (NVIDIA''s post-install note)' }
+}
 
 # 4. build prerequisites inside WSL
 $missing = @(WslBash 'for p in ninja-build g++ pkg-config liburing-dev libpcre2-dev git; do dpkg -s $p >/dev/null 2>&1 || echo $p; done') | Where-Object { $_.Trim() }
@@ -123,7 +131,8 @@ if ($missing.Count -gt 0) {
 # 5. receipt — the lines Task 7 Step 0 quotes
 Say "---- receipt (quote these) ----"
 Say "GPU/driver: $driverLine"
-Say "nvcc: $((WslBash 'nvcc --version 2>/dev/null | grep release || echo MISSING-INSIDE-WSL').Trim())"
+$nvccReceipt = (WslBash "$nvccPath --version 2>/dev/null | grep release || echo MISSING-INSIDE-WSL")
+Say "nvcc: $("$nvccReceipt".Trim())"
 Say "prereqs: $((WslBash 'for p in ninja-build g++ pkg-config liburing-dev libpcre2-dev git; do dpkg -s $p >/dev/null 2>&1 && printf "%s " $p; done; echo').Trim())"
 Say "---- next ----"
 Say "clone the repo inside WSL and follow docs/measurements/extensa-task7-runbook.md from Step 1:"
