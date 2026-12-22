@@ -1,5 +1,7 @@
 # Changelog
 
+## [0.99.0] — 2026-12-22 — the serve=prism lane + the race-reap guard + the Bonsai acquisitions (the stalled claim, landed)
+
 ## [0.98.0] — 2026-12-21 — csl Home infobox + F5 nvcc probe
 
 ### Added
@@ -123,8 +125,6 @@
 - Tests: 17 prism checks (the vocabulary pin, the hotswap branch, the sha-before-unpack
   transport seam, the candidate/approved selection, the extraction quirks) + the race-reap
   planted positive (a module-level slow-exit child).
-
-## [Unreleased]
 
 ## [0.94.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
 
