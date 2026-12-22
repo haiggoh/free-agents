@@ -612,15 +612,27 @@ def test_tmpdir_rule_survives_an_unset_tmpdir(tmp_path, monkeypatch):
     if not _shutil.which("getconf"):
         import pytest
         pytest.skip("no getconf (not macOS)")
-    proj = tmp_path / "p"
-    proj.mkdir()
-    pl = payload()
-    pl["cwd"] = str(proj)
-    env = base_env(tmp_path)
-    monkeypatch.delenv("TMPDIR", raising=False)
-    monkeypatch.setattr(_tempfile, "tempdir", None)
-    run_hook(pl, env, monkeypatch)
-    assert packages(tmp_path) == []
+    # Build the probe project under the PER-USER temp root explicitly: pytest's tmp_path
+    # follows the AMBIENT TMPDIR, so in a scrubbed environment (env -i) it lands in /tmp,
+    # which the rule must NOT treat as throwaway — the premise, not the rule, broke.
+    user_tmp = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True,
+                              text=True, timeout=5).stdout.strip()
+    assert user_tmp, "getconf returned no per-user temp dir"
+    proj = Path(user_tmp) / f"fa-bwc-unset-tmpdir-{os.getpid()}"
+    proj.mkdir(parents=True, exist_ok=True)
+    try:
+        pl = payload()
+        pl["cwd"] = str(proj)
+        env = base_env(tmp_path)
+        monkeypatch.delenv("TMPDIR", raising=False)
+        monkeypatch.setattr(_tempfile, "tempdir", None)
+        run_hook(pl, env, monkeypatch)
+        assert packages(tmp_path) == []
+    finally:
+        try:
+            proj.rmdir()
+        except OSError:
+            pass
 
 
 def test_tmpdir_rule_resolves_var_symlink(tmp_path, monkeypatch):
