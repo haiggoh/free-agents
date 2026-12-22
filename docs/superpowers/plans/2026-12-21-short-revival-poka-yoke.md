@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task (native execution is the standing decision, 2026-11-05 — never offer the subagent-driven alternative). Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** draft
+**Status:** in-progress
 > **Lasting Plans:** when every task below is done, set the Status line to `completed` by running `lasting-plans complete "<this file>"` as the closing step.
 
 **Goal:** An off-journal stand-down order between takeover lineage members can no longer silently strip the driver role: the successor is armed via its lineage inbox (B), and the message attempt is journaled (A).
