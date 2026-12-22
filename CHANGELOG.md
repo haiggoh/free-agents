@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.101.0] — 2026-12-22 — free takeovers open in the free Herdr space
+
+### Added — the takeover launch path picks the Herdr space
+
+- **Free-session takeovers now pass `--space free` to the vendored spawn kit, so they group in
+  their own `free` Herdr workspace; keyswitched (paid) launches stay in the source's space,
+  untouched.** `_open_terminal_window` gained `space_name`; only the free path (the auto/handover
+  route) sets it. Proven on live state before shipping: a real `hc run --label herdr.space=free`
+  created the `free` workspace in Herdr's own `view.json` (and the terminal record carries the
+  labels), probe removed after. Guarded by `tests/test_takeover_spawn_space.py` (recorder-stub
+  kit; free must pass the flag, paid must not; both mutation directions drilled) and
+  `test_herdr_source_opens_a_herdr_tab` parametrized to the spec (switch → inherits the source's
+  space, handover → `free`). Kit side: run-to-completion's spawn kit, already vendored in 0.97.0.
+- **`remote-session.sh` refuses a retired (410 EOL) alias on the launch path** (rides this
+  release, merged from `fix/retired-alias-launch-refusal` 63d51e5b per the coordinator): the
+  retirement ADDENDUM is now enforced at the choke point instead of only in the roster docs —
+  a session launched through a dead alias fails loudly naming the alias, never falls through to
+  a silent route change. TDD'd with a live-alias control; tests in
+  `tests/test_glm53_retired_0493.py` (load_sensitive — run that file serially before roster or
+  launcher changes).
+
 ## [0.100.0] — 2026-12-22 — extensa review findings: pinned upstream clone, WSL gates, interactive installer
 
 ### Fixed — the extensa engine can no longer be installed from a moved tag
