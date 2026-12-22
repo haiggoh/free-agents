@@ -1,5 +1,26 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **The 2026-12-21 proxy-band outage class is now auditable and rescuable.** Every kill and
+  record-clear site (exit-trap, orphan sweep, explicit stop, alloc reclaim) appends a dated
+  tombstone line to `$RUNDIR/stops.log` — stop output used to die with the session, leaving
+  15 dead band proxies and 9 stranded ECONNREFUSED sessions with no trace anywhere.
+- **A failed `ps` read is a blind spot, never an absence.** `_port_attached` and
+  `_owner_alive` treat an unreadable `ps` (load, sandbox) as "assume attached / alive": the
+  allocator's reclaim must never act on a blind read, and `_is_our_proxy`'s rc 2 (pid runs,
+  ps unreadable) no longer clears a live proxy's pid record — the blind read that
+  manufactured the pidless corpses of that outage.
+- **`--stop <port>` reaches a listening proxy whose pidfile a prior kill removed** (kept
+  without `--force`, stopped with it after a cmdline identity check) — the state that left
+  orphan 4155 unstoppable for hours. The pidless rescue takes the pid whose command line is
+  ours from `lsof -sTCP:LISTEN`, not `head -1` of a list that also holds client sockets.
+- **The test function extractors fail loudly** when an extracted body calls an in-script
+  helper that was not extracted — the harness defect that made the zombie/pid-reuse guard
+  compare empty == empty since 0.88.2 (production was unaffected by that part); the check
+  immediately found three more silently missing helpers in the queue-wait tests.
+
 ## [0.100.0] — 2026-12-22 — extensa review findings: pinned upstream clone, WSL gates, interactive installer
 
 ### Fixed — the extensa engine can no longer be installed from a moved tag
@@ -36,8 +57,6 @@
   "Free more RAM / EMERGENCY — stop 1 server" at all. The escalation row now appears
   once the sweep has run, or immediately when the orphan count reads 0; the
   harmless-first ladder is unchanged (found by free-agents-38 during its 0.98.1 ship).
-
-## [Unreleased]
 
 ## [0.99.1] — 2026-12-22 — Task 7 in one script + the evict-escalation hotfix (Linux/WSL2)
 
