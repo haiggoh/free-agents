@@ -64,9 +64,13 @@ log "== extensa setup $(date -u +%FT%TZ)  dry-run=$DRY"
 log "== 1. GPU"
 if command -v nvidia-smi >/dev/null 2>&1; then
   nvidia-smi 2>&1 | tee -a "$RECEIPT" >/dev/null
-  CAP=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d ' ')
-  log "GPU: $(nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader 2>/dev/null | head -1)  compute_cap=$CAP"
-  [ -n "$CAP" ] || fail "nvidia-smi sees no GPU — check the Windows driver and 'wsl --update'"
+  cap_probe=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>&1 | head -1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  case $cap_probe in
+    ''|*[!0-9.]*) CAP=; CAP_ERR=$cap_probe ;;   # empty, or an error line — not a version
+    *) CAP=$cap_probe ;;
+  esac
+  log "GPU: $(nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader 2>/dev/null | head -1)  compute_cap=${CAP:-<query failed>}"
+  [ -n "$CAP" ] || fail "nvidia-smi did not report a compute cap${CAP_ERR:+ — it said: \"$CAP_ERR\"} — check the Windows driver and 'wsl --update'"
 else
   # --dry-run must plan on any host; a real run without nvidia-smi still refuses.
   [ "$DRY" = 1 ] && log "  [dry-run] nvidia-smi not found on this host; GPU checks skipped"

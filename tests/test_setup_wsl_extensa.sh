@@ -19,7 +19,7 @@ for t in sudo wget dpkg apt-get git curl; do
   stub "$t" "$body" "$S/stub/$t"
 done
 stub uname 'echo "${FAKE_UNAME:-Linux}"' "$S/stub/uname"
-stub nvidia-smi 'case "$*" in *compute_cap*) echo "${FAKE_CAP:-12.0}";; *name,memory*) echo "RTX 5070 Laptop, 8151 MiB, 620.85";; *) echo "NVIDIA-SMI fake";; esac' "$S/stub/nvidia-smi"
+stub nvidia-smi 'case "$*" in *compute_cap*) if [ -n "${FAKE_CAP_ERR:-}" ]; then echo "$FAKE_CAP_ERR" >&2; else echo "${FAKE_CAP:-12.0}"; fi;; *name,memory*) echo "RTX 5070 Laptop, 8151 MiB, 620.85";; *) echo "NVIDIA-SMI fake";; esac' "$S/stub/nvidia-smi"
 stub install-backend.sh '' "$S/repo/install/install-backend.sh"
 stub download-models.sh '' "$S/repo/install/download-models.sh"
 stub hotswap 'echo SUCCESS_PORT=1; echo DISPATCH_MODEL=fake-id' "$S/repo/bin/local-llm-hotswap.sh"
@@ -99,6 +99,11 @@ out=$(ARGS=--dry-run run 2>&1); rc=$?
 [ "$rc" -eq 0 ] && grep -q 'GPU checks skipped' <<<"$out" \
   && ok "--dry-run without nvidia-smi still plans (GPU checks skipped)" || bad "no-nvidia-smi dry-run rc=$rc: $(tail -2 <<<"$out")"
 mv "$S/nvidia-smi.bak" "$S/stub/nvidia-smi"
+
+out=$(ARGS='' run FAKE_CAP_ERR='NVIDIA-SMI has failed because it could not communicate with the driver' 2>&1); rc=$?
+[ "$rc" -eq 1 ] && grep -q 'could not communicate' <<<"$out" \
+  && ok "a failed compute_cap query reports the probe's real error, not bare no-GPU" \
+  || bad "cap-error reporting rc=$rc: $(tail -2 <<<"$out")"
 
 rm -f "$S/repo/install/install-backend.sh"
 out=$( cd "$S/home" && ARGS=--dry-run run FA_SETUP_CHECKOUT="$S/no-repo" 2>&1 ); rc=$?
