@@ -20,6 +20,16 @@
   helper that was not extracted — the harness defect that made the zombie/pid-reuse guard
   compare empty == empty since 0.88.2 (production was unaffected by that part); the check
   immediately found three more silently missing helpers in the queue-wait tests.
+- **The budget-wall tmpdir test is hermetic under `env -i`.** It built its throwaway project
+  under pytest's tmp_path, which with TMPDIR unset resolves to /tmp — a root the throwaway
+  rule deliberately never uses — so a gate running `env -i` classified a probe project as a
+  real session and wrote it a takeover package. The project now lives under getconf's
+  per-user temp dir, where launchd's world actually puts it; the hook itself was right.
+- **`remote-session.sh --dry-run` survives the stock bash 3.2.** Expanding the empty
+  `MCP_FLAG` / `EXTRA_BT_FLAGS` arrays as `"${ARR[@]}"` aborted with "unbound variable"
+  under macOS `/bin/bash` with `set -u` — every launch died for anyone whose PATH picks the
+  stock bash. Both use the file's own `${ARR[@]+"${ARR[@]}"}` guard idiom now (the
+  `FALLBACK_NAMES` call was already guarded by a count check).
 ## [0.98.0] — 2026-12-21 — csl Home infobox + F5 nvcc probe
 
 ### Added
