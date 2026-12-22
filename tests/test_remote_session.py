@@ -1052,6 +1052,36 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertIsNone(p.poll(), 'a blind read must not kill')
         self.assertIn('4158', r.stdout + r.stderr, 'say why the proxy was kept')
 
+    def test_exit_trap_keeps_the_records_on_a_blind_read(self):
+        """2026-12-22 (coordinator, verified at 4e573da5): stop_one_proxy gated the KILL on
+        _is_our_proxy but ran _tombstone + the record removal UNCONDITIONALLY — on a blind
+        read (rc 2: pid alive, ps unreadable) the exit trap deleted the records of a proxy
+        that may still run, the exact pidless corpse e84856b8 meant to prevent (its commit
+        message's claim that the exit-trap caller 'already acts only on rc 0' was wrong).
+        rc 2 keeps the records and says why; rc 1 still clears."""
+        rundir = self.root / 'local-agents-remote'
+        rundir.mkdir(exist_ok=True)
+        p = self._fake_litellm(rundir, 4162)
+        start = subprocess.run(['bash', '-c', 'source "$1"; _proc_start "$2"', 'x',
+                                str(self.root / 'bin/library.sh'), str(p.pid)],
+                               env=self.env, text=True, capture_output=True).stdout.strip()
+        self.assertTrue(start, 'precondition: the real ps reads a start time')
+        self.stub('ps', '#!/bin/sh\ncase "$*" in *lstart*|*command=*) exit 1;; esac\nexec /bin/ps "$@"\n')
+        r = subprocess.run(['bash', '-c',
+                            'source "$1"; echo "$$ $(_proc_start $$)" > "$2/proxy-4162.owner"; '
+                            'stop_one_proxy 4162',
+                            'x', str(self.root / 'bin/library.sh'), str(rundir)],
+                           env=self.env, text=True, capture_output=True)
+        self.assertTrue((rundir / 'proxy-4162.pid').exists(),
+                        f'a blind read must not clear the pid record\nrc={r.returncode} '
+                        f'dir={sorted(x.name for x in rundir.iterdir())}\n'
+                        f'stdout={r.stdout!r}\nstderr={r.stderr[-1500:]!r}')
+        self.assertIsNone(p.poll(), 'a blind read must not kill')
+        self.assertNotIn('exit-trap', (rundir / 'stops.log').read_text()
+                         if (rundir / 'stops.log').exists() else '',
+                         'no tombstone for a proxy whose state is unknown')
+        self.assertIn('blind', r.stdout + r.stderr, 'say why the records were kept')
+
     def test_port_attached_ignores_a_claude_pid_that_already_exited(self):
         """2026-12-22 review F1: a claude pid listed by pgrep that exits before its ps read is
         GONE, not a blind spot; counting it as attached made a dead proxy's port unreclaimable."""

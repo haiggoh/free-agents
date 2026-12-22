@@ -1070,7 +1070,16 @@ stop_one_proxy() { # stop_one_proxy <port> — the EXIT-trap teardown: only the 
     fi
     pf="$RUNDIR/proxy-$port.pid"
     pid="$(awk '{print $1}' "$pf" 2>/dev/null)"
-    if _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port"; then
+    local ident_rc=0
+    _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port" || ident_rc=$?
+    if [[ $ident_rc -eq 2 ]]; then
+        # 2026-12-22 review: a blind read (pid alive, ps unreadable) is UNKNOWN — deleting the
+        # records here manufactured the pidless corpses of the 2026-12-21 outage. Keep them;
+        # the next stop attempt (or the pidless rescue) re-decides with a readable ps.
+        echo "   proxy    : left running on port $port — the process read was blind (rc 2, pid $pid); records kept"
+        return 0
+    fi
+    if [[ $ident_rc -eq 0 ]]; then
         kill "$pid" 2>/dev/null && echo "   proxy    : stopped (pid $pid, port $port)"
     fi
     _tombstone "$port" "exit-trap"
