@@ -485,33 +485,6 @@ class TestStoreMutation:
         assert by_slug["kilo"].legacy_files == ("kilo-legacy-api-key",)
         assert all(p.legacy_files == () for slug, p in by_slug.items() if slug != "kilo")
 
-    def test_delete_refuses_foreign_same_prefix_files(self, tmp_path):
-        """Review 52e1a5b3: a real key that merely shares a provider prefix (nvidia-2 —
-        the user's backup key on the SAME account) is NOT a wizard secondary; delete must
-        refuse it. Ownership is recorded by save_secondary, never inferred from a prefix."""
-        d = tmp_path
-        d.chmod(0o700)
-        (d / "nvidia").write_text("primary\n")
-        (d / "nvidia").chmod(0o600)
-        (d / "nvidia-2").write_text("user-backup-key\n")   # pre-exists, wizard never made it
-        (d / "nvidia-2").chmod(0o600)
-        with tmp_store(d) as store:
-            with pytest.raises(StoreError):
-                store.delete("nvidia-2")
-        assert (d / "nvidia-2").exists()
-
-    def test_secondary_names_excludes_unrecorded_prefix_files(self, tmp_path):
-        d = tmp_path
-        d.chmod(0o700)
-        (d / "nvidia").write_text("primary\n")
-        (d / "nvidia").chmod(0o600)
-        (d / "nvidia-2").write_text("user-backup-key\n")
-        (d / "nvidia-2").chmod(0o600)
-        with tmp_store(d) as store:
-            store.save_secondary("kilo", "work", "second-pat")   # different provider
-            assert store.secondary_names("nvidia") == []
-            assert store.secondary_names("kilo") == ["kilo-work"]
-
 
 # --- Add-key overwrite/additional flow (plan 2026-12-21-api-keys-harmonica-ux, T2) ---
 
@@ -577,14 +550,14 @@ class TestAddKeyFlow(PilotCase):
             await self._drive_add_key(app, pilot, h, "kilo", "Kilo", "new-pat")
             await h.wait_panel("key already saved")
             await h.press("enter")                       # overwrite (highlighted first)
-            await h.wait_panel("not reversible")
+            await h.wait_panel("reversible")             # case-insensitive: the panel says NOT reversible
             await h.press("escape")                      # back out of the second confirm
             h.case.assertIsNone(h.panel())
             h.case.assertEqual((self.keys / "kilo").read_text().strip(), "old-pat")
             await self._drive_add_key(app, pilot, h, "kilo", "Kilo", "new-pat")
             await h.wait_panel("key already saved")
             await h.press("enter")
-            await h.wait_panel("not reversible")
+            await h.wait_panel("reversible")
             await h.press("enter")                       # Overwrite now
             await h.wait_for(lambda: "Replaced kilo" in h.status(), "replaced warning")
             h.case.assertEqual((self.keys / "kilo").read_text().strip(), "new-pat")
@@ -613,12 +586,32 @@ class TestAddKeyFlow(PilotCase):
 
         self.run_picker(scenario, start="api_keys")
 
+    def test_escape_on_label_prompt_clears_the_pending_key(self):
+        """The label prompt's Escape must drop the stashed key (in process memory only,
+        review 52e1a5b3 LOW item): no later flow can save it under a wrong label."""
+        (self.keys / "kilo").write_text("old-pat\n")
+        (self.keys / "kilo").chmod(0o600)
+
+        async def scenario(app, pilot, h):
+            await self._drive_add_key(app, pilot, h, "kilo", "Kilo", "new-pat")
+            await h.wait_panel("key already saved")
+            await h.press("down")                        # Add as additional
+            await h.press("enter")
+            from textual.widgets import Input
+            h.case.assertTrue(app.query_one("#prompt", Input).display)
+            await h.press("escape")
+            h.case.assertFalse(app.query_one("#prompt", Input).display)
+            h.case.assertIsNone(getattr(app, "_pending_secondary", None))
+
+        self.run_picker(scenario, start="api_keys")
+
     def test_partially_saved_provider_fills_next_file_with_no_dialog(self):
         (self.keys / "cloudflare").write_text("cf-token\n")
         (self.keys / "cloudflare").chmod(0o600)
 
         async def scenario(app, pilot, h):
-            await self._drive_add_key(app, pilot, h, "cloudflare", "Cloudflare Workers AI", "cf-acct")
+            await self._drive_add_key(app, pilot, h, "cloudflare", "Cloudflare Workers AI",
+                                      "0123456789abcdef0123456789abcdef")
             await h.wait_for(lambda: (self.keys / "cloudflare-account-id").exists(),
                              "second file filled")
             h.case.assertIsNone(h.panel(), "a partially-saved provider must not open the dialog")

@@ -2956,6 +2956,7 @@ class Picker(PointerShapeMixin, App):
         if prompt.display:
             if event.key == "escape":
                 self._close_prompt()
+                self._pending_secondary = None   # the pasted key dies with a cancelled flow
                 event.stop()
             return
         key = event.key
@@ -3602,11 +3603,13 @@ class Picker(PointerShapeMixin, App):
                         choices = [("cancel", "Cancel")]
                         detail += ("\n\nA protected file (wrong mode/owner, symlink) cannot "
                                    "be overwritten or replaced from here.")
+                        # the question must not offer what the choices do not
+                        q = f"{provider_obj.name}: key already saved"
                     else:
                         choices = [("overwrite", "Overwrite (double-confirm; not reversible)"),
                                    ("additional", "Add as additional key (old key stays primary)"),
                                    ("cancel", "Cancel")]
-                    q = f"{provider_obj.name}: key already saved — overwrite, add as additional, or cancel?"
+                        q = f"{provider_obj.name}: key already saved — overwrite, add as additional, or cancel?"
                     self.push_screen(ConfirmPanel(q, detail, choices),
                                      lambda ans, s=provider_obj.slug, n=provider_obj.name,
                                      k=key, p=protected: self._on_add_key_choice(s, n, k, ans, p))
@@ -3643,19 +3646,6 @@ class Picker(PointerShapeMixin, App):
 
     def _on_add_key_choice(self, slug, name, key, ans, protected):
         """Continuation of the overwrite/additional/cancel dialog (Escape = safe: nothing)."""
-        with open("/tmp/t2-debug.log", "a") as _f:   # DEBUG(t2): callback boundary evidence
-            _f.write(f"choice-callback ans={ans!r} protected={protected!r}\n")
-        with open("/tmp/t2-debug.log", "a") as _f:   # DEBUG(t2): callback boundary evidence
-            _f.write(f"choice-callback ans={ans!r} protected={protected!r}\n")
-        try:
-            return self._on_add_key_choice_inner(slug, name, key, ans, protected)
-        except Exception as _exc:                        # DEBUG(t2): capture the swallowed error
-            with open("/tmp/t2-debug.log", "a") as _f:
-                import traceback as _tb
-                _f.write("CALLBACK CRASH: " + repr(_exc) + "\n" + _tb.format_exc() + "\n")
-            raise
-
-    def _on_add_key_choice_inner(self, slug, name, key, ans, protected):
         self.query_one("#rows", OptionList).focus()
         if not ans or ans[0] == "cancel":
             self.state_warnings.append(f"{name}: kept the saved key")
@@ -3672,12 +3662,14 @@ class Picker(PointerShapeMixin, App):
                 self.state_warnings.append("Could not load install/setup-api-keys.py")
                 self.render_model()
                 return
-            self.push_screen(ConfirmPanel(
+            second = ConfirmPanel(
                 f"{name}: overwrite {target}?",
                 f"This is NOT reversible: the current {target} content is replaced by the "
                 "newly pasted key. The wizard path (save_new) never replaces.",
-                [("confirm", "Overwrite now"), ("cancel", "Cancel")]),
-                lambda a2, s=slug, t=target, k=key, n=name: self._on_overwrite_confirm(s, t, k, n, a2))
+                [("confirm", "Overwrite now"), ("cancel", "Cancel")])
+            self.push_screen(second,
+                             lambda a2, s=slug, t=target, k=key, n=name:
+                             self._on_overwrite_confirm(s, t, k, n, a2))
             return
         # additional: the label comes through the existing prompt modal (not a secret)
         self._pending_secondary = (slug, key)
