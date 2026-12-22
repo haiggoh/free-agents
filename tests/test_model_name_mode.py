@@ -24,6 +24,15 @@ sys.path.insert(0, str(REPO / 'bin'))
 import test_remote_session as trs  # noqa: E402
 import session_menu_state as sms   # noqa: E402
 
+
+import pytest
+
+# load_sensitive (2026-12-18, waypoint gate-flakes-when-a-peer-runs): spawn-a-child tests
+# that intermittently lose sandboxed state under the -n 12 gate's own parallelism (6/6 gate
+# reds on 2026-12-17/18, all green serially, box quiet). COVERAGE NOTE: the gate runs
+# -m 'not load_sensitive', so these tests do NOT run at ship time - run them serially
+# before touching roster/launcher code.
+pytestmark = pytest.mark.load_sensitive
 def _band(text):
     # The proxy scan band is harness env (RemoteSessionTests pins 24141-24150 since d073f72a, so
     # stub proxies never squat the real 4141-4190 band), not model-name output: compare it as a
