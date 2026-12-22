@@ -25,7 +25,12 @@ stub download-models.sh '' "$S/repo/install/download-models.sh"
 stub hotswap 'echo SUCCESS_PORT=1; echo DISPATCH_MODEL=fake-id' "$S/repo/bin/local-llm-hotswap.sh"
 mknvcc() { stub nvcc "echo \"Cuda compilation tools, release $1.0, V$1.0.1\"" "$S/stub/nvcc"; }
 
-run() { : > "$CALLS"; env -i HOME="$S/home" PATH="$S/stub:/usr/bin:/bin" FA_SETUP_RECEIPT="$S/receipt.txt" \
+# hermetic_env (the repo's ONE spawn helper, tests/lib/hermetic_env.sh) replaces bare
+# `env -i` — test_hermetic_env's scan fails any bare site outside the helper. KEY=VAL
+# args before the command override the fenced defaults; the caller's "$@" are KEY=VAL
+# too, so they land in the helper's prelude exactly as they did under the previous bare-env form.
+. "$ROOT/tests/lib/hermetic_env.sh"
+run() { : > "$CALLS"; hermetic_env HOME="$S/home" PATH="$S/stub:/usr/bin:/bin" FA_SETUP_RECEIPT="$S/receipt.txt" \
           "$@" bash "$S/repo/install/setup-wsl-extensa.sh" ${ARGS:-}; }
 called() { grep -q -- "$1" "$CALLS"; }
 
