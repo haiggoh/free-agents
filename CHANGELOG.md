@@ -1,5 +1,71 @@
 # Changelog
 
+## [0.97.1] — 2026-12-22 — ack-on-supersede: lineage deltas acked when a successor is superseded
+
+> Renumbered four times for version races: peers shipped v0.94.0, v0.96.0, v0.96.1 and v0.97.0
+> while this release sat in its gates and rebases, so it takes the next free number past v0.97.0.
+> Content unchanged apart from the number.
+
+### Fixed
+
+## [0.97.0] — 2026-12-21 — proxy: the 1.114.0 zero-content bridge is survived, not relayed
+
+> Renumbered twice for version races: v0.96.0 (serve=prism + race-reap) landed while this
+> branch sat in its gates, after v0.93.0/v0.94.0 — this release takes the next minor for
+> headroom, same precedent as the 0.96.0 note.
+
+### Fixed
+- proxy: a complete-looking EMPTY message from the 1.114.0 /v1/messages bridge is now
+  HELD, never delivered. Every event is held until the stream is alive; an empty end
+  surfaces the retriable 529 with nothing delivered, and the client's own retry — through
+  the router — is the re-drive. The planned in-process re-drive was withdrawn before
+  shipping: litellm.anthropic_messages called from the hook is the bare SDK, not the
+  router, so a spoofed claude-* model resolved to Anthropic with the proxy's AMBIENT
+  credentials (AuthenticationError with no key, a billed call with any key; measured on
+  1.114.2).
+- proxy: keep-alives are judged by the whole-frame rule copied from LiteLLM's
+  is_anthropic_ping_chunk: a bare `event: ping` frame (no data line) still keeps wire
+  activity during a slow first token, while a ping coalesced with another event — or a
+  text delta whose text reads "ping" — never jumps the held skeleton (the byte-substring
+  check forwarded that delta ahead of message_start; caught in the 0.92.1 review).
+
+### Tests
+- tests: the zero-content suite pins the contract by outcome (10 checks): held events
+  flush in order, the retriable 529 floor with nothing delivered, the bare SDK never
+  called (a tripwire patch in every drain), 429 + Retry-After preserved, malformed
+  streams surface their error. Mutation receipts: six mutants, all RED by assertion —
+  bytes-ping rule, historical substring predicate, hold removal, flush trigger, 529
+  floor, 429 construction; the malformed-path mutant M7 aborted on its anchor guard and
+  is covered by the suite's RuntimeError assertion instead.
+- tests: the two registry-driven guards that flaked in the ship gate under -n 12 with ~30
+  sessions live (the EOL-alias swap refusal; the broken-models visibility of the retired
+  Le Chonk row) join `load_sensitive` — both green serially on this branch and on clean
+  main, so this is gate load, not a code regression. They keep running in serial and
+  manual suites (the swap module carries the file-level mark, house pattern
+  test_remote_session.py; the shell suite joins HEAVY_SUITES).
+
+
+## [0.96.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
+
+### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect
+
+- `tests/test_hotswap_extensa_branch.sh` case 10: `LA_EXTENSA_NO_DFLASH=1` with a set-but-missing
+  `LA_EXTENSA_DFLASH_DIR` must refuse. 0.87.0 recorded the override check's deletion mutant as
+  behaviorally equivalent; it is not — with `NO_DFLASH=1` the generic drafter gate is skipped, so
+  the mutant launched drafterless with exit 0. That mutant is now RED.
+- Task 7 runbook: a bare `install/download-models.sh` opens the interactive picker; Step 2 now
+  passes `--select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2` (dry-run verified).
+- The dflash2 drafter's registered size is 0.8 GB (measured 790.3 MB), not 2 GB.
+- `tests/test_session_identity_scrub.py` launches bind-probe their proxy port
+  (`MIN=MAX=<probed>`) instead of the fixed 4175–4179, which sit inside the live proxy band
+  (4141–4190) where other sessions' proxies squat — twice measured as a 180 s child-timeout
+  gate failure, serially reproducible. 6/6 pass with the squatters live; coexists with the
+  `load_sensitive` marks (those address gate selection, this the cause).
+- Version note: v0.92.1 through v0.96.0 were published mid-gate by independent lines
+  (WSL-CUDA hardening; csl Home evict rows; csl resume; ladder Qwen4; serve=prism + race-reap
+  guard — all ancestry-verified); this release re-bumped five times per the immutability rule,
+  landing above 0.96.0.
+
 ## [0.96.0] — 2026-12-21 — the serve=prism lane + the race-reap guard (the stalled claim, landed)
 
 ### Added — the PrismML engine's serve lane (plan M3, final third)
@@ -28,6 +94,27 @@
   planted positive (a module-level slow-exit child).
 
 ## [Unreleased]
+
+## [0.94.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
+
+### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect
+
+- `tests/test_hotswap_extensa_branch.sh` case 10: `LA_EXTENSA_NO_DFLASH=1` with a set-but-missing
+  `LA_EXTENSA_DFLASH_DIR` must refuse. 0.87.0 recorded the override check's deletion mutant as
+  behaviorally equivalent; it is not — with `NO_DFLASH=1` the generic drafter gate is skipped, so
+  the mutant launched drafterless with exit 0. That mutant is now RED.
+- Task 7 runbook: a bare `install/download-models.sh` opens the interactive picker; Step 2 now
+  passes `--select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2` (dry-run verified).
+- The dflash2 drafter's registered size is 0.8 GB (measured 790.3 MB), not 2 GB.
+- `tests/test_session_identity_scrub.py` launches bind-probe their proxy port
+  (`MIN=MAX=<probed>`) instead of the fixed 4175–4179, which sit inside the live proxy band
+  (4141–4190) where other sessions' proxies squat — twice measured as a 180 s child-timeout
+  gate failure, serially reproducible. 6/6 pass with the squatters live; coexists with the
+  `load_sensitive` marks (those address gate selection, this the cause).
+- Version note: v0.92.1, v0.92.2, v0.93.0 and v0.94.0 were published mid-flight by independent
+  lines (WSL-CUDA hardening; csl Home evict rows; csl resume; ladder Qwen4 — all
+  ancestry-verified); this release re-bumped four times per the immutability rule, landing
+  above 0.94.0.
 
 ## [0.94.0] — 2026-12-21 — local Qwen4 last-resort fallback with auto-start
 
@@ -106,6 +193,9 @@
   2 Small): 1.2 s API tool probe and a 42 s headless session smoke with a Read-tool token round
   trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
   returned zero bytes across 5+ windows each, including the user's own manual launches.
+- Version note: v0.92.1 and v0.92.2 were published mid-flight by independent lines
+  (WSL-CUDA hardening; csl Home evict rows — both ancestry-verified); this release re-bumped
+  twice per the immutability rule.
 
 ## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
 
