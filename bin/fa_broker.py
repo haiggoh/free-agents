@@ -162,10 +162,12 @@ def _prepare_local_routes(catalog: Mapping, routes: list[Route]) -> list[str]:
 def _registry_providers() -> Mapping[str, Mapping]:
     """providers table of the generated config/remote-registry.json ({} if unreadable: callers fall back to provider-id naming)."""
     try:
-        return json.loads((BIN.parent / "config" / "remote-registry.json").read_text(encoding="utf-8")).get("providers", {})
+        provs = json.loads((BIN.parent / "config" / "remote-registry.json").read_text(encoding="utf-8")).get("providers", {})
     except (OSError, ValueError, AttributeError):
         # AttributeError: valid JSON that is not an object (e.g. a list) — fall back like an unreadable registry
         return {}
+    # the providers VALUE can be a non-object too (e.g. {"providers": []}) — fall back likewise
+    return provs if isinstance(provs, dict) else {}
 
 
 def _write_config(state: Path, routes: list[Route]) -> Path:
@@ -190,6 +192,8 @@ def _write_config(state: Path, routes: list[Route]) -> Path:
             # LiteLLM's provider name (nvidia -> nvidia_nim; extensa -> openai + a static api_base)
             pid, _, model = r.upstream.partition("/")
             prov = _registry_providers().get(pid, {})
+            if not isinstance(prov, dict):  # a provider entry that is not an object falls back per-provider
+                prov = {}
             prefix = prov.get("litellm_prefix") or pid
             lines.append(f"      model: {prefix}/{model}")
             lines.append(f"      api_key: os.environ/{prov.get('key_env') or pid.upper() + '_API_KEY'}")

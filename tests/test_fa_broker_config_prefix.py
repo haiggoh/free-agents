@@ -50,3 +50,28 @@ def test_non_dict_registry_falls_back(monkeypatch, tmp_path):
     cfg = _cfg("nvidia/stepfun-ai/step-5-preview")
     assert "model: nvidia/stepfun-ai/step-5-preview" in cfg
     assert "os.environ/NVIDIA_API_KEY" in cfg
+
+
+def _write_registry(monkeypatch, tmp_path, text):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "remote-registry.json").write_text(text)
+    monkeypatch.setattr(fa_broker, "BIN", tmp_path / "bin")
+
+
+def test_non_object_providers_value_falls_back(monkeypatch, tmp_path):
+    # the guard must cover the providers VALUE too, not only the top level:
+    # {"providers": []} crashed at the call site's .get(pid) (pre-release review I-F1)
+    _write_registry(monkeypatch, tmp_path, '{"providers": []}')
+    cfg = _cfg("nvidia/stepfun-ai/step-5-preview")
+    assert "model: nvidia/stepfun-ai/step-5-preview" in cfg
+    assert "os.environ/NVIDIA_API_KEY" in cfg
+
+
+def test_non_dict_provider_entry_falls_back(monkeypatch, tmp_path):
+    # a provider whose value is a string must fall back per-provider, not crash:
+    # {"providers": {"nvidia": "nvidia_nim"}} (pre-release review I-F1)
+    _write_registry(monkeypatch, tmp_path, '{"providers": {"nvidia": "nvidia_nim"}}')
+    cfg = _cfg("nvidia/stepfun-ai/step-5-preview")
+    assert "model: nvidia/stepfun-ai/step-5-preview" in cfg
+    assert "os.environ/NVIDIA_API_KEY" in cfg
