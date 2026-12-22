@@ -693,6 +693,7 @@ class _StreamState:
     saw_thinking = False
     text_or_tool_after_thinking = False
     saw_text = False
+    saw_tool_use = False
     input_tokens = None
     output_tokens = 0
     saw_message_stop = False
@@ -733,7 +734,13 @@ def _note(chunk, st: _StreamState) -> None:
         st.last_kind = kind
         if kind == "thinking":
             st.saw_thinking = True
-        elif kind in ("text", "tool_use") and st.saw_thinking:
+        elif kind == "tool_use":
+            # a tool call IS real content: a tool-use stream that ends this way is a valid
+            # completion, not the synthesized empty (review finding, 2026-12-17)
+            st.saw_tool_use = True
+            if st.saw_thinking:
+                st.text_or_tool_after_thinking = True
+        elif kind == "text" and st.saw_thinking:
             st.text_or_tool_after_thinking = True
     elif t == "content_block_stop":
         st.open_block_index = None
@@ -743,12 +750,56 @@ def _note(chunk, st: _StreamState) -> None:
             st.saw_text = True
             if st.saw_thinking:
                 st.text_or_tool_after_thinking = True
+        elif d.get("type") == "input_json_delta":
+            st.saw_tool_use = True
     elif t == "message_delta":
         u = ev.get("usage") or {}
         if isinstance(u.get("output_tokens"), int):
             st.output_tokens = u["output_tokens"]
     elif t == "message_stop":
         st.saw_message_stop = True   # R3 review: never append a tail after a closed message
+
+
+def _stream_is_alive(st: _StreamState) -> bool:
+    """Real content arrived: a text delta, a thinking delta, a tool call, or echoed prompt
+    usage. A complete-looking skeleton (message_start..message_stop with no text and usage 0)
+    is NOT alive."""
+    return bool(st.saw_text or st.saw_thinking or st.saw_tool_use or (st.input_tokens or 0) > 0)
+
+
+# --- fix 9: the 1.114.0 zero-content bridge ------------- hold the skeleton, never deliver it
+# Measured 2026-12-17 on LiteLLM 1.114.0: the /v1/messages bridge intermittently delivers a
+# complete-looking EMPTY message (message_start with usage 0, message_delta, message_stop — no
+# text, no echoed usage) for a completion that streams fine when re-driven: the SAME request on
+# the OpenAI lane is clean 8/8, including the slowest first-token cases. The hook used to YIELD
+# that skeleton as it arrived, so the client had the empty message before the die0 529 fired —
+# that delivery is what stuck turns. The streaming hook now holds every event until the stream
+# is alive, so a stream that never comes alive ends as the retriable 529 with nothing delivered:
+# the client's own retry is the re-drive.
+# NOT re-driven in-process (0.92.1 review, measured on LiteLLM 1.114.2): litellm.anthropic_
+# messages called from this hook is the bare SDK, not the proxy's router — for a spoofed
+# `claude-*` model name it resolves to the Anthropic provider with the proxy's AMBIENT
+# credentials: no key raised AuthenticationError (which replaced the 529 with a 401), any key
+# sent the session to Anthropic as a billed call. A server-side re-drive must go through the
+# router, never the SDK.
+
+
+def _is_ping(chunk) -> bool:
+    """A chunk made ONLY of whole SSE keep-alive frames: inert and order-free, so it is
+    forwarded at once even while the skeleton is held — the client (and any proxy between) must
+    see wire activity during a slow first token. LiteLLM's own rule (is_anthropic_ping_chunk,
+    native streaming_iterator, 1.114.2), copied rather than imported from an unpinned venv: the
+    chunk begins with `event: ping`, ends on a frame boundary, and every `event:` line in it is
+    `event: ping` — so a bare `event: ping` frame counts, while a ping coalesced with another
+    event, a split frame, or a content delta whose TEXT reads "ping" never jumps the held
+    events (a byte-substring test forwarded that delta ahead of message_start: 0.92.1 review)."""
+    if isinstance(chunk, dict):
+        return chunk.get("type") == "ping"
+    if not isinstance(chunk, (bytes, bytearray)):
+        return False
+    events = [line for line in chunk.splitlines() if line.startswith(b"event:")]
+    return (bool(events) and all(line == b"event: ping" for line in events)
+            and chunk.startswith(b"event: ping") and chunk.endswith((b"\n\n", b"\r\n\r\n")))
 
 
 def _midstream_tail(state: _StreamState, exc: BaseException, silence_s: float) -> list[bytes]:
@@ -982,6 +1033,31 @@ def retired_skip(kwargs: dict) -> str | None:
     return None
 
 
+# ---- 0.93.0: the local last-resort member auto-starts its shared server -------------
+_LOCAL_FB_CACHE: dict = {"key": None, "cfg": None}
+
+
+def local_fallback_cfg() -> dict | None:
+    """config/local-fallback.json (LA_LOCAL_FALLBACK_CONFIG overrides), cached by path+mtime.
+    Absent or corrupt = None — the chain builder failed open the same way; a LIVE proxy must
+    never crash over config (the launcher already refused a bad EXPLICIT override loudly)."""
+    override = os.environ.get("LA_LOCAL_FALLBACK_CONFIG")
+    f = (Path(override) if override
+         else Path(__file__).resolve().parent.parent / "config" / "local-fallback.json")
+    try:
+        st = f.stat()
+    except OSError:
+        return None
+    key = (str(f), st.st_mtime_ns)
+    if _LOCAL_FB_CACHE["key"] != key:
+        try:
+            _LOCAL_FB_CACHE["cfg"] = json.loads(f.read_text())
+        except (OSError, ValueError):
+            _LOCAL_FB_CACHE["cfg"] = None
+        _LOCAL_FB_CACHE["key"] = key
+    return _LOCAL_FB_CACHE["cfg"]
+
+
 class LAProxyHooks(CustomLogger):
     def __init__(self):
         if CustomLogger is not object:
@@ -1012,6 +1088,62 @@ class LAProxyHooks(CustomLogger):
                     self._buckets[prov] = None
         return self._buckets[prov]
 
+    _LOCAL_FB_NOTICED: set = set()
+
+    def _is_local_member(self, kwargs) -> bool:
+        """0.93.0: this deployment is the local fallback member (api_base == the configured
+        base_url)."""
+        cfg = local_fallback_cfg()
+        if not cfg:
+            return False
+        base = str((cfg.get("server") or {}).get("base_url") or "")
+        if not base:
+            return False
+        cands = (kwargs.get("api_base"),
+                 (kwargs.get("litellm_params") or {}).get("api_base"))
+        return any(isinstance(c, str) and c.startswith(base) for c in cands)
+
+    async def _run_local_fallback_up(self, script: str) -> tuple[int, str]:
+        """The ONLY server-spawning call in the proxy; split out so tests fake it.
+        The starter itself is idempotent and flock-guarded (bin/la-local-fallback-up.sh)."""
+        import asyncio
+        proc = await asyncio.create_subprocess_exec(
+            "bash", script, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        try:
+            _, err = await asyncio.wait_for(proc.communicate(), timeout=330)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return 124, "start timed out after 330 s"
+        return proc.returncode or 0, (err or b"").decode(errors="replace").strip()
+
+    async def _maybe_start_local_fallback(self, kwargs) -> None:
+        """0.93.0 (user decisions 2026-12-20/21): on the first fallback that reaches the
+        local member, start the shared server. Failure = a self-raised skip: the chain is
+        exhausted, the client gets a clean retryable error instead of a hang.
+        LA_LOCAL_FALLBACK=off disables (csl-native opt-out)."""
+        if os.environ.get("LA_LOCAL_FALLBACK", "").lower() == "off":
+            return
+        if not self._is_local_member(kwargs):
+            return
+        cfg = local_fallback_cfg() or {}
+        rel = str(cfg.get("up_script") or "bin/la-local-fallback-up.sh")
+        script = Path(__file__).resolve().parent.parent / rel
+        rc, err = await self._run_local_fallback_up(str(script))
+        if rc != 0:
+            reason = err or f"exit {rc}"
+            key = ("local-fb", reason)
+            if key not in self._LOCAL_FB_NOTICED:
+                self._LOCAL_FB_NOTICED.add(key)
+                print(f"la_proxy_hooks: local fallback start failed ({reason}); "
+                      f"skipping the local member", file=sys.stderr)
+            import litellm
+            skip = litellm.RateLimitError(
+                message=f"local fallback member unavailable: {reason}",
+                llm_provider="local", model=str(kwargs.get("model") or ""))
+            skip.la_self_raised = True   # L8: our own refusal is never booked
+            raise skip
+
     async def async_pre_call_deployment_hook(self, kwargs, call_type):
         why = retired_skip(kwargs)                       # fix 8: every provider
         if why is not None:
@@ -1036,6 +1168,7 @@ class LAProxyHooks(CustomLogger):
         fixed = apply_request_fixes(kwargs)              # fix 5: every provider
         if fixed is not None:
             kwargs = changed = fixed
+        await self._maybe_start_local_fallback(kwargs)   # 0.93.0: local member auto-start
         bucket = self._bucket_for(kwargs)
         if bucket is None and not _is_nvidia(kwargs):
             return changed          # non-nvidia without a bucket: unchanged, as before C2
@@ -1292,6 +1425,8 @@ class LAProxyHooks(CustomLogger):
         # chunk the headers are sent, so an error is never changed there.
         import litellm
         yielded = 0
+        alive = False
+        buffered = []
         st = _StreamState(last_chunk_at=time.time())
 
         try:
@@ -1299,9 +1434,23 @@ class LAProxyHooks(CustomLogger):
                 yielded += 1
                 st.last_chunk_at = time.time()
                 _note(chunk, st)
-                yield chunk
+                if _is_ping(chunk):
+                    yield chunk     # a whole keep-alive frame is forwarded even while holding
+                elif alive or _stream_is_alive(st):
+                    alive = True
+                    # The 1.114.0 skeleton is synthesized in milliseconds: hold every event
+                    # until the first real content, so an empty message never reaches the
+                    # client (that delivery — not the eventual 529 — is what stuck turns).
+                    for held in buffered:
+                        yield held
+                    buffered = []
+                    yield chunk
+                else:
+                    buffered.append(chunk)
         except Exception as exc:
-            if yielded == 0:
+            if not alive:
+                # nothing reached the client yet, so the rate-limit path is still open — a
+                # buffered skeleton must not bypass it (buffered chunks raise `yielded` alone)
                 remaining = _remaining_call_rate_limit(
                     str((request_data or {}).get("litellm_call_id") or ""))
                 named = _retry_after_for_chain(exc)
@@ -1317,11 +1466,11 @@ class LAProxyHooks(CustomLogger):
                     print(f"la_proxy_hooks: chain ended on a rate limit -> client 429 "
                           f"(retry-after {secs})", file=sys.stderr)
                     raise e2 from exc
-            # R3: mid-stream death AFTER >=1 chunk — end the Anthropic stream VALIDLY with a
-            # [free-agents] hint text block instead of letting the 500 surface. No retry: the
-            # same oversized call would be cut again (plan D1). The yielded==0 paths above and
-            # below are unchanged.
-            if st.saw_message_start:
+            # R3: mid-stream death AFTER >=1 DELIVERED chunk — end the Anthropic stream VALIDLY
+            # with a [free-agents] hint text block instead of letting the 500 surface. No
+            # retry: the same oversized call would be cut again (plan D1). A death while still
+            # holding (nothing alive yet delivered) surfaces its error below instead.
+            if alive and st.saw_message_start:
                 if st.saw_message_stop:
                     # R3 review (important): the message was already closed — appending a tail
                     # would emit a duplicate message_stop and an invalid stream. Just end.
@@ -1337,14 +1486,19 @@ class LAProxyHooks(CustomLogger):
                 print(f"la_proxy_hooks: mid-stream death after {yielded} chunks "
                       f"({type(exc).__name__}) -> clean end ({kind})", file=sys.stderr)
                 return
+            # content without a message_start (malformed), or a death before any content (the
+            # held skeleton never reached the client): surface the error
             raise
-        if yielded == 0 or (not st.saw_text and st.input_tokens == 0):
+        if not alive:
             # die0 (measured 2026-11-22): the upstream socket dies before any SSE data and
-            # LiteLLM's stream wrapper synthesizes 2 empty chunks; the adapter then emits a
+            # LiteLLM's stream wrapper synthesizes empty chunks; the adapter then emits a
             # complete-looking EMPTY message (message_start..message_stop, usage all zero)
             # and the client gets a silent empty 200. Discriminant: no text delta AND the
             # echoed prompt usage is 0 — a real answer always carries input_tokens > 0.
-            # This is an error, never a silent empty 200 (invariant 4).
+            # On 1.114.0's /v1/messages bridge this shape is a TRANSIENT (measured 2026-12-17:
+            # the same completion streams fine when re-driven) and none of it was delivered
+            # (held above), so the retriable 529 lets the client re-drive it — never a silent
+            # empty 200 (invariant 4).
             e3 = litellm.APIConnectionError(
                 message="upstream stream ended before any content (empty, unterminated)",
                 llm_provider="anthropic",

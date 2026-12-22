@@ -23,6 +23,15 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import pytest
+
+# 2026-12-21, ship gate: this file drives REAL remote-session.sh children (pty + stub
+# proxies); under -n 12 with ~30 sessions live the EOL-registry refusal flaked (the swap
+# succeeded instead of refusing, rc 0 != 2). Green serially on this branch and on clean
+# main, so the file joins load_sensitive (house pattern: test_remote_session.py) and keeps
+# running in serial/manual suites with the priority limiter knobs.
+pytestmark = pytest.mark.load_sensitive
+
 ROOT = Path(__file__).resolve().parent.parent
 
 # A stub "litellm": health endpoint always; /v1/messages 200 unless the port's control file

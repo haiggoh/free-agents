@@ -733,8 +733,8 @@
       "provider": "mistral",
       "model_id": "mistral-medium-2604",
       "display": "Mistral Medium 2604",
-      "tier": "unknown",
-      "notes": "WORKING - general purpose, 262K context, tools confirmed",
+      "tier": "paid_only",
+      "notes": "Paid-only on our key: 2026-12-21 live chat/completions = HTTP 429 with x-ratelimit-limit-req-minute 0 (same on 2026-12-20). 262K context, tools confirmed.",
       "autocompact_default": "256k"
     },
     {
@@ -742,8 +742,8 @@
       "provider": "mistral",
       "model_id": "mistral-small-2603",
       "display": "Mistral Small 2603",
-      "tier": "unknown",
-      "notes": "Catalog listed - smaller/faster, 262K context, tools confirmed",
+      "tier": "paid_only",
+      "notes": "Paid-only on our key: 2026-12-21 live chat/completions = HTTP 429 with x-ratelimit-limit-req-minute 0 (same on 2026-12-20). 262K context, tools confirmed.",
       "autocompact_default": "256k"
     },
     {

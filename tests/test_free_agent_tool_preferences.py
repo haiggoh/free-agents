@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import pytest
 import subprocess
 import sys
 import tempfile
@@ -471,6 +472,7 @@ class HelpTests(unittest.TestCase):
         self.assertIn("Usage", r.stdout)
         self.assertIn("FA_DISPATCH_PREFS", r.stdout)
 
+    @pytest.mark.load_sensitive  # 0.92.1 gate 2026-12-21 (load ~21): --list subprocess hit the 60 s cap; passes solo
     def test_list_shows_the_order_without_dispatching(self):
         r = subprocess.run([sys.executable, str(TOOL), "--list"], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=60,

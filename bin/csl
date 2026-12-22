@@ -196,7 +196,14 @@ HELP
         -c|--continue|--fork-session|--verbose)
             _CLAUDE_FLAGS+=("$1")
             shift ;;
+        --name=*|--resume=*|--session-id=*|--add-dir=*|--worktree=*|--from-pr=*|--agent=*|--debug=*)
+            # the = form of the forwarded set: one word, value after the first '='
+            _CLAUDE_FLAGS+=("$1")
+            case "$1" in --resume=*) _RESUME_ID="${1#*=}" ;; esac
+            shift ;;
     -?*)
+      # a launcher-owned flag gets the gate's reason, not a generic "unrecognised"
+      fa_claude_flags_check csl "$1" || exit $?
       printf 'csl: unrecognised option: %s\n' "$1" >&2
       printf "Try 'csl --help'.\n" >&2
       exit 2

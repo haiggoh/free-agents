@@ -22,6 +22,15 @@ REGISTRY_YAML = ROOT / "config" / "remote-registry.yaml"
 ROW_RE = re.compile(r"- alias: (\S+)\n\s+provider: (\S+)\n\s+model_id: (\S+)")
 
 
+
+import pytest
+
+# load_sensitive (2026-12-18, waypoint gate-flakes-when-a-peer-runs): spawn-a-child tests
+# that intermittently lose sandboxed state under the -n 12 gate's own parallelism (6/6 gate
+# reds on 2026-12-17/18, all green serially, box quiet). COVERAGE NOTE: the gate runs
+# -m 'not load_sensitive', so these tests do NOT run at ship time - run them serially
+# before touching roster/launcher code.
+pytestmark = pytest.mark.load_sensitive
 def registry_rows():
     return [(alias, provider, model_id)
             for alias, provider, model_id in ROW_RE.findall(REGISTRY_YAML.read_text())]
