@@ -74,6 +74,30 @@ def test_tool_chain_grader():
     assert ts.grade(t, "17", calls=list(reversed(good))) == (1.0, "ok")
 
 
+def test_tool_chain_enforces_max_calls():
+    # the frozen suites' max_calls is a claimed contract — the grader ignored it until the
+    # 0.99.0 pre-ship review flagged it (over-calling scored 1.0)
+    t = {"id": "t", "category": "tools", "grader": {"type": "tool_chain", "order": "any",
+         "expected_calls": [{"name": "a", "args": {}}, {"name": "b", "args": {}}, {"name": "c", "args": {}}],
+         "max_calls": 3, "final_answer_contains": ["17"]}}
+    ok3 = [{"name": "a", "args": {}}, {"name": "b", "args": {}}, {"name": "c", "args": {}}]
+    over = ok3 + [{"name": "a", "args": {}}]
+    assert ts.grade(t, "17", calls=ok3) == (1.0, "ok")
+    assert ts.grade(t, "17", calls=over) == (0.5, "wrong")   # 4 calls > max_calls 3
+    del t["grader"]["max_calls"]
+    assert ts.grade(t, "17", calls=over) == (1.0, "ok")      # no cap claimed -> no cap enforced
+
+
+def test_tool_chain_enforces_final_answer_exact():
+    # final_answer_exact is stricter than contains: "TK-12" contains "TK-1" but is not it
+    t = {"id": "t", "category": "tools", "grader": {"type": "tool_chain", "order": "sequential",
+         "expected_calls": [{"name": "a", "args": {}}], "max_calls": 1,
+         "final_answer_contains": ["TK-1"], "final_answer_exact": "TK-1"}}
+    assert ts.grade(t, "FINAL: TK-1", calls=[{"name": "a", "args": {}}]) == (1.0, "ok")
+    assert ts.grade(t, "FINAL: TK-12", calls=[{"name": "a", "args": {}}]) == (0.5, "wrong")
+    assert ts.grade(t, "no final line", calls=[{"name": "a", "args": {}}]) == (0.5, "wrong")
+
+
 def test_suite_sha_is_file_sha256(tmp_path):
     p = tmp_path / "tasks.json"
     p.write_text(json.dumps([]))
@@ -622,7 +646,9 @@ def test_v2_graders_take_their_own_key_and_refuse_a_wrong_answer():
         elif g["type"] == "json_exact":
             assert ts.grade(t, json.dumps(g["expected"]))[0] == 1.0 and ts.grade(t, "{}")[0] < 1.0, t["id"]
         elif g["type"] == "tool_chain":
-            ok_text = " ".join(g.get("final_answer_contains", []))
+            # the prompts mandate a trailing "FINAL: <answer>" line, and final_answer_exact
+            # (enforced since 0.99.0) reads that line — feed a compliant reply
+            ok_text = "FINAL: " + " ".join(g.get("final_answer_contains", []))
             assert ts.grade(t, ok_text, g["expected_calls"])[0] == 1.0 and ts.grade(t, "", [])[0] == 0.0, t["id"]
 
 

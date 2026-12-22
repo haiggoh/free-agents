@@ -9,6 +9,8 @@ tool_chain. Thinking output (<think>…</think>, or a bare leading …</think>) 
 import hashlib, json, os, random, re, shutil, subprocess, sys, tempfile, threading, time
 import urllib.error, urllib.request
 
+import fa_tls  # the repo's ONE TLS choke point (tests/test_fa_tls_0540.py)
+
 THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 
 
@@ -126,7 +128,13 @@ def grade(task, text, calls=None):
             calls_ok = all(w in it for w in want)  # in-order subsequence
         else:
             calls_ok = all(w in got for w in want)
+        if g.get("max_calls") is not None and len(got) > g["max_calls"]:
+            calls_ok = False   # the frozen suites claim a call budget; over-calling fails
         final_ok = all(_norm(s) in text.lower() for s in g.get("final_answer_contains", []))
+        if g.get("final_answer_exact") is not None:
+            # stricter than contains: the last FINAL line must BE the answer ("TK-12" contains "TK-1")
+            finals = re.findall(r"FINAL:\s*(.+)", text, flags=re.I)
+            final_ok = final_ok and bool(finals) and _norm(finals[-1]) == _norm(g["final_answer_exact"])
         score = 0.5 * calls_ok + 0.5 * final_ok
         return score, "ok" if score == 1.0 else "wrong"
     raise ValueError(f"unknown grader type {kind!r} in task {task.get('id')}")
@@ -157,9 +165,12 @@ def _post(port, payload, timeout_s, api_base=None, api_key=None):
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    req = urllib.request.Request(f"{(api_base or f'http://127.0.0.1:{port}/v1').rstrip('/')}/chat/completions",
-                                 data=json.dumps(payload).encode(), headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout_s) as r:
+    url = f"{(api_base or f'http://127.0.0.1:{port}/v1').rstrip('/')}/chat/completions"
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+    # https api_base connections carry fa_tls.client_context() — the repo's ONE TLS choke point
+    # (pinned by tests/test_fa_tls_0540.py); loopback http takes no context.
+    kw = {"context": fa_tls.client_context()} if url.startswith("https") else {}
+    with urllib.request.urlopen(req, timeout=timeout_s, **kw) as r:
         return json.loads(r.read())
 
 
@@ -292,11 +303,15 @@ def perf_probe(port, model_id, server_pid, sizes=(4096, 16384, 32768), out_token
                    "max_tokens": out_tokens, "stream": True}
         row = {"ctx": n, "ttft_s": None, "decode_tok_s": None, "peak_mem_gb": None, "status": "ok"}
         try:
-            req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
+            url = f"http://127.0.0.1:{port}/v1/chat/completions"
+            req = urllib.request.Request(url,
                                          data=json.dumps(payload).encode(),
                                          headers={"Content-Type": "application/json"}, method="POST")
+            # loopback today; the same conditional contract as _post(): an https URL would
+            # carry fa_tls.client_context() (pinned by tests/test_fa_tls_0540.py)
+            kw = {"context": fa_tls.client_context()} if url.startswith("https") else {}
             t0, first, chunks = time.monotonic(), None, 0
-            with urllib.request.urlopen(req, timeout=timeout_s) as r:
+            with urllib.request.urlopen(req, timeout=timeout_s, **kw) as r:
                 for line in r:
                     line = line.strip()
                     if not line.startswith(b"data:") or line == b"data: [DONE]":

@@ -312,6 +312,14 @@ def test_run_one_default_tasks_path_is_the_frozen_suite():
     assert sig.parameters["tasks_path"].default == td.SUITE_TASKS
 
 
+def test_results_dirname_is_unique_per_run():
+    # the 0.99.0 pre-ship review finding: the outdir was date-only, so a second same-day run
+    # overwrote the first run's results.json. The name carries the UTC time to the second.
+    import re
+    assert re.fullmatch(r"tournament-\d{8}-\d{6}", os.path.basename(td.results_dirname(False))), td.results_dirname(False)
+    assert re.fullmatch(r"tournament-\d{8}-\d{6}-suite", os.path.basename(td.results_dirname(True))), td.results_dirname(True)
+
+
 def test_every_field_dir_has_a_picker_note():
     """Task 10 (2026-12-20): the picker's local info box carries a verdict note for every
     tournament field model, keyed by the weights subdir (config/model-notes.json). A 14th

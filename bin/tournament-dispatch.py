@@ -161,6 +161,12 @@ MODELS = [
 
 def now(): return time.monotonic()
 def utcstamp(): return datetime.now(timezone.utc).strftime("%Y%m%d")
+def runstamp(): return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+
+
+def results_dirname(suite: bool) -> str:
+    """Time-carrying (a second same-day run must not overwrite the first run's results.json)."""
+    return f"{HOME}/.claude/logs/tournament-{runstamp()}" + ("-suite" if suite else "")
 
 def _machine_rapid_bin():
     """The machine's Rapid binary exactly as the launchers resolve it (live-config pin, else the
@@ -575,7 +581,7 @@ def main():
     _hold = _sh.add(a.scratch_port, "run", os.getpid())
     _atexit.register(_sh.release, a.scratch_port, _hold)
 
-    outdir = f"{HOME}/.claude/logs/tournament-{utcstamp()}" + ("-suite" if a.suite else "")
+    outdir = results_dirname(a.suite)
     os.makedirs(outdir, exist_ok=True)
     sel = [m for m in MODELS if (not a.only or m["alias"] == a.only)]
     if a.field:

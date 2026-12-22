@@ -28,8 +28,6 @@ r=json.load(open(sys.argv[1]))[0]
 print(','.join(t['id'] for t in (r.get('suite') or {}).get('tasks',[]) if t['status']=='truncated'))" "$f")
   [ -n "$ids" ] || continue
   echo "== $a: $ids (budget $MAXTOK tok / ${TIMEOUT}s) $(date '+%F %T')" >> "$LOG"
-  PREV=$(ls -t "$HOME"/.claude/logs/tournament-*-suite/results.json 2>/dev/null | head -1)
-  [ -n "$PREV" ] && rm -f "$PREV"   # this alias's row must not be mistaken for the previous alias's output
   ./bin/tournament-dispatch.py --only "$a" --suite --include-large --scratch-port "$PORT" --tasks "$ids" \
       --rerun-max-tokens "$MAXTOK" --rerun-timeout "$TIMEOUT" >> "$LOG" 2>&1
   echo "EXIT:$? ($a)" >> "$LOG"
