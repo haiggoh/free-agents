@@ -488,6 +488,21 @@ class TestStoreMutation:
 
 # --- Add-key overwrite/additional flow (plan 2026-12-21-api-keys-harmonica-ux, T2) ---
 
+async def hl_enter(app, case, h, needle):
+    """The merged-era navigation idiom for this screen: SET the rows highlight to the
+    row whose label contains `needle`, then Enter. (Pilot DOWN-presses freeze on the
+    api-keys screen after the origin/main merge — raw OptionList .highlighted stays 0
+    even focused, measured 2026-12-22; goto_row/open_group therefore cannot drive it.
+    The merged-era paid-toggle test navigates exactly this way.)"""
+    from textual.widgets import OptionList
+    pane = app.query_one("#rows", OptionList)
+    pane.focus()
+    acts = h.labels("rows")
+    pane.highlighted = next((i for i, a in enumerate(acts) if needle in a), None)
+    case.assertIsNotNone(pane.highlighted, f"no rows label matching {needle!r}: {acts}")
+    await h.press("enter")
+
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from picker_harness import PilotCase  # noqa: E402
 
@@ -503,11 +518,13 @@ class TestAddKeyFlow(PilotCase):
             out[p.name] = (oct(p.stat().st_mode & 0o777), p.read_text())
         return out
 
+    def _hl_enter(self, app, h, needle):
+        return hl_enter(app, h.case, h, needle)
+
     async def _drive_add_key(self, app, pilot, h, slug, name, key):
         """The real add-key flow: harmonica row -> hidden key prompt -> Enter."""
-        await h.open_group(slug)
-        await h.goto_row("item", f"add:{slug}")
-        await h.press("enter")
+        await self._hl_enter(app, h, f"{name}:")          # expand the provider group
+        await self._hl_enter(app, h, f"Add {name} key")
         from textual.widgets import Input
         prompt = app.query_one("#prompt", Input)
         h.case.assertTrue(prompt.display, "the hidden key prompt did not open")
@@ -721,6 +738,9 @@ class TestStoreNameGuard:
 class TestDeleteKeyFlow(PilotCase):
     """T3: a double-confirmed Delete saved key row for every provider that has one."""
 
+    def _hl_enter(self, app, h, needle):
+        return hl_enter(app, h.case, h, needle)
+
     def _managed_secondary(self, slug, label):
         """A secondary the WIZARD created (ownership manifest), not a foreign file."""
         spec = importlib.util.spec_from_file_location(
@@ -733,19 +753,18 @@ class TestDeleteKeyFlow(PilotCase):
     def _snapshot(self):
         return {p.name: p.read_text() for p in sorted(self.keys.iterdir())}
 
-    async def _activate_delete(self, app, pilot, h, slug):
-        await h.open_group(slug)
-        await h.goto_row("item", f"delete:{slug}")
-        await h.press("enter")
+    async def _activate_delete(self, app, pilot, h, slug, name):
+        await self._hl_enter(app, h, f"{name}:")          # expand the provider group
+        await self._hl_enter(app, h, "🗑 Delete saved key")
 
     def test_delete_row_only_for_providers_with_a_saved_key(self):
         (self.keys / "kilo").write_text("pat\n")
         (self.keys / "kilo").chmod(0o600)
 
         async def scenario(app, pilot, h):
-            await h.open_group("kilo")
+            await self._hl_enter(app, h, "Kilo:")          # expand kilo
             h.case.assertIn("🗑 Delete saved key", h.labels("rows"))
-            await h.open_group("groq")
+            await self._hl_enter(app, h, "Groq:")          # expand groq
             h.case.assertNotIn("🗑 Delete saved key", h.labels("rows"))
 
         self.run_picker(scenario, start="api_keys")
@@ -756,18 +775,18 @@ class TestDeleteKeyFlow(PilotCase):
         before = self._snapshot()
 
         async def scenario(app, pilot, h):
-            await self._activate_delete(app, pilot, h, "kilo")
+            await self._activate_delete(app, pilot, h, "kilo", "Kilo")
             await h.wait_panel("reversible")             # question carries the warning
             await h.press("escape")
             h.case.assertIsNone(h.panel())
             h.case.assertEqual(self._snapshot(), before)
-            await self._activate_delete(app, pilot, h, "kilo")
+            await self._activate_delete(app, pilot, h, "kilo", "Kilo")
             await h.wait_panel("reversible")
             await h.press("enter")                       # Delete
             await h.wait_panel("reversible")             # second confirm
             await h.press("escape")
             h.case.assertEqual(self._snapshot(), before)
-            await self._activate_delete(app, pilot, h, "kilo")
+            await self._activate_delete(app, pilot, h, "kilo", "Kilo")
             await h.wait_panel("reversible")
             await h.press("enter")
             await h.wait_panel("reversible")
@@ -783,7 +802,7 @@ class TestDeleteKeyFlow(PilotCase):
         self._managed_secondary("kilo", "work")
 
         async def scenario(app, pilot, h):
-            await self._activate_delete(app, pilot, h, "kilo")
+            await self._activate_delete(app, pilot, h, "kilo", "Kilo")
             await h.wait_panel("reversible")
             h.case.assertIn("kilo-work", h.panel_text())  # listed as a checkbox item
             await h.press("enter")                        # Delete (primary ticked, secondary not)
@@ -798,7 +817,7 @@ class TestDeleteKeyFlow(PilotCase):
         self._managed_secondary("kilo", "work")           # no primary: the row exists for it
 
         async def scenario(app, pilot, h):
-            await self._activate_delete(app, pilot, h, "kilo")
+            await self._activate_delete(app, pilot, h, "kilo", "Kilo")
             await h.wait_panel("reversible")
             await h.press("space")                        # tick kilo-work
             await h.press("tab")                          # focus the choice list
@@ -814,7 +833,7 @@ class TestDeleteKeyFlow(PilotCase):
         (self.keys / "kilo").chmod(0o644)                 # protected
 
         async def scenario(app, pilot, h):
-            await h.open_group("kilo")
+            await self._hl_enter(app, h, "Kilo:")          # expand kilo
             h.case.assertNotIn("🗑 Delete saved key", h.labels("rows"))
 
         self.run_picker(scenario, start="api_keys")
