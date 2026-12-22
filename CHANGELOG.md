@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.99.0] — 2026-12-22 — the serve=prism lane, the race-reap guard, the Bonsai acquisitions, the Qwen tournament (three version races folded)
+## [0.100.1] — 2026-12-23 — the serve=prism lane, the race-reap guard, the Bonsai acquisitions, the Qwen tournament (three version races folded)
 
 ### Added — the PrismML engine's serve lane (plan M3, final third)
 
@@ -31,6 +31,80 @@
   fa-claude-flags.sh plus two latent house gaps, all closed.
 
 
+## [0.100.0] — 2026-12-22 — extensa review findings: pinned upstream clone, WSL gates, interactive installer
+
+### Fixed — the extensa engine can no longer be installed from a moved tag
+
+- `install/managers/_cuda.py` verifies the clone's HEAD against a pinned commit
+  (`v0.7.0` -> `92f6e3e1`, read via ls-remote); a moved upstream tag now refuses loudly,
+  names both hashes, and cleans the target, instead of silently changing the binary
+  users run (the same class 0.86.3 closed for the llama.cpp manifest).
+
+### Fixed — the Task 7 WSL bootstrap refuses hosts it cannot serve
+
+- `install/setup-wsl-cuda.ps1` gates on the default distro being Ubuntu and the kernel
+  being WSL2 before any mutation: the CUDA repo it adds is the wsl-ubuntu one, and WSL1
+  has no CUDA GPU support. Both gates are reads; refusals name the exact fix.
+
+### Changed — the one-line installer asks instead of refusing
+
+- With `claude` missing on Linux/WSL2 the installer now offers to install it
+  (`claude.com/download` has no Linux answer; `apt-get install claude` does not exist):
+  the official native installer runs, lands `claude` in `~/.local/bin`, and the flow
+  continues — verified end to end by `tests/test_install_free_agents.sh` with a stubbed
+  installer and plugin cache. `python3` is offered the same way on the known
+  distributions, and a DECLINED offer stops the installer instead of falling through to
+  a success line (cross-family pre-release review finding; `FA_INSTALLER_REPLY` gives
+  scripted installs deterministic answers). The README's install section now routes by
+  platform and documents the WSL2/Linux/CUDA story.
+
+### Fixed — csl Home: the OOM escalation row is reachable at zero orphans
+
+- `6370ec29` (authored for `fix/csl-evict-escalation-reach`; already carried by v0.99.1's
+  fallback route — this release's fold-in merge was content-neutral): the orphan row greys out
+  at zero orphaned servers and the escalation row only appeared after it had run once —
+  under memory pressure with no orphans there was no way to reach
+  "Free more RAM / EMERGENCY — stop 1 server" at all. The escalation row now appears
+  once the sweep has run, or immediately when the orphan count reads 0; the
+  harmless-first ladder is unchanged (found by free-agents-38 during its 0.98.1 ship).
+
+## [Unreleased]
+
+## [0.99.1] — 2026-12-22 — Task 7 in one script + the evict-escalation hotfix (Linux/WSL2)
+
+### Added — `install/setup-wsl-extensa.sh`: Task 7 in one script (Linux/WSL2, inside Ubuntu)
+- Checks the GPU (`nvidia-smi`), installs the CUDA toolkit from NVIDIA's apt repo when `nvcc` is
+  missing (`wsl-ubuntu` on WSL; `cuda-toolkit` only — never `cuda`/`cuda-drivers`, which would
+  replace WSL's Windows-driver passthrough), adds it to PATH once, refuses CUDA < 13 on Blackwell
+  (compute cap 12+), installs the build prerequisites, then runs the shipped installer, downloader
+  and hotswap, one real generation and `/metrics` — all output appended to one receipt file.
+  Fetched alone it clones free-agents first. `--dry-run` (delegates run their own `--dry-run`),
+  `--skip-models`, `--skip-launch`, `--help`. Tests: `tests/test_setup_wsl_extensa.sh` (stubbed
+  system tools; the CUDA-13 gate and the toolkit-only install are mutation-checked).
+- `install/setup-wsl-cuda.ps1`: default `-CudaPackage` is now `cuda-toolkit` (newest) instead of
+  `cuda-toolkit-12-8`, which is older than the CUDA 13 upstream extensa requires on Blackwell.
+
+### Fixed — the evict-escalation hotfix rides this release (merged per the coordinator)
+
+- **csl Home: the OOM escalation row is reachable when there are no orphans.** The
+  "Clean up orphans" row greys out at zero orphaned servers, and the escalation row
+  ("Free more RAM — stop 1 server…") only appeared after that row had run once — with no
+  orphans, a user under memory pressure had no way to reach the emergency stop at all
+  (found by free-agents-38 during its 0.98.1 ship, 2026-12-22). The escalation row now
+  appears once the sweep has run, or immediately when the orphan count reads 0; an
+  unmeasured count (None) still hides it, and orphans-present still hides it
+  (harmless-first, unchanged). (Merged from `fix/csl-evict-escalation-reach`; that branch
+  carries its own TDD + mutation-drill receipts.)
+
+### Changed
+- Version note: v0.98.1, v0.98.2 and v0.99.0 landed mid-queue from the other
+  slots while this branch held its turn (the coordinator's slot queue); the
+  PowerShell half of this release is main's reviewed state.
+- Attribution correction: the K-review fixes in 0.96.1's sibling commit 19f4969b carried a
+  Gemini Co-Authored-By trailer; the reviewer was nvidia-qwen4-35b (review: out-of-family
+  dispatch, 2026-12-22). Fix-forward note — no trailer rewrite.
+
+## [0.99.0] — 2026-12-22 — the Qwen tournament: graded local-model ranking, picker verdict notes, R5 surface fix
 
 > Renumbered for the third version race in this queue: v0.98.0 (csl Home infobox + nvcc probe)
 > landed while this branch sat in gates — re-derived from tags at bump time.
@@ -64,7 +138,6 @@
   `fa_claude_flags_check` gate, optional leading `--`), race-free assertions (herestring).
 - **Docs**: `docs/measurements/2026-12-qwen-tournament.md` — the 24-entry field table,
   thinking-mode findings, the Rapid-504 root cause (Rapid's own 1800 s default), verdicts.
-## [Unreleased]
 
 ## [0.98.2] — 2026-12-21 — broker config uses the registry's litellm prefix
 

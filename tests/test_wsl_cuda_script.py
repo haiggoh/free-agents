@@ -61,6 +61,8 @@ case "$cmd" in
               echo /usr/local/cuda/bin/nvcc
             fi ;;
     esac ;;
+  *"/etc/os-release"*) printf '%s' "${SHIM_DISTRO:-ubuntu}" ;;
+  *"uname -r"*) echo "${SHIM_KERNEL:-5.15.167.4-microsoft-standard-WSL2}" ;;
   *"nvcc --version"*) echo "Cuda compilation tools, release 13.0, V13.0.48" ;;
   *"&& printf"*) echo "ninja-build g++ pkg-config liburing-dev libpcre2-dev git" ;;  # receipt: present
   *"dpkg -s"*) printf '%s' "${SHIM_MISSING:-}" ;;                                   # probe: missing
@@ -166,6 +168,23 @@ class Behaviour(unittest.TestCase):
         self.assertEqual(r.returncode, 0, out(r))
         r2, _ = run_ps1("-DryRun", SHIM_DRIVER="400.00", SHIM_DRIVER2="590.10", SHIM_HAS_NVCC="no")
         self.assertEqual(r2.returncode, 1, out(r2))
+
+    # ---- F6: Ubuntu + WSL2 gate (the CUDA repo this script adds is wsl-ubuntu-only) ----
+    def test_non_ubuntu_distro_refuses_f6(self) -> None:
+        r, calls = run_ps1("-DryRun", SHIM_DISTRO="debian", SHIM_HAS_NVCC="no")
+        self.assertEqual(r.returncode, 1, out(r))
+        self.assertIn("Ubuntu", out(r))
+        self.assertFalse([c for c in calls if "apt-get" in c],
+                         f"the gate must precede every mutation: {calls}")
+
+    def test_wsl1_kernel_refuses_f6(self) -> None:
+        r, _ = run_ps1("-DryRun", SHIM_KERNEL="4.4.0-19041-Microsoft", SHIM_HAS_NVCC="no")
+        self.assertEqual(r.returncode, 1, out(r))
+        self.assertIn("WSL2", out(r))
+
+    def test_ubuntu_wsl2_flows_through_f6(self) -> None:
+        r, _ = run_ps1("-DryRun", SHIM_HAS_NVCC="no")
+        self.assertEqual(r.returncode, 0, out(r))
 
     def test_no_wsl_with_an_old_driver_is_refused_before_the_wsl_install_f2(self) -> None:
         # review finding 1: the driver gate must precede the wsl --install mutation
