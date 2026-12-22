@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.98.0] — 2026-12-21 — csl Home infobox + F5 nvcc probe
+
+### Added
+- **csl Home has a per-row infobox.** Hover (or arrow onto) any Home row and the info box —
+  which the lane screens have had since R5 — now explains what the row opens, what it costs
+  and what is protected. Home only needed to opt in plus an actions-row hop in the front end:
+  the keyboard branch there was a literal `pass`, and the hover path knew `#rows` only (empty
+  on Home), so an actions hover always fell back to the screen header. The router is gated on
+  `HOME_ROW_INFO` so the lane screens' model-id `info_text` contract is untouched (13 lane
+  Pilot tests still green).
+- **The orphan row names its domain.** "Clean up orphans" (0.92.2) became "Active local model
+  servers: Clean up orphans — stop idle ones" — the row says what it acts on before what it
+  does (user 2026-12-21).
+
+### Fixed
+- **F5: the WSL CUDA bootstrap no longer re-downloads the toolkit on every re-run, and the
+  receipt no longer says MISSING-INSIDE-WSL after a successful install.** `nvcc` lands in
+  `/usr/local/cuda-13.0/bin/`, which the non-login PATH a bare `wsl -- bash -c` gets never
+  includes; the probe now resolves nvcc by PATH first and by the toolkit's standard install
+  location second, the version display and receipt use the resolved path, and when nvcc was
+  found off-PATH the script prints NVIDIA's post-install PATH hint for interactive builds.
+  Also null-safe: a `wsl` call returning nothing crashed the receipt under
+  `$ErrorActionPreference = "Stop"` (latent in the old code too). Mutation-checked both ways.
+
 ## [0.97.1] — 2026-12-22 — ack-on-supersede: lineage deltas acked when a successor is superseded
 
 > Renumbered four times for version races: peers shipped v0.94.0, v0.96.0, v0.96.1 and v0.97.0
