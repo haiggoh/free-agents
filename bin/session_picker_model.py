@@ -1639,7 +1639,7 @@ class HomeScreen(Screen):
         # while none are left. Row 2 (escalation) appears only after row 1 has run once.
         n = self.orphan_count
         tail = " — working…" if self.evict_busy else (" — none left" if n == 0 else (f" ({n} found)" if n else ""))
-        acts.append(Action("x", f"{ec.gap(ec.EMOJI_REMOVE_STR)}Clean up orphans — stop idle model servers{tail}",
+        acts.append(Action("x", f"{ec.gap(ec.EMOJI_REMOVE_STR)}Active local model servers: Clean up orphans — stop idle ones{tail}",
                            lambda: self._evict("orphans", ["--orphans"]),
                            enabled=not self.evict_busy and n != 0, section="tools"))
         if self.evict_ran_once:
@@ -1657,6 +1657,28 @@ class HomeScreen(Screen):
         acts.append(Action("q", f"{ec.gap(ec.quit_label())}Quit", lambda: QUIT, section="nav"))  # user 2026-11-09: ⏻ icon (GUI port)
         check_action_table(acts)
         return acts
+
+    # 2026-12-21 (user): Home never had the per-row infobox the lane screens got in R5 — the
+    # front end opts in via info_text, keyed by the ACTION KEY each row is looked up by.
+    HOME_ROW_INFO = {
+        "l": "Open the local lane: sessions served by local MLX models on this Mac. The count is sessions on disk.",
+        "r": "Open the remote lane: sessions on free cloud APIs (NVIDIA, Gemini, Groq, Mistral, ...). The count is what the catalog lists.",
+        "o": "Open Lowkey: a chat to evaluate local models before committing to one.",
+        "k": "Set up and check the API keys the remote lane draws on.",
+        "d": "Download local models to this Mac so they can serve sessions.",
+        "v": "Install, update and inspect the local serving backends (Rapid-MLX, llama.cpp, vLLM-MLX, ...).",
+        "c": "Cloud session configuration: keyswitch, role routing, provider exclusions.",
+        "x": "Sweep the active local model servers for orphans — servers still holding VRAM/RAM but serving no session — and stop those. Safe: idle ones only, a live session's server is never touched. Greys out while none are left.",
+        "e": "Escalation after the orphan sweep ran once: stop one server under memory pressure. Tier 1 spares servers that live sessions use; the EMERGENCY tier does not.",
+        "h": "Pick the picker's accent colors.",
+        "i": "Version, repo and config paths of this install.",
+        "q": "Leave the picker. Sessions and model servers keep running.",
+    }
+
+    def info_text(self, item_id: str | None) -> str:  # R5
+        if item_id in self.HOME_ROW_INFO:
+            return self.HOME_ROW_INFO[item_id]
+        return "csl Home — pick a lane or a tool. Hover a row (or move with the arrows) for what it does."
 
 
 @dataclass
