@@ -37,6 +37,15 @@ NEW_ROUTES = {
 NATIVE_PREFIX = {'mistral': 'mistral/'}
 
 
+
+import pytest
+
+# load_sensitive (2026-12-18, waypoint gate-flakes-when-a-peer-runs): spawn-a-child tests
+# that intermittently lose sandboxed state under the -n 12 gate's own parallelism (6/6 gate
+# reds on 2026-12-17/18, all green serially, box quiet). COVERAGE NOTE: the gate runs
+# -m 'not load_sensitive', so these tests do NOT run at ship time - run them serially
+# before touching roster/launcher code.
+pytestmark = pytest.mark.load_sensitive
 class RemoteSessionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -662,10 +671,14 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         # 2026-12-07) — removed from session_fallbacks in prefs, so the chain is two fallbacks.
         # 2026-12-18 (0.88.2): Mistral Large 4 is retired too (410 EOL 2026-12-15T09:00:00Z);
         # qwen/qwen4-35b-a3b appended as the LAST NVIDIA member (user decision 2026-12-18).
-        self.assertEqual(models, ['nvidia_nim/stepfun-ai/step-5-preview',
-                                  'nvidia_nim/qwen/qwen4-35b-a3b'])
+        # 2026-12-21 (user, verified c84ce18f L3153+L3260-3265): qwen4 and the Inklings are OUT
+        # of the session chain until proven otherwise — a glm session falls back to
+        # nemotron-3.5-super-vl then step5 (the 16:49 incumbent rule: super-vl held up).
+        self.assertEqual(models, ['nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b',
+                                  'nvidia_nim/stepfun-ai/step-5-preview'])
         # Every spoofed id AND the generic "*" key (measured: a "claude-*" key does not match a
         # subagent id such as claude-haiku-9) list the chain in order.
+        # 2026-12-21: the chain is glm + super-vl + step5, so a glm session has TWO fallbacks.
         self.assertIn('"*": ["la-fallback-1", "la-fallback-2"]', block)
         self.assertIn('"claude-opus-5-5": ["la-fallback-1", "la-fallback-2"]', block)
         self.assertNotIn('"claude-*":', block)
@@ -676,17 +689,25 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
 
     def test_fallbacks_reuse_the_model_specific_params(self):
         text, _ = self._write_cfg(model='z-ai/glm-5.3-flash')
-        step5 = text.split('  - model_name: "la-fallback-1"\n', 1)[1].split('  - model_name:', 1)[0]
-        self.assertIn('stepfun-ai/step-5-preview', step5)
-        self.assertIn('      api_key: os.environ/NVIDIA_API_KEY\n', step5)
+        # 2026-12-21: la-fallback-1 is nemotron-3.5-super-vl (nemotron family params),
+        # la-fallback-2 is step-5-preview.
+        fb1 = text.split('  - model_name: "la-fallback-1"\n', 1)[1].split('  - model_name:', 1)[0]
+        self.assertIn('nvidia/nemotron-3.5-super-vl-120b-a12b', fb1)
+        self.assertIn('        enable_thinking: false\n', fb1)
+        fb2 = text.split('  - model_name: "la-fallback-2"\n', 1)[1].split('  - model_name:', 1)[0]
+        self.assertIn('stepfun-ai/step-5-preview', fb2)
+        self.assertIn('      api_key: os.environ/NVIDIA_API_KEY\n', fb2)
         self.assertNotIn('mistral-large-4-1t-a52b', text)   # retired 2026-12-15
 
     def test_session_on_ultra_falls_back_to_the_others_in_order(self):
         text, _ = self._write_cfg()
         models, _ = self._fallbacks(text)
+        # 2026-12-21 (user, verified c84ce18f L3153+L3260-3265): qwen4 and the Inklings are OUT
+        # of the session chain until proven otherwise — an Ultra/default session falls back to
+        # glm + nemotron-3.5-super-vl + step5.
         self.assertEqual(models, ['nvidia_nim/z-ai/glm-5.3-flash',
-                                  'nvidia_nim/stepfun-ai/step-5-preview',
-                                  'nvidia_nim/qwen/qwen4-35b-a3b'])
+                                  'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b',
+                                  'nvidia_nim/stepfun-ai/step-5-preview'])
 
     def test_pid_record_matches_across_locales(self):
         """0.88.2: a proxy launched from a German-locale Terminal stored 'Fr._18_Dez._01:44:06_2026_';
@@ -1206,7 +1227,11 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertEqual(link.resolve(), (self.root / 'bin/la_proxy_hooks.py').resolve())
         # Thinking IS disabled by default for Nemotron (thinking='false').
         # Effort no longer flips thinking on; only -thinking suffix does.
-        self.assertEqual(text.count('        enable_thinking: false\n'), self.spoof_id_count)
+        # 2026-12-21: scoped to the primary block — fallbacks carry their own per-model
+        # params (a nemotron fallback adds its own enable_thinking line), covered by the
+        # fallback-specific tests.
+        self.assertEqual(self._primary(text).count('        enable_thinking: false\n'),
+                         self.spoof_id_count)
 
         result = write({'LA_REMOTE_PROXY_HOOKS': '0'})
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1245,7 +1270,8 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertEqual(self._primary(text).count('        enable_thinking: true\n'), self.spoof_id_count)
         self.assertNotIn('reasoning_effort', self._primary(text))
         text = write('nvidia', ultra, '')
-        self.assertEqual(text.count('        enable_thinking: false\n'), self.spoof_id_count)
+        self.assertEqual(self._primary(text).count('        enable_thinking: false\n'),
+                         self.spoof_id_count)
 
         # NO per-deployment max_tokens, at any effort. 0.21.5 wrote one per effort level
         # (65536/131072/262144); it never reached the provider, because Claude Code sends

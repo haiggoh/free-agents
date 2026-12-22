@@ -47,7 +47,7 @@ class ExtensaCatalogTest(unittest.TestCase):
         m, d = registry(MODEL), registry(DRAFTER)
         self.assertNotEqual(d["subdir"], "<unset>", f"{DRAFTER} is not registered")
         self.assertEqual(d["repo"], "RadixArk/Qwen4-35B-A3B-Dflash2")
-        self.assertEqual(d["size"], "2")
+        self.assertEqual(d["size"], "0.8")  # measured: 790.3M (hf download --dry-run)
         # The launcher (Task 5) finds the drafter as the model dir's sibling "<subdir>-dflash2".
         self.assertEqual(d["subdir"], m["subdir"] + "-dflash2")
         self.assertEqual(d["status"], "download-only")
