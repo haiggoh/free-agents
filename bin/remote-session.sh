@@ -2628,8 +2628,8 @@ if [[ "$MODE" == "launch" ]]; then
             --master "$MASTER_ALLOWLIST_FILE" \
             --profile "$PROFILE_ALLOWLIST_FILE" \
             --out "$BLIND_TRUST_SETTINGS_FILE" \
-            "${MCP_FLAG[@]}" \
-            "${EXTRA_BT_FLAGS[@]}" \
+            ${MCP_FLAG[@]+"${MCP_FLAG[@]}"} \
+            ${EXTRA_BT_FLAGS[@]+"${EXTRA_BT_FLAGS[@]}"} \
             --mechanism bypass || {
             echo "remote-session: failed to generate blind-trust settings" >&2; exit 1; }
     fi
