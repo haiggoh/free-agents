@@ -171,5 +171,14 @@ else
   bad "dflash-dir refusal missing (rc=$rc): $(tail -3 <<<"$out" | tr '\n' ' ')"
 fi
 
+# 10. Review 2026-12-21: with LA_EXTENSA_NO_DFLASH=1 the generic drafter gate is skipped, so ONLY the
+#     explicit-override check stops a set-but-missing LA_EXTENSA_DFLASH_DIR from being silently ignored.
+out=$(run env LA_EXTENSA_BIN="$EXT_BIN" LA_EXTENSA_NO_DFLASH=1 LA_EXTENSA_DFLASH_DIR="$MODELS/no-such-drafter" "$SCRATCH/bin/local-llm-hotswap.sh" ext-qwen4); rc=$?
+if [ "$rc" -ne 0 ] && grep -q 'no-such-drafter' <<<"$out"; then
+  ok "NO_DFLASH=1 does not excuse a set-but-nonexistent LA_EXTENSA_DFLASH_DIR"
+else
+  bad "NO_DFLASH=1 silently ignored a broken LA_EXTENSA_DFLASH_DIR (rc=$rc): $(tail -3 <<<"$out" | tr '\n' ' ')"
+fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

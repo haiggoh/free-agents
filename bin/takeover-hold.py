@@ -130,9 +130,9 @@ def run_hold(root, lineage, tk, *, now=None, sleep=None, release=None):
 
 
 def run_await_ack(root, lineage, delta_id, *, now=None, sleep=None, run=None):
-    """0.75.0 Task 6: wait FA_DELTA_ACK_S for ack{delta_id}. None -> append
-    superseded{to, by:"pending"} and run `fa-takeover auto <newest tk> --released
-    --force-launch` (S2). Returns "acked" | "timeout"."""
+    """0.75.0 Task 6: wait FA_DELTA_ACK_S for ack{delta_id}. None -> ack the pending
+    deltas to it (ack-on-supersede), append superseded{to, by:"pending"} and run
+    `fa-takeover auto <newest tk> --released --force-launch` (S2). Returns "acked" | "timeout"."""
     now = now or utcnow
     sleep = sleep or time.sleep
     t = tunables()
@@ -147,6 +147,7 @@ def run_await_ack(root, lineage, delta_id, *, now=None, sleep=None, run=None):
                if e.get("kind") == "delta" and e.get("delta_id") == delta_id), None)
     if to:
         fl.append(root, lineage, {"kind": "superseded", "sid": to, "by": "pending"})
+        fl.ack_pending_deltas(root, lineage, to)
     tk = fl.newest_tk(events) or ""
     (run or subprocess.run)([sys.executable, str(Path(__file__).resolve().parent / "fa-takeover"),
                              "auto", tk, "--released", "--force-launch"],

@@ -10,6 +10,7 @@ warn, or a passing check proves nothing.
 import asyncio
 import contextlib
 import io
+import json
 import importlib.util
 import os
 import sys
@@ -1013,6 +1014,77 @@ class CallRateLimitRecordTests(unittest.TestCase):
         self.mod._record_call_rate_limited("c3", 30.0)
         self.assertIsNotNone(self.mod._remaining_call_rate_limit("c3"))
         self.assertIsNone(self.mod._remaining_call_rate_limit("c3"))
+
+
+@unittest.skipUnless(HAVE_LITELLM, "litellm not importable")
+class LocalFallbackTriggerTests(unittest.TestCase):
+    """0.93.0: the local chain member auto-starts its shared server (user decisions
+    2026-12-20/21). A failed start = a self-raised skip, never a hang; LA_LOCAL_FALLBACK=off
+    disables the trigger entirely."""
+
+    def setUp(self):
+        self.mod = load_hooks()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "bin").mkdir()
+        self.calls = []
+        cfg = self.root / "local-fallback.json"
+        cfg.write_text(json.dumps({
+            "member": "local:Qwen4-35B-A3B-oQ4e-mtp",
+            "model_id": "Qwen4-35B-A3B-oQ4e-mtp",
+            "provider": "local",
+            "server": {"host": "127.0.0.1", "port": 8060,
+                       "base_url": "http://127.0.0.1:8060/v1"},
+            "state_dir": str(self.root / "state"),
+            "up_script": "bin/la-local-fallback-up.sh"}))
+        env = unittest.mock.patch.dict(os.environ, {
+            "LA_LOCAL_FALLBACK_CONFIG": str(cfg),
+            "LA_PROXY_HOOKS_RATE_LIMIT": "0"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _kwargs(self):
+        return {"model": "la-fallback-3", "api_base": "http://127.0.0.1:8060/v1",
+                "litellm_params": {"api_base": "http://127.0.0.1:8060/v1"}}
+
+    def _patch_runner(self, rc, err=""):
+        calls = self.calls
+
+        async def fake(self, script):
+            calls.append(str(script))
+            return rc, err
+
+        return unittest.mock.patch.object(self.mod.LAProxyHooks, "_run_local_fallback_up", fake)
+
+    def test_local_member_triggers_up_script(self):
+        with self._patch_runner(0, ""):
+            hooks = self.mod.LAProxyHooks()
+            asyncio.run(hooks.async_pre_call_deployment_hook(self._kwargs(), None))
+        self.assertEqual([Path(c).name for c in self.calls], ["la-local-fallback-up.sh"])
+
+    def test_local_member_failure_raises_clean_skip(self):
+        import litellm
+        with self._patch_runner(3, "RAM preflight refused"):
+            hooks = self.mod.LAProxyHooks()
+            with self.assertRaises(litellm.RateLimitError) as ctx:
+                asyncio.run(hooks.async_pre_call_deployment_hook(self._kwargs(), None))
+        self.assertTrue(getattr(ctx.exception, "la_self_raised", False),
+                        "our own refusal must never be booked as an upstream 429 (L8)")
+
+    def test_kill_switch_off_disables_trigger(self):
+        with self._patch_runner(0, ""), unittest.mock.patch.dict(
+                os.environ, {"LA_LOCAL_FALLBACK": "off"}):
+            hooks = self.mod.LAProxyHooks()
+            asyncio.run(hooks.async_pre_call_deployment_hook(self._kwargs(), None))
+        self.assertEqual(self.calls, [])
+
+    def test_non_local_member_never_triggers(self):
+        with self._patch_runner(0, ""):
+            hooks = self.mod.LAProxyHooks()
+            asyncio.run(hooks.async_pre_call_deployment_hook(
+                {"model": "gemini/x", "api_base": "http://127.0.0.1:9999/v1"}, None))
+        self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":

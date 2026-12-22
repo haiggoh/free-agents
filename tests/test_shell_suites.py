@@ -39,7 +39,8 @@ def _suite_timeout() -> int:
 # suite passes standalone (75/75, ~8 min) and on pristine origin/main, so it is wall-clock under
 # the gate's 12-way parallel load, not a real failure (measured 2026-11-13 0.57.1 gate).
 HEAVY_SUITES = ("test_la_evict.sh", "test_la_reboot.sh", "test_rapid_backend.sh", "test_csl_menu.sh",
-                "test_backend_bin_health.sh")  # hotswap 60s deadline + --help SIGALRM under gate load (2026-12-03)
+                "test_backend_bin_health.sh",  # hotswap 60s deadline + --help SIGALRM under gate load (2026-12-03)
+                "test_remote_paid_visibility.sh")  # broken-models registry visibility flaked under -n 12 + ~30 live sessions (2026-12-21 ship gate; green serially on the branch and on main)
 HEAVY_MODULES = ("test_la_evict_ports.py", "test_picker_hide_toggle_state_0510.py",
                  "test_no_real_notifications_0541.py",  # spawns nested xdist + osascript
                  "test_port_alloc_lock_atomic.py", "test_port_queue_wait.py")  # wall-clock lock/wait races (2026-12-03)
