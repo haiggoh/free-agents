@@ -3210,7 +3210,8 @@ class Picker(PointerShapeMixin, App):
     PROMPTS = {"prompt:session": "Set session name (letters, digits, - _; empty = ephemeral):",
                "prompt:oneshot": "One-shot prompt:",
                "prompt:keys:add": "Provider slug to add key for (gemini, groq, nvidia, etc.):",
-               "prompt:keys:key": "API key/token for {provider} (hidden; paste advances automatically, or type it and press Enter; empty Enter skips):"}
+               "prompt:keys:key": "API key/token for {provider} (hidden; paste advances automatically, or type it and press Enter; empty Enter skips):",
+               "prompt:keys:secondary": "Additional key label for {provider} — saved as <provider>-<label>, the primary key stays active (empty Enter cancels):"}
 
     # Yes/no questions are ConfirmPanels, never typed (user 2026-10-16: ONE confirmation idiom).
     # The FIRST choice is what Enter answers: the action for harmless ones, the safe answer for
@@ -3318,17 +3319,17 @@ class Picker(PointerShapeMixin, App):
         self.pending_prompt = kind
         prompt = self.query_one("#prompt", Input)
         label = self.PROMPTS[kind]
-        if kind == "prompt:keys:key":
+        if kind in ("prompt:keys:key", "prompt:keys:secondary"):
             # Replace {provider} placeholder with actual provider name
             slug = getattr(self, '_pending_provider', 'unknown')
             label = label.format(provider=next((name for s_, name, *_ in m.APIKeysScreen.PROVIDERS if s_ == slug), slug))
             # The provider's setup steps sit right above the key field: account requirements such as
             # Vercel's credit card are only useful BEFORE the key is saved.
             steps = next((p.steps for p in m.KEY_PROVIDERS if p.slug == slug), "")
-            if steps:
+            if steps and kind == "prompt:keys:key":
                 label = steps + "\n  " + label
-            prompt.password = True  # Hidden input for API key
-            prompt.submit_on_paste = True
+            prompt.password = kind == "prompt:keys:key"  # hidden: the key, never the label
+            prompt.submit_on_paste = kind == "prompt:keys:key"
         prompt.placeholder = ""   # the label is shown once, in #status below the input
         prompt.value = ""
         prompt.display = True
@@ -3421,6 +3422,16 @@ class Picker(PointerShapeMixin, App):
             else:
                 self.state_warnings.append("skipped — no key saved")
                 self.render_model()
+        elif kind == "prompt:keys:secondary":
+            pending = getattr(self, '_pending_secondary', None)
+            self._pending_secondary = None
+            if not pending:
+                self.render_model()
+            elif not value:
+                self.state_warnings.append("skipped — an additional key needs a label")
+                self.render_model()
+            else:
+                self._save_secondary_key(pending[0], value, pending[1])
 
     # --- launches ------------------------------------------------------------------------------
     def launch(self, req):
@@ -3545,7 +3556,7 @@ class Picker(PointerShapeMixin, App):
             self.cache.pop("catalog", None)
         self.render_model(keep=(f"{'g' if keep[0] == 'group' else 'i'}:{keep[1]}" if keep else None))
 
-    def _save_api_key(self, provider: str, key: str) -> None:
+    def _save_api_key(self, provider: str, key: str, mode: str = "auto") -> None:
         """Save API key for a provider using the Store class."""
         import sys
         REPO = Path(__file__).resolve().parent.parent
@@ -3578,7 +3589,27 @@ class Picker(PointerShapeMixin, App):
 
                 missing = [n for n in provider_obj.files if store.state(n) == "missing"]
                 if not missing:
-                    self.state_warnings.append(f"{provider_obj.name}: key already saved")
+                    if mode != "auto":
+                        self.state_warnings.append(f"{provider_obj.name}: key already saved")
+                        return
+                    # T2 (harmonica plan): every file is saved — offer overwrite /
+                    # additional / cancel instead of the bare refusal. The old warning
+                    # text stays as the question's prefix so log-greps keep meaning.
+                    states = [(n, store.state(n)) for n in provider_obj.files]
+                    protected = [n for n, s in states if s == "protected"]
+                    detail = "\n".join(f"{n}: {s}" for n, s in states)
+                    if protected:
+                        choices = [("cancel", "Cancel")]
+                        detail += ("\n\nA protected file (wrong mode/owner, symlink) cannot "
+                                   "be overwritten or replaced from here.")
+                    else:
+                        choices = [("overwrite", "Overwrite (double-confirm; not reversible)"),
+                                   ("additional", "Add as additional key (old key stays primary)"),
+                                   ("cancel", "Cancel")]
+                    q = f"{provider_obj.name}: key already saved — overwrite, add as additional, or cancel?"
+                    self.push_screen(ConfirmPanel(q, detail, choices),
+                                     lambda ans, s=provider_obj.slug, n=provider_obj.name,
+                                     k=key, p=protected: self._on_add_key_choice(s, n, k, ans, p))
                     return
 
                 # One value per entry: a multi-file provider (Cloudflare: token + account id)
@@ -3598,6 +3629,91 @@ class Picker(PointerShapeMixin, App):
             self.state_warnings.append(f"Store error: {exc}")
         except Exception as exc:
             self.state_warnings.append(f"Error saving key: {exc}")
+
+    # --- harmonica T2: overwrite / additional-key flow (plan 2026-12-21-api-keys-harmonica-ux) ---
+
+    @staticmethod
+    def _keys_module():
+        """The credential store module, loaded fresh (same loader _save_api_key uses)."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("setup_api_keys", REPO / "install/setup-api-keys.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _on_add_key_choice(self, slug, name, key, ans, protected):
+        """Continuation of the overwrite/additional/cancel dialog (Escape = safe: nothing)."""
+        with open("/tmp/t2-debug.log", "a") as _f:   # DEBUG(t2): callback boundary evidence
+            _f.write(f"choice-callback ans={ans!r} protected={protected!r}\n")
+        with open("/tmp/t2-debug.log", "a") as _f:   # DEBUG(t2): callback boundary evidence
+            _f.write(f"choice-callback ans={ans!r} protected={protected!r}\n")
+        try:
+            return self._on_add_key_choice_inner(slug, name, key, ans, protected)
+        except Exception as _exc:                        # DEBUG(t2): capture the swallowed error
+            with open("/tmp/t2-debug.log", "a") as _f:
+                import traceback as _tb
+                _f.write("CALLBACK CRASH: " + repr(_exc) + "\n" + _tb.format_exc() + "\n")
+            raise
+
+    def _on_add_key_choice_inner(self, slug, name, key, ans, protected):
+        self.query_one("#rows", OptionList).focus()
+        if not ans or ans[0] == "cancel":
+            self.state_warnings.append(f"{name}: kept the saved key")
+            self.render_model()
+            return
+        if ans[0] == "overwrite":
+            if protected:
+                self.state_warnings.append(f"{name}: protected file — nothing changed")
+                self.render_model()
+                return
+            try:
+                target = next(p for p in self._keys_module().PROVIDERS if p.slug == slug).files[0]
+            except (ImportError, OSError, AttributeError, StopIteration):
+                self.state_warnings.append("Could not load install/setup-api-keys.py")
+                self.render_model()
+                return
+            self.push_screen(ConfirmPanel(
+                f"{name}: overwrite {target}?",
+                f"This is NOT reversible: the current {target} content is replaced by the "
+                "newly pasted key. The wizard path (save_new) never replaces.",
+                [("confirm", "Overwrite now"), ("cancel", "Cancel")]),
+                lambda a2, s=slug, t=target, k=key, n=name: self._on_overwrite_confirm(s, t, k, n, a2))
+            return
+        # additional: the label comes through the existing prompt modal (not a secret)
+        self._pending_secondary = (slug, key)
+        self._open_prompt("prompt:keys:secondary")
+
+    def _on_overwrite_confirm(self, slug, target, key, name, ans):
+        """Second confirm: only an explicit 'Overwrite now' touches the file."""
+        self.query_one("#rows", OptionList).focus()
+        if not ans or ans[0] != "confirm":
+            self.state_warnings.append(f"{name}: kept the saved key")
+            self.render_model()
+            return
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        try:
+            with self._keys_module().Store(api_keys_dir) as store:
+                store.save_replace(target, key)
+            self.state_warnings.append(f"Replaced {target} for {name} (double-confirmed)")
+        except Exception as exc:
+            self.state_warnings.append(f"Could not replace {target}: {exc}")
+        self.render_model()
+
+    def _save_secondary_key(self, slug, label, key):
+        """Save an ADDITIONAL key as <provider>-<label>; the primary key stays active."""
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        try:
+            with self._keys_module().Store(api_keys_dir) as store:
+                store.save_secondary(slug, label, key)
+            self.state_warnings.append(f"Saved additional key {slug}-{label} (primary kept)")
+        except Exception as exc:
+            self.state_warnings.append(f"Could not save additional key: {exc}")
+        sm = self.screen_model
+        if isinstance(sm, m.APIKeysScreen):   # refresh the Saved/Missing labels
+            fresh = m.APIKeysScreen(self.settings, sm.owner)
+            fresh.back_label, fresh.accordion.open_group = sm.back_label, slug
+            self.screen_model = fresh
+        self.render_model()
 
     def copy_to_clipboard(self, text: str) -> bool:
         # Textual copies via OSC 52, which macOS Terminal.app ignores (Textual's own docs say

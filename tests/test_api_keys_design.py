@@ -485,6 +485,164 @@ class TestStoreMutation:
         assert by_slug["kilo"].legacy_files == ("kilo-legacy-api-key",)
         assert all(p.legacy_files == () for slug, p in by_slug.items() if slug != "kilo")
 
+    def test_delete_refuses_foreign_same_prefix_files(self, tmp_path):
+        """Review 52e1a5b3: a real key that merely shares a provider prefix (nvidia-2 —
+        the user's backup key on the SAME account) is NOT a wizard secondary; delete must
+        refuse it. Ownership is recorded by save_secondary, never inferred from a prefix."""
+        d = tmp_path
+        d.chmod(0o700)
+        (d / "nvidia").write_text("primary\n")
+        (d / "nvidia").chmod(0o600)
+        (d / "nvidia-2").write_text("user-backup-key\n")   # pre-exists, wizard never made it
+        (d / "nvidia-2").chmod(0o600)
+        with tmp_store(d) as store:
+            with pytest.raises(StoreError):
+                store.delete("nvidia-2")
+        assert (d / "nvidia-2").exists()
+
+    def test_secondary_names_excludes_unrecorded_prefix_files(self, tmp_path):
+        d = tmp_path
+        d.chmod(0o700)
+        (d / "nvidia").write_text("primary\n")
+        (d / "nvidia").chmod(0o600)
+        (d / "nvidia-2").write_text("user-backup-key\n")
+        (d / "nvidia-2").chmod(0o600)
+        with tmp_store(d) as store:
+            store.save_secondary("kilo", "work", "second-pat")   # different provider
+            assert store.secondary_names("nvidia") == []
+            assert store.secondary_names("kilo") == ["kilo-work"]
+
+
+# --- Add-key overwrite/additional flow (plan 2026-12-21-api-keys-harmonica-ux, T2) ---
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from picker_harness import PilotCase  # noqa: E402
+
+
+class TestAddKeyFlow(PilotCase):
+    """T2: an all-saved provider's Add key offers overwrite / additional / cancel through
+    the real picker (ConfirmPanel), replacing the bare 'key already saved' refusal."""
+
+    def _snapshot(self):
+        """Names + (mode, content) of every file in the test keys dir — byte-identity check."""
+        out = {}
+        for p in sorted(self.keys.iterdir()):
+            out[p.name] = (oct(p.stat().st_mode & 0o777), p.read_text())
+        return out
+
+    async def _drive_add_key(self, app, pilot, h, slug, name, key):
+        """The real add-key flow: harmonica row -> hidden key prompt -> Enter."""
+        await h.open_group(slug)
+        await h.goto_row("item", f"add:{slug}")
+        await h.press("enter")
+        from textual.widgets import Input
+        prompt = app.query_one("#prompt", Input)
+        h.case.assertTrue(prompt.display, "the hidden key prompt did not open")
+        await h.press(*key)
+        await h.press("enter")
+
+    def test_all_saved_opens_the_three_choice_dialog(self):
+        (self.keys / "kilo").write_text("old-pat\n")
+        (self.keys / "kilo").chmod(0o600)
+
+        async def scenario(app, pilot, h):
+            await self._drive_add_key(app, pilot, h, "kilo", "Kilo", "new-pat")
+            await h.wait_panel("key already saved")
+            text = h.panel_text()
+            h.case.assertIn("Overwrite", text)
+            h.case.assertIn("additional key", text)
+            h.case.assertIn("Cancel", text)
+
+        self.run_picker(scenario, start="api_keys")
+
+    def test_escape_on_first_dialog_changes_nothing(self):
+        (self.keys / "kilo").write_text("old-pat\n")
+        (self.keys / "kilo").chmod(0o600)
+        before = self._snapshot()
+
+        async def scenario(app, pilot, h):
+            await self._drive_add_key(app, pilot, h, "kilo", "Kilo", "new-pat")
+            await h.wait_panel("key already saved")
+            await h.press("escape")
+            h.case.assertIsNone(h.panel(), "Escape must close the dialog")
+            h.case.assertEqual(self._snapshot(), before)
+
+        self.run_picker(scenario, start="api_keys")
+
+    def test_overwrite_needs_the_second_confirm_then_replaces(self):
+        (self.keys / "kilo").write_text("old-pat\n")
+        (self.keys / "kilo").chmod(0o600)
+
+        async def scenario(app, pilot, h):
+            await self._drive_add_key(app, pilot, h, "kilo", "Kilo", "new-pat")
+            await h.wait_panel("key already saved")
+            await h.press("enter")                       # overwrite (highlighted first)
+            await h.wait_panel("not reversible")
+            await h.press("escape")                      # back out of the second confirm
+            h.case.assertIsNone(h.panel())
+            h.case.assertEqual((self.keys / "kilo").read_text().strip(), "old-pat")
+            await self._drive_add_key(app, pilot, h, "kilo", "Kilo", "new-pat")
+            await h.wait_panel("key already saved")
+            await h.press("enter")
+            await h.wait_panel("not reversible")
+            await h.press("enter")                       # Overwrite now
+            await h.wait_for(lambda: "Replaced kilo" in h.status(), "replaced warning")
+            h.case.assertEqual((self.keys / "kilo").read_text().strip(), "new-pat")
+
+        self.run_picker(scenario, start="api_keys")
+
+    def test_additional_keeps_primary_and_saves_labeled_copy(self):
+        (self.keys / "kilo").write_text("old-pat\n")
+        (self.keys / "kilo").chmod(0o600)
+        before = self._snapshot()
+
+        async def scenario(app, pilot, h):
+            await self._drive_add_key(app, pilot, h, "kilo", "Kilo", "new-pat")
+            await h.wait_panel("key already saved")
+            await h.press("down")                        # Add as additional
+            await h.press("enter")
+            from textual.widgets import Input
+            prompt = app.query_one("#prompt", Input)
+            h.case.assertTrue(prompt.display, "the label prompt did not open")
+            h.case.assertFalse(prompt.password, "a label is not a secret")
+            await h.press(*"work")
+            await h.press("enter")
+            await h.wait_for(lambda: "kilo-work" in self._snapshot(), "additional key saved")
+            h.case.assertEqual((self.keys / "kilo-work").read_text().strip(), "new-pat")
+            h.case.assertEqual((self.keys / "kilo").read_text().strip(), "old-pat")
+
+        self.run_picker(scenario, start="api_keys")
+
+    def test_partially_saved_provider_fills_next_file_with_no_dialog(self):
+        (self.keys / "cloudflare").write_text("cf-token\n")
+        (self.keys / "cloudflare").chmod(0o600)
+
+        async def scenario(app, pilot, h):
+            await self._drive_add_key(app, pilot, h, "cloudflare", "Cloudflare Workers AI", "cf-acct")
+            await h.wait_for(lambda: (self.keys / "cloudflare-account-id").exists(),
+                             "second file filled")
+            h.case.assertIsNone(h.panel(), "a partially-saved provider must not open the dialog")
+            h.case.assertEqual((self.keys / "cloudflare").read_text().strip(), "cf-token")
+
+        self.run_picker(scenario, start="api_keys")
+
+    def test_protected_file_dialog_offers_only_cancel(self):
+        (self.keys / "kilo").write_text("old-pat\n")
+        (self.keys / "kilo").chmod(0o644)                # protected: group-readable
+        before = self._snapshot()
+
+        async def scenario(app, pilot, h):
+            await self._drive_add_key(app, pilot, h, "kilo", "Kilo", "new-pat")
+            await h.wait_panel("key already saved")
+            text = h.panel_text()
+            h.case.assertNotIn("Overwrite", text, "a protected file must not offer overwrite")
+            h.case.assertNotIn("additional", text)
+            h.case.assertIn("Cancel", text)
+            await h.press("escape")
+            h.case.assertEqual(self._snapshot(), before)
+
+        self.run_picker(scenario, start="api_keys")
+
 
 if __name__ == "__main__":
     unittest.main()
