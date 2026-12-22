@@ -361,8 +361,11 @@ def self_test():
         _sh(["git", "-C", str(seed), "-c", "user.email=t@t", "-c", "user.name=t",
              "commit", "-m", "s"])
         _sh(["git", "-C", str(seed), "push", str(remote), "HEAD:refs/heads/main"])
-        # bare HEAD defaults to master; point it at main so the clone is not empty
-        _sh(["git", "-C", str(remote), "symbolic-ref", "HEAD", "refs/heads/main"])
+        # bare HEAD defaults to master; point it at main so the clone is not empty.
+        # -c safe.bareRepository=all: hardened git environments (GIT_CONFIG_PARAMETERS
+        # safe.bareRepository=explicit) refuse -C into a bare repo with exit 128.
+        _sh(["git", "-c", "safe.bareRepository=all", "-C", str(remote),
+             "symbolic-ref", "HEAD", "refs/heads/main"])
         clone = tmp / "clone"
         _sh(["git", "clone", str(remote), str(clone)])
 
