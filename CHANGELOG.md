@@ -23,6 +23,13 @@
   found off-PATH the script prints NVIDIA's post-install PATH hint for interactive builds.
   Also null-safe: a `wsl` call returning nothing crashed the receipt under
   `$ErrorActionPreference = "Stop"` (latent in the old code too). Mutation-checked both ways.
+- **`tests/live_proxy/test_stream_timeout.py` joins `load_sensitive`.** Every test drives real
+  LiteLLM proxies (cold starts measured 5.6–63 s shared-box) against wall-clock asserts
+  (client timeouts 40–60 s, cooldown queues, `elapsed < 30`); under ~20 concurrent sessions a
+  proxy start alone can eat the client's budget, so the pre-flight gate flaked on
+  `test_time_queued_in_the_limiter...` while the same test passed serially on the same box
+  minutes later. Mechanism sound, timing flaky — the repo gate and pre-flight both deselect
+  the marker; full-suite runs keep it. Same treatment as the takeover-hold family.
 
 ## [0.97.1] — 2026-12-22 — ack-on-supersede: lineage deltas acked when a successor is superseded
 
