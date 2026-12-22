@@ -31,8 +31,22 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
-os.environ.setdefault("LA_NVIDIA_THROTTLE_STATE", os.path.join(tempfile.mkdtemp(), "state"))
-os.environ.setdefault("LA_BROKEN_MODELS_FILE", os.path.join(tempfile.mkdtemp(), "none.json"))
+# Hermetic for THIS module only, via setUpModule + patch.dict (auto-restored): a module-level
+# os.environ write leaks into every later test of the same pytest process — measured
+# 2026-11-23 in test_la_proxy_hooks (8 picker/fallback tests) and 2026-12-22 HERE: the bare
+# write below hid the broken-models list from 13 catalog tests sharing an xdist worker
+# (LA_BROKEN_MODELS_FILE pointed at a never-created temp file; the CLI fails open, empty).
+_ENV_PATCH = unittest.mock.patch.dict(
+    os.environ, {"LA_NVIDIA_THROTTLE_STATE": os.path.join(tempfile.mkdtemp(), "state"),
+                 "LA_BROKEN_MODELS_FILE": os.path.join(tempfile.mkdtemp(), "none.json")})
+
+
+def setUpModule():
+    _ENV_PATCH.start()
+
+
+def tearDownModule():
+    _ENV_PATCH.stop()
 
 try:
     import litellm  # noqa: F401
