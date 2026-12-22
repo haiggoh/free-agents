@@ -607,20 +607,31 @@ def test_tmpdir_cwd_skips(tmp_path, monkeypatch):
 
 
 def test_tmpdir_rule_survives_an_unset_tmpdir(tmp_path, monkeypatch):
-    """launchd's watcher may run without TMPDIR: tempfile then says /tmp. The per-user temp dir
-    must still be recognised (measured 2026-12-06: python in an empty environment -> /tmp)."""
+    """launchd's watcher may run without TMPDIR: the per-user temp dir must still be
+    recognised (measured 2026-12-06: python in an empty environment -> /tmp). The throwaway
+    project must therefore live under getconf's per-user temp dir — NOT under pytest's
+    tmp_path, which under `env -i` (no TMPDIR) resolves to /tmp, a root the rule deliberately
+    never uses ("real projects live under $HOME") — so a tmp_path project would be classified
+    a real session and get a package (measured 2026-12-22: exactly that, ship gate env -i)."""
     if not _shutil.which("getconf"):
         import pytest
         pytest.skip("no getconf (not macOS)")
-    proj = tmp_path / "p"
-    proj.mkdir()
-    pl = payload()
-    pl["cwd"] = str(proj)
-    env = base_env(tmp_path)
-    monkeypatch.delenv("TMPDIR", raising=False)
-    monkeypatch.setattr(_tempfile, "tempdir", None)
-    run_hook(pl, env, monkeypatch)
-    assert packages(tmp_path) == []
+    user_tmp = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True,
+                              text=True, timeout=5).stdout.strip()
+    assert user_tmp, "getconf returned nothing — the premise of this test is gone"
+    proj = Path(user_tmp) / "fa-budget-wall-tmpdir-probe"
+    proj.mkdir(parents=True, exist_ok=True)
+    try:
+        pl = payload()
+        pl["cwd"] = str(proj)
+        env = base_env(tmp_path)
+        monkeypatch.delenv("TMPDIR", raising=False)
+        monkeypatch.setattr(_tempfile, "tempdir", None)
+        run_hook(pl, env, monkeypatch)
+        assert packages(tmp_path) == []
+        assert "skipped: throwaway session (cwd under $TMPDIR" in _hook_log(tmp_path)
+    finally:
+        _shutil.rmtree(proj, ignore_errors=True)
 
 
 def test_tmpdir_rule_resolves_var_symlink(tmp_path, monkeypatch):
