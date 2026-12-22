@@ -982,28 +982,111 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         rundir.mkdir(exist_ok=True)
         (rundir / 'proxy-4155.yaml').write_text('model_list: []\n')
         # A listening proxy with NO pid file and NO owner record — the flap's signature.
-        p = subprocess.Popen(['bash', '-c', 'exec -a litellm sleep 120', 'x',
-                              '--config', str(rundir / 'proxy-4155.yaml')])
-        self.addCleanup(p.kill)
+        # 2026-12-22 review: the fixture's REAL command line must carry litellm + the config
+        # path, and the real _is_our_proxy_cmd must run (an earlier version stubbed it away
+        # and spawned `litellm 120`, so the identity check was never exercised).
+        p = self._fake_litellm(rundir, 4155)
         # The fixture stubs lsof to "no listeners anywhere"; this port's listener must be
         # visible to the fallback, exactly as it is on the real box.
-        self.stub('lsof', f'#!/bin/sh\nif [ "${{1:-}}" = -ti ] && [ "${{2:-}}" = tcp:4155 ]; then echo {p.pid}; exit 0; fi\nexit 1\n')
+        self._stub_lsof(4155, listeners=[p.pid])
 
-        def stop(*args):
-            return subprocess.run(['bash', '-c', 'source "$1"; shift; _is_our_proxy_cmd() { kill -0 "$1" 2>/dev/null; }; '
-                                   'stop_proxy "$@"', 'x', str(self.root / 'bin/library.sh'), *args],
-                                  env=self.env, text=True, capture_output=True)
-
-        r = stop('4155')
+        r = self._stop('4155')
         self.assertIn('no pid record', r.stdout + r.stderr, 'say WHY the pidless listener was kept')
         self.assertIsNone(p.poll(), 'pidless listener is kept without --force')
-        r = stop('4155', '--force')
+        r = self._stop('4155', '--force')
         self.assertIn('4155', r.stdout + r.stderr)
         time.sleep(0.3)
         self.assertIsNotNone(p.poll(), 'forced stop reaches a pidless listener')
         stops = (rundir / 'stops.log').read_text()
         self.assertIn('port=4155', stops)
         self.assertIn('pidless', stops)
+
+    def test_pidless_rescue_kills_the_listener_not_a_client(self):
+        """2026-12-22 review F3: `lsof -ti tcp:<port>` also lists CLIENT sockets (a live
+        session's connection to the proxy). The rescue must pick the LISTENER, never act on
+        whichever pid lsof happens to print first."""
+        rundir = self.root / 'local-agents-remote'
+        rundir.mkdir(exist_ok=True)
+        listener = self._fake_litellm(rundir, 4156)
+        client = subprocess.Popen(['sleep', '120'])
+        self.addCleanup(client.kill)
+        self._stub_lsof(4156, listeners=[listener.pid], clients=[client.pid])
+        self._stop('4156', '--force')
+        time.sleep(0.3)
+        self.assertIsNotNone(listener.poll(), 'the pidless listener is stopped')
+        self.assertIsNone(client.poll(), 'a client of the port is never killed')
+
+    def test_forced_stop_of_a_tracked_proxy_does_not_rerun_the_pidless_rescue(self):
+        """2026-12-22 review F2: the pidfile loop removes the pidfile on its kill; a SIGTERM-slow
+        proxy is still listening right after, so the pidless rescue fired a SECOND kill and wrote
+        a false 'force-pidless' tombstone for a proxy that had a record all along."""
+        rundir = self.root / 'local-agents-remote'
+        rundir.mkdir(exist_ok=True)
+        p = self._fake_litellm(rundir, 4157, ignore_term=True)
+        start = subprocess.run(['bash', '-c', 'source "$1"; _proc_start "$2"', 'x',
+                                str(self.root / 'bin/library.sh'), str(p.pid)],
+                               env=self.env, text=True, capture_output=True).stdout.strip()
+        (rundir / 'proxy-4157.pid').write_text(f'{p.pid} {start}\n')
+        self._stub_lsof(4157, listeners=[p.pid])
+        r = self._stop('4157', '--force')
+        out = r.stdout + r.stderr
+        self.assertEqual(out.count('stopped'), 1, out)
+        self.assertNotIn('pidless', (rundir / 'stops.log').read_text())
+
+    def test_stop_keeps_the_records_when_the_process_read_is_blind(self):
+        """2026-12-22: a FAILED ps read (load, sandbox) on a LIVE proxy made _is_our_proxy say
+        'not ours', so stop_proxy cleared its pid record — manufacturing exactly the pidless
+        corpses of the 2026-12-21 outage. A blind read is 'unknown': keep the records."""
+        rundir = self.root / 'local-agents-remote'
+        rundir.mkdir(exist_ok=True)
+        p = self._fake_litellm(rundir, 4158)
+        start = subprocess.run(['bash', '-c', 'source "$1"; _proc_start "$2"', 'x',
+                                str(self.root / 'bin/library.sh'), str(p.pid)],
+                               env=self.env, text=True, capture_output=True).stdout.strip()
+        self.assertTrue(start, 'precondition: the real ps reads a start time')
+        (rundir / 'proxy-4158.pid').write_text(f'{p.pid} {start}\n')
+        self._stub_lsof(4158, listeners=[p.pid])
+        self.stub('ps', '#!/bin/sh\ncase "$*" in *lstart*|*command=*) exit 1;; esac\nexec /bin/ps "$@"\n')
+        r = self._stop('4158', '--force')
+        self.assertTrue((rundir / 'proxy-4158.pid').exists(), 'a blind read must not clear the record')
+        self.assertIsNone(p.poll(), 'a blind read must not kill')
+        self.assertIn('4158', r.stdout + r.stderr, 'say why the proxy was kept')
+
+    def test_port_attached_ignores_a_claude_pid_that_already_exited(self):
+        """2026-12-22 review F1: a claude pid listed by pgrep that exits before its ps read is
+        GONE, not a blind spot; counting it as attached made a dead proxy's port unreclaimable."""
+        gone = subprocess.Popen(['true'])
+        gone.wait()
+        self.stub('pgrep', f'#!/bin/sh\necho {gone.pid}\n')
+        r = subprocess.run(['bash', '-c', 'source "$1"; _port_attached 4159; echo rc=$?', 'x',
+                            str(self.root / 'bin/library.sh')],
+                           env=self.env, text=True, capture_output=True)
+        self.assertEqual(r.stdout.strip(), 'rc=1', r.stdout + r.stderr)
+
+    def _fake_litellm(self, rundir, port, ignore_term=False):
+        # A process whose REAL command line carries what _is_our_proxy(_cmd) matches.
+        code = ('import signal,time\n'
+                + ('signal.signal(signal.SIGTERM, signal.SIG_IGN)\n' if ignore_term else '')
+                + 'time.sleep(120)')
+        (rundir / f'proxy-{port}.yaml').write_text('model_list: []\n')
+        p = subprocess.Popen([sys.executable, '-c', code, 'litellm', '--config',
+                              str(rundir / f'proxy-{port}.yaml')])
+        self.addCleanup(p.kill)
+        return p
+
+    def _stub_lsof(self, port, listeners=(), clients=()):
+        # `-sTCP:LISTEN` narrows to listeners, as the real lsof does; without it, clients come FIRST.
+        lst = ' '.join(map(str, listeners))
+        allp = ' '.join(map(str, [*clients, *listeners]))
+        self.stub('lsof', '#!/bin/sh\n'
+                  f'case " $* " in *" tcp:{port} "*) ;; *) exit 1;; esac\n'
+                  f'case " $* " in *" -sTCP:LISTEN "*) set -- {lst};; *) set -- {allp};; esac\n'
+                  '[ $# -gt 0 ] || exit 1\nfor p; do echo "$p"; done\n')
+
+    def _stop(self, *args):
+        return subprocess.run(['bash', '-c', 'source "$1"; shift; stop_proxy "$@"', 'x',
+                               str(self.root / 'bin/library.sh'), *args],
+                              env=self.env, text=True, capture_output=True)
 
     def test_free_port_skips_a_port_whose_session_is_alive(self):
         """Second half of the 2026-10-20 incident: once a session's proxy is gone, its port must
