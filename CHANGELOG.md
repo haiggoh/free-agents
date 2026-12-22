@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.100.1] — 2026-12-22 — proxy-band tombstones/rescue + two release-gate fixes
 
 ### Fixed
 - **The 2026-12-21 proxy-band outage class is now auditable and rescuable.** Every kill and
