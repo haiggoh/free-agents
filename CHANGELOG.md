@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.97.0] — 2026-12-21 — proxy: the 1.114.0 zero-content bridge is survived, not relayed
+
+> Renumbered twice for version races: v0.96.0 (serve=prism + race-reap) landed while this
+> branch sat in its gates, after v0.93.0/v0.94.0 — this release takes the next minor for
+> headroom, same precedent as the 0.96.0 note.
+
+### Fixed
+- proxy: a complete-looking EMPTY message from the 1.114.0 /v1/messages bridge is now
+  HELD, never delivered. Every event is held until the stream is alive; an empty end
+  surfaces the retriable 529 with nothing delivered, and the client's own retry — through
+  the router — is the re-drive. The planned in-process re-drive was withdrawn before
+  shipping: litellm.anthropic_messages called from the hook is the bare SDK, not the
+  router, so a spoofed claude-* model resolved to Anthropic with the proxy's AMBIENT
+  credentials (AuthenticationError with no key, a billed call with any key; measured on
+  1.114.2).
+- proxy: keep-alives are judged by the whole-frame rule copied from LiteLLM's
+  is_anthropic_ping_chunk: a bare `event: ping` frame (no data line) still keeps wire
+  activity during a slow first token, while a ping coalesced with another event — or a
+  text delta whose text reads "ping" — never jumps the held skeleton (the byte-substring
+  check forwarded that delta ahead of message_start; caught in the 0.92.1 review).
+
+### Tests
+- tests: the zero-content suite pins the contract by outcome (10 checks): held events
+  flush in order, the retriable 529 floor with nothing delivered, the bare SDK never
+  called (a tripwire patch in every drain), 429 + Retry-After preserved, malformed
+  streams surface their error. Mutation receipts: six mutants, all RED by assertion —
+  bytes-ping rule, historical substring predicate, hold removal, flush trigger, 529
+  floor, 429 construction; the malformed-path mutant M7 aborted on its anchor guard and
+  is covered by the suite's RuntimeError assertion instead.
+- tests: the two registry-driven guards that flaked in the ship gate under -n 12 with ~30
+  sessions live (the EOL-alias swap refusal; the broken-models visibility of the retired
+  Le Chonk row) join `load_sensitive` — both green serially on this branch and on clean
+  main, so this is gate load, not a code regression. They keep running in serial and
+  manual suites (the swap module carries the file-level mark, house pattern
+  test_remote_session.py; the shell suite joins HEAVY_SUITES).
+
+
 ## [Unreleased]
 
 ## [0.98.0] — 2026-12-21 — broker config uses the registry's litellm prefix
