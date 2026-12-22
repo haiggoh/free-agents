@@ -169,7 +169,9 @@ def test_auto_launch_from_herdr_manifest_spawns_herdr(tmp_path, monkeypatch):
     kit = kit_lines(sink)
     assert len(kit) == 1, records(sink)
     assert kit[0]["surface"] == "herdr"
-    assert "herdr.space=spTEST1" in shlex.split(kit[0]["command"])  # the kit shell-quotes label values
+    # the space routing (route 1 phase 2): a FREE takeover opens in the `free` space even when
+    # its source manifest lived in another herdr space; the surface itself stays herdr.
+    assert "herdr.space=free" in shlex.split(kit[0]["command"])  # the kit shell-quotes label values
     wins = [r for r in records(sink) if r.get("kind") == "window"]
     assert len(wins) == 1 and wins[0]["argv"][1] == pkg.manifest["dest"]["route"]
     assert (root / pkg.takeover_id / "launch.json").exists()
