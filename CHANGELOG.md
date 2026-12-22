@@ -1,6 +1,34 @@
 # Changelog
 
 <<<<<<< HEAD
+## [0.99.1] — 2026-12-22 — Task 7 in one script + the evict-escalation hotfix (Linux/WSL2)
+
+### Added — `install/setup-wsl-extensa.sh`: Task 7 in one script (Linux/WSL2, inside Ubuntu)
+- Checks the GPU (`nvidia-smi`), installs the CUDA toolkit from NVIDIA's apt repo when `nvcc` is
+  missing (`wsl-ubuntu` on WSL; `cuda-toolkit` only — never `cuda`/`cuda-drivers`, which would
+  replace WSL's Windows-driver passthrough), adds it to PATH once, refuses CUDA < 13 on Blackwell
+  (compute cap 12+), installs the build prerequisites, then runs the shipped installer, downloader
+  and hotswap, one real generation and `/metrics` — all output appended to one receipt file.
+  Fetched alone it clones free-agents first. `--dry-run` (delegates run their own `--dry-run`),
+  `--skip-models`, `--skip-launch`, `--help`. Tests: `tests/test_setup_wsl_extensa.sh` (stubbed
+  system tools; the CUDA-13 gate and the toolkit-only install are mutation-checked).
+- `install/setup-wsl-cuda.ps1`: default `-CudaPackage` is now `cuda-toolkit` (newest) instead of
+  `cuda-toolkit-12-8`, which is older than the CUDA 13 upstream extensa requires on Blackwell.
+## [0.92.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
+## [0.88.0] — 2026-12-18 — csl resume + claude flag passthrough
+### Added — `csl` resume flow
+
+### Fixed — the evict-escalation hotfix rides this release (merged per the coordinator)
+
+- csl Home's OOM-escalation row is reachable again when zero orphans exist
+  (merged from `fix/csl-evict-escalation-reach`; that branch carries its own
+  TDD + mutation-drill receipts and its `[Unreleased]` entry above).
+
+### Changed
+- Version note: v0.98.1, v0.98.2 and v0.99.0 landed mid-queue from the other
+  slots while this branch held its turn (the coordinator's slot queue); the
+  PowerShell half of this release is main's reviewed state.
+
 ## [0.99.0] — 2026-12-22 — the Qwen tournament: graded local-model ranking, picker verdict notes, R5 surface fix
 
 > Renumbered for the third version race in this queue: v0.98.0 (csl Home infobox + nvcc probe)
