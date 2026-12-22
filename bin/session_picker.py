@@ -1435,7 +1435,8 @@ class Picker(PointerShapeMixin, App):
         # (flake-pre-existing-pty-picker: Errno 66 rmtree race with _gather_stats_async).
         self._bg_stop = threading.Event()
         self._bg_threads = []
-        for target in (self._detect_hw_async, self._gather_stats_async, self._takeover_state_async):
+        for target in (self._detect_hw_async, self._gather_stats_async, self._takeover_state_async,
+                       self._orphan_poll_async):
             t = threading.Thread(target=target, daemon=True)
             self._bg_threads.append(t)
             t.start()
@@ -1679,6 +1680,64 @@ class Picker(PointerShapeMixin, App):
             self._from_thread(apply)
         except RuntimeError:
             pass    # 0.53.0: loop already closed during shutdown — the flake's warning source
+
+    ORPHAN_POLL_S = 15
+
+    def _orphan_poll_async(self):
+        """Home's orphan count, re-measured every ORPHAN_POLL_S seconds off the UI thread: the
+        clean-up row greys out at zero and becomes clickable again when a new orphan appears.
+        LA_ORPHAN_POLL=0 opts out (the test harness: a picker start may not call la-evict)."""
+        if os.environ.get("LA_ORPHAN_POLL", "1") == "0":
+            return
+        while not self._bg_stop.is_set():
+            self._apply_orphan_count(m.count_orphans())
+            self._bg_stop.wait(self.ORPHAN_POLL_S)
+
+    def _apply_orphan_count(self, n):
+        if n is None or self._bg_stop.is_set():
+            return                       # could not tell: keep the last known state
+        def apply():
+            self._orphan_count = n
+            sm = self.screen_model
+            if isinstance(sm, m.HomeScreen) and sm.orphan_count != n:
+                sm.orphan_count = n
+                if not getattr(self, "pending_prompt", None):
+                    self._rerender_keep_focus()
+        try:
+            self._from_thread(apply)
+        except Exception:
+            pass    # loop closed during shutdown, as _detect_hw_async
+
+    def _start_evict(self, mode, argv):
+        t = threading.Thread(target=self._evict_async, args=(mode, argv), daemon=True)
+        self._bg_threads.append(t)
+        t.start()
+        self._rerender_keep_focus()      # the rows show "working…" and ignore a second press
+
+    def _evict_async(self, mode, argv):
+        """Runs la-evict.sh off the UI thread (a SIGTERM wait can take seconds), then reports
+        its RESULT line as a toast and re-measures the orphans."""
+        try:
+            r = _run(["bash", str(m.EVICT_SH), *argv], timeout=120)
+            rc = r.returncode
+            lines = [ln for ln in (r.stdout or "").splitlines() if ln.startswith("RESULT:")]
+            msg = (lines[-1] if lines else (r.stderr or "la-evict.sh printed no RESULT").strip())[:300]
+        except (OSError, subprocess.SubprocessError) as exc:
+            rc, msg = 1, f"la-evict.sh failed: {exc}"
+        n = m.count_orphans()
+        def apply():
+            sm = self.screen_model
+            if isinstance(sm, m.HomeScreen):
+                sm.note_evict_done(mode, rc)
+                if n is not None:
+                    sm.orphan_count = n
+                    self._orphan_count = n
+                self._rerender_keep_focus()
+            self.notify(msg, severity="information" if rc == 0 else "warning", timeout=8)
+        try:
+            self._from_thread(apply)
+        except Exception:
+            pass
 
     def _takeover_state_async(self):
         """0.67.11: the takeover watch agent's state (`launchctl list`) is read here, off the UI
@@ -2024,6 +2083,8 @@ class Picker(PointerShapeMixin, App):
             remote = self.cache.get("remote")
             self.screen_model = m.HomeScreen(s, len(local) if local else None, len(remote) if remote else None,
                                              self._home_catalog_total(), nav.owner)
+            self.screen_model.on_evict = self._start_evict
+            self.screen_model.orphan_count = getattr(self, "_orphan_count", None)
         elif nav.target == "about":
             self.screen_model = m.AboutScreen(s, nav.owner)
         elif nav.target == "local":
@@ -2413,6 +2474,8 @@ class Picker(PointerShapeMixin, App):
                 prompt.append(str(a.label))
             if enabled_str:
                 prompt.append(enabled_str)
+            if not a.enabled:
+                prompt.stylize("dim")
             actions_list.add_option(Option(prompt, id=f"a:{len(self.action_ids)-1}"))
 
         # Focus/highlight contract (user 2026-10-15, measured): the actions list must show a
@@ -2463,12 +2526,33 @@ class Picker(PointerShapeMixin, App):
         info.update(sm.info_text(item_id))
         info.display = True
 
+    def _show_action_info(self, olist, index) -> bool:
+        """Home (any actions-only screen): the info box follows the hovered/highlighted ACTION
+        row. row_ids covers #rows only — empty on Home — so without this hop an actions hover
+        always fell back to the screen header (user 2026-12-21). Returns True when it routed:
+        the caller must then stop, or the row_ids fallback below clobbers the action's info.
+        Gate: only screens that declare HOME_ROW_INFO understand action keys — lane screens'
+        info_text takes model ids, and their actions hover keeps the old highlight fallback."""
+        sm = self.screen_model
+        if index is None or not 0 <= index < olist.option_count or getattr(sm, "HOME_ROW_INFO", None) is None:
+            return False
+        oid = olist.get_option_at_index(index).id or ""
+        if not oid.startswith("a:"):
+            return False
+        ai = int(oid[2:])
+        if ai >= len(getattr(self, "action_ids", [])):
+            return False
+        self._update_info(self.action_ids[ai].key, from_hover=True)
+        return True
+
     def on_hover_option_list_hovered(self, event):
         # 0.56.2: the actions-pane swap must run BEFORE the row_ids guard — row_ids covers
         # #rows only (empty on Home), so an actions index would otherwise always bail out.
         olist = getattr(event, "option_list", None)   # synthetic Hovered(index) has no list
         if olist is not None and olist.id == "actions":
             self._swap_quit_icon(event.index)    # user 2026-11-09: ⏻ -> ⏼ on hover
+            if self._show_action_info(olist, event.index):
+                return
         if event.index is None or event.index >= len(self.row_ids):
             self._update_info()                  # pointer left: fall back to the highlight
             return
@@ -2522,8 +2606,7 @@ class Picker(PointerShapeMixin, App):
                 self.screen_model.accordion.selected_id = h[1]
             self._update_info()
         elif event.option_list.id == "actions":
-            # Update status to show action description
-            pass
+            self._show_action_info(event.option_list, event.option_index)  # not .index: that is Hovered's field
 
     def on_option_list_option_selected(self, event):
         if event.option_list.id == "rows":

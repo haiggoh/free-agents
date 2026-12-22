@@ -475,6 +475,25 @@ def drain_inbox(root, sid: str) -> list:
     return out
 
 
+def ack_pending_deltas(root, lineage_root: str, sid: str, why: str = "superseded") -> int:
+    """Ack every journal delta addressed to sid that has no ack yet, stamping why.
+
+    Call when the machinery supersedes sid: it will never drain its own inbox, and the
+    resume-interrupted SessionStart hook reports an un-acked delta forever (measured
+    2026-12-21: 18 permanent side-note lines, all dead bookkeeping).
+    Returns the number of acks appended. (0.92.3 ack-on-supersede.)"""
+    events = read(root, lineage_root)
+    acked = {e.get("delta_id") for e in events if e.get("kind") == "ack"}
+    n = 0
+    for e in events:
+        did = e.get("delta_id")
+        if e.get("kind") == "delta" and e.get("to") == sid and did and did not in acked:
+            append(root, lineage_root, {"kind": "ack", "sid": sid, "delta_id": did, "why": why})
+            acked.add(did)
+            n += 1
+    return n
+
+
 # ─── 0.76.0: the inbox watcher a successor arms at launch (replaces the Stop hook) ─────
 
 WATCH_DEADLINE_S = 43200   # 12 h: a background task the session started; its exit wakes the session

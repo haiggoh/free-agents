@@ -603,6 +603,7 @@ def cmd_auto(args) -> int:
                       f"driver {drv[:8]} — no launch")
                 return EXIT_OK
             fa_lineage.append(root, lineage, {"kind": "superseded", "sid": drv, "by": "pending"})
+            fa_lineage.ack_pending_deltas(root, lineage, drv)
             print(f"fa-takeover: live driver {drv[:8]}; delta {delta_tokens} tok does not fit "
                   f"(window {window} - ctx {ctx}) — superseded, launching a fresh successor")
             # fall through: the launch event below moves the driver

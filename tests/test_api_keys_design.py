@@ -283,8 +283,9 @@ class HomeScreenCleanTests(unittest.TestCase):
 
         # 0.48.0 layout (user 2026-10-30): lanes = Local/Remote/Lowkey (3); tools = API keys,
         # Download, Backend manager, Cloud config (4); appearance = Theme + About (2); nav = Quit (1)
+        # 0.92.1 (user request): tools gains the la-evict clean-up row -> 5.
         self.assertEqual(sections.get("lanes", 0), 3)
-        self.assertEqual(sections.get("tools", 0), 4)
+        self.assertEqual(sections.get("tools", 0), 5)
         self.assertEqual(sections.get("appearance", 0), 2)
         self.assertEqual(sections.get("nav", 0), 1)
 
