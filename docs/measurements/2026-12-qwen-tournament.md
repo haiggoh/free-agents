@@ -78,3 +78,54 @@ Draft dispositions (deletion still requires per-directory user yes — Task 11):
 - 80B Thinking: KEEP-WITH-CAVEAT as the large-reasoner fallback; tools 0.62 is a broken tool loop, code 0.71 — not a session model.
 - qwen36-text / 35b-text (text-only variants): KEEP for extraction roles (extract 1.00 in both modes), not generalists.
 - All other entries: KEEP — none meets the mechanical supersede rule (every leader is tied at the ceiling or leads a unique role).
+
+## Suite v2 field run (2026-12-22, ~10.4 h, sha 29a045af…)
+
+The harder suite broke the v1 ceiling: scores spread **0.645–0.970** (v1 had five entries tied at
+1.000), so the ranking is discriminating this time. 22 of 24 entries ran; agents-a1-kimi (both
+modes) is `MISSING_ON_DISK` — its weights were deleted on 2026-12-21 per the user's Task 11 yes,
+and the preflight recorded the skip cleanly. Grading note: the run used the **enforced** grader
+(`max_calls` and `final_answer_exact` read since 0.99.0); the v1 field scores above were graded
+with the lenient grader (the limitation was found in the 0.99.0 pre-ship review) — compare
+within-suite, not across.
+
+| # | entry | overall | code | tools | extract | longctx | reason |
+| 1 | qwen4-35b-a3b-ad4 (plain) | 0.970 | 0.97 | 0.88 | 1.00 | 1.00 | 1.00 |
+| 2 | kat-coder-rapid (plain) | 0.937 | 0.81 | 0.88 | 1.00 | 1.00 | 1.00 |
+| 3 | kat-coder-rapid-think | 0.937 | 0.81 | 0.88 | 1.00 | 1.00 | 1.00 |
+| 4 | qwen4-35b-a3b-ad4-think | 0.925 | 0.75 | 0.88 | 1.00 | 1.00 | 1.00 |
+| 5 | ornith-1.5 (plain) | 0.922 | 0.86 | 1.00 | 1.00 | 1.00 | 0.75 |
+| 6 | qwen38-27b (plain) | 0.917 | 0.83 | 1.00 | 1.00 | 1.00 | 0.75 |
+| 7 | qwen3-coder-next | 0.915 | 0.95 | 0.88 | 1.00 | 1.00 | 0.75 |
+| 8 | qwen-3.6-operator-rapid | 0.914 | 0.82 | 1.00 | 1.00 | 1.00 | 0.75 |
+| 9 | kat-6bit-xl (plain) | 0.906 | 0.90 | 0.88 | 1.00 | 1.00 | 0.75 |
+| 10 | qwen-3.6-27b-think | 0.900 | 1.00 | 1.00 | 1.00 | 1.00 | 0.50 |
+| 11 | ornith-1.5-think | 0.900 | 0.75 | 1.00 | 1.00 | 1.00 | 0.75 |
+| 12 | qwen36-35b-a3b-text | 0.885 | 0.93 | 0.75 | 1.00 | 1.00 | 0.75 |
+| 13 | ternary-bonsai-27b (plain) | 0.861 | 0.93 | 0.88 | 1.00 | 1.00 | 0.50 |
+| 14 | qwen36-35b-a3b (plain) | 0.852 | 0.76 | 0.75 | 1.00 | 1.00 | 0.75 |
+| 15 | qwen-agentworld (plain) | 0.851 | 0.88 | 0.62 | 1.00 | 1.00 | 0.75 |
+| 16 | qwen36-35b-a3b-text-think | 0.850 | 0.75 | 0.75 | 1.00 | 1.00 | 0.75 |
+| 17 | qwen36-35b-a3b-think | 0.840 | 0.95 | 0.75 | 1.00 | 1.00 | 0.50 |
+| 18 | qwen-agentworld-think | 0.825 | 1.00 | 0.62 | 1.00 | 0.75 | 0.75 |
+| 19 | qwen38-27b-think | 0.800 | 0.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| 20 | kat-6bit-xl-think | 0.725 | 0.00 | 0.88 | 1.00 | 1.00 | 0.75 |
+| 21 | ternary-bonsai-27b-think | 0.710 | 0.42 | 0.88 | 1.00 | 1.00 | 0.25 |
+| 22 | qwen3-next-80b-think | 0.645 | 0.47 | 0.00 | 1.00 | 1.00 | 0.75 |
+
+**Findings on the harder suite.** (1) **Thinking is neutral-to-negative here**: the plain twins
+lead their pairs everywhere except kat-coder-rapid (tied) — and three thinking runs lost their
+whole code category to truncation at the 49,152-token cap (qwen38-27b-think, kat-6bit-xl-think:
+code 0.00; ternary-bonsai-think 0.42). The v1 finding ("thinking does not terminate within the
+budget on hard code tasks") is confirmed and strengthened on the harder tasks. (2) **The 80B's
+broken tool loop is confirmed on the harder suite** (tools 0.00; it was 0.62 on v1) — the
+KEEP-WITH-CAVEAT disposition stands, now with harder evidence. (3) **extract is saturated at
+1.00 across the field even on v2** — extraction no longer discriminates; a future suite round
+would need harder extraction tasks. (4) The overall winner is **Qwen4-35B-A3B (AD-4bit) in plain
+mode** — the model this tournament was named for, on its own weights, at 9.8 GB.
+
+**Disposition updates from v2** (mechanical rule unchanged): no entry meets the supersede rule —
+the category leaders hold unique roles (qwen4-ad4 leads overall + reason at plain; ornith-1.5
+leads tools; qwen-3.6-27b-think and qwen-agentworld-think lead code in their modes). Kimi is
+DELETED (done 2026-12-21). Everything else: KEEP. The mistral-small4 re-download (Task 1
+waypoint) remains space-blocked: 163 GB needed vs ~133 GiB free.

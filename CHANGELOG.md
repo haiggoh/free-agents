@@ -34,6 +34,19 @@
   `fa_claude_flags_check` gate, optional leading `--`), race-free assertions (herestring).
 - **Docs**: `docs/measurements/2026-12-qwen-tournament.md` — the 24-entry field table,
   thinking-mode findings, the Rapid-504 root cause (Rapid's own 1800 s default), verdicts.
+=======
+## [0.98.1] — 2026-12-22 — free-session-handover: launch --verify predicates assert growth, not existence
+
+### Docs
+
+- **`skills/free-session-handover/SKILL.md`: the sudo-in-terminal fallback recipe's `--verify`
+  no longer proves mere existence.** `grep -rlF $sid ~/.claude/sessions` passed when the
+  launcher had merely created a transcript — even if the session died seconds later at a trust
+  prompt (obs 0304's corpse-verify). The recipe now requires the matched file to exceed
+  4000 bytes, and step 3 names the existence-only trap plus the lane-verify-is-not-generation
+  gap (measured 2026-12-21: a catalog-listed free-tier model refused every real payload with a
+  402 too-large error while `--verify <alias>` passed).
+
 
 ## [0.98.0] — 2026-12-21 — csl Home infobox + F5 nvcc probe
 
