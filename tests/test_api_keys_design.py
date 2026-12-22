@@ -644,5 +644,84 @@ class TestAddKeyFlow(PilotCase):
         self.run_picker(scenario, start="api_keys")
 
 
+def make_foreign(tmp_path, name):
+    """A credential some OTHER tool owns (e.g. nvidia-2, cloudflare-workers-ai): valid shape,
+    0600, but never created by this wizard."""
+    (tmp_path / name).write_text("foreign-key-value\n")
+    (tmp_path / name).chmod(0o600)
+
+
+class TestStoreNameGuard:
+    """QC finding (2026-12-22): a `<provider>-<label>` NAME must never be what makes a file
+    deletable — ownership is what the wizard recorded when it created the file."""
+
+    def test_delete_refuses_files_the_wizard_did_not_create(self, tmp_path):
+        store = make_store(tmp_path)
+        for name in ("nvidia-2", "cloudflare-workers-ai"):
+            make_foreign(tmp_path, name)
+        with store:
+            for name in ("nvidia-2", "cloudflare-workers-ai"):
+                with pytest.raises(StoreError):
+                    store.delete(name)
+        assert (tmp_path / "nvidia-2").exists() and (tmp_path / "cloudflare-workers-ai").exists()
+
+    def test_secondary_names_list_only_wizard_created_files(self, tmp_path):
+        store = make_store(tmp_path)
+        make_foreign(tmp_path, "nvidia-2")
+        with store:
+            store.save_secondary("nvidia", "work", "second-key")
+            assert store.secondary_names("nvidia") == ["nvidia-work"]
+
+    def test_delete_forgets_the_name_so_a_later_foreign_file_stays_safe(self, tmp_path):
+        store = make_store(tmp_path)
+        with store:
+            store.save_secondary("kilo", "work", "second-pat")
+            store.delete("kilo-work")
+        make_foreign(tmp_path, "kilo-work")            # another tool now owns that name
+        with tmp_store(tmp_path) as fresh:
+            with pytest.raises(StoreError):
+                fresh.delete("kilo-work")
+            assert fresh.secondary_names("kilo") == []
+
+    def test_save_secondary_never_adopts_a_preexisting_foreign_file(self, tmp_path):
+        store = make_store(tmp_path)
+        make_foreign(tmp_path, "kilo-work")
+        with store:
+            with pytest.raises(StoreError):
+                store.save_secondary("kilo", "work", "other-pat")
+            with pytest.raises(StoreError):
+                store.delete("kilo-work")                # refused save must not register it
+        assert (tmp_path / "kilo-work").read_text().strip() == "foreign-key-value"
+
+    def test_declared_legacy_file_is_deletable_by_name(self, tmp_path):
+        store = make_store(tmp_path)
+        with store:
+            store.delete("kilo-legacy-api-key")
+        assert not (tmp_path / "kilo-legacy-api-key").exists()
+        assert (tmp_path / "kilo").exists()
+
+    def test_loose_or_foreign_manifest_fails_closed(self, tmp_path):
+        store = make_store(tmp_path)
+        with store:
+            store.save_secondary("kilo", "work", "second-pat")
+        manifest = tmp_path / Store.MANAGED
+        assert manifest.exists()
+        manifest.chmod(0o644)                            # group/other readable => not trusted
+        with tmp_store(tmp_path) as fresh:
+            assert fresh.secondary_names("kilo") == []
+            with pytest.raises(StoreError):
+                fresh.delete("kilo-work")
+        assert (tmp_path / "kilo-work").exists()
+
+    def test_manifest_lines_of_the_wrong_shape_are_ignored(self, tmp_path):
+        make_store(tmp_path)
+        make_foreign(tmp_path, "openai-direct")           # no known provider slug
+        (tmp_path / Store.MANAGED).write_text("openai-direct\n../evil\nnvidia-\n")
+        (tmp_path / Store.MANAGED).chmod(0o600)
+        with tmp_store(tmp_path) as store:
+            with pytest.raises(StoreError):
+                store.delete("openai-direct")
+
+
 if __name__ == "__main__":
     unittest.main()

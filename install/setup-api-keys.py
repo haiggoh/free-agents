@@ -181,24 +181,67 @@ class Store:
 
     # --- harmonica T1 primitives (plan 2026-12-21-api-keys-harmonica-ux) ---
 
-    def _known_name(self, name):
-        """Refuse names outside the primary allowlist and the <known-slug>-<label>
-        secondary shape (T3 deletes secondaries individually; everything else stays
-        un-deletable so an arbitrary same-prefixed file is never removed)."""
-        if name in {n for p in PROVIDERS for n in p.files}:
-            return
-        for p in PROVIDERS:
-            prefix = p.slug + "-"
-            if name.startswith(prefix) and re.fullmatch(r"[a-z0-9-]{1,40}", name[len(prefix):]):
-                return
-        raise StoreError("Unknown credential filename.")
+    # Secondary keys THIS wizard created. A NAME pattern never makes a file deletable: QC 2026-12-22
+    # showed `<slug>-<anything>` also matches foreign credentials (nvidia-2, cloudflare-workers-ai).
+    MANAGED = ".wizard-secondaries"
+
+    @staticmethod
+    def _secondary_shape(name):
+        """`<known-slug>-<label>` with a clean label and not a primary file. Shape alone grants nothing."""
+        primaries = {n for q in PROVIDERS for n in q.files}
+        return name not in primaries and any(
+            name.startswith(p.slug + "-") and re.fullmatch(r"[a-z0-9-]{1,40}", name[len(p.slug) + 1:])
+            for p in PROVIDERS)
+
+    def _managed(self):
+        """Secondary names recorded by save_secondary. Fails closed: a missing, foreign-owned,
+        group/other-accessible or unreadable manifest means 'the wizard created nothing'."""
+        if self.fd is None:
+            return set()
+        try:
+            fd = os.open(self.MANAGED, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.fd)
+        except OSError:
+            return set()
+        with os.fdopen(fd, "r", encoding="ascii", errors="replace") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) & 0o077):
+                return set()
+            return {line.strip() for line in stream if self._secondary_shape(line.strip())}
+
+    def _write_managed(self, names):
+        temp = ".setup-" + secrets.token_hex(12)
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=self.fd)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write("".join(n + "\n" for n in sorted(names)).encode("ascii"))
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, self.MANAGED, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+        except OSError:
+            try:
+                os.unlink(temp, dir_fd=self.fd)
+            except FileNotFoundError:
+                pass
+            raise
+        os.fsync(self.fd)
 
     def delete(self, name):
-        """Remove one saved credential file. Missing/protected/unknown names raise;
-        the file is only ever unlinked after the same state() guard the UI shows."""
-        self._known_name(name)
+        """Remove one saved credential file: a primary, a declared legacy file, or a secondary
+        this wizard recorded. Anything else (including foreign `<slug>-x` files) raises; the
+        file is only unlinked after the same state() guard the UI shows."""
+        primary = {n for p in PROVIDERS for n in p.files}
+        legacy = {n for p in PROVIDERS for n in p.legacy_files}
+        managed = self._managed()
+        if name not in primary | legacy | managed:
+            raise StoreError("Unknown credential filename.")
         if self.state(name) not in ("saved", "empty (kept)"):
             raise StoreError("Nothing deletable: the file is missing or protected.")
+        if name in managed:
+            # Forget it BEFORE unlinking: a failed unlink leaves the file unmanaged (safe),
+            # never a stale entry that would later adopt a foreign file reusing the name.
+            self._write_managed(managed - {name})
         os.unlink(name, dir_fd=self.fd)
         os.fsync(self.fd)
 
@@ -257,24 +300,24 @@ class Store:
             raise StoreError("A file already exists; it was kept.") from None
         finally:
             os.unlink(temp, dir_fd=self.fd)
+        try:
+            # Record ONLY after our own link succeeded, so a refused save never adopts a foreign file.
+            # (A distrusted manifest reads as empty and is replaced: names it held become unmanaged, the safe side.)
+            self._write_managed(self._managed() | {name})
+        except OSError:
+            raise StoreError("Saved, but the key could not be registered; it will not be listed or deletable here.") from None
         os.fsync(self.fd)
 
     def secondary_names(self, provider):
-        """Existing <provider>-<label> files, sorted; primary files never appear even
-        when they share the prefix (e.g. cloudflare-account-id)."""
+        """Existing `<provider>-<label>` files THIS wizard created, sorted. Foreign files that merely
+        share the prefix (nvidia-2, cloudflare-workers-ai) and primary files never appear."""
         if provider not in {p.slug for p in PROVIDERS}:
             raise StoreError("Unknown provider.")
         if self.fd is None:
             return []
         prefix = provider + "-"
-        primaries = {n for p in PROVIDERS for n in p.files}
-        return sorted(
-            entry for entry in os.listdir(self.fd)
-            if entry.startswith(prefix)
-            and entry not in primaries
-            and re.fullmatch(r"[a-z0-9-]{1,40}", entry[len(prefix):])
-        )
-
+        present = set(os.listdir(self.fd))
+        return sorted(n for n in self._managed() if n.startswith(prefix) and n in present)
 
 def validate_value(name, value):
     if not value or len(value) > 8192 or any(ord(c) < 33 or ord(c) > 126 for c in value):
