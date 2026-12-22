@@ -1,6 +1,7 @@
 # Changelog
 
-<<<<<<< HEAD
+## [Unreleased]
+
 ## [0.99.1] — 2026-12-22 — Task 7 in one script + the evict-escalation hotfix (Linux/WSL2)
 
 ### Added — `install/setup-wsl-extensa.sh`: Task 7 in one script (Linux/WSL2, inside Ubuntu)
@@ -14,20 +15,26 @@
   system tools; the CUDA-13 gate and the toolkit-only install are mutation-checked).
 - `install/setup-wsl-cuda.ps1`: default `-CudaPackage` is now `cuda-toolkit` (newest) instead of
   `cuda-toolkit-12-8`, which is older than the CUDA 13 upstream extensa requires on Blackwell.
-## [0.92.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
-## [0.88.0] — 2026-12-18 — csl resume + claude flag passthrough
-### Added — `csl` resume flow
 
 ### Fixed — the evict-escalation hotfix rides this release (merged per the coordinator)
 
-- csl Home's OOM-escalation row is reachable again when zero orphans exist
-  (merged from `fix/csl-evict-escalation-reach`; that branch carries its own
-  TDD + mutation-drill receipts and its `[Unreleased]` entry above).
+- **csl Home: the OOM escalation row is reachable when there are no orphans.** The
+  "Clean up orphans" row greys out at zero orphaned servers, and the escalation row
+  ("Free more RAM — stop 1 server…") only appeared after that row had run once — with no
+  orphans, a user under memory pressure had no way to reach the emergency stop at all
+  (found by free-agents-38 during its 0.98.1 ship, 2026-12-22). The escalation row now
+  appears once the sweep has run, or immediately when the orphan count reads 0; an
+  unmeasured count (None) still hides it, and orphans-present still hides it
+  (harmless-first, unchanged). (Merged from `fix/csl-evict-escalation-reach`; that branch
+  carries its own TDD + mutation-drill receipts.)
 
 ### Changed
 - Version note: v0.98.1, v0.98.2 and v0.99.0 landed mid-queue from the other
   slots while this branch held its turn (the coordinator's slot queue); the
   PowerShell half of this release is main's reviewed state.
+- Attribution correction: the K-review fixes in 0.96.1's sibling commit 19f4969b carried a
+  Gemini Co-Authored-By trailer; the reviewer was nvidia-qwen4-35b (review: out-of-family
+  dispatch, 2026-12-22). Fix-forward note — no trailer rewrite.
 
 ## [0.99.0] — 2026-12-22 — the Qwen tournament: graded local-model ranking, picker verdict notes, R5 surface fix
 
@@ -63,7 +70,6 @@
   `fa_claude_flags_check` gate, optional leading `--`), race-free assertions (herestring).
 - **Docs**: `docs/measurements/2026-12-qwen-tournament.md` — the 24-entry field table,
   thinking-mode findings, the Rapid-504 root cause (Rapid's own 1800 s default), verdicts.
-## [Unreleased]
 
 ## [0.98.2] — 2026-12-21 — broker config uses the registry's litellm prefix
 
@@ -82,21 +88,6 @@
   timed out at 120 s in this release's first gate (same box, passed hours earlier); the gate now
   deselects it like its siblings, it still runs in full-suite runs. `PORTABLE-BUILD.json`'s
   source_commit is also restamped as a full sha (the C2 schema test caught a short-sha stamp).
-=======
-## [Unreleased]
-
-### Fixed
-
-- **csl Home: the OOM escalation row is reachable when there are no orphans.** The
-  "Clean up orphans" row greys out at zero orphaned servers, and the escalation row
-  ("Free more RAM — stop 1 server…") only appeared after that row had run once — with no
-  orphans, a user under memory pressure had no way to reach the emergency stop at all
-  (found by free-agents-38 during its 0.98.1 ship, 2026-12-22). The escalation row now
-  appears once the sweep has run, or immediately when the orphan count reads 0; an
-  unmeasured count (None) still hides it, and orphans-present still hides it
-  (harmless-first, unchanged).
-
->>>>>>> origin/fix/csl-evict-escalation-reach
 
 ## [0.98.1] — 2026-12-22 — free-session-handover: launch --verify predicates assert growth, not existence
 
