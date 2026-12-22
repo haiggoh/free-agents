@@ -76,7 +76,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "3f4de4d95a27507869ffd53988d3cd1373bbcb8a9eeb6d4294568a3ba2ddd8eb",
+    ".claude-plugin/plugin.json": "c9e6ad97b6f47f31ba51462a668a8e7f2255737102751581ac579bb1bee73b6f",
     "door/fa-door": "7fc8a11dc110d035707b43531f0baa1204d5f02a32684592944b4df3c1c28dd0",
     "hooks/cloud-agent-intercept.py": "dcbbfdb15d840c5578b9cf7d7c386a895c1e5b4d2bfb8fac26ac7ce9c72c025f",
     "hooks/ensure-path-wrappers.sh": "596c9bd8dd44d57e337eb36ec819c009aab736339d1d09343c152cac6fe771cf",
@@ -102,14 +102,14 @@
     "skills/compose-the-payload/SKILL.md": "7767fb462df602e709594d79b2c0b9a401cbd659b3e5dd20be810e2006f4ffc0",
     "skills/continue-on-fallback/SKILL.md": "70f2d8abb8ca004f6b36fbbad07f7ee9f1c80dd172782cada6b8b717efe7d64c",
     "skills/free-agents/SKILL.md": "d5f79494e0eafa485a3afd43a52b3eb1e04ee6bb0522c3eb6da22b73ffe3e990",
-    "skills/free-session-handover/SKILL.md": "4757a822f9357606366985ff92e185025c707d27279a42cda9a15c96daa28557",
+    "skills/free-session-handover/SKILL.md": "76e36f8c8e58bed609e37ac2d55bffc15d8b3ae1519154a6e1b25bb6cdb71ec2",
     "skills/guard-shared-runtime/SKILL.md": "4fe64d49be987acc604265442a2709817fa78de99460e28160958c815f91976c",
     "skills/isolate-parallel-work/SKILL.md": "111529ceb72fcae06c218f5c256f85296f8bb7d0620396ff71d1a60d378c2d77",
     "skills/offload/SKILL.md": "05f1c94bd887dee2c990401abe9eaa9b5789c3e7a76ea82044f9985a45cd59d9",
     "skills/verify-delegated-work/SKILL.md": "84a75f05b51f8979639232afc153108a210470d2b2f8f6fdd687e7b8c031970e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "594fe31260cbd02a67f8bc56ec59094cc577cb2b",
+  "source_commit": "2cac1883c481b0daa382e699a2507614ee24bc53",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "2"
 }
