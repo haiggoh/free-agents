@@ -716,5 +716,109 @@ class TestStoreNameGuard:
                 store.delete("openai-direct")
 
 
+# --- Delete-key flow (plan 2026-12-21-api-keys-harmonica-ux, T3) ---
+
+class TestDeleteKeyFlow(PilotCase):
+    """T3: a double-confirmed Delete saved key row for every provider that has one."""
+
+    def _managed_secondary(self, slug, label):
+        """A secondary the WIZARD created (ownership manifest), not a foreign file."""
+        spec = importlib.util.spec_from_file_location(
+            "setup_api_keys_t3", ROOT / "install" / "setup-api-keys.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with mod.Store(self.keys) as store:
+            store.save_secondary(slug, label, "second-pat")
+
+    def _snapshot(self):
+        return {p.name: p.read_text() for p in sorted(self.keys.iterdir())}
+
+    async def _activate_delete(self, app, pilot, h, slug):
+        await h.open_group(slug)
+        await h.goto_row("item", f"delete:{slug}")
+        await h.press("enter")
+
+    def test_delete_row_only_for_providers_with_a_saved_key(self):
+        (self.keys / "kilo").write_text("pat\n")
+        (self.keys / "kilo").chmod(0o600)
+
+        async def scenario(app, pilot, h):
+            await h.open_group("kilo")
+            h.case.assertIn("🗑 Delete saved key", h.labels("rows"))
+            await h.open_group("groq")
+            h.case.assertNotIn("🗑 Delete saved key", h.labels("rows"))
+
+        self.run_picker(scenario, start="api_keys")
+
+    def test_delete_flow_double_confirmed_then_removes(self):
+        (self.keys / "kilo").write_text("pat\n")
+        (self.keys / "kilo").chmod(0o600)
+        before = self._snapshot()
+
+        async def scenario(app, pilot, h):
+            await self._activate_delete(app, pilot, h, "kilo")
+            await h.wait_panel("reversible")             # question carries the warning
+            await h.press("escape")
+            h.case.assertIsNone(h.panel())
+            h.case.assertEqual(self._snapshot(), before)
+            await self._activate_delete(app, pilot, h, "kilo")
+            await h.wait_panel("reversible")
+            await h.press("enter")                       # Delete
+            await h.wait_panel("reversible")             # second confirm
+            await h.press("escape")
+            h.case.assertEqual(self._snapshot(), before)
+            await self._activate_delete(app, pilot, h, "kilo")
+            await h.wait_panel("reversible")
+            await h.press("enter")
+            await h.wait_panel("reversible")
+            await h.press("enter")                       # Delete now
+            await h.wait_for(lambda: "kilo" not in self._snapshot(), "primary deleted")
+            h.case.assertNotIn("🗑 Delete saved key", h.labels("rows"))  # row gone on re-render
+
+        self.run_picker(scenario, start="api_keys")
+
+    def test_secondary_listed_and_kept_when_primary_deleted(self):
+        (self.keys / "kilo").write_text("pat\n")
+        (self.keys / "kilo").chmod(0o600)
+        self._managed_secondary("kilo", "work")
+
+        async def scenario(app, pilot, h):
+            await self._activate_delete(app, pilot, h, "kilo")
+            await h.wait_panel("reversible")
+            h.case.assertIn("kilo-work", h.panel_text())  # listed as a checkbox item
+            await h.press("enter")                        # Delete (primary ticked, secondary not)
+            await h.wait_panel("reversible")
+            await h.press("enter")                        # confirm
+            await h.wait_for(lambda: "kilo" not in self._snapshot(), "primary gone")
+            h.case.assertIn("kilo-work", self._snapshot())  # the unticked secondary survived
+
+        self.run_picker(scenario, start="api_keys")
+
+    def test_secondary_individually_deletable(self):
+        self._managed_secondary("kilo", "work")           # no primary: the row exists for it
+
+        async def scenario(app, pilot, h):
+            await self._activate_delete(app, pilot, h, "kilo")
+            await h.wait_panel("reversible")
+            await h.press("space")                        # tick kilo-work
+            await h.press("tab")                          # focus the choice list
+            await h.press("enter")                        # Delete
+            await h.wait_panel("reversible")
+            await h.press("enter")                        # confirm
+            await h.wait_for(lambda: "kilo-work" not in self._snapshot(), "secondary gone")
+
+        self.run_picker(scenario, start="api_keys")
+
+    def test_protected_file_gets_no_delete_row(self):
+        (self.keys / "kilo").write_text("pat\n")
+        (self.keys / "kilo").chmod(0o644)                 # protected
+
+        async def scenario(app, pilot, h):
+            await h.open_group("kilo")
+            h.case.assertNotIn("🗑 Delete saved key", h.labels("rows"))
+
+        self.run_picker(scenario, start="api_keys")
+
+
 if __name__ == "__main__":
     unittest.main()

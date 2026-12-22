@@ -982,9 +982,12 @@ def _load_key_providers():
     assert spec is not None and spec.loader is not None   # our own file always loads
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    global _KEY_MODULE
+    _KEY_MODULE = mod
     return mod.PROVIDERS
 
 
+_KEY_MODULE = None   # set by _load_key_providers; T3 needs Store, not just PROVIDERS
 KEY_PROVIDERS = _load_key_providers()
 
 
@@ -1020,6 +1023,23 @@ def provider_has_key(slug: str) -> bool:
     files = next((p.files for p in KEY_PROVIDERS if p.slug == slug), (slug,))
     d = api_keys_dir()
     return all((d / f).exists() for f in files)
+
+
+def provider_deletable_files(slug: str) -> list:
+    """T3 (harmonica plan): the files a Delete-key row may offer — primaries in a deletable
+    state plus MANAGED secondary keys (the wizard's ownership manifest). Protected files and
+    files the wizard did not create are never listed; [] means the provider gets no row."""
+    prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+    if prov is None or _KEY_MODULE is None:
+        return []
+    try:
+        with _KEY_MODULE.Store(api_keys_dir()) as store:
+            out = [n for n in prov.files if store.state(n) in ("saved", "empty (kept)")]
+            out += [s for s in store.secondary_names(slug)
+                    if store.state(s) in ("saved", "empty (kept)")]
+    except Exception:
+        return []          # fail closed: an unreadable store offers nothing to delete
+    return out
 
 
 def open_url(url: str) -> None:
@@ -3830,6 +3850,8 @@ class APIKeysScreen(Screen):
                 [
                     Item(f"open:{slug}", f"Open {name} signup page"),
                     Item(f"add:{slug}", f"Add {name} key"),
+                    *([Item(f"delete:{slug}", "🗑 Delete saved key")]
+                      if provider_deletable_files(slug) else []),
                     Item(*self._hide_item(slug)),
                 ]
             ))
@@ -3865,6 +3887,9 @@ class APIKeysScreen(Screen):
         elif sel.startswith("add:"):
             # Inline key entry in the picker (the app opens a hidden Input), not the old wizard
             return Nav(f"tool:keys:wizard:{sel[4:]}", self.owner)
+        elif sel.startswith("delete:"):
+            # T3: the app opens the double-confirmed delete question for this provider
+            return Nav(f"tool:keys:delete:{sel[7:]}", self.owner)
         elif sel.startswith("more:"):
             # Toggle more providers visibility
             self._show_all_providers = not getattr(self, '_show_all_providers', False)

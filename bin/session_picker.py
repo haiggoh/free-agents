@@ -3220,6 +3220,10 @@ class Picker(PointerShapeMixin, App):
             # Find provider name for the prompt
             self._open_prompt("prompt:keys:key")
             return
+        if target.startswith("tool:keys:delete:"):
+            # T3 (harmonica plan): double-confirmed delete of a provider's saved keys
+            self._open_delete_panel(target.split(":", 3)[3])
+            return
         if target.startswith("tool:keys:"):
             # API keys with specific provider (tool:keys:add:<slug>)
             slug = target.split(":", 3)[3] if target.count(":") >= 3 else target.split(":", 2)[2]
@@ -3722,6 +3726,116 @@ class Picker(PointerShapeMixin, App):
             self.state_warnings.append(f"Could not save additional key: {exc}")
         sm = self.screen_model
         if isinstance(sm, m.APIKeysScreen):   # refresh the Saved/Missing labels
+            fresh = m.APIKeysScreen(self.settings, sm.owner)
+            fresh.back_label, fresh.accordion.open_group = sm.back_label, slug
+            self.screen_model = fresh
+        self.render_model()
+
+    # --- harmonica T3: delete-key flow (plan 2026-12-21-api-keys-harmonica-ux) ---
+
+    def _open_delete_panel(self, slug):
+        """The Delete-key question. Deletable files only (protected files are never
+        offered); managed secondary keys appear as unticked checkboxes."""
+        try:
+            mod = self._keys_module()
+        except (ImportError, OSError, AttributeError):
+            self.state_warnings.append("Could not load install/setup-api-keys.py")
+            self.render_model()
+            return
+        prov = next((p for p in mod.PROVIDERS if p.slug == slug), None)
+        if prov is None:
+            self.state_warnings.append(f"Unknown provider: {slug}")
+            self.render_model()
+            return
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        try:
+            with mod.Store(api_keys_dir) as store:
+                primaries = [n for n in prov.files if store.state(n) in ("saved", "empty (kept)")]
+                secondaries = [s for s in store.secondary_names(slug)
+                               if store.state(s) in ("saved", "empty (kept)")]
+                protected = [n for n in prov.files if store.state(n) == "protected"]
+        except Exception as exc:
+            self.state_warnings.append(f"Could not inspect {slug} keys: {exc}")
+            self.render_model()
+            return
+        if not primaries and not secondaries:
+            self.state_warnings.append(f"{prov.name}: nothing deletable")
+            self.render_model()
+            return
+        detail = "\n".join([f"{n} (primary)" for n in primaries]
+                           + [f"{s} (additional)" for s in secondaries])
+        if protected:
+            detail += ("\n\nProtected files are never deleted from here: "
+                       + ", ".join(protected))
+        # Checkboxes only where there is a real choice: one primary confirms as-is;
+        # anything with a secondary (or secondary-only) lists every file to tick.
+        items = primaries + secondaries if (len(primaries) + len(secondaries)) > 1 or not primaries else []
+        panel = ConfirmPanel(
+            f"Delete the saved key for {prov.name}? This is not reversible.",
+            detail, [("delete", "Delete"), ("cancel", "Cancel")],
+            items=items, ticked=primaries)
+        self.push_screen(panel, lambda ans, s=slug, n=prov.name:
+                         self._on_delete_choice(s, n, ans))
+        return
+
+    def _on_delete_choice(self, slug, name, ans):
+        """First confirm: Delete pushes the SECOND confirm (same idiom as T2); Escape/cancel
+        changes nothing."""
+        self.query_one("#rows", OptionList).focus()
+        if not ans or ans[0] != "delete":
+            self.state_warnings.append(f"{name}: kept the saved key")
+            self.render_model()
+            return
+        selected = ans[1] or []
+        # A no-items panel (single primary) dismissed without ticks: delete the primary.
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        try:
+            with self._keys_module().Store(api_keys_dir) as store:
+                prov = next(p for p in self._keys_module().PROVIDERS if p.slug == slug)
+                selected = [n for n in (ans[1] or prov.files)
+                            if store.state(n) in ("saved", "empty (kept)")]
+        except Exception as exc:
+            self.state_warnings.append(f"Could not inspect {slug} keys: {exc}")
+            self.render_model()
+            return
+        if not selected:
+            self.state_warnings.append(f"{name}: nothing ticked — nothing deleted")
+            self.render_model()
+            return
+        panel = ConfirmPanel(
+            f"Delete {', '.join(selected)}? This is NOT reversible.",
+            "The file is removed from the credential directory. The wizard can create a "
+            "new key later, but the deleted value is gone.",
+            [("confirm", "Delete now"), ("cancel", "Cancel")])
+        self.push_screen(panel, lambda a2, s=slug, n=name, sel=selected:
+                         self._on_delete_confirm(s, n, sel, a2))
+
+    def _on_delete_confirm(self, slug, name, selected, ans):
+        """Second confirm: only an explicit 'Delete now' removes files."""
+        self.query_one("#rows", OptionList).focus()
+        if not ans or ans[0] != "confirm":
+            self.state_warnings.append(f"{name}: kept the saved key")
+            self.render_model()
+            return
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        deleted, failed = [], []
+        try:
+            with self._keys_module().Store(api_keys_dir) as store:
+                for n in selected:
+                    try:
+                        store.delete(n)
+                        deleted.append(n)
+                    except Exception as exc:
+                        failed.append(f"{n} ({exc})")
+        except Exception as exc:
+            failed.append(f"store: {exc}")
+        if deleted:
+            self.state_warnings.append(f"Deleted {', '.join(deleted)} for {name} (double-confirmed)"
+                                       + (f"; failed: {', '.join(failed)}" if failed else ""))
+        elif failed:
+            self.state_warnings.append(f"Could not delete: {', '.join(failed)}")
+        sm = self.screen_model
+        if isinstance(sm, m.APIKeysScreen):   # refresh the Saved/Missing labels + rows
             fresh = m.APIKeysScreen(self.settings, sm.owner)
             fresh.back_label, fresh.accordion.open_group = sm.back_label, slug
             self.screen_model = fresh
