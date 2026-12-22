@@ -707,7 +707,6 @@ the ledger tap; the paid wire now pins `identity`.
   mock of it — the pin-marker refusal, fork-binary validation); the sha-comparison and
   approval-check mutations RED. Registry contracts green (13 managers; picker ops `("remove",)`).
 
-## [Unreleased] — Resume a session on a free model, and claude flag passthrough
 ## [0.88.0] — 2026-12-18 — csl resume + claude flag passthrough
 
 ### Added — `csl` resume flow
