@@ -13,15 +13,6 @@ import time
 
 import pytest
 
-# load_sensitive: every test here drives REAL LiteLLM proxies (cold starts measured 5.6-63 s
-# on the shared box) against wall-clock asserts (client timeouts 40-60 s, cooldown queues,
-# "elapsed < 30") — under ~20 concurrent sessions a proxy start alone can eat the client's
-# budget, so the gate flaked on test_time_queued_in_the_limiter... while the same test passed
-# serially on the same box (2026-12-22, ship 0.98.0 pre-flight). Mechanism is sound; the
-# timing is what flakes. The repo gate and pre-flight both deselect load_sensitive; the tests
-# still run in full-suite runs.
-pytestmark = pytest.mark.load_sensitive
-
 TEST_MODEL = "claude-opus-5-5"
 
 
@@ -49,6 +40,11 @@ def test_hung_primary_fails_over_within_stream_timeout(fake_upstream, live_proxy
     assert fallback.hits(), "the fallback never received the request"
 
 
+# load_sensitive (evidence: the 0.98.0 pre-flight flaked THIS test under ~20 concurrent
+# sessions while it passed serially on the same box minutes later): real proxies start in
+# 5.6-63 s against a fixed 60 s client timeout plus a 6 s cooldown queue. The module's other
+# tests have no flake evidence and stay in the gate (rtc-test-gate-deselects-all).
+@pytest.mark.load_sensitive
 def test_time_queued_in_the_limiter_is_not_counted_as_a_hang(fake_upstream, live_proxy,
                                                              anthropic_stream, two_tier_config,
                                                              tmp_path):
