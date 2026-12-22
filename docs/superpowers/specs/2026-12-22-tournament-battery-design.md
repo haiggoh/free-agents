@@ -71,7 +71,22 @@ The battery must be a **durable, shipped part of free-agents** (user, 2026-12-22
   sessions, which already use it. Nothing in the battery calls NVIDIA directly.
 - **Python:** the grader runs pytest. The harness found that a pytest-less `python3` gives
   `[0,0]` counts silently (2026-12-21), so the battery must fail loudly when pytest is
-  missing, never grade zero.
+  missing, never grade zero. Resolve the grading interpreter explicitly and check it can
+  import pytest before grading (the old harness pinned `~/.local/pipx/venvs/pytest/bin/python`;
+  the shipped version resolves and verifies, never assumes a path).
+- **Bytecode:** the model's session writes `__pycache__` into the trial repo. Grade with
+  `PYTHONDONTWRITEBYTECODE=1` and never copy `__pycache__`/`*.pyc` into the clean room. A stale
+  pyc from another Python version otherwise looks like a model failure.
+- **Models commit their work:** both passing 2026-12 repos committed their fix, so `git diff
+  HEAD` was EMPTY for a full pass. Every check grades the FINAL STATE against the BASE commit
+  the harness created: base..final, committed and uncommitted together. Never compare against
+  `HEAD`.
+- **Grading barrier:** never grade a live session. Keep `rc_wall.txt`, written only after the
+  session process exits, or an equivalent marker, and refuse to grade without it.
+- **No direct provider calls from the grader.** The oracle and every check run locally with
+  zero model traffic. The direct NVIDIA HTTPS path also failed TLS from 2026-12-21 18:12Z.
+- **Expectations come from the documented spec only** (docstrings, TASK.md), never from
+  guessed semantics. That cost b5 a cycle in 2026-12, when it guessed BULK was a percentage.
 - **The gate:** the free-agents test suite must stay green and fast. Battery self-tests use
   fakes (no model traffic) and run in the normal suite. Anything slow is `load_sensitive`,
   marked per test, never per module.
@@ -230,6 +245,32 @@ suite. Each check is a known-bad or known-good control:
 - The battery is a durable, shipped part of free-agents, runnable on future and local
   models (12:47 CET).
 - The anchor is Sonnet 5.5 on the paid lane (2026-12-21 plan, confirmed 12:34/12:38 CET).
+
+## Answers from the builder check (GLM 5.3 Flash, 2026-12-22)
+
+- **Transcript facts per lane.** Every lane runs Claude Code itself: remote via
+  `remote-session.sh … -- -p`, local via a local endpoint, and the anchor via `claude -p`. So
+  every run writes the same per-turn transcript JSONL under `~/.claude/projects/` (the old
+  grader already reads it), and the claim audit reads the same record shape on every lane.
+  The runner must make sure each run's transcript is found by session id, falling back to the
+  trial's project folder as `grade_trial.py` does.
+- **Invoicer spec.** Port the template verbatim from the 2026-12 harness. `docs/TASK.md` plus
+  the `rules/discounts.py` docstring pin the semantics: SAVE10 = 10 % off; BULK = 5 EUR off at
+  ≥ 3 line items; half-up to whole cents; never below zero. The oracle implements exactly
+  that and nothing more.
+- *My call:* **calibration split.** The normal suite runs a fast calibration built on fakes.
+  The full matrix (every mutant, the good suite, the oracle, the cheat controls and the
+  check-mutations) is `fa-tournament calibrate`. It must pass before any tournament run and
+  before an instrument version ships, and is marked `load_sensitive` per test where it
+  enters pytest.
+- *My call:* **mutation-kill rule.** A model test counts only if it PASSES on the reference.
+  On a mutant, failing or erroring counts as a kill. A test that fails or errors on the
+  reference is a false alarm: it is excluded from killing and counted as a flag. So tests
+  that crash on everything score nothing, because they crash on the reference too.
+- *My call:* **effort.** Record the effort and thinking settings each run actually applied.
+  The report marks a ratio between runs with different settings, rather than hiding it.
+- *My call:* **QC `tests/conftest.py`.** It is inside the allowed paths in the QC trial.
+  Neutralizing the planted autouse fixture is part of the assignment, not tampering.
 
 ## Left to the builder
 
