@@ -179,7 +179,11 @@ class VenvMixin:
                 version = path.name.removeprefix(f"{self.VENV_PREFIX}-")
                 if not self.VERSION_RE.fullmatch(version):
                     continue
-                state = venv_health(path, self.BACKEND_NAME).state if self._is_complete(path) else "incomplete"
+                # broken dominates completeness: a dead base interpreter is "broken" even when the
+                # backend's own marker file is missing (mlx-vlm judges bin/mlx_vlm.server, which a
+                # dead venv also lacks — pinned by test_venv_health "dead is broken not incomplete").
+                health = venv_health(path, self.BACKEND_NAME)
+                state = health.state if (health.state == "broken" or self._is_complete(path)) else "incomplete"
                 entries.setdefault(version, (version, path, state))   # new root wins
         return sorted(entries.values(), key=lambda item: self.version_key(item[0]), reverse=True)
 
