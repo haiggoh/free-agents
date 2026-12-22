@@ -748,6 +748,25 @@ def strip_leading_name(display: str, note: str) -> str:
     return note
 
 
+_LOCAL_NOTES_PATH = Path(__file__).resolve().parent.parent / "config" / "model-notes.json"
+
+
+def local_model_note(subdir: str, path: Path | None = None) -> str:
+    """Short note for the local info box, keyed by the weights subdir (aliases and profiles
+    vary per registration; the directory is the stable identity — Task 10, 2026-12-20).
+    Same contract as model_note(): a missing or malformed file, an unlisted subdir or a
+    non-string value yields "" — the box is an aid, never a reason the picker fails."""
+    import json
+    if not subdir:
+        return ""
+    try:
+        notes = json.loads((path or _LOCAL_NOTES_PATH).read_text())
+    except (OSError, ValueError):
+        return ""
+    note = notes.get(subdir)
+    return note if isinstance(note, str) else ""
+
+
 PAID_TIERS = ("paid", "paid_only")
 PAID_LABEL = f"{ec.EMOJI_PAID_STR} paid — fails without credits"   # same text as remote-session.sh PAID_LABEL
 
@@ -1558,7 +1577,8 @@ class HomeScreen(Screen):
         self.catalog_total = catalog_total
         # Server clean-up rows. orphan_count None = not measured yet (the row stays clickable:
         # --orphans only ever stops unattached servers). The escalation row stays hidden until
-        # the orphan row has run once. evict_next_tier is what the escalation row's NEXT press
+        # the orphan row has run once, or until the count reads 0 (nothing harmless left to try).
+        # evict_next_tier is what the escalation row's NEXT press
         # runs: 1 spares live sessions; a held-back tier 1 (exit 3) arms 2, and any run of
         # tier 2 drops back to 1, so the emergency step is never one repeat-click away.
         self.orphan_count: int | None = None
@@ -1604,13 +1624,15 @@ class HomeScreen(Screen):
         acts.append(tools[1])                     # Backend manager (blank line after it)
         acts.append(Action("c", f"{ec.gap(ec.EMOJI_CLOUD_CONFIG_STR)}Cloud session configuration…", lambda: Nav("cloud_config", HOME_OWNED), section="tools"))  # ☁️ only — 🔧 is the backend manager's, adjacent now (user 2026-10-30)
         # Server clean-up (la-evict). Row 1 is orphans-only and safe to run any time; it greys out
-        # while none are left. Row 2 (escalation) appears only after row 1 has run once.
+        # while none are left. Row 2 (escalation) appears once row 1 has run, or immediately when
+        # no orphans exist (2026-12-22, free-agents-38: a greyed row 1 must not dead-end a user
+        # under memory pressure — there is nothing harmless left to try first).
         n = self.orphan_count
         tail = " — working…" if self.evict_busy else (" — none left" if n == 0 else (f" ({n} found)" if n else ""))
         acts.append(Action("x", f"{ec.gap(ec.EMOJI_REMOVE_STR)}Active local model servers: Clean up orphans — stop idle ones{tail}",
                            lambda: self._evict("orphans", ["--orphans"]),
                            enabled=not self.evict_busy and n != 0, section="tools"))
-        if self.evict_ran_once:
+        if self.evict_ran_once or n == 0:
             t = self.evict_next_tier
             label = ("Free more RAM — stop 1 server, sparing live sessions" if t == 1 else
                      "EMERGENCY — stop 1 server even if a live session is using it")
@@ -1637,7 +1659,7 @@ class HomeScreen(Screen):
         "v": "Install, update and inspect the local serving backends (Rapid-MLX, llama.cpp, vLLM-MLX, ...).",
         "c": "Cloud session configuration: keyswitch, role routing, provider exclusions.",
         "x": "Sweep the active local model servers for orphans — servers still holding VRAM/RAM but serving no session — and stop those. Safe: idle ones only, a live session's server is never touched. Greys out while none are left.",
-        "e": "Escalation after the orphan sweep ran once: stop one server under memory pressure. Tier 1 spares servers that live sessions use; the EMERGENCY tier does not.",
+        "e": "Escalation under memory pressure: stop one server. Appears once the orphan sweep ran, or when no orphans exist (nothing harmless left to try). Tier 1 spares servers that live sessions use; the EMERGENCY tier does not.",
         "h": "Pick the picker's accent colors.",
         "i": "Version, repo and config paths of this install.",
         "q": "Leave the picker. Sessions and model servers keep running.",
@@ -1868,9 +1890,13 @@ class LocalScreen(Screen):
             return "Highlight a model to see its alias and backend."
         serve = (f"Backend: {mdl.backend}" + (", thinking" if mdl.thinking else "")
                  if mdl.backend else "Backend: not registered yet")
-        # Roles omitted from the session picker's info box too (user 2026-10-31) — they only
-        # matter for delegate dispatch, not for choosing a session launch model.
-        return f"{model_names.readable(mdl.alias)}\nAlias: {mdl.alias}\n{serve}"
+        body = f"{model_names.readable(mdl.alias)}\nAlias: {mdl.alias}\n{serve}"
+        # Task 10 (2026-12-20): the tournament verdict rides along as the last line, keyed by
+        # the weights subdir; no note -> exactly the old three lines.
+        note = local_model_note(mdl.subdir)
+        if note:
+            note = strip_leading_name(model_names.readable(mdl.alias), note)   # 0.49.3 (H4)
+        return f"{body}\n{note}" if note else body
 
     def actions(self):
         s = self.settings
@@ -2532,9 +2558,9 @@ class RemoteScreen(Screen):
         # R5: re-check key for a marked unreachable model (only shows when the selected row is marked)
         marks = _unreachable_marks()
         sel = self.accordion.selected_id
-        if False:  # MUTANT: guard removed
-                acts.append(Action("p", f"{ec.gap(ec.EMOJI_REFRESH_STR)}Re-check reachability",
-                                   lambda: self._trigger_recheck(model), section="models"))
+        if sel in marks:
+            acts.append(Action("r", f"{ec.gap(ec.EMOJI_REGISTRY_SYNC_STR)}Re-check reachability",
+                               lambda: self._trigger_recheck(sel), section="models"))
         acts += self.nav_actions()
         check_action_table(acts)
         return acts
