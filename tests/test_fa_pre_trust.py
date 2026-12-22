@@ -69,7 +69,11 @@ def load(cfg: Path):
 
 
 def git(cwd, *args):
-    subprocess.run(["git", "-c", "user.email=t@local", "-c", "user.name=t", *args],
+    # -c safe.bareRepository=all: this file's scaffolding drives its own scratch BARE repos by
+    # cwd, which hardened git environments (GIT_CONFIG_PARAMETERS safe.bareRepository=explicit;
+    # git >= 2.98) refuse with exit 128 — name the opt-in explicitly.
+    subprocess.run(["git", "-c", "user.email=t@local", "-c", "user.name=t",
+                    "-c", "safe.bareRepository=all", *args],
                    cwd=cwd, check=True, capture_output=True)
 
 
