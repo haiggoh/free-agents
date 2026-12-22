@@ -78,17 +78,30 @@ def read(root, lineage_root: str) -> list:
 
 def driver(events):
     """Fold: launch -> successor; recovered -> sid; the first wall sets the walled sid when
-    nothing earlier did. Nothing else moves it."""
-    d = None
+    nothing earlier did; launch_failed (verify proved NOT_STARTED) of the CURRENT driver reverts
+    to whoever drove before that launch, skipping predecessors whose own launch also failed — a
+    session that never started must never drive. A later launch/recovered of a sid clears its
+    failure. Nothing else moves it."""
+    # A stack of drivers, not a predecessor map: a relaunch must never overwrite who drove
+    # before it (review F1: S1, S2, S1 relaunched, then failures must still unwind to the root).
+    stack = []
+    failed = set()  # sids whose newest launch verify proved NOT_STARTED
     for ev in events:
         k = ev.get("kind")
-        if k == "launch" and ev.get("successor"):
-            d = ev["successor"]
-        elif k == "recovered" and ev.get("sid"):
-            d = ev["sid"]
-        elif k == "wall" and d is None and ev.get("sid"):
-            d = ev["sid"]
-    return d
+        sid = ev.get("successor") if k in ("launch", "launch_failed") else ev.get("sid")
+        if not sid:
+            continue
+        if k in ("launch", "recovered"):
+            failed.discard(sid)
+            if not stack or stack[-1] != sid:
+                stack.append(sid)
+        elif k == "launch_failed":
+            failed.add(sid)
+            while stack and stack[-1] in failed:
+                stack.pop()
+        elif k == "wall" and not stack:
+            stack.append(sid)
+    return stack[-1] if stack else None
 
 
 def gate(events, walled_sid: str, is_alive):
@@ -581,6 +594,31 @@ def _transcript_for_prefix(sid: str):
     return None
 
 
+def _journal_recovery_after(src_sid: str, wall_ts):
+    """The newest journal `recovered` event for exactly src_sid (the FULL id — the caller passes
+    the resolved transcript's stem, never the notice's 8-char prefix, so two sessions sharing a
+    prefix cannot vouch for each other) stamped at or after wall_ts, else None. The journal is the
+    second witness: a source resumed mid-turn has no finished assistant reply in its transcript
+    yet, but its recovery is journalled at once (incident 2026-12-19, d4cd2655). An unknown wall
+    time proves nothing."""
+    if wall_ts is None or not src_sid:
+        return None
+    import fa_capture
+    floor = wall_ts.replace(microsecond=0)  # journal ts has 1 s resolution (review F5)
+    best = None
+    for f in (Path(fa_capture.default_root()) / "lineage").glob("*.jsonl"):
+        try:
+            events = read(f.parent.parent, f.stem)
+        except ValueError:  # a stray file whose name is no safe sid: skip it, judge the rest
+            continue
+        for ev in events:
+            sid, t = ev.get("sid"), parse_ts(ev.get("ts"))
+            if (ev.get("kind") == "recovered" and sid == src_sid
+                    and t is not None and t >= floor and (best is None or t > best[0])):
+                best = (t, ev)
+    return best[1] if best else None
+
+
 def verify_source(src_sid: str) -> str:
     """The stand-down staleness check (incident 2026-12-16, mp-0-12-tui): a stand-down is
     only good while its SOURCE can still act. Reads the source transcript TAIL — a trailing
@@ -608,6 +646,11 @@ def verify_source(src_sid: str) -> str:
             return (f"SOURCE-ACTIVE: no unanswered budget wall at the tail of {src_sid[:8]}'s "
                     f"transcript ({age}) — the stand-down stands.")
         wall_ts = next((parse_ts(r.get("timestamp")) for ln, r in records if ln == wall_line), None)
+        rec = _journal_recovery_after(Path(tp).stem, wall_ts)  # the FULL sid: no prefix collision
+        if rec is not None:
+            return (f"SOURCE-ACTIVE: the lineage journal records {src_sid[:8]} recovered "
+                    f"(why={rec.get('why') or '?'}) at {rec.get('ts')}, after its last wall — the "
+                    f"transcript has no finished reply yet (mid-turn); the stand-down stands.")
         return (f"SOURCE-WALLED: {src_sid[:8]} hit its budget wall at "
                 f"{wall_ts.isoformat() if wall_ts else 'an unknown time'} and never replied after "
                 f"it — this stand-down is STALE: the source cannot act, YOU are the driver again. "

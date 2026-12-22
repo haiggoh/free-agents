@@ -117,6 +117,63 @@ def test_driver_fold():
     assert fl.driver([]) is None
 
 
+def test_driver_failed_launch_reverts_to_the_previous_driver():
+    """Ghost successors (incident 2026-12-17, fb1c6b01/d57c9c70): a launch that verify proved
+    NOT_STARTED must not leave a session that never existed as the driver."""
+    evs = [{"kind": "wall", "sid": "A"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch_failed", "tk": "tk-1", "successor": "S1"}]
+    assert fl.driver(evs) == "A"
+    evs += [{"kind": "launch", "tk": "tk-2", "successor": "S2"},
+            {"kind": "launch", "tk": "tk-3", "successor": "S3"},
+            {"kind": "launch_failed", "tk": "tk-3", "successor": "S3"}]
+    assert fl.driver(evs) == "S2"  # reverts one step, not to the root
+
+
+def test_driver_duplicate_launch_then_failure_still_reverts():
+    """A re-journalled launch of the CURRENT driver must not record it as its own predecessor."""
+    evs = [{"kind": "wall", "sid": "A"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch_failed", "tk": "tk-1", "successor": "S1"}]
+    assert fl.driver(evs) == "A"
+
+
+def test_driver_failed_launch_of_a_non_driver_moves_nothing():
+    evs = [{"kind": "wall", "sid": "A"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch", "tk": "tk-2", "successor": "S2"},
+           {"kind": "launch_failed", "tk": "tk-1", "successor": "S1"}]  # late, stale verdict
+    assert fl.driver(evs) == "S2"
+    # GLM review F1: when S2 then fails too, the revert must skip S1 (proven never started)
+    evs.append({"kind": "launch_failed", "tk": "tk-2", "successor": "S2"})
+    assert fl.driver(evs) == "A"
+
+
+def test_driver_failed_relaunch_cycle_terminates():
+    """S1 -> S2 -> S1 relaunch: a predecessor map would cycle (or lose A); both failing -> A."""
+    evs = [{"kind": "wall", "sid": "A"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch", "tk": "tk-2", "successor": "S2"},
+           {"kind": "launch", "tk": "tk-3", "successor": "S1"},
+           {"kind": "launch_failed", "tk": "tk-2", "successor": "S2"},
+           {"kind": "launch_failed", "tk": "tk-3", "successor": "S1"}]
+    assert fl.driver(evs) == "A"
+
+
+def test_driver_relaunch_after_failure_is_the_driver_again():
+    """A late successor (verify upgrades NOT_STARTED) re-appends its launch."""
+    evs = [{"kind": "wall", "sid": "A"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch_failed", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"}]
+    assert fl.driver(evs) == "S1"
+    # the relaunch CLEARED S1's failure: a later failed launch unwinds to S1, not past it
+    evs += [{"kind": "launch", "tk": "tk-2", "successor": "S2"},
+            {"kind": "launch_failed", "tk": "tk-2", "successor": "S2"}]
+    assert fl.driver(evs) == "S1"
+
+
 def test_lineage_root_for_successor_inherits(tmp_path):
     fl.append(tmp_path, "A", {"kind": "wall", "sid": "A"})
     fl.append(tmp_path, "A", {"kind": "launch", "tk": "tk-1", "successor": "S1", "route": "r"})

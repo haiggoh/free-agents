@@ -1,5 +1,26 @@
 # Changelog
 
+## [Unreleased] — the lineage journal is authoritative both ways
+
+<!-- the shipping turn renames this heading to the real version (newest tag +1) -->
+
+### Fixed
+- **verify-source no longer calls a running source SOURCE-WALLED.** It decided from the
+  transcript tail alone, but a source resumed mid-turn has no finished reply yet — while its
+  recovery is journalled at once (2026-12-19, d4cd2655: two hooks gave opposite driver verdicts
+  in one turn). A trailing wall is now cross-checked against the lineage journal: a `recovered`
+  event for the source's FULL id (from the resolved transcript, so a prefix twin cannot vouch),
+  in or after the wall's second, reads SOURCE-ACTIVE.
+- **Ghost successors no longer drive.** `fa-takeover auto` journals the launch before the
+  detached verify checks that the successor started; verify's NOT_STARTED reached only
+  `launch.json`, so a session that never existed stayed the lineage's driver and received deltas
+  (2026-12-17, fb1c6b01 / d57c9c70). NOT_STARTED now appends `launch_failed`, and
+  `fa_lineage.driver()` unwinds past every proven-failed launch to the last real driver (a stack,
+  so relaunch orders cannot resurrect a ghost). A late start re-asserts its launch — unless a
+  newer launch already took over. Idempotent across repeated verify runs.
+- Remaining (not in this change): the paid takeover route journals its launch with no verify at
+  all (`verify: not_applicable`), so a paid ghost is still possible.
+
 ## [0.98.0] — 2026-12-21 — csl Home infobox + F5 nvcc probe
 
 ### Added

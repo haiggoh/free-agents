@@ -762,6 +762,67 @@ def test_late_successor_upgrades_not_started_record(tmp_path, monkeypatch):
     lj = json.loads((root / pkg.takeover_id / "launch.json").read_text())
     assert lj["verify"] == "DELIVERED+READ"
     assert lj["outcome"] != "NOT_STARTED"
+    events = _journal(root, pkg)
+    assert ft.fa_lineage.driver(events) == _launched_succ(events, pkg)  # driver again
+
+
+def _journal(root, pkg):
+    manifest = json.loads((root / pkg.takeover_id / "manifest.json").read_text())
+    return ft.fa_lineage.read(root, ft._lineage_of(root, manifest))
+
+
+def _launched_succ(events, pkg):
+    return next(e["successor"] for e in events
+                if e.get("kind") == "launch" and e.get("tk") == pkg.takeover_id)
+
+
+def test_not_started_launch_is_retracted_in_the_journal(tmp_path, monkeypatch):
+    """Ghost successors (2026-12-17, fb1c6b01/d57c9c70): verify proved NOT_STARTED, but the journal
+    still named the never-started session as driver, so later hooks superseded it and delivered
+    deltas into a dead inbox. NOT_STARTED must reach the journal."""
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    manifest = json.loads((root / pkg.takeover_id / "manifest.json").read_text())
+    source = ft.source_sid_of(manifest)  # production: budget-wall-capture journals the wall first
+    ft.fa_lineage.append(root, ft._lineage_of(root, manifest), {"kind": "wall", "sid": source})
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    ghost = _launched_succ(_journal(root, pkg), pkg)
+    assert ft.fa_lineage.driver(_journal(root, pkg)) == ghost
+    assert ft.main(["verify", pkg.takeover_id, "--timeout", "2"]) == 5
+    assert ft.main(["verify", pkg.takeover_id, "--timeout", "2"]) == 5  # re-run: idempotent
+    events = _journal(root, pkg)
+    failed = [e for e in events if e.get("kind") == "launch_failed"]
+    assert [(e["successor"], e["tk"]) for e in failed] == [(ghost, pkg.takeover_id)]
+    assert ft.fa_lineage.driver(events) == source  # back to the walled source, not None
+
+
+def _synthetic(tmp_path, *events):
+    root = tmp_path / "takeovers"
+    for ev in events:
+        ft.fa_lineage.append(root, "A", ev)
+    return root, {"lineage_root": "A"}
+
+
+def test_late_start_reasserts_its_launch(tmp_path):
+    root, manifest = _synthetic(tmp_path, {"kind": "wall", "sid": "A"},
+                                {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+                                {"kind": "launch_failed", "tk": "tk-1", "successor": "S1"})
+    ft._journal_launch_outcome(root, manifest, "tk-1", started=True)
+    assert ft.fa_lineage.driver(ft.fa_lineage.read(root, "A")) == "S1"
+
+
+def test_late_start_never_reasserts_over_a_newer_launch(tmp_path):
+    """GLM review F2: tk-1 failed, auto launched S2 (tk-2); S1 turning up late must not steal the
+    driver from S2 — that would be split-brain with the OLDER session driving."""
+    root, manifest = _synthetic(tmp_path, {"kind": "wall", "sid": "A"},
+                                {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+                                {"kind": "launch_failed", "tk": "tk-1", "successor": "S1"},
+                                {"kind": "launch", "tk": "tk-2", "successor": "S2"})
+    ft._journal_launch_outcome(root, manifest, "tk-1", started=True)
+    events = ft.fa_lineage.read(root, "A")
+    assert len(events) == 4  # nothing appended
+    assert ft.fa_lineage.driver(events) == "S2"
 
 
 def test_successful_start_keeps_claim(tmp_path, monkeypatch):
