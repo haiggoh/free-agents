@@ -31,17 +31,22 @@ def test_plain_provider_unchanged():
     assert "model: groq/openai/gpt-oss-120b" in cfg and "api_base" not in cfg
 
 
-def test_registry_key_env_wins_over_pid_fallback():
-    # github's key_env is GITHUB_TOKEN, not GITHUB_API_KEY: a mutation that ignores the
-    # registry's key_env (always PID_API_KEY) must go red here (adversarial review finding 4)
+def test_registry_key_env_wins_over_pid_fallback(monkeypatch, tmp_path):
+    # a provider whose key_env differs from the PID_API_KEY fallback must use the registry's value
+    # (a github-like row: GITHUB_TOKEN, not GITHUB_API_KEY) - pinned against a tmp registry, not
+    # the real one, so a registry edit cannot flip this test (adversarial review finding 4)
+    _write_registry(monkeypatch, tmp_path,
+                    '{"providers": {"github": {"litellm_prefix": "openai", "key_env": "GITHUB_TOKEN",'
+                    ' "api_base_mode": "static", "base_url": "http://127.0.0.1:9999/v1"}}}')
     cfg = _cfg("github/test-model")
     assert "os.environ/GITHUB_TOKEN" in cfg
     assert "model: openai/test-model" in cfg
 
 
-def test_non_dict_registry_falls_back(monkeypatch, tmp_path):
+def test_non_dict_registry_falls_back(monkeypatch, tmp_path, capsys):
     # a valid-JSON but non-object registry must fall back to provider-id naming,
-    # not crash with AttributeError (adversarial review finding 2)
+    # not crash with AttributeError (adversarial review finding 2) - and the fallback
+    # must be VISIBLE on stderr (a silent revert to the original bug hides it)
     # BIN mirrors the real layout: BIN.parent/config/remote-registry.json
     (tmp_path / "bin").mkdir()
     (tmp_path / "config").mkdir()
@@ -50,6 +55,7 @@ def test_non_dict_registry_falls_back(monkeypatch, tmp_path):
     cfg = _cfg("nvidia/stepfun-ai/step-5-preview")
     assert "model: nvidia/stepfun-ai/step-5-preview" in cfg
     assert "os.environ/NVIDIA_API_KEY" in cfg
+    assert "falling back to provider-id naming" in capsys.readouterr().err
 
 
 def _write_registry(monkeypatch, tmp_path, text):

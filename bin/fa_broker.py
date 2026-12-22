@@ -163,11 +163,21 @@ def _registry_providers() -> Mapping[str, Mapping]:
     """providers table of the generated config/remote-registry.json ({} if unreadable: callers fall back to provider-id naming)."""
     try:
         provs = json.loads((BIN.parent / "config" / "remote-registry.json").read_text(encoding="utf-8")).get("providers", {})
-    except (OSError, ValueError, AttributeError):
-        # AttributeError: valid JSON that is not an object (e.g. a list) — fall back like an unreadable registry
+    except OSError as e:
+        print(f"fa_broker: registry unreadable ({e}); falling back to provider-id naming", file=sys.stderr)
         return {}
-    # the providers VALUE can be a non-object too (e.g. {"providers": []}) — fall back likewise
-    return provs if isinstance(provs, dict) else {}
+    except ValueError as e:
+        print(f"fa_broker: registry malformed ({e}); falling back to provider-id naming", file=sys.stderr)
+        return {}
+    except AttributeError:
+        # valid JSON that is not an object (e.g. a list) — fall back like an unreadable registry
+        print("fa_broker: registry is not an object; falling back to provider-id naming", file=sys.stderr)
+        return {}
+    if not isinstance(provs, dict):
+        # the providers VALUE can be a non-object too (e.g. {"providers": []}) — fall back likewise
+        print("fa_broker: registry providers is not an object; falling back to provider-id naming", file=sys.stderr)
+        return {}
+    return provs
 
 
 def _write_config(state: Path, routes: list[Route]) -> Path:
