@@ -20,6 +20,7 @@
 #
 # Environment:
 #   CLAUDE_CONFIG_DIR   Claude Code config dir (default ~/.claude); the plugin cache is read from it
+#   FA_INSTALLER_REPLY  y|n: a scripted answer for EVERY prompt (beats --yes; tests and CI)
 #   FREE_AGENTS_ROOT    honoured by the wrappers: run that checkout instead of the plugin cache
 #
 # Prompts are read from /dev/tty, so they work under `curl … | bash`. With no terminal at all the
@@ -87,6 +88,10 @@ if [ -r /dev/tty ] && { : </dev/tty; } 2>/dev/null; then HAVE_TTY=1; fi
 ask() {
     local q=$1 def=$2 reply hint="[Y/n]"
     [ "$def" = n ] && hint="[y/N]"
+    if [ -n "${FA_INSTALLER_REPLY:-}" ]; then   # per-prompt scripted answer (tests, CI); beats --yes
+        [ "$FA_INSTALLER_REPLY" = y ]
+        return
+    fi
     if [ "$ASSUME_YES" = 1 ] || [ "$HAVE_TTY" = 0 ]; then
         [ "$def" = y ]; return
     fi
@@ -152,9 +157,11 @@ check_prereqs() {
         elif [ -z "$py_install" ]; then
             err "python3 not found (macOS: brew install python; otherwise use your distribution's package manager), then re-run"
             return 1
+        else
+            err "python3 is required — install it with: $py_install, then re-run"
+            return 1
         fi
     fi
-    ok "Python $(python3 --version 2>&1 | cut -d' ' -f2)"
     ok "Python $(python3 --version 2>&1 | cut -d' ' -f2)"
 }
 
