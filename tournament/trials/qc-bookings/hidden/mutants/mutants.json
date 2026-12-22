@@ -1,0 +1,100 @@
+[
+ {
+  "id": "m01",
+  "file": "bookings/ranges.py",
+  "family": "boundary-comparison",
+  "description": "overlaps uses <= on both sides, so touching ranges like [1,2) and [2,3) are reported as overlapping",
+  "shipped": true
+ },
+ {
+  "id": "m02",
+  "file": "bookings/ranges.py",
+  "family": "logic-operator",
+  "description": "overlaps joins its two comparisons with 'or' instead of 'and', so disjoint ranges overlap",
+  "shipped": false
+ },
+ {
+  "id": "m03",
+  "file": "bookings/ranges.py",
+  "family": "boundary-comparison",
+  "description": "merge compares with <= so touching ranges are collapsed, merging [1,2) and [2,3) into [1,3)",
+  "shipped": true
+ },
+ {
+  "id": "m04",
+  "file": "bookings/ranges.py",
+  "family": "ordering-assumption",
+  "description": "merge sweeps the raw iterable instead of sorted(ranges), assuming the caller supplied sorted input",
+  "shipped": false
+ },
+ {
+  "id": "m05",
+  "file": "bookings/ranges.py",
+  "family": "dropped-tail",
+  "description": "merge overwrites the accumulated span with (s, e), dropping the earlier range's tail on containment",
+  "shipped": false
+ },
+ {
+  "id": "m06",
+  "file": "bookings/ranges.py",
+  "family": "ordering-assumption",
+  "description": "merge sorts with reverse=True, sweeping from the latest start so disjoint ranges get glued",
+  "shipped": false
+ },
+ {
+  "id": "m07",
+  "file": "bookings/slots.py",
+  "family": "ordering-assumption",
+  "description": "free_slots iterates bookings as given, assuming the input is already sorted by start",
+  "shipped": false
+ },
+ {
+  "id": "m08",
+  "file": "bookings/slots.py",
+  "family": "ordering-assumption",
+  "description": "free_slots sorts bookings by end time only, breaking the left-to-right sweep for nested bookings",
+  "shipped": false
+ },
+ {
+  "id": "m09",
+  "file": "bookings/slots.py",
+  "family": "min_len-off-by-one",
+  "description": "loop gap test uses > min_len, so a gap exactly min_len long is dropped",
+  "shipped": true
+ },
+ {
+  "id": "m10",
+  "file": "bookings/slots.py",
+  "family": "min_len-off-by-one",
+  "description": "trailing gap test uses > min_len, so the last gap is dropped when it is exactly min_len",
+  "shipped": true
+ },
+ {
+  "id": "m11",
+  "file": "bookings/slots.py",
+  "family": "boundary-comparison",
+  "description": "trailing gap test flipped to <= min_len, emitting too-short and even negative-length tails",
+  "shipped": false
+ },
+ {
+  "id": "m12",
+  "file": "bookings/slots.py",
+  "family": "dropped-tail",
+  "description": "loop slices sorted(bookings)[:-1], silently ignoring the final booking and mis-sizing the tail gap",
+  "shipped": false
+ },
+ {
+  "id": "m13",
+  "file": "bookings/slots.py",
+  "family": "comparison-flip",
+  "description": "advance guard flipped to e < cur, so cur barely moves and gaps all start at day_start",
+  "shipped": false
+ },
+ {
+  "id": "m14",
+  "file": "bookings/slots.py",
+  "family": "wrong-endpoint",
+  "description": "gap append uses the booking end (cur, e) instead of the booking start, stretching every gap",
+  "shipped": false
+ }
+]
