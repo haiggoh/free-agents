@@ -1102,7 +1102,12 @@ _owner_alive() { # _owner_alive "<pid> <start>" -> 0 only if THAT process (not a
     # the C locale, but an owner record can come from a German-locale launcher ("Fr._18_Dez_…").
     # A byte compare there read a LIVE owner as dead, and the allocator then reclaimed its port
     # (tests/remote/test_dead_launcher_reclaim.py, red on the 0.88.2 base).
-    [[ "$(_start_key "$(_proc_start "$pid")")" == "$(_start_key "$start")" ]]
+    local now; now="$(_proc_start "$pid")"
+    # A FAILED start read (ps under load / sandbox) is a blind spot, not a mismatch: kill -0
+    # says the pid runs and it is no zombie, so keep it alive — reclaim must never act on a
+    # blind read (same rule as _port_attached since the 2026-12-21 outage).
+    [[ -z "$now" ]] && return 0
+    [[ "$(_start_key "$now")" == "$(_start_key "$start")" ]]
 }
 
 stop_proxy() { # stop_proxy [<port>] [--force]
