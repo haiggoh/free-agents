@@ -58,6 +58,11 @@ class MidstreamNudgeTests(unittest.TestCase):
         self.assertIn("Write large files in parts", out["reason"])
         self.assertNotIn('reply "continue"', out["reason"].lower())
         self.assertIn("[free-agents]", out.get("systemMessage", ""))
+        # 0.97.1: the recovery reason carries the clock (cut time + now) and the budget-first
+        # instruction — without it the model resumes at the old plan's pace (measured 2026-12-21).
+        self.assertIn("re-derive the remaining budget", out["reason"])
+        self.assertRegex(out["reason"], r"stream died at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC")
+        self.assertRegex(out["reason"], r"it is now \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC")
         self.assertFalse((self.rundir / f"proxy-{PORT}.midstream.json").exists(),
                          "the note is consumed once")
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased] — midstream recovery carries the clock: re-derive the remaining budget first
+
+### Fixed
+- midstream-nudge: the auto-resume reason now states when the stream died and what time it is
+  now, and instructs the model to re-derive the remaining budget against any deadline before
+  building at the old plan's scale. Measured 2026-12-21 (arm A, 2 h box): the 1200 s cut
+  silently consumed ~50 min and the recovery prompt's "continue from where it stopped" read as
+  the pre-cut plan's pace — the main deliverable never fit again (observation 334).
+
 ## [0.97.0] — 2026-12-21 — proxy: the 1.114.0 zero-content bridge is survived, not relayed
 
 > Renumbered twice for version races: v0.96.0 (serve=prism + race-reap) landed while this
