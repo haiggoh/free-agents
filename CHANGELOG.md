@@ -4,6 +4,10 @@
 
 ### Fixed — R5 finally works end to end (it shipped dead in 0.65.0)
 
+- **The tournament code grader no longer trusts the first test-runner binary on PATH.** `_pytest_cmd()` now
+  probes each candidate with `--version` (PATH binary, then `sys.executable -m`) and uses the first that works.
+  A PATH binary that dies in the caller's environment (`No module named '_pytest'`, measured in the ship gate
+  2026-12-23) used to score every code task 0.0 'wrong'; eight tournament tests were red in the gate and green alone.
 - **The backend manager opts in to the network shim explicitly.** Since 46099c03 the `install/hf-ipv4`
   patches (IPv4 forcing, Keychain truststore) are opt-in via `FA_HF_IPV4=1` / `FA_TLS_INJECT=1`, but
   `install/manage-backend.py` never set them, so release discovery lost IPv4 forcing and could hang on
