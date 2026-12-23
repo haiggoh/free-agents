@@ -76,7 +76,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "091548639ae334864e5263a666b6abbd326496e8edb59f5d303341d7b0a08072",
+    ".claude-plugin/plugin.json": "198e7254b45449de1d3338b135becb4ff35fb5ac966d6a776eb4f09a0b667de1",
     "door/fa-door": "7fc8a11dc110d035707b43531f0baa1204d5f02a32684592944b4df3c1c28dd0",
     "hooks/cloud-agent-intercept.py": "dcbbfdb15d840c5578b9cf7d7c386a895c1e5b4d2bfb8fac26ac7ce9c72c025f",
     "hooks/ensure-path-wrappers.sh": "596c9bd8dd44d57e337eb36ec819c009aab736339d1d09343c152cac6fe771cf",
@@ -109,7 +109,7 @@
     "skills/verify-delegated-work/SKILL.md": "84a75f05b51f8979639232afc153108a210470d2b2f8f6fdd687e7b8c031970e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "937604bbe144967dd3369a1f737828aef1f06fbe",
+  "source_commit": "02f9b35b836dbdad41b36545c6fee8337389a2e2",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "2"
 }
