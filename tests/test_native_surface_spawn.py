@@ -491,7 +491,8 @@ assert socket.getaddrinfo is not orig_gai        # the IPv4-first wrapper still 
 print("OK")
 """
     r = subprocess.run([sys.executable, "-c", code, str(REPO / "install" / "hf-ipv4" / "sitecustomize.py")],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True,
+                       env={**os.environ, "FA_TLS_INJECT": "1", "FA_HF_IPV4": "1"})  # patches are opt-in
     assert r.returncode == 0 and "OK" in r.stdout, r.stderr
 
 

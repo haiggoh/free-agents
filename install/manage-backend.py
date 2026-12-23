@@ -24,6 +24,10 @@ sys.path.insert(0, str(Path(__file__).parent))
 # every caller passes through this script; exported so its pip/venv children get it too.
 NETWORK_SHIM = Path(__file__).resolve().parent / "hf-ipv4"
 if (NETWORK_SHIM / "sitecustomize.py").is_file():
+    # The shim's patches are opt-in (46099c03); the manager is the one choke point that wants both,
+    # and the exported env carries the opt-in to its pip/venv children. An explicit "0" still wins.
+    os.environ.setdefault("FA_HF_IPV4", "1")
+    os.environ.setdefault("FA_TLS_INJECT", "1")
     _loaded = getattr(sys.modules.get("sitecustomize"), "__file__", "") or ""
     if Path(_loaded).resolve().parent != NETWORK_SHIM:
         runpy.run_path(str(NETWORK_SHIM / "sitecustomize.py"))
