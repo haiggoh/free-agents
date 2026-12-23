@@ -54,13 +54,17 @@ notify() {
 }
 
 TMPF="$(mktemp "${TMPDIR:-/tmp}/fa-puc-health.XXXXXX")"
-trap 'rm -f "$TMPF"' EXIT
+TMPE="$(mktemp "${TMPDIR:-/tmp}/fa-puc-health-err.XXXXXX")"
+trap 'rm -f "$TMPF" "$TMPE"' EXIT
 
 # health --all exits 1 when something is broken — expected; an EMPTY document means the
 # checker itself failed, and that must fail loudly, not report clean.
-python3 "$MB" health --all --json >"$TMPF" 2>/dev/null
+# --json is a TOP-LEVEL flag of manage-backend.py: after the subcommand argparse exits 2 with
+# nothing on stdout (that misplacement failed every nightly run 2026-10-31..12-23, unseen
+# because stderr went to /dev/null — so the FAIL line now carries stderr's last line).
+python3 "$MB" --json health --all >"$TMPF" 2>"$TMPE"
 if [ ! -s "$TMPF" ]; then
-    say "FAIL: manage-backend.py health --all produced no output"
+    say "FAIL: manage-backend.py health --all produced no output${TMPE:+ ($(tail -n 1 "$TMPE"))}"
     notify
     exit 1
 fi
