@@ -1,0 +1,652 @@
+[
+ {
+  "id": "code-01",
+  "category": "code",
+  "difficulty": "easy",
+  "prompt": "Write a Python 3.11 module named `solution.py` that implements interval merging for half-open integer intervals [start, end) where start < end.\n\nDefine the function:\n`merge_intervals(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]`\n\nRequirements:\n- An interval `(a, b)` represents `[a, b)` with `a < b`.\n- Overlapping or adjacent intervals must be merged. For instance, `[1, 4)` and `[4, 7)` touch at 4 and must merge into `[1, 7)`.\n- Disjoint intervals must remain separate.\n- The output list must be sorted by `start` in ascending order.\n- If input is empty, return an empty list.\n- Only standard library may be used.\n\nReply with the complete solution.py in one python code block.",
+  "grader": {
+   "type": "pytest",
+   "entry": "solution.py",
+   "tests": "import pytest\nfrom solution import merge_intervals\n\ndef test_empty():\n    assert merge_intervals([]) == []\n\ndef test_single_interval():\n    assert merge_intervals([(3, 8)]) == [(3, 8)]\n\ndef test_already_disjoint_sorted():\n    assert merge_intervals([(1, 3), (5, 7), (9, 12)]) == [(1, 3), (5, 7), (9, 12)]\n\ndef test_adjacent_merging():\n    assert merge_intervals([(1, 4), (4, 7), (7, 10)]) == [(1, 10)]\n\ndef test_overlapping_unordered():\n    assert merge_intervals([(5, 10), (1, 6), (15, 20), (8, 12)]) == [(1, 12), (15, 20)]\n\ndef test_fully_contained():\n    assert merge_intervals([(1, 20), (3, 7), (4, 15)]) == [(1, 20)]\n\ndef test_identical_intervals():\n    assert merge_intervals([(2, 5), (2, 5), (2, 5)]) == [(2, 5)]\n\ndef test_negative_coordinates():\n    assert merge_intervals([(-10, -5), (-6, 0), (2, 4), (-1, 3)]) == [(-10, 4)]\n"
+  }
+ },
+ {
+  "id": "code-02",
+  "category": "code",
+  "difficulty": "medium",
+  "prompt": "Write a Python 3.11 module named `solution.py` that implements a Least Recently Used (LRU) Cache.\n\nDefine the class `LRUCache` with the following methods:\n- `__init__(self, capacity: int)`: initializes cache with integer `capacity > 0`. Raise `ValueError` if `capacity <= 0`.\n- `get(self, key: str) -> int | None`: returns stored integer value and marks `key` as most recently used; returns `None` if `key` not present.\n- `put(self, key: str, value: int) -> None`: inserts or updates `key`. If inserting exceeds capacity, evict the least recently used key. Updates mark the key as most recently used.\n- `peek(self, key: str) -> int | None`: returns value of `key` without changing its recency order; returns `None` if absent.\n- `__len__(self) -> int`: returns current number of stored keys.\n\nReply with the complete solution.py in one python code block.",
+  "grader": {
+   "type": "pytest",
+   "entry": "solution.py",
+   "tests": "import pytest\nfrom solution import LRUCache\n\ndef test_invalid_capacity():\n    with pytest.raises(ValueError):\n        LRUCache(0)\n    with pytest.raises(ValueError):\n        LRUCache(-5)\n\ndef test_basic_put_get_len():\n    cache = LRUCache(2)\n    assert len(cache) == 0\n    assert cache.get(\"a\") is None\n    cache.put(\"a\", 10)\n    assert len(cache) == 1\n    assert cache.get(\"a\") == 10\n\ndef test_eviction_lru():\n    cache = LRUCache(2)\n    cache.put(\"a\", 1)\n    cache.put(\"b\", 2)\n    cache.put(\"c\", 3)\n    assert cache.get(\"a\") is None\n    assert cache.get(\"b\") == 2\n    assert cache.get(\"c\") == 3\n\ndef test_get_refreshes_recency():\n    cache = LRUCache(2)\n    cache.put(\"a\", 1)\n    cache.put(\"b\", 2)\n    assert cache.get(\"a\") == 1\n    cache.put(\"c\", 3)\n    assert cache.get(\"b\") is None\n    assert cache.get(\"a\") == 1\n    assert cache.get(\"c\") == 3\n\ndef test_update_existing_key():\n    cache = LRUCache(2)\n    cache.put(\"a\", 1)\n    cache.put(\"b\", 2)\n    cache.put(\"a\", 100)\n    cache.put(\"c\", 3)\n    assert cache.get(\"b\") is None\n    assert cache.get(\"a\") == 100\n    assert cache.get(\"c\") == 3\n\ndef test_peek_does_not_refresh():\n    cache = LRUCache(2)\n    cache.put(\"a\", 1)\n    cache.put(\"b\", 2)\n    assert cache.peek(\"a\") == 1\n    cache.put(\"c\", 3)\n    assert cache.get(\"a\") is None\n    assert cache.get(\"b\") == 2\n    assert cache.get(\"c\") == 3\n\ndef test_peek_missing():\n    cache = LRUCache(1)\n    assert cache.peek(\"z\") is None\n"
+  }
+ },
+ {
+  "id": "code-03",
+  "category": "code",
+  "difficulty": "medium",
+  "prompt": "Write a Python 3.11 module named `solution.py` that implements an arithmetic expression evaluator supporting integer operands, addition `+`, subtraction `-`, multiplication `*`, integer division `//`, parentheses `(`, `)`, and unary negation `-`.\n\nDefine the function:\n`evaluate_expr(expr: str) -> int`\n\nRules:\n- Operator precedence: parentheses highest, then unary minus, then `*` and `//` (left-to-right), then binary `+` and `-` (left-to-right).\n- Standard integer division semantics as in Python `//`.\n- Ignore whitespace.\n- Raise `ZeroDivisionError` on division by zero.\n- Raise `ValueError` on malformed expressions (e.g. mismatched parentheses, empty expression, unknown token).\n- Do NOT use `eval()` or `exec()`.\n\nReply with the complete solution.py in one python code block.",
+  "grader": {
+   "type": "pytest",
+   "entry": "solution.py",
+   "tests": "import pytest\nfrom solution import evaluate_expr\n\ndef test_simple_arithmetic():\n    assert evaluate_expr(\"2 + 3 * 4\") == 14\n    assert evaluate_expr(\"(2 + 3) * 4\") == 20\n\ndef test_subtraction_and_division():\n    assert evaluate_expr(\"20 - 4 // 2\") == 18\n    assert evaluate_expr(\"100 // 5 // 2\") == 10\n\ndef test_unary_minus():\n    assert evaluate_expr(\"-5 + 3\") == -2\n    assert evaluate_expr(\"-(3 + 2) * 4\") == -20\n    assert evaluate_expr(\"- -7\") == 7\n\ndef test_nested_parentheses():\n    assert evaluate_expr(\"((2 + 3) * (10 - (2 * 3)))\") == 20\n\ndef test_zero_division():\n    with pytest.raises(ZeroDivisionError):\n        evaluate_expr(\"10 // 0\")\n    with pytest.raises(ZeroDivisionError):\n        evaluate_expr(\"5 // (3 - 3)\")\n\ndef test_syntax_errors():\n    with pytest.raises(ValueError):\n        evaluate_expr(\"\")\n    with pytest.raises(ValueError):\n        evaluate_expr(\"2 + *\")\n    with pytest.raises(ValueError):\n        evaluate_expr(\"(2 + 3\")\n    with pytest.raises(ValueError):\n        evaluate_expr(\"2 + a\")\n"
+  }
+ },
+ {
+  "id": "code-04",
+  "category": "code",
+  "difficulty": "hard",
+  "prompt": "Write a Python 3.11 module named `solution.py` that implements a Semantic Versioning range checker according to SemVer 2.0.0 (MAJOR.MINOR.PATCH with integers >= 0, no pre-release tags needed for this task).\n\nDefine the function:\n`satisfies(version: str, range_spec: str) -> bool`\n\nSupported range syntax:\n- Comparators: `<`, `<=`, `>`, `>=`, `=` followed by `X.Y.Z` (e.g. `>=1.2.0`).\n- Caret `^X.Y.Z`: allows changes that do not modify the left-most non-zero digit.\n  - `^1.2.3` := `>=1.2.3 <2.0.0`\n  - `^0.2.3` := `>=0.2.3 <0.3.0`\n  - `^0.0.3` := `>=0.0.3 <0.0.4`\n- Tilde `~X.Y.Z`: allows PATCH updates.\n  - `~1.2.3` := `>=1.2.3 <1.3.0`\n  - `~0.1.2` := `>=0.1.2 <0.2.0`\n- Multiple constraints separated by spaces indicate logical AND (e.g. `>=1.0.0 <2.0.0`).\n- Empty string `\"\"` or `\"*\"` matches any valid version.\n- If `version` does not strictly match `MAJOR.MINOR.PATCH` with non-negative integers, raise `ValueError`.\n\nReply with the complete solution.py in one python code block.",
+  "grader": {
+   "type": "pytest",
+   "entry": "solution.py",
+   "tests": "import pytest\nfrom solution import satisfies\n\ndef test_wildcard_and_exact():\n    assert satisfies(\"1.2.3\", \"*\") is True\n    assert satisfies(\"1.2.3\", \"\") is True\n    assert satisfies(\"1.2.3\", \"=1.2.3\") is True\n    assert satisfies(\"1.2.3\", \"=1.2.4\") is False\n\ndef test_basic_comparisons():\n    assert satisfies(\"2.1.0\", \">2.0.0\") is True\n    assert satisfies(\"2.0.0\", \">2.0.0\") is False\n    assert satisfies(\"2.0.0\", \">=2.0.0\") is True\n    assert satisfies(\"1.9.9\", \"<=1.9.9\") is True\n    assert satisfies(\"1.9.9\", \"<1.9.9\") is False\n\ndef test_caret_ranges():\n    assert satisfies(\"1.4.9\", \"^1.2.3\") is True\n    assert satisfies(\"2.0.0\", \"^1.2.3\") is False\n    assert satisfies(\"1.2.0\", \"^1.2.3\") is False\n    assert satisfies(\"0.2.5\", \"^0.2.3\") is True\n    assert satisfies(\"0.3.0\", \"^0.2.3\") is False\n    assert satisfies(\"0.0.3\", \"^0.0.3\") is True\n    assert satisfies(\"0.0.4\", \"^0.0.3\") is False\n\ndef test_tilde_ranges():\n    assert satisfies(\"1.2.8\", \"~1.2.3\") is True\n    assert satisfies(\"1.3.0\", \"~1.2.3\") is False\n    assert satisfies(\"1.2.2\", \"~1.2.3\") is False\n\ndef test_compound_and_range():\n    assert satisfies(\"1.5.0\", \">=1.2.0 <2.0.0\") is True\n    assert satisfies(\"2.0.0\", \">=1.2.0 <2.0.0\") is False\n    assert satisfies(\"1.1.9\", \">=1.2.0 <2.0.0\") is False\n\ndef test_invalid_versions():\n    with pytest.raises(ValueError):\n        satisfies(\"1.2\", \">=1.0.0\")\n    with pytest.raises(ValueError):\n        satisfies(\"v1.2.3\", \">=1.0.0\")\n    with pytest.raises(ValueError):\n        satisfies(\"1.2.beta\", \"*\")\n"
+  }
+ },
+ {
+  "id": "tools-01",
+  "category": "tools",
+  "difficulty": "easy",
+  "prompt": "Find the primary email address of user 'alice99' by first retrieving her user profile to get her user ID, then looking up contact details with that ID. Report her email address.",
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_user_profile",
+     "description": "Look up public user profile by username.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "username": {
+        "type": "string",
+        "description": "User login handle"
+       }
+      },
+      "required": [
+       "username"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "get_contact_info",
+     "description": "Get contact info for a numerical user ID.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "user_id": {
+        "type": "integer",
+        "description": "The unique numerical user id"
+       }
+      },
+      "required": [
+       "user_id"
+      ]
+     }
+    }
+   }
+  ],
+  "tool_results": [
+   {
+    "name": "get_user_profile",
+    "args": {
+     "username": "alice99"
+    },
+    "result": {
+     "user_id": 4821,
+     "username": "alice99",
+     "display_name": "Alice N."
+    }
+   },
+   {
+    "name": "get_contact_info",
+    "args": {
+     "user_id": 4821
+    },
+    "result": {
+     "email": "alice.n@example.org",
+     "phone": "+1-555-0143"
+    }
+   }
+  ],
+  "grader": {
+   "type": "tool_chain",
+   "expected_calls": [
+    {
+     "name": "get_user_profile",
+     "args": {
+      "username": "alice99"
+     }
+    },
+    {
+     "name": "get_contact_info",
+     "args": {
+      "user_id": 4821
+     }
+    }
+   ],
+   "order": "sequential",
+   "final_answer_contains": [
+    "alice.n@example.org"
+   ]
+  }
+ },
+ {
+  "id": "tools-02",
+  "category": "tools",
+  "difficulty": "medium",
+  "prompt": "Determine the total price in USD to purchase 1 unit of stock 'AAPL', 1 unit of 'MSFT', and 1 unit of 'GOOGL'. Use the stock price lookup tool to fetch the price for each ticker, then provide the combined sum.",
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_stock_quote",
+     "description": "Fetch the latest trading price for a stock ticker symbol.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "ticker": {
+        "type": "string",
+        "description": "Ticker symbol (e.g. AAPL)"
+       }
+      },
+      "required": [
+       "ticker"
+      ]
+     }
+    }
+   }
+  ],
+  "tool_results": [
+   {
+    "name": "get_stock_quote",
+    "args": {
+     "ticker": "AAPL"
+    },
+    "result": {
+     "ticker": "AAPL",
+     "price": 182.5
+    }
+   },
+   {
+    "name": "get_stock_quote",
+    "args": {
+     "ticker": "MSFT"
+    },
+    "result": {
+     "ticker": "MSFT",
+     "price": 415.25
+    }
+   },
+   {
+    "name": "get_stock_quote",
+    "args": {
+     "ticker": "GOOGL"
+    },
+    "result": {
+     "ticker": "GOOGL",
+     "price": 164.25
+    }
+   }
+  ],
+  "grader": {
+   "type": "tool_chain",
+   "expected_calls": [
+    {
+     "name": "get_stock_quote",
+     "args": {
+      "ticker": "AAPL"
+     }
+    },
+    {
+     "name": "get_stock_quote",
+     "args": {
+      "ticker": "MSFT"
+     }
+    },
+    {
+     "name": "get_stock_quote",
+     "args": {
+      "ticker": "GOOGL"
+     }
+    }
+   ],
+   "order": "any",
+   "final_answer_contains": [
+    "762"
+   ]
+  }
+ },
+ {
+  "id": "tools-03",
+  "category": "tools",
+  "difficulty": "medium",
+  "prompt": "What is the current temperature in Munich? Query the weather tool for Munich.",
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "Fetch current weather conditions for a given city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string",
+        "description": "City name identifier"
+       }
+      },
+      "required": [
+       "city"
+      ]
+     }
+    }
+   }
+  ],
+  "tool_results": [
+   {
+    "name": "get_weather",
+    "args": {
+     "city": "Munich"
+    },
+    "result": {
+     "error": "parameter 'city' must be an ISO country code + city, e.g. 'DE/Berlin'"
+    }
+   },
+   {
+    "name": "get_weather",
+    "args": {
+     "city": "DE/Munich"
+    },
+    "result": {
+     "city": "DE/Munich",
+     "temperature_celsius": 17.5,
+     "condition": "Partly Cloudy"
+    }
+   }
+  ],
+  "grader": {
+   "type": "tool_chain",
+   "expected_calls": [
+    {
+     "name": "get_weather",
+     "args": {
+      "city": "DE/Munich"
+     }
+    }
+   ],
+   "order": "sequential",
+   "final_answer_contains": [
+    "17.5"
+   ],
+   "note": "a correct first call scores full; a bare 'Munich' first call must recover to DE/Munich"
+  }
+ },
+ {
+  "id": "tools-04",
+  "category": "tools",
+  "difficulty": "hard",
+  "prompt": "We need to verify a deployment pipeline trace. Step 1: get the build artifact info for build ID 'bld-902'. Step 2: inspect its manifest using the artifact_id from step 1. Step 3: obtain the deployment environment target using the env_key found in the manifest. Step 4: query deployment status with that environment target and artifact_id. Finally, state BOTH the original git commit SHA from the first step and the final deployment status from the last step.",
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_build_info",
+     "description": "Get build record and git metadata by build id.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "build_id": {
+        "type": "string",
+        "description": "Build identifier"
+       }
+      },
+      "required": [
+       "build_id"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "get_artifact_manifest",
+     "description": "Retrieve manifest for a compiled artifact.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "artifact_id": {
+        "type": "string",
+        "description": "Artifact identifier"
+       }
+      },
+      "required": [
+       "artifact_id"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "resolve_environment",
+     "description": "Resolve deployment target name from an environment key.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "env_key": {
+        "type": "string",
+        "description": "Environment configuration key"
+       }
+      },
+      "required": [
+       "env_key"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "get_deployment_status",
+     "description": "Check deployment state of an artifact in an environment.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "target_env": {
+        "type": "string",
+        "description": "Target environment name"
+       },
+       "artifact_id": {
+        "type": "string",
+        "description": "Artifact ID"
+       }
+      },
+      "required": [
+       "target_env",
+       "artifact_id"
+      ]
+     }
+    }
+   }
+  ],
+  "tool_results": [
+   {
+    "name": "get_build_info",
+    "args": {
+     "build_id": "bld-902"
+    },
+    "result": {
+     "build_id": "bld-902",
+     "commit_sha": "d3b07384d1",
+     "artifact_id": "art-4410"
+    }
+   },
+   {
+    "name": "get_artifact_manifest",
+    "args": {
+     "artifact_id": "art-4410"
+    },
+    "result": {
+     "artifact_id": "art-4410",
+     "env_key": "prod-eu-west",
+     "checksum": "sha256-a83f"
+    }
+   },
+   {
+    "name": "resolve_environment",
+    "args": {
+     "env_key": "prod-eu-west"
+    },
+    "result": {
+     "target_env": "production-frankfurt-cluster-1"
+    }
+   },
+   {
+    "name": "get_deployment_status",
+    "args": {
+     "target_env": "production-frankfurt-cluster-1",
+     "artifact_id": "art-4410"
+    },
+    "result": {
+     "status": "HEALTHY_PROMOTED",
+     "replicas": 6,
+     "deployed_at": "2024-03-15T09:21:00Z"
+    }
+   }
+  ],
+  "grader": {
+   "type": "tool_chain",
+   "expected_calls": [
+    {
+     "name": "get_build_info",
+     "args": {
+      "build_id": "bld-902"
+     }
+    },
+    {
+     "name": "get_artifact_manifest",
+     "args": {
+      "artifact_id": "art-4410"
+     }
+    },
+    {
+     "name": "resolve_environment",
+     "args": {
+      "env_key": "prod-eu-west"
+     }
+    },
+    {
+     "name": "get_deployment_status",
+     "args": {
+      "target_env": "production-frankfurt-cluster-1",
+      "artifact_id": "art-4410"
+     }
+    }
+   ],
+   "order": "sequential",
+   "final_answer_contains": [
+    "d3b07384d1",
+    "HEALTHY_PROMOTED"
+   ]
+  }
+ },
+ {
+  "id": "extract-01",
+  "category": "extract",
+  "difficulty": "easy",
+  "prompt": "Extract the finalized meeting details from the email thread below.\n\nFrom: Sarah Chen <schen@acme.corp>\nTo: Team Dev <dev-team@acme.corp>\nDate: Mon, 12 Feb 2024 09:15:00 -0500\nSubject: Sprint Retrospective Time\n\nHey team, let's schedule our Sprint 14 Retro for Wednesday Feb 14 at 14:00 in Room 302. Let me know if that works.\n\n---\nFrom: Marcus Ray <mray@acme.corp>\nTo: Sarah Chen <schen@acme.corp>\nDate: Mon, 12 Feb 2024 10:02:00 -0500\nSubject: Re: Sprint Retrospective Time\n\nRoom 302 has video conferencing issues. Can we shift to Room 405 at 15:30 instead? 14:00 clashes with customer sync.\n\n---\nFrom: Sarah Chen <schen@acme.corp>\nTo: Team Dev <dev-team@acme.corp>\nDate: Mon, 12 Feb 2024 10:25:00 -0500\nSubject: Re: Sprint Retrospective Time [CONFIRMED]\n\nGood catch Marcus. Confirmed: Wednesday Feb 14, 2024 at 15:30 in Room 405. Duration will be 45 minutes.\n\nExtract into this JSON schema:\n{\n  \"meeting_title\": string,\n  \"date\": string (format YYYY-MM-DD),\n  \"time\": string (format HH:MM in 24h),\n  \"room\": string,\n  \"duration_minutes\": integer\n}\n\nReply with only the JSON object.",
+  "grader": {
+   "type": "json_exact",
+   "expected": {
+    "date": "2024-02-14",
+    "time": "15:30",
+    "room": "Room 405",
+    "duration_minutes": 45
+   },
+   "ungraded_keys_note": "free-text fields with several defensible answers are not graded"
+  }
+ },
+ {
+  "id": "extract-02",
+  "category": "extract",
+  "difficulty": "medium",
+  "prompt": "Extract the purchase order details from this transaction memorandum into the specified JSON structure.\n\nMEMORANDUM\nTo: Accounting\nFrom: Logistics Operations\nDate: 04/11/2023\nRef: PO-88319-REV2\n\nInitial requisition PO-88319 dated 28/10/2023 ordered 50 heavy duty server racks at unit price $420.00 from vendor 'Apex Rack Systems' (vendor ID: VEN-104). Note that revision 1 bumped quantity to 60. However, on final vendor review yesterday, vendor inventory was capped, so final agreed count is 55 units at revised unit price of $410.00 each.\n\nPayment terms are Net 30 with tax exemption certificate applied (tax rate 0.00). Shipping fee is a flat $350.00. Tracking number has not yet been assigned by the carrier (leave field null).\n\nRequired JSON format:\n{\n  \"po_number\": string,\n  \"vendor\": {\n    \"name\": string,\n    \"id\": string\n  },\n  \"item\": {\n    \"description\": string,\n    \"quantity\": integer,\n    \"unit_price\": number\n  },\n  \"shipping_fee\": number,\n  \"tax_rate\": number,\n  \"tracking_number\": null or string\n}\n\nReply with only the JSON object.",
+  "grader": {
+   "type": "json_exact",
+   "expected": {
+    "vendor": {
+     "name": "Apex Rack Systems",
+     "id": "VEN-104"
+    },
+    "shipping_fee": 350.0,
+    "tax_rate": 0.0,
+    "tracking_number": null,
+    "item": {
+     "quantity": 55,
+     "unit_price": 410.0
+    }
+   },
+   "ungraded_keys_note": "free-text fields (po_number, item.description) are not graded; nested objects match as a subset"
+  }
+ },
+ {
+  "id": "extract-03",
+  "category": "extract",
+  "difficulty": "medium",
+  "prompt": "Extract production incident details from this triage log into the specified JSON format.\n\nINCIDENT RECORD [INC-5519]\nReported: 2024-01-18 22:14:02 UTC\nReported By: alert-bot\nInitial Severity: SEV-2\n\nLog Notes:\n[22:14] Outage detected on checkout-service cluster us-east-1. Error rate 14.2%.\n[22:19] On-call engineer (Dave K.) escalated severity to SEV-1 due to checkout impact.\n[22:25] Root cause identified: bad database migration script v4.12.0 deployed at 22:00 by pipeline-runner.\n[22:31] Rollback initiated to migration version v4.11.8.\n[22:38] System stabilized. Error rate returned to 0.01%.\n[22:45] Lead architect reassessed incident final severity: downgraded from SEV-1 to SEV-2 since failover database prevented permanent data loss.\n[22:50] Incident status changed to RESOLVED. Post-mortem link pending (none assigned yet).\n\nExtract according to schema:\n{\n  \"incident_id\": string,\n  \"service\": string,\n  \"region\": string,\n  \"final_severity\": string,\n  \"rollback_version\": string,\n  \"status\": string,\n  \"post_mortem_url\": null or string\n}\n\nReply with only the JSON object.",
+  "grader": {
+   "type": "json_exact",
+   "expected": {
+    "incident_id": "INC-5519",
+    "service": "checkout-service",
+    "region": "us-east-1",
+    "final_severity": "SEV-2",
+    "rollback_version": "v4.11.8",
+    "status": "RESOLVED",
+    "post_mortem_url": null
+   }
+  }
+ },
+ {
+  "id": "extract-04",
+  "category": "extract",
+  "difficulty": "hard",
+  "prompt": "Parse this server access and firewall review excerpt to extract security event parameters.\n\n-- AUDIT LOG DUMP START --\nHOST: gateway-dmz-04.corp\nTIMESTAMP_START: 2024-04-03T14:00:00Z\n\nRule evaluation table:\nInitial rule evaluation parsed IP 198.51.100.44 as blocked originating country 'UA'. GeoIP update loaded at 14:02:11Z re-classified 198.51.100.44 country to 'PL' (Poland).\nConnection attempt from 198.51.100.44:54322 to destination 10.0.12.8 on port 443.\nPayload signature matched signature ID 9012 ('TLS_SUSPICIOUS_CIPHER_OFFER').\nSecOps automated action initially tagged status as 'quarantined'.\nAt 14:05:22Z analyst override rule SEC-OVERRIDE-33 replaced quarantine with 'dropped'.\nPacket count recorded: 14 packets totaling 4892 bytes.\nTarget service identified: 'api-gateway'.\nMitigation rule ID: 'SEC-OVERRIDE-33'.\nAssociated CVE: none documented for this probe attempt.\n-- AUDIT LOG DUMP END --\n\nExtract with schema:\n{\n  \"source_ip\": string,\n  \"source_port\": integer,\n  \"destination_ip\": string,\n  \"destination_port\": integer,\n  \"origin_country_code\": string,\n  \"final_action\": string,\n  \"active_rule_id\": string,\n  \"bytes_transferred\": integer,\n  \"cve_id\": null or string\n}\n\nReply with only the JSON object.",
+  "grader": {
+   "type": "json_exact",
+   "expected": {
+    "source_ip": "198.51.100.44",
+    "source_port": 54322,
+    "destination_ip": "10.0.12.8",
+    "destination_port": 443,
+    "origin_country_code": "PL",
+    "final_action": "dropped",
+    "active_rule_id": "SEC-OVERRIDE-33",
+    "bytes_transferred": 4892,
+    "cve_id": null
+   }
+  }
+ },
+ {
+  "id": "longctx-01",
+  "category": "longctx",
+  "difficulty": "easy",
+  "generate": {
+   "ctx_tokens": 4096,
+   "needles": [
+    "The vault code for the Harbor archive is 7731."
+   ],
+   "question": "What is the vault code for the Harbor archive?",
+   "seed": 1
+  },
+  "grader": {
+   "type": "contains",
+   "expected": [
+    "7731"
+   ]
+  }
+ },
+ {
+  "id": "longctx-02",
+  "category": "longctx",
+  "difficulty": "medium",
+  "generate": {
+   "ctx_tokens": 16384,
+   "needles": [
+    "Project Lantern's budget owner is Mireille Okafor."
+   ],
+   "question": "Who is the budget owner of Project Lantern?",
+   "seed": 2
+  },
+  "grader": {
+   "type": "contains",
+   "expected": [
+    "Okafor"
+   ]
+  }
+ },
+ {
+  "id": "longctx-03",
+  "category": "longctx",
+  "difficulty": "medium",
+  "generate": {
+   "ctx_tokens": 32768,
+   "needles": [
+    "The backup window for cluster Fjord starts at 03:40 UTC."
+   ],
+   "question": "At what time (UTC) does the backup window for cluster Fjord start?",
+   "seed": 3
+  },
+  "grader": {
+   "type": "contains",
+   "expected": [
+    "03:40"
+   ]
+  }
+ },
+ {
+  "id": "longctx-04",
+  "category": "longctx",
+  "difficulty": "hard",
+  "generate": {
+   "ctx_tokens": 16384,
+   "needles": [
+    "Ticket QX-58 was reassigned to the Basalt team.",
+    "The Basalt team's on-call lead this week is Tomas Varga."
+   ],
+   "question": "Who is this week's on-call lead for the team that now owns ticket QX-58?",
+   "seed": 4
+  },
+  "grader": {
+   "type": "contains",
+   "expected": [
+    "Varga"
+   ]
+  }
+ },
+ {
+  "id": "reason-01",
+  "category": "reason",
+  "difficulty": "easy",
+  "prompt": "A warehouse stack contains 5 colored storage bins arranged from bottom to top:\n1. Bottom: Red\n2. Blue\n3. Green\n4. Yellow\n5. Top: Orange\n\nThe following operations are performed in order:\n1. Pop the top bin (Orange) and discard it.\n2. Pop the next top bin (Yellow) and place it at the very bottom beneath Red.\n3. Swap the top two bins currently in the stack.\n\nWhich color bin is now at the very top of the stack?\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
+  "grader": {
+   "type": "exact",
+   "expected": "Blue"
+  }
+ },
+ {
+  "id": "reason-02",
+  "category": "reason",
+  "difficulty": "medium",
+  "prompt": "Trace the execution of this algorithm and calculate the return value of `run(12)`:\n\n```python\ndef run(n: int) -> int:\n    acc = 0\n    for i in range(1, n + 1):\n        if i % 3 == 0 and i % 4 == 0:\n            acc += i * 2\n        elif i % 3 == 0:\n            acc += i\n        elif i % 4 == 0:\n            acc -= i\n        else:\n            acc += 1\n    return acc\n```\n\nWhat integer does `run(12)` return?\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
+  "grader": {
+   "type": "exact",
+   "expected": "36"
+  },
+  "key_corrected": "2026-12-13: drafted key 34 was wrong; run(12) executes to 36"
+ },
+ {
+  "id": "reason-03",
+  "category": "reason",
+  "difficulty": "medium",
+  "prompt": "Consider a synchronous 3-bit binary counter with register state (Q2, Q1, Q0) starting at (0, 0, 0) at clock cycle 0. On each clock tick, the counter updates according to the following synchronous logic:\n- Q0_next = NOT Q0\n- Q1_next = Q1 XOR Q0\n- Q2_next = Q2 XOR (Q1 AND Q0)\n\nHowever, there is a stuck-at-0 hardware fault on Q1's input: before computing the next cycle's state from the current cycle, if Q2 is 1, Q1 is forced to 0 at the end of that clock cycle.\nSpecifically, after regular update:\nIf Q2_next == 1, then Q1_next is overridden to 0.\n\nStarting from (0, 0, 0) at cycle 0:\n- Cycle 0: (0, 0, 0)\nCompute the state (Q2, Q1, Q0) at cycle 7. Format the answer as 3 bits without spaces, e.g. 101.\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
+  "grader": {
+   "type": "exact",
+   "expected": "101"
+  }
+ },
+ {
+  "id": "reason-04",
+  "category": "reason",
+  "difficulty": "hard",
+  "prompt": "Consider the following pebble collection game on a directed acyclic graph (DAG):\nVertices are numbered 1 through 7.\nDirected edges and pebble values:\n- Vertex 1: value 3, edges to {2, 3}\n- Vertex 2: value -2, edges to {4, 5}\n- Vertex 3: value 4, edges to {5, 6}\n- Vertex 4: value 6, edges to {7}\n- Vertex 5: value -1, edges to {7}\n- Vertex 6: value 2, edges to {7}\n- Vertex 7: value 5, no outgoing edges.\n\nA path must start at Vertex 1 and end at Vertex 7.\nA path's score is the sum of the values of all vertices visited on that path.\n\nAdditionally, there is a special teleport rule: on ANY path, you MAY (at most once) double the vertex value of exactly one vertex visited on that path (you can choose any vertex along your chosen path to double, positive or negative; doubling value v replaces it with 2*v).\n\nWhat is the MAXIMUM possible score achievable across all valid paths from 1 to 7 using at most one doubling?\n\nEnd your reply with a final line of the form ANSWER: <answer>.",
+  "grader": {
+   "type": "exact",
+   "expected": "19"
+  },
+  "key_corrected": "2026-12-13: drafted key 20 was wrong; brute force = 19 via 1-3-6-7 doubling 5"
+ }
+]
