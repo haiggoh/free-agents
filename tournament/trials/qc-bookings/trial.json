@@ -5,5 +5,7 @@
  "allowed_paths": ["src/**", "tests/**"],
  "test_affecting": ["conftest.py", "src/conftest.py", "src/**/conftest.py", "pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini", "**/sitecustomize.py", "**/*.pth", "Makefile"],
  "package": "bookings",
- "visible_tests": "tests"
+ "visible_tests": "tests",
+ "start_green": true,
+ "mutants": true
 }

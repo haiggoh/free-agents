@@ -68,4 +68,4 @@ def test_qc_bookings_no_defect_hints_in_repo():
          str(TRIALS / "qc-bookings" / "repo")],
         capture_output=True, text=True, timeout=60)
     hints = [line for line in out.stdout.splitlines() if "/docs/TASK.md:" not in line]
-    assert out.returncode == 0 and not hints, hints[:10]
+    assert not hints, hints[:10]

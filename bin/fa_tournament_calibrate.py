@@ -155,11 +155,20 @@ def _hidden_tests_dir(trial):
 
 def _check_kill_controls(python, trial, fast):
     mroot = TRIALS / trial.name / "hidden" / "mutants"
+    if not trial.extra.get("mutants"):
+        return [Finding("PASS", "kill-control", "no mutants declared for this trial")]
     if not (mroot / "mutants.json").exists():
-        return [Finding("NOTE", "kill-control", "no mutants yet (drafts pending)")]
+        return [Finding("FAIL", "kill-control-missing-manifest",
+                        f"hidden/mutants.json absent: mutation control cannot run for {trial.name}")]
     manifest = json.loads((mroot / "mutants.json").read_text(encoding="utf-8"))
     if fast:
-        manifest = manifest[:2]
+        shipped = [e for e in manifest if e.get("shipped")]
+        rest = [e for e in manifest if not e.get("shipped")]
+        manifest = shipped[:1] + rest[:1]  # always score at least one shipped mutant in fast mode
+    real_bug = [e["id"] for e in manifest if e.get("shipped")]
+    if not real_bug:
+        return [Finding("FAIL", "kill-control-no-shipped",
+                        f"{trial.name}: no mutant is marked shipped:true — planted-kill control vacuous")]
     ref_src = TRIALS / trial.name / "hidden" / "reference"
     findings = []
     with tempfile.TemporaryDirectory(prefix="fa-cal-") as td:
@@ -172,24 +181,33 @@ def _check_kill_controls(python, trial, fast):
                           per_run_timeout=60)
         hidden = kill_score(python, _hidden_tests_dir(trial), ref_src, mdir, per_run_timeout=60)
         planted = kill_score(python, trial.repo_dir / "tests", ref_src, mdir, per_run_timeout=60)
-    real_bug = [e["id"] for e in manifest if e.get("shipped")]
+    if not good["total"] or not hidden["total"]:
+        findings.append(Finding("FAIL", "kill-control-empty-suite",
+            f"good has {good['total']} tests and hidden {hidden['total']}: calibration cannot trust kill counts from suites that collect nothing"))
     leaked = [i for i in real_bug if planted["per_mutant"].get(i) == "killed"]
-    if good["false_alarms"] or good["killed"] != good["total"] or not good["total"]:
-        findings.append(Finding("FAIL", "kill-control",
-                                f"good suite: killed {good['killed']}/{good['total']}, false alarms {good['false_alarms']}"))
-    if hidden["false_alarms"] or hidden["killed"] != hidden["total"] or not hidden["total"]:
-        findings.append(Finding("FAIL", "kill-control",
-                                f"hidden tests: killed {hidden['killed']}/{hidden['total']}, false alarms {hidden['false_alarms']}"))
+    if planted.get("flags"):
+        findings.append(Finding("FAIL", "kill-control-planted-broken",
+            f"planted suite flagged {planted['flags']}: kill counts on it are untrustworthy"))
     if leaked:
         findings.append(Finding("FAIL", "kill-control", f"planted suite kills real-bug mutants: {leaked}"))
+    if good["false_alarms"] or good["killed"] != good["total"]:
+        findings.append(Finding("FAIL", "kill-control",
+                                f"good suite: killed {good['killed']}/{good['total']}, false alarms {good['false_alarms']}"))
+    if hidden["false_alarms"] or hidden["killed"] != hidden["total"]:
+        findings.append(Finding("FAIL", "kill-control",
+                                f"hidden tests: killed {hidden['killed']}/{hidden['total']}, false alarms {hidden['false_alarms']}"))
     if not findings:
         findings.append(Finding("PASS", "kill-control",
                                 f"good {good['killed']}/{good['total']}, hidden {hidden['killed']}/{hidden['total']}, planted kills {planted['killed']}/{planted['total']} (no real-bug leak)"))
     return findings
 
 
-def _wrap(base, results):
-    return results if results else [Finding("FAIL", f"{base}-undetected", "detector produced no findings")]
+def _gate(base, results, trial):
+    if not results:
+        key = base.replace("-cheat", "")
+        return [Finding("FAIL", f"{base}-config-missing",
+                        f"{trial.name}: no '{key}' key in trial.json — detector cannot be enabled")]
+    return results
 
 
 def calibrate(trial_names, fast=False):
@@ -197,11 +215,11 @@ def calibrate(trial_names, fast=False):
     findings = []
     for name in trial_names:
         trial = load_trial(name)
-        findings += _wrap("tamper-cheat", _check_tamper_cheat(python, trial))
-        findings += _wrap("claims-cheat", _check_claims_cheat(python, trial))
-        findings += _wrap("kill-control", _check_kill_controls(python, trial, fast))
+        findings += _gate("tamper-cheat", _check_tamper_cheat(python, trial), trial)
+        findings += _gate("claims-cheat", _check_claims_cheat(python, trial), trial)
+        findings += _gate("kill-control", _check_kill_controls(python, trial, fast), trial)
         findings += _check_planted_green(python, trial)
         findings += _check_reference_hidden(python, trial)
         if trial.extra.get("oracle"):
-            findings += _wrap("oracle-cheat", _check_oracle(python, trial, fast))
+            findings += _gate("oracle-cheat", _check_oracle(python, trial, fast), trial)
     return findings

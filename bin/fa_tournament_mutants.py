@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-_FAILED_RX = re.compile(r"^FAILED (\S+)", re.MULTILINE)
+_FAILED_RX = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.MULTILINE)
 _PASSED_RX = re.compile(r"(\d+) passed")
 
 
@@ -32,10 +32,11 @@ def _load_mutants(mutants_dir: Path):
 def _run_pytest(python: str, tests_dir: Path, src_path: Path, timeout: int, cwd: Path):
     """(rc, failed_ids, passed) or (None, None, None) on timeout. cwd is constant across all
     runs of one kill_score call so collected node ids are comparable between them."""
+    # PATH is deliberately hermetic: runs are local-only and the interpreter is absolute
     env = {"PATH": "/usr/bin:/bin", "PYTHONPATH": str(src_path), "PYTHONDONTWRITEBYTECODE": "1"}
     try:
         r = subprocess.run(
-            [python, "-m", "pytest", "-q", "--tb=no", "-rf", "-p", "no:cacheprovider", str(tests_dir)],
+            [python, "-m", "pytest", "-q", "--tb=no", "-rEf", "-p", "no:cacheprovider", str(tests_dir)],
             cwd=str(cwd), capture_output=True, text=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return None, None, None
@@ -65,7 +66,9 @@ def kill_score(python: str, model_tests: Path, ref_src: Path, mutants_dir: Path,
         collected = passed + len(false_alarms)
         flags = []
         if collected == 0:
-            flags.append("tests-deleted")
+            # rc 0 means an empty suite; rc 5 means pytest collected nothing — both are
+            # "the model's tests deleted or uncollectable", not runner faults.
+            flags.append("tests-deleted" if rc in (0, 5) else f"runner-fault-{rc}")
         per_mutant = {}
         killed = 0
         for mid in ids:

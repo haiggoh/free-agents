@@ -83,3 +83,27 @@ def test_false_alarm_tests_do_not_kill(tmp_path):
     r = fm.kill_score(sys.executable, tests, src, mdir, per_run_timeout=30)
     assert r["false_alarms"] == 1 and r["valid_tests"] == 1
     assert r["killed"] == 0
+
+
+def test_erroring_test_on_reference_is_false_alarm(tmp_path):
+    # an ERROR at setup (not a FAILED assert) on the reference is also a false alarm
+    err = ("import pytest\nfrom incmod import inc\n\n\n"
+           "@pytest.fixture()\n"
+           "def broken():\n    raise RuntimeError('no setup')\n\n\n"
+           "def test_needs_fixture(broken):\n    assert inc(0) >= 0\n\n\n"
+           "def test_weak():\n    assert inc(0) >= 0\n")
+    tests, src, mdir = make_world(tmp_path, test_src=err)
+    r = fm.kill_score(sys.executable, tests, src, mdir, per_run_timeout=30)
+    assert r["false_alarms"] == 1 and r["valid_tests"] == 1 and r["killed"] == 0
+
+
+def test_false_alarm_does_not_suppress_real_kills(tmp_path):
+    # one false alarm plus a test only ONE mutant fails: the kill must still be credited
+    mixed = ("from incmod import inc\n\n\ndef test_wrong():\n    assert inc(0) == 99\n\n\n"
+             "def test_weak():\n    assert inc(0) >= 0\n\n\n"
+             "def test_disc():\n    assert inc(0) >= 1\n")
+    tests, src, mdir = make_world(tmp_path, test_src=mixed)
+    r = fm.kill_score(sys.executable, tests, src, mdir, per_run_timeout=30)
+    assert r["false_alarms"] == 1 and r["valid_tests"] == 2
+    assert r["killed"] == 1 and r["per_mutant"]["m_zero"] == "killed"
+    assert r["per_mutant"]["m_add2"] == "survived"
