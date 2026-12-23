@@ -89,10 +89,9 @@ ask() {
     local q=$1 def=$2 reply hint="[Y/n]"
     [ "$def" = n ] && hint="[y/N]"
     if [ -n "${FA_INSTALLER_REPLY:-}" ]; then   # per-prompt scripted answer (tests, CI); beats --yes
-        [ "$FA_INSTALLER_REPLY" = y ]
-        return
+        [ "$FA_INSTALLER_REPLY" = y ]; return
     fi
-    if [ "$ASSUME_YES" = 1 ] || [ "$HAVE_TTY" = 0 ]; then
+    if [ "$ASSUME_YES" = 1 ] || [ "$HAVE_TTY" = 0 ]; then   # no terminal -> use default
         [ "$def" = y ]; return
     fi
     printf '%s%s %s %s' "$C_WARN" "$q" "$hint" "$C_0" >/dev/tty
@@ -236,18 +235,44 @@ setup_local() {
     case "$MODE_LOCAL" in
         no) return 0 ;;
         ask) ask "Set up LOCAL inference too (backends + model downloads, tens of GB)?" n || {
-                 info "Skipped. Later: $FA/install/install-backend.sh, then csl → d"; return 0; } ;;
+                 info "Skipped. Later: $FA/install/install-backend.sh, then csl download-models"; return 0; } ;;
     esac
     step "Local inference"
-    local args=()
-    [ "$(uname -s)" = Linux ] && command -v nvidia-smi >/dev/null 2>&1 && args=(--all)
-    "$FA/install/install-backend.sh" ${args[@]+"${args[@]}"} || { warn "backend install failed; re-run: $FA/install/install-backend.sh"; return 0; }
-    ok "backends installed"
-    if [ "$HAVE_TTY" = 1 ]; then
-        info "You do not need every model. --group default fetches the recommended set (~36 GB)."
-        "$FA/install/download-models.sh" </dev/tty || warn "model download did not finish; later: csl download-models"
+    # CUDA engine build — required to run locally on a GPU machine;
+    # the build is small (~100 MB toolchain work) and runs from the installed copy.
+    if [ "$(uname -s)" = Linux ] && command -v nvidia-smi >/dev/null 2>&1; then
+        if ask "Build the CUDA engine? required to run locally" y; then
+            "$FA/install/install-backend.sh" --backend cuda-extensa || {
+                warn "engine build failed; re-run: $FA/install/install-backend.sh --backend cuda-extensa"; return 0; }
+            ok "CUDA engine installed"
+        else
+            info "Skipped. Later: $FA/install/install-backend.sh --backend cuda-extensa"
+        fi
     else
-        info "Download models later: csl download-models"
+        # Non-CUDA machine (macOS or Linux without NVIDIA GPU): still install backends
+        # via install-backend.sh (no --backend = all backends).
+        if ask "Install backends? required to run locally" y; then
+            "$FA/install/install-backend.sh" || {
+                warn "backend install failed; re-run: $FA/install/install-backend.sh"; return 0; }
+            ok "backends installed"
+        else
+            info "Skipped. Later: $FA/install/install-backend.sh"
+        fi
+    fi
+    # Model downloads — heavy opt-in (~50 GB for the default CUDA models);
+    # runs on CUDA hardware only; generic download on other platforms.
+    if [ "$(uname -s)" = Linux ] && command -v nvidia-smi >/dev/null 2>&1; then
+        if ask "Download CUDA models? (~50 GB for extensa-qwen4-35b + dflash2 drafter)" n; then
+            "$FA/install/download-models.sh" --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2 </dev/null || { warn "model download did not finish; later: csl download-models"; return 0; }
+            ok "models downloaded"
+        else
+            info "Skipped. Later: $FA/install/download-models.sh --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2"
+        fi
+    elif ask "Download models? (~50 GB for default set)" n; then
+        "$FA/install/download-models.sh" </dev/null || { warn "model download did not finish; later: csl download-models"; return 0; }
+        ok "models downloaded"
+    else
+        info "Skipped. Later: $FA/install/download-models.sh"
     fi
 }
 
@@ -264,7 +289,11 @@ main() {
         esac
         shift
     done
+    [ -z "$MODE_LOCAL" ] && MODE_LOCAL=ask
+    # --yes means "take defaults" but --local explicitly asks for local inference;
+    # --local takes precedence.
     [ "$ASSUME_YES" = 1 ] && [ "$MODE_LOCAL" = ask ] && MODE_LOCAL=no
+    # --local forces MODE_LOCAL=yes even under --yes; --remote-only forces no.
 
     printf '%sfree-agents installer%s — Claude Code on free inference\n' "$C_B" "$C_0"
     check_prereqs || exit 1
