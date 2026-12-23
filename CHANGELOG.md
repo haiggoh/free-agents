@@ -30,6 +30,67 @@
   remote-session.sh sources must exist in the sandbox — found the peer's
   fa-claude-flags.sh plus two latent house gaps, all closed.
 
+## [0.102.0] — 2026-12-23 — csl greys out listed-but-unreachable models (R5, finished)
+
+### Fixed — R5 finally works end to end (it shipped dead in 0.65.0)
+
+- **The tournament code grader no longer trusts the first test-runner binary on PATH.** `_pytest_cmd()` now
+  probes each candidate with `--version` (PATH binary, then `sys.executable -m`) and uses the first that works.
+  A PATH binary that dies in the caller's environment (`No module named '_pytest'`, measured in the ship gate
+  2026-12-23) used to score every code task 0.0 'wrong'; eight tournament tests were red in the gate and green alone.
+- **The backend manager opts in to the network shim explicitly.** Since 46099c03 the `install/hf-ipv4`
+  patches (IPv4 forcing, Keychain truststore) are opt-in via `FA_HF_IPV4=1` / `FA_TLS_INJECT=1`, but
+  `install/manage-backend.py` never set them, so release discovery lost IPv4 forcing and could hang on
+  home wifi again. The manager now sets both (an explicit `0` still wins) and exports them to its pip/venv
+  children; the sitecustomize TLS test opts in the same way.
+- **csl now marks a catalog-listed model that cannot actually be reached, greys it, and refuses to
+  launch it.** The 0.65.0 picker had four dead wires: a dash-filename import that only worked under
+  a test shim, a re-check key calling a nonexistent `probe`, greying on ANY mark, and no sweeper
+  that ever created marks. Now:
+  - a path-based loader serves both call sites;
+  - only `state == "unreachable"` greys and refuses. An `unknown` (for example a rate-limiter
+    refusal) renders normally;
+  - a sweeper probes listed-but-unmarked models once per process, one in flight per provider;
+  - an expired mark is re-probed once per session from the render path.
+- **The `r` key ("Re-check reachability")** is restored on the remote screen. It shipped behind an
+  `if False:` mutant guard, with an unbound variable and a key clash on `p`. It re-probes the
+  selected alias and drops a recovered model's mark at once.
+- **Launch refusal at the choke point.** An unreachable mark is refused in `_request_for`, the one
+  step every launch route uses (the catalog-pick route used to bypass it).
+- **Correctness fixes from two review rounds:**
+  - swept marks were stamped with the monotonic clock but read against epoch time, so every mark
+    read as about 1.7 billion seconds expired;
+  - a timeout wrapped by `urlopen` (`URLError(reason=TimeoutError)`) now counts as unreachable;
+  - on Python 3.9, the plugin's floor, `socket.timeout` is not `TimeoutError`, so both are caught;
+  - the marks store is now serialized in process (a lock) and across processes (an flock), with
+    one temp file per writer;
+  - the sweep's high-priority lane is a per-call argument, no longer a process-wide
+    `LA_LIMITER_PRIORITY` leaked into launched children.
+- Known and deferred: the `r` probe runs on the TUI event loop, so a silent provider can freeze the
+  screen for up to 20 s.
+
+Shipped by the release coordinator: 2b's own turn was blocked by NVIDIA 429s.
+
+## [0.101.0] — 2026-12-22 — free takeovers open in the free Herdr space
+
+### Added — the takeover launch path picks the Herdr space
+
+- **Free-session takeovers now pass `--space free` to the vendored spawn kit, so they group in
+  their own `free` Herdr workspace; keyswitched (paid) launches stay in the source's space,
+  untouched.** `_open_terminal_window` gained `space_name`; only the free path (the auto/handover
+  route) sets it. Proven on live state before shipping: a real `hc run --label herdr.space=free`
+  created the `free` workspace in Herdr's own `view.json` (and the terminal record carries the
+  labels), probe removed after. Guarded by `tests/test_takeover_spawn_space.py` (recorder-stub
+  kit; free must pass the flag, paid must not; both mutation directions drilled) and
+  `test_herdr_source_opens_a_herdr_tab` parametrized to the spec (switch → inherits the source's
+  space, handover → `free`). Kit side: run-to-completion's spawn kit, already vendored in 0.97.0.
+- **`remote-session.sh` refuses a retired (410 EOL) alias on the launch path** (rides this
+  release, merged from `fix/retired-alias-launch-refusal` 63d51e5b per the coordinator): the
+  retirement ADDENDUM is now enforced at the choke point instead of only in the roster docs —
+  a session launched through a dead alias fails loudly naming the alias, never falls through to
+  a silent route change. TDD'd with a live-alias control; tests in
+  `tests/test_glm53_retired_0493.py` (load_sensitive — run that file serially before roster or
+  launcher changes).
 
 ## [0.100.0] — 2026-12-22 — extensa review findings: pinned upstream clone, WSL gates, interactive installer
 
@@ -67,8 +128,6 @@
   "Free more RAM / EMERGENCY — stop 1 server" at all. The escalation row now appears
   once the sweep has run, or immediately when the orphan count reads 0; the
   harmless-first ladder is unchanged (found by free-agents-38 during its 0.98.1 ship).
-
-## [Unreleased]
 
 ## [0.99.1] — 2026-12-22 — Task 7 in one script + the evict-escalation hotfix (Linux/WSL2)
 
