@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed — shared per-model cooldown no longer strands honoring proxies
+
+- `bin/rate_limiter.py`: added `model_gate()` (both `SlidingWindowLimiter` and `SmoothTokenBucket`) so that once a per-model cooldown expires, exactly ONE proxy may probe; the rest keep failing over until the probe's 200 clears the entry, its 429 re-arms it, or the claim's TTL lapses (lost probe frees the slot). `note_success`/`note_429` now clear the model's probe claim. Keeps the account-wide 40 rpm bucket intact; only genuine upstream 429s arm/extend the per-model cooldown, and a real upstream 200 clears it. Fixes fa-limiter-shared-cooldown-strands (GLM proxies stalled at the 900 s cap while other proxies on the same key kept getting 200s). New tests in tests/test_limiter_probe.py (red-then-green, mutation-drilled).
+
 ## [0.101.0] — 2026-12-22 — free takeovers open in the free Herdr space
 
 ### Added — the takeover launch path picks the Herdr space
