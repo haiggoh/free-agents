@@ -14,9 +14,10 @@ NEVER work in the primary checkout `~/ClaudeWorkspace/free-agents`.
 - DONE + committed: T1–T6, T5 `2c1e6108` (by 21/a31c5242 under the 16:39 CET split), T7 scorer `14d3a451`,
   T7 mutants `c9b4e016`, T8 calibration (full run green: good 14/14, hidden 14/14, planted 4/14 no
   real-bug leak; oracle 2000+CLI 0 mismatches; cheats caught; CLI `fa-tournament calibrate [--fast]` live).
-- Next: T9 (runner/lanes) then T10 (report). Free-lane trial runs allowed after T8 green — T8 IS green.
+- Next: T10 report + anchors format (bin/fa_tournament_report.py). Free-lane trial runs allowed after T8 green — T8 IS green, T9 committed at f3a372xx (see git log).
   Paid anchor (T11 steps 2–5) still forbidden from this session; T11 step-1 free smoke allowed.
-- M2 QC dispatch launched 2026-12-22 ~23:45 CET (out-of-family review); fold its findings before T10.
+- M2 QC dispatch: complete — 17 findings, 9 real, all fixed; VERDICT cleared.
+- Lineage: inbox watcher re-armed (task bf87m6f2h). Source 748a88f9 verified SOURCE-ACTIVE (stand-down stands) at 03:06 CET.
 
 ## Traps already hit (do not re-learn)
 - **pytest:** use `~/.local/bin/pytest` (pipx; it has xdist). `/opt/homebrew/bin/pytest` (first on PATH) has
