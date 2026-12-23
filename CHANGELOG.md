@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.103.0] — 2026-12-23 — installer: interactive CUDA chain, GUI hotfix
+
+- (release notes go here)
+
 ## [0.102.0] — 2026-12-23 — csl greys out listed-but-unreachable models (R5, finished)
 
 ### Fixed — R5 finally works end to end (it shipped dead in 0.65.0)
