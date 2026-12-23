@@ -380,7 +380,7 @@ def _kit_detect(env) -> str:
 
 
 def _open_terminal_window(argv: list, window_title=None, cwd=None, herdr_space=None,
-                          hc_bin=None, unattended: bool = False) -> str:
+                          hc_bin=None, unattended: bool = False, space_name=None) -> str:
     """The ONE window-open path — the vendored spawn kit (K5a: `lib/spawn/spawn.sh open`).
     FA_NOTIFY_SINK is translated to the kit's SPAWN_SINK fence (the launchers' own fence, per
     CONTRACT §1) and the legacy {"kind":"window",...} record is still appended for existing
@@ -442,6 +442,8 @@ def _open_terminal_window(argv: list, window_title=None, cwd=None, herdr_space=N
     args = [str(SPAWN_SH), "open", "--surface", surface,
             "--cwd", cwd_r or os.path.realpath(os.getcwd()),
             "--title", window_title or "fa-takeover"]
+    if space_name:
+        args += ["--space", space_name]
     if unattended:
         args.append("--unattended")
     args += ["--", *argv]
@@ -603,6 +605,7 @@ def cmd_auto(args) -> int:
                       f"driver {drv[:8]} — no launch")
                 return EXIT_OK
             fa_lineage.append(root, lineage, {"kind": "superseded", "sid": drv, "by": "pending"})
+            fa_lineage.ack_pending_deltas(root, lineage, drv)
             print(f"fa-takeover: live driver {drv[:8]}; delta {delta_tokens} tok does not fit "
                   f"(window {window} - ctx {ctx}) — superseded, launching a fresh successor")
             # fall through: the launch event below moves the driver
@@ -744,7 +747,8 @@ def cmd_auto(args) -> int:
         space, hc = _herdr_of(manifest)
         _open_terminal_window(argv, window_title=window_title,  # no --permission-mode plan on the AUTO path (D6)
                               cwd=(manifest.get("source") or {}).get("cwd") or None,
-                              herdr_space=space, hc_bin=hc, unattended=True)  # K5a: kit route, automatic takeover
+                              herdr_space=space, hc_bin=hc, unattended=True,  # K5a: kit route, automatic takeover
+                              space_name="free")  # route 1 phase 2 (user 2026-12-21): free takeovers open in the `free` space; paid stays inherited
     except SystemExit:
         raise
     except Exception as e:

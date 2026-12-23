@@ -22,6 +22,15 @@ REGISTRY_YAML = ROOT / "config" / "remote-registry.yaml"
 ROW_RE = re.compile(r"- alias: (\S+)\n\s+provider: (\S+)\n\s+model_id: (\S+)")
 
 
+
+import pytest
+
+# load_sensitive (2026-12-18, waypoint gate-flakes-when-a-peer-runs): spawn-a-child tests
+# that intermittently lose sandboxed state under the -n 12 gate's own parallelism (6/6 gate
+# reds on 2026-12-17/18, all green serially, box quiet). COVERAGE NOTE: the gate runs
+# -m 'not load_sensitive', so these tests do NOT run at ship time - run them serially
+# before touching roster/launcher code.
+pytestmark = pytest.mark.load_sensitive
 def registry_rows():
     return [(alias, provider, model_id)
             for alias, provider, model_id in ROW_RE.findall(REGISTRY_YAML.read_text())]
@@ -99,6 +108,35 @@ class CliListTests(unittest.TestCase):
             out = self.run_list(extra_env={"LA_BROKEN_MODELS_FILE": str(empty)})
             self.assertIn("nvidia-glm53-full", out,
                           "LA_BROKEN_MODELS_FILE override must control hiding (fail-open on missing file)")
+
+
+class LaunchPathRefusalTests(unittest.TestCase):
+    def run_dry(self, alias):
+        with tempfile.TemporaryDirectory() as td:
+            keys = Path(td) / "keys"
+            keys.mkdir()
+            (keys / "nvidia").write_text("fake-key-for-tests\n")  # never touch real keys
+            env = dict(os.environ, LA_API_KEYS_DIR=str(keys))
+            return subprocess.run(["bash", str(ROOT / "bin/remote-session.sh"),
+                                   "--dry-run", alias],
+                                  env=env, text=True, capture_output=True, timeout=60,
+                                  stdin=subprocess.DEVNULL, cwd=str(ROOT))
+
+    def test_launch_path_refuses_retired_alias(self):
+        # 2026-12-22 (retirement ADDENDUM): --dry-run on a retired alias exited 0 and printed
+        # a full plan — only --swap-model and --verify checked _eol_reason. A plain launch
+        # then 410'd at runtime and silently served a fallback chain (the 13:4x mistaken
+        # coordinator-successor launch on nvidia-mistral-large4 spawned exactly so).
+        # Breaks it: removing the _eol_reason check after _valid_model in the main path.
+        r = self.run_dry("nvidia-mistral-large4")
+        self.assertNotEqual(r.returncode, 0,
+                            "--dry-run on a retired alias must refuse, not print a launch plan")
+        self.assertIn("discontinued", r.stderr, "the refusal must say discontinued")
+
+    def test_live_alias_still_passes_the_eol_check(self):
+        # negative control for the guard above: a live alias must not be over-refused
+        r = self.run_dry("nvidia-glm53")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

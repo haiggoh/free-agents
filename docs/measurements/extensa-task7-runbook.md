@@ -5,6 +5,18 @@ WSL terminal, save the printed outputs into a text file, and bring that file bac
 gets written from it afterwards — here or by any session). Everything downloads from the internet
 (GitHub, Ubuntu apt, NVIDIA, HuggingFace) — **nothing is transferred from another machine.**
 
+**Shortcut — steps 0–4 in one script.** Once WSL2 + Ubuntu exist (Step -1) and the Windows NVIDIA
+driver is current, run this INSIDE Ubuntu; it installs the CUDA toolkit + prerequisites, builds,
+downloads, launches, probes, and writes everything into one receipt file to bring back:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/haiggoh/free-agents/main/install/setup-wsl-extensa.sh
+bash setup-wsl-extensa.sh            # add --dry-run first to see the plan
+```
+
+(Download, then run — never `curl | bash`: a step that reads stdin would swallow the rest of the script.)
+Step 5 (`bench_ab.py`) stays manual.
+
 ## Step -1 — one-time Windows setup (skip what already answers)
 
 In an **admin** PowerShell on Windows — the easy path is the repo's bootstrap script (detects
@@ -43,7 +55,7 @@ until then the figure is "per upstream README" (their RTX 5060 laptop, 137–166
 
 ```bash
 nvidia-smi        # GPU model, driver, CUDA version — goes into the receipt verbatim
-df -h ~           # need ~55 GB free: 44 GB model + 2 GB drafter + build + clone
+df -h ~           # need ~55 GB free: 44 GB model + 0.8 GB drafter + build + clone
 nvcc --version    # CUDA toolkit must be installed INSIDE WSL (the Windows driver is not enough)
 ```
 
@@ -73,7 +85,8 @@ package — install it and re-run; do not skip the gate.
 ## Step 2 — models (through free-agents, not by hand)
 
 ```bash
-./install/download-models.sh     # fetches extensa-qwen4-35b (44 GB) + its dflash2 drafter (2 GB)
+./install/download-models.sh --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2
+# fetches the model (44 GB) + its dflash2 drafter (0.8 GB); a bare run opens the interactive picker
 ```
 
 The two `la_register` lines ship in `config/config.example.sh` (the fallback config a fresh

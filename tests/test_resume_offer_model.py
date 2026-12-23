@@ -255,3 +255,82 @@ def test_csl_picker_launch_local_shape(tmp_path):
     assert r.returncode == 0, (r.stdout[-600:], r.stderr[-600:])
     line = next(l for l in dump.read_text().splitlines() if l.startswith("LAUNCHER"))
     assert line == f"LAUNCHER qwen-3.8-operator high --resume {sid}", line
+
+
+# --- 0.92.1 review fixes (F1-F3, review of 0.88.0 on 2026-12-21) ---------------------------
+
+def test_csl_eq_form_resume(tmp_path):
+    # F1: the menu path rejected `--resume=<id>` as "unrecognised option" while the space
+    # form worked (spec Review Focus #1). The = form must reach the picker unchanged AND
+    # still drive the resume pre-check (CSL_RESUME_INFO resolved from the id after '=').
+    csl = _csl_farm(tmp_path)
+    workdir = tmp_path / "folder-a"
+    workdir.mkdir(parents=True, exist_ok=True)
+    projects = tmp_path / "projects"
+    (projects / "slug-a").mkdir(parents=True)
+    sid = str(uuid.uuid4())
+    (projects / "slug-a" / f"{sid}.jsonl").write_text(_fixture_in(workdir))
+    dump = tmp_path / "dump.txt"
+    env = {**os.environ, "FA_RESUME_PROJECTS_ROOT": str(projects), "DUMP": str(dump)}
+    r = subprocess.run(["bash", str(csl), f"--resume={sid}", "--name=my restart"],
+                       capture_output=True, text=True, timeout=120, env=env, cwd=workdir)
+    assert r.returncode == 0, (r.stdout[-600:], r.stderr[-600:])
+    lines = dump.read_text().splitlines()
+    ca = json.loads(next(l for l in lines if l.startswith("CSL_CLAUDE_ARGS"))[len("CSL_CLAUDE_ARGS "):])
+    assert ca == [f"--resume={sid}", "--name=my restart"], ca
+    info = json.loads(next(l for l in lines if l.startswith("CSL_RESUME_INFO"))[len("CSL_RESUME_INFO "):])
+    assert info["session_id"] == sid, info
+
+
+def test_csl_eq_form_wrong_folder(tmp_path):
+    # F1, other half: the id after '=' must hit the same wrong-folder pre-check.
+    projects = tmp_path / "projects"
+    (projects / "slug-a").mkdir(parents=True)
+    sid = str(uuid.uuid4())
+    (projects / "slug-a" / f"{sid}.jsonl").write_text(FIXTURE.read_text())
+    workdir = tmp_path / "other folder"
+    workdir.mkdir()
+    marker = tmp_path / "PICKER_STARTED"
+    env = {**os.environ, "FA_RESUME_PROJECTS_ROOT": str(projects), "PICKER_MARKER": str(marker)}
+    r = subprocess.run(["bash", str(_bin_farm(tmp_path) / "csl"), f"--resume={sid}"],
+                       capture_output=True, text=True, timeout=120, env=env, cwd=workdir)
+    assert r.returncode == 2, (r.stdout[-600:], r.stderr[-600:])
+    assert "run csl from there" in r.stderr, r.stderr[-600:]
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("argv,flag", [
+    (["--model", "x"], "--model"),
+    (["--model=x"], "--model"),
+    (["--permission-mode", "plan"], "--permission-mode"),
+])
+def test_csl_menu_refused_flag_names_reason(tmp_path, argv, flag):
+    # F2: a launcher-owned flag on the menu path was refused as "unrecognised option";
+    # it must get the shared gate's explanation, and the picker must not start.
+    marker = tmp_path / "PICKER_STARTED"
+    env = {**os.environ, "PICKER_MARKER": str(marker)}
+    r = subprocess.run(["bash", str(_bin_farm(tmp_path) / "csl"), *argv],
+                       capture_output=True, text=True, timeout=120, env=env, cwd=tmp_path)
+    assert r.returncode == 2, (r.stdout[-600:], r.stderr[-600:])
+    assert f"{flag} is set by the free launcher" in r.stderr, r.stderr[-600:]
+    assert "unrecognised option" not in r.stderr, r.stderr[-600:]
+    assert not marker.exists()
+
+
+def test_csl_unknown_flag_still_unrecognised(tmp_path):
+    # The F2 fix must not turn every unknown flag into a pass-through.
+    marker = tmp_path / "PICKER_STARTED"
+    env = {**os.environ, "PICKER_MARKER": str(marker)}
+    r = subprocess.run(["bash", str(_bin_farm(tmp_path) / "csl"), "--bogus-flag=1"],
+                       capture_output=True, text=True, timeout=120, env=env, cwd=tmp_path)
+    assert r.returncode == 2
+    assert "unrecognised option: --bogus-flag=1" in r.stderr, r.stderr[-600:]
+    assert not marker.exists()
+
+
+def test_flag_gate_runs_directly():
+    # F3: the gate documents running it directly (--help / --check); mode 644 made that rc 126.
+    gate = BIN / "fa-claude-flags.sh"
+    assert os.access(gate, os.X_OK), "bin/fa-claude-flags.sh must be executable"
+    r = subprocess.run([str(gate), "--help"], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0 and "--fork-session" in r.stdout, (r.returncode, r.stderr[-300:])

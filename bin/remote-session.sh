@@ -1405,7 +1405,10 @@ _session_fallbacks() { # _session_fallbacks <provider> <model> -> "provider:mode
         [[ -n "$line" ]] || continue
         fprov="${line%%:*}"; fmodel="${line#*:}"
         _valid_model "$fmodel" 2>/dev/null || continue
-        "$KEYS" --check "$fprov" >/dev/null 2>&1 || continue
+        # 0.93.0: the local member is keyless by design — the key check must not drop it.
+        if [ "$fprov" != "local" ]; then
+            "$KEYS" --check "$fprov" >/dev/null 2>&1 || continue
+        fi
         echo "$line"
     done < <(python3 "$SCRIPT_DIR/session-fallbacks.py" "$1" "$2" 2>/dev/null)
 }
@@ -1439,15 +1442,28 @@ _write_fallbacks() { # _write_fallbacks <cfg> <provider> <model> <thinking> [eff
     FALLBACK_NAMES=()
     while IFS= read -r line; do
         fprov="${line%%:*}"; fmodel="${line#*:}"
-        route="$(_litellm_route "$fprov" "$fmodel")" || continue
-        key="$("$KEYS" --names "$fprov")" || continue; key="${key%%$'\n'*}"
+        if [ "$fprov" = "local" ]; then
+            # 0.93.0: the local member is keyless; its api_base comes from
+            # local-fallback.json via the single reader (exit 3 = loud skip).
+            _lfb="$(python3 "$SCRIPT_DIR/local-fallback-config.py" --field base_url)" || continue
+            [ -n "$_lfb" ] || continue
+            route="openai/$fmodel|$_lfb"
+            key=""
+        else
+            route="$(_litellm_route "$fprov" "$fmodel")" || continue
+            key="$("$KEYS" --names "$fprov")" || continue; key="${key%%$'\n'*}"
+        fi
         _model_param_lines "$fprov" "$fmodel" "$thinking" "$effort"
         n=$((n+1)); FALLBACK_NAMES+=("la-fallback-$n")
         {
             echo "  - model_name: \"la-fallback-$n\""
             echo "    litellm_params:"
             echo "      model: ${route%%|*}"
-            echo "      api_key: os.environ/$key"
+            if [ -n "$key" ]; then
+                echo "      api_key: os.environ/$key"
+            else
+                echo "      api_key: local-fallback"
+            fi
             [[ -n "${route#*|}" ]] && echo "      api_base: ${route#*|}"
             [[ -n "$MP_THINK_LINE" ]] && echo "$MP_THINK_LINE"
             [[ -n "$MP_EFFORT_LINE" ]] && echo "$MP_EFFORT_LINE"
@@ -2612,6 +2628,18 @@ elif [[ "$MODEL" == SELECT ]]; then
     MODEL="$(choose_model "$PROV")" || exit $?
 fi
 _valid_model "$MODEL" || exit 2
+
+# 2026-12-22 (retirement ADDENDUM): refuse a retired (410 EOL) id on the LAUNCH path too.
+# --swap-model has refused since 0.49.3 and --verify reports rc 3, but a plain launch (and
+# --dry-run) printed a full plan and only 410'd at runtime — silently served by the fallback
+# chain (measured 2026-12-22: --dry-run nvidia-mistral-large4 exited 0; the 13:4x mistaken
+# coordinator-successor launch on that alias spawned exactly so). Fail-open on an unreadable
+# list, same contract as _eol_reason.
+eol="$(_eol_reason "$MODEL")"
+[[ -z "$eol" ]] || {
+    echo "remote-session: '$ALIAS' ($MODEL) is $eol — a discontinued id only ever 410s; pick a live alias (--list)." >&2
+    exit 2
+}
 
 # 0.49.3: when --effort is omitted, default to the effort stored from this alias's LAST launch
 # (user 2026-10-31, revised 2026-11-22 C6: omitting --effort resolves through the ONE choke

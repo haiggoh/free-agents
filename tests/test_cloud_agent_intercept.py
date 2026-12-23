@@ -9,6 +9,7 @@ on a corrupt settings layer, and the Agent matcher in hooks.json. Config dir, ma
 and plugin root are temp paths; the user's real ~/.claude is never read for a verdict."""
 import json
 import os
+import pytest
 import shutil
 import subprocess
 import sys
@@ -180,6 +181,7 @@ def cse_key():
 
 
 class SelfTestHermeticTests(unittest.TestCase):
+    @pytest.mark.load_sensitive  # 0.92.1 gate 2026-12-21 (load ~21): --self-test subprocess hit the 30 s cap; passes solo
     def test_self_test_ignores_a_poisoned_real_settings_layer(self):
         # The in-file --self-test resolves the mode via cloud_session_env.route, whose
         # settings.json env is authoritative over the case env. Without isolation the
@@ -384,6 +386,7 @@ class GrantRouting(unittest.TestCase):
         self.assertIn("--plan", reason)
         self.assertIn("Never paraphrase", reason)
 
+    @pytest.mark.load_sensitive  # 0.92.1 gate 2026-12-21 (load ~21): hook subprocess hit the 10 s cap; passes solo
     def test_corrupt_grant_fails_closed_to_normal_deny(self):
         (self.marks / "sess-g1.grant.json").write_text("{nope")
         self.assertEqual(self.call()["permissionDecision"], "deny")

@@ -525,6 +525,23 @@ entries:
       PARTIAL: Generation OK 1/2 probes (1x 503 worker-limit) 2026-09-15. Code-oriented; capacity-constrained (worker limit 32). 33B params / 3B active / 256K context (poolside.ai, 2026-10-15) — sits below the non-thinking models by size; auto-compact window 200k.
     autocompact_default: 200k
 
+  - alias: nvidia-nemotron-35-super-vl
+    provider: nvidia
+    model_id: nvidia/nemotron-3.5-super-vl-120b-a12b
+    display: NVIDIA Nemotron 3.5 Super VL 120B-A12B
+    tier: unknown
+    notes: >-
+      The 2026-12-18/19 ladder tournament's only full session-trial pass (docs/tournament-nvidia-2026-12.md):
+      hidden 6/6, visible 7/7, 27 turns, median turn 3.2 s, 0 tool errors, committed its own fix in the
+      scratch repo. Probes 3/3 stream (ttft 0.47 s median), exact needle retrieval at ~128K and ~245K
+      prompt tokens; frozen suite code 0.75, other dims 1.00 — contended-day run, n=1. Dispatch #5,
+      conservative. Session membership waits on the user-ordered head-to-head vs
+      nvidia/nemotron-3-ultra-550b-a55b (2026-12-21): joins a chain only if genuinely better in quality.
+      The enable_thinking switch is UNVERIFIED either way — proxy logs carry no request bodies
+      (reasoning_effort IS dropped, measured 2026-12-18); provider-default thinking applies as far as
+      receipts show.
+    autocompact_default: "-"
+
   - alias: nvidia-yi-large
     provider: nvidia
     model_id: 01-ai/yi-large

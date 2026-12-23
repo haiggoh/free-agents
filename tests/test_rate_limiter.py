@@ -66,6 +66,13 @@ def _worker(path, attempts, disable_lock, out, delay=0.0, start=None, torn_tail=
     out.put((got, "failing SAFE" in err.getvalue()))
 
 
+def _slow_exit(secs):
+    """A test worker that sleeps then exits 1 — exercises the exitcode-None path (the child
+    is still alive at join time under the spawn start method)."""
+    time.sleep(secs)
+    os._exit(1)
+
+
 def _race_shown(total, torn):
     """The missing lock must SHOW: overspend (lost updates, total > 40) or a torn state
     file (L2 fail-safe fired, grants stall below 40). Exactly 40 with no fail-safe means
@@ -76,15 +83,23 @@ def _race_shown(total, torn):
 def _collect_results(procs, q, timeout=300.0):
     """Reap the workers and their reports, failing fast when one dies without reporting
     (a BrokenBarrierError or an OSError in a hook used to hang the parent's q.get()
-    forever -- review 0.86.3)."""
+    forever -- review 0.86.3). A worker that has not finished within the timeout is ALSO
+    a failure: under the spawn start method its exitcode reads None at join time, so
+    treating None as healthy let a slow-crashing child fall through to q.get, which
+    raised queues.Empty instead of the guard's AssertionError (review 0.88.3, peer)."""
+    import queue as _queue
     for p in procs:
         p.join(timeout=timeout)
-    dead = [p for p in procs if p.exitcode not in (0, None)]
+    dead = [p for p in procs if p.exitcode != 0]
     if dead:
         raise AssertionError(
-            f"{len(dead)} of {len(procs)} race workers died without reporting "
-            f"(exitcodes {[p.exitcode for p in dead]})")
-    return [q.get(timeout=timeout) for _ in procs]
+            f"{len(dead)} of {len(procs)} race workers did not finish and report "
+            f"within {timeout}s (exitcodes {[p.exitcode for p in dead]})")
+    try:
+        return [q.get(timeout=timeout) for _ in procs]
+    except _queue.Empty as exc:
+        raise AssertionError(
+            f"a race worker finished but never reported within {timeout}s") from exc
 
 
 def _run(disable_lock, stagger=0.0, torn_tail=False):
@@ -241,12 +256,14 @@ class SlidingWindowTests(unittest.TestCase):
     def test_worker_crash_fails_the_run_not_hangs_it(self):
         # review 0.86.3: a worker that raised before out.put (BrokenBarrierError, an
         # OSError in a hook) left the parent's q.get() hanging forever. The reap must
-        # fail the run fast instead.
+        # fail the run fast instead. Planted positive: a SLOW child (sleeps before
+        # exiting 1) exercises the exitcode-None path — under the spawn start method a
+        # fast child can be treated as healthy at join time (review 0.88.3, peer).
         q = mp.Queue()
-        p = mp.Process(target=os._exit, args=(1,))
+        p = mp.Process(target=_slow_exit, args=(8,))  # module-level: picklable under spawn
         p.start()
         with self.assertRaises(AssertionError):
-            _collect_results([p], q, timeout=5.0)
+            _collect_results([p], q, timeout=2.0)
 
     def test_race_harness_overlaps_even_when_worker_starts_stagger(self):
         """0.70.1: under a loaded parallel gate the spawned workers started so far apart that

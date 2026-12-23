@@ -159,6 +159,27 @@ def _prepare_local_routes(catalog: Mapping, routes: list[Route]) -> list[str]:
     return warnings
 
 
+def _registry_providers() -> Mapping[str, Mapping]:
+    """providers table of the generated config/remote-registry.json ({} if unreadable: callers fall back to provider-id naming)."""
+    try:
+        provs = json.loads((BIN.parent / "config" / "remote-registry.json").read_text(encoding="utf-8")).get("providers", {})
+    except OSError as e:
+        print(f"fa_broker: registry unreadable ({e}); falling back to provider-id naming", file=sys.stderr)
+        return {}
+    except ValueError as e:
+        print(f"fa_broker: registry malformed ({e}); falling back to provider-id naming", file=sys.stderr)
+        return {}
+    except AttributeError:
+        # valid JSON that is not an object (e.g. a list) — fall back like an unreadable registry
+        print("fa_broker: registry is not an object; falling back to provider-id naming", file=sys.stderr)
+        return {}
+    if not isinstance(provs, dict):
+        # the providers VALUE can be a non-object too (e.g. {"providers": []}) — fall back likewise
+        print("fa_broker: registry providers is not an object; falling back to provider-id naming", file=sys.stderr)
+        return {}
+    return provs
+
+
 def _write_config(state: Path, routes: list[Route]) -> Path:
     """LiteLLM's config carries the FREE routes only. Paid traffic goes through the broker's own passthrough
     (fa_broker_paid.py, 0.90.0): LiteLLM dropped Default's headers, fixed the JoyIA key at start (D8) and cannot
@@ -166,6 +187,7 @@ def _write_config(state: Path, routes: list[Route]) -> Path:
     never enters the LiteLLM process at all."""
     cfg = state / "config.yaml"
     lines = ["model_list:"]
+    registry = _registry_providers()  # read ONCE per config: a torn re-read mid-loop could mix naming styles
     for r in routes:
         if r.kind != "free":
             continue
@@ -177,9 +199,26 @@ def _write_config(state: Path, routes: list[Route]) -> Path:
             lines.append(f"      api_base: {r.upstream}")
             lines.append("      api_key: local-no-key")
         elif r.kind == "free":
-            lines.append(f"      model: {r.upstream}")
-            provider = r.upstream.split("/", 1)[0].upper()
-            lines.append(f"      api_key: os.environ/{provider}_API_KEY")
+            # the registry's litellm_prefix/key_env/base_url are the truth: a provider id is NOT always
+            # LiteLLM's provider name (nvidia -> nvidia_nim; extensa -> openai + a static api_base)
+            pid, _, model = r.upstream.partition("/")
+            prov = registry.get(pid, {})
+            if not isinstance(prov, dict):  # a provider entry that is not an object falls back per-provider
+                prov = {}
+            prefix = prov.get("litellm_prefix") or pid
+            if model:
+                lines.append(f"      model: {prefix}/{model}")
+            else:
+                # a slash-less upstream cannot be split: write it verbatim (old behaviour)
+                lines.append(f"      model: {r.upstream}")
+            lines.append(f"      api_key: os.environ/{prov.get('key_env') or pid.upper() + '_API_KEY'}")
+            if prov.get("api_base_mode") == "static" and prov.get("base_url"):
+                lines.append(f"      api_base: {prov['base_url']}")
+            elif prefix != pid:
+                # a non-pid prefix without an api_base sends the model to LiteLLM's default
+                # endpoint with a foreign key - say so instead of failing silently
+                print(f"fa_broker: route {r.name}: registry prefix '{prefix}' without an api_base "
+                      f"- LiteLLM will use its own default endpoint", file=sys.stderr)
     lines += [
         "litellm_settings:",
         "  drop_params: true",

@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import pytest
 import subprocess
 import sys
 import tempfile
@@ -59,8 +60,11 @@ class LoadingTests(Base):
         # 2026-12-21 Plan A: the agy login lane (google-agy-hydrogen) sits DIRECTLY after
         # gemini-3.8-flash (user-approved design): the login's weekly quota takes over when the
         # key's daily quota is gone, before GLM and Step 5.
+        # 2026-12-21 main (user, verified c84ce18f L3339): qwen4 won the dispatch head-to-head
+        # (stageB/*.log, 2026-12-21) and holds the slot behind agy — both rulings describe the
+        # merged ladder: agy stays adjacent to Gemini, qwen4 keeps its head-to-head win behind it.
         self.assertEqual(order[:4], ["gemini-3.8-flash", "google-agy-hydrogen",
-                                     "nvidia-glm-5.3-flash", "nvidia-step5-preview"])
+                                     "nvidia-qwen4-35b", "nvidia-glm-5.3-flash"])
         # nvidia-mistral-large4 left the ladder 2026-12-18: NVIDIA retired mistral-large-4
         # (410 EOL 2026-12-15T09:00:00Z, broken-nvidia-models.json) — a retired id never
         # stays in the ladder (same rule that removed deepseek-v4.1-flash, fe5a58f3)
@@ -68,12 +72,16 @@ class LoadingTests(Base):
         self.assertNotIn("nvidia-nemotron-3-ultra", order)
         self.assertIn("nvidia-nemotron-3-ultra",
                       [x["id"] for x in fat.load_preferences({}).get("exclusions", [])])
-        self.assertEqual(order[4:7], ["local-deepseek-v4-flash", "local-laguna-s", "local-kat-coder"])
-        # 0.62.0 C7: cross-provider dispatch entries ride at the END — derived from the shipped
-        # file, never hardcoded, so removing a dead lane (openrouter-nemotron-lightning-free,
-        # OpenRouter HTTP 404 model_unavailable, re-tested 2026-11-29) cannot break this pin
-        tail = fat.load_preferences({})["order"][7:]
-        self.assertEqual(order[7:], [e["id"] for e in tail])
+        # 2026-12-21: the agy login lane joined ahead of qwen4 (Plan A Task 3), so the local
+        # block sits one slot further down — [5:8], not [4:7].
+        self.assertEqual(order[5:8], ["local-deepseek-v4-flash", "local-laguna-s", "local-kat-coder"])
+        # 0.62.0 C7 + 2026-12-21 (main): cross-provider dispatch entries ride at the END — the
+        # boundary DERIVES from the last local entry, never a hardcoded index, so a front-of-
+        # ladder change (agy, qwen4) or a dead lane's removal cannot silently break this pin.
+        entries = fat.load_preferences({})["order"]
+        last_local = max(i for i, e in enumerate(entries) if e.get("kind") == "local")
+        tail = entries[last_local + 1:]
+        self.assertGreater(len(tail), 0, "the remote tail must not be empty")
         for e in tail:
             self.assertEqual(e["kind"], "remote", e["id"])
 
@@ -463,6 +471,7 @@ class HelpTests(unittest.TestCase):
         self.assertIn("Usage", r.stdout)
         self.assertIn("FA_DISPATCH_PREFS", r.stdout)
 
+    @pytest.mark.load_sensitive  # 0.92.1 gate 2026-12-21 (load ~21): --list subprocess hit the 60 s cap; passes solo
     def test_list_shows_the_order_without_dispatching(self):
         r = subprocess.run([sys.executable, str(TOOL), "--list"], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=60,
