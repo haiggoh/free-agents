@@ -20,11 +20,3 @@ glm53-flash-aj-iq2|GLM-5.3 Flash AJ-IQ2_XXS GGUF — practical 128 GB build|aj9o
 glm53-flash-aj-iq3|GLM-5.3 Flash AJ-IQ3_XXS GGUF — tight-memory quality comparison|aj9o9/GLM-5.3-Flash-GGUF|main|GLM-5.3-Flash-AJ-IQ3_XXS|112.40|acquisition,wave3,llamacpp,glm,precision-control|conditional|AJ-IQ3_XXS/*.gguf|llama.cpp
 
 deepseek-v4-flash-0731-hetero-v2|DeepSeek V4 Flash 0731 heterogeneous v2 GGUF — 128 GB agentic challenger|salen-00/DeepSeek-V4-Flash-0731-GGUF|main|DeepSeek-V4-Flash-0731-hetero-v2|95.8|acquisition,wave3,llamacpp,deepseek,reasoner,agentic|experimental|DeepSeek-V4-Flash-0731-hetero-v2.gguf|llama.cpp
-
-# Ternary Bonsai 2.5 27B (prism-ml) — the PrismML engine's ternary quants (plan M3's model
-# half). Root-level files: the subdir is the quant's acquisition identity. The mmproj sidecar
-# pairs with the main GGUF for vision (llama-server --mmproj). Sizes from the HF API
-# (Content-Length), reconciled 2026-12-21.
-bonsai25-ptq1_0|Ternary Bonsai 2.5 27B PTQ1_0 — the ternary flagship (PrismML engine)|prism-ml/Ternary-Bonsai-2.5-27B-GGUF|main|Ternary-Bonsai-2.5-27B-PTQ1_0|5.6|acquisition,wave3,llamacpp,prism,ternary|experimental|Ternary-Bonsai-2.5-27B-PTQ1_0.gguf|llama.cpp
-bonsai25-pq2_0|Ternary Bonsai 2.5 27B PQ2_0 — the quality ternary (PrismML engine)|prism-ml/Ternary-Bonsai-2.5-27B-GGUF|main|Ternary-Bonsai-2.5-27B-PQ2_0|6.8|acquisition,wave3,llamacpp,prism,ternary|experimental|Ternary-Bonsai-2.5-27B-PQ2_0.gguf|llama.cpp
-bonsai25-mmproj-q8|Ternary Bonsai 2.5 27B mmproj Q8_0 — the vision projector sidecar|prism-ml/Ternary-Bonsai-2.5-27B-GGUF|main|Ternary-Bonsai-2.5-27B-mmproj-Q8_0|0.6|acquisition,wave3,llamacpp,prism,vision,sidecar|experimental|Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf|llama.cpp
