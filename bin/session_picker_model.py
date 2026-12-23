@@ -1001,8 +1001,8 @@ def _registry_provider_note(slug: str) -> str:
 
 
 def _key_provider_order():
-    """NVIDIA, Gemini, Groq first (the proven and most-used), then the rest alphabetically."""
-    first = ("nvidia", "gemini", "groq")
+    """NVIDIA, Gemini, agy, Groq first (the proven and most-used), then the rest alphabetically."""
+    first = ("nvidia", "gemini", "agy", "groq")   # agy: the sign-in lane sits beside Gemini (Task 4)
     return sorted(KEY_PROVIDERS, key=lambda p: (first.index(p.slug) if p.slug in first else len(first),
                                                 p.name.lower()))
 PROVIDER_SIGNUP_URLS = {p.slug: p.url for p in KEY_PROVIDERS}
@@ -3664,6 +3664,9 @@ class APIKeysScreen(Screen):
 
     def _get_provider_status(self, slug: str, key_files: tuple) -> str:
         """Get status of a provider by checking actual key files in ~/.api_keys"""
+        prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+        if prov is not None and getattr(prov, "auth", "key") == "login":
+            return self._login_status()
         status = f"{ec.EMOJI_OK_STR} Saved" if provider_has_key(slug) else f"{ec.EMOJI_MISSING_STR} Missing"
         warning = self.ACCOUNT_WARNINGS.get(slug)
         if warning:
@@ -3671,6 +3674,28 @@ class APIKeysScreen(Screen):
         # 0.56.5 (user): the keys list must NOT change when a provider is hidden from the
         # model list — the Hide/Show item inside the provider's group states the toggle.
         return status
+
+    def _login_status(self) -> str:
+        """Status label for an auth="login" provider (Plan A Task 4) — from the CLI's own
+        subcommand, never from key files. agy_client.usage_cached caches on disk (600 s),
+        so one screen build costs at most one live probe no matter how often it renders."""
+        import os
+        import agy_client
+        if agy_client.agy_bin(dict(os.environ)) is None:
+            return "📦 Not installed"
+        try:
+            st = agy_client.usage_cached(dict(os.environ))
+        except Exception:
+            return "❔ Could not check"
+        if st.state == "ready" and st.remaining_pct is not None:
+            return f"{ec.EMOJI_OK_STR} Ready ({st.remaining_pct}% of the weekly quota left)"
+        if st.state == "not_signed_in":
+            return f"{ec.EMOJI_KEY_STR} Not signed in"
+        if st.state == "not_eligible":
+            return f"{ec.EMOJI_WARNING_STR} Not eligible: verify your Google account in the browser"
+        if st.state == "not_installed":
+            return "📦 Not installed"
+        return "❔ Could not check"
 
     def _hide_item(self, slug: str) -> tuple:
         """(item_id, label) for the hide/show toggle — the id flips with the state so
@@ -3745,6 +3770,19 @@ class APIKeysScreen(Screen):
                 groups.append(Group("__sep__", "", []))
             # Each provider group has three items: Open page, Add key, Hide/Show
             # (0.50.0 api-keys-provider-hide-toggle).
+            prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+            if prov is not None and getattr(prov, "auth", "key") == "login":
+                # Plan A Task 4: a sign-in provider signs in instead of saving keys. The
+                # Install item appears only while the binary is missing and runs nothing —
+                # its info box shows the brew command (the steps text carries it too).
+                import os
+                import agy_client
+                items = [Item(f"login:{slug}", f"Sign in with Google ({prov.login_cmd[0]} login)")]
+                if agy_client.agy_bin(dict(os.environ)) is None:
+                    items.append(Item(f"install:{slug}",
+                                      "Install Antigravity CLI (brew install --cask antigravity-cli)"))
+                groups.append(Group(slug, label, items))
+                continue
             groups.append(Group(
                 slug,
                 label,
@@ -3786,6 +3824,12 @@ class APIKeysScreen(Screen):
         elif sel.startswith("add:"):
             # Inline key entry in the picker (the app opens a hidden Input), not the old wizard
             return Nav(f"tool:keys:wizard:{sel[4:]}", self.owner)
+        elif sel.startswith("login:"):
+            # Plan A Task 4: hand the terminal to the sign-in command via the app (D1: the
+            # app's run_child is the one suspend path; tests stub it, never the real login)
+            return Nav(f"tool:keys:login:{sel[6:]}", self.owner)
+        elif sel.startswith("install:"):
+            return None   # info-box only: the steps carry the brew command; runs nothing
         elif sel.startswith("more:"):
             # Toggle more providers visibility
             self._show_all_providers = not getattr(self, '_show_all_providers', False)

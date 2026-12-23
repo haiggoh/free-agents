@@ -250,7 +250,7 @@ The planted-bug prompt (use verbatim): `Code review task. Reply with a numbered 
   - Steps text: `Install with: brew install --cask antigravity-cli. Then choose Sign in: agy opens your browser for your Google account. A new account may first need verifying in the browser. This is separate from the Gemini API key above and has its own weekly quota.`
   - Status labels (exact): `✅ Ready (N% of the weekly quota left)`, `🔑 Not signed in`, `⚠️ Not eligible: verify your Google account in the browser`, `📦 Not installed`, `❔ Could not check`. Reuse the existing `ec.*` emoji constants where one matches, and keep single-codepoint emoji per the repo's menu rules.
 
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - `test_agy_row_follows_gemini` (setup-api-keys): the slugs read `nvidia, gemini, agy, groq, …`.
   - `test_login_row_needs_no_key_file`: `provider_has_key("agy")` is not consulted for its status.
   - Pilot tests that assert the **rendered text** (memory: Textual OptionList traps):
@@ -258,10 +258,10 @@ The planted-bug prompt (use verbatim): `Code review task. Reply with a numbered 
     - `test_sign_in_runs_agy_login`: activating "Sign in" calls the suspend path with argv `("agy", "login")` and refreshes the status afterwards;
     - `test_install_item_only_when_missing`;
     - `test_gemini_key_row_unchanged`: the Gemini row still offers "Add Google Gemini key".
-- [ ] **Step 2: Run** the new and extended tests. Expected: FAIL.
-- [ ] **Step 3: Implement.** For an `auth == "login"` row, the group items are `login:agy` ("Sign in with Google (agy login)") and, when `agy_bin()` is None, `install:agy`, which shows the brew command in the info box and runs nothing. No "Add key" item. Cache the status per screen build, so one `agy usage` runs per render, not per row. The plain wizard (`install/setup-api-keys.py` run outside csl) prints the steps and runs `agy login` interactively.
-- [ ] **Step 4: Run.** Expected: PASS. Render screenshots of the API Keys screen in each status state (Textual `save_screenshot` → `rsvg-convert`) and look at them (playbook rule 5).
-- [ ] **Step 5: Commit** the five files with `feat(keys): Antigravity sign-in row beside the Gemini API key`.
+- [x] **Step 2: Run** the new and extended tests. Expected: FAIL.
+- [x] **Step 3: Implement.** For an `auth == "login"` row, the group items are `login:agy` ("Sign in with Google (agy login)") and, when `agy_bin()` is None, `install:agy`, which shows the brew command in the info box and runs nothing. No "Add key" item. Cache the status per screen build, so one `agy usage` runs per render, not per row. The plain wizard (`install/setup-api-keys.py` run outside csl) prints the steps and runs `agy login` interactively.
+- [x] **Step 4: Run.** Expected: PASS. Render screenshots of the API Keys screen in each status state (Textual `save_screenshot` → `rsvg-convert`) and look at them (playbook rule 5).
+- [x] **Step 5: Commit** the five files with `feat(keys): Antigravity sign-in row beside the Gemini API key`.
 
 ### Task 5: Meta Model API provider and the Muse Ember roster entry (`free:session`)
 

@@ -135,7 +135,7 @@ class SetupTests(unittest.TestCase):
     def test_selection_deduplicates_and_missing_excludes_optional_accounts(self):
         with setup.Store(self.keys) as store:
             store.save_new("groq", "fixture-value")
-            self.assertEqual([p.slug for p in setup.select("5,mistral 7", store)], ["mistral", "siliconflow"])
+            self.assertEqual([p.slug for p in setup.select("6,mistral 8", store)], ["mistral", "siliconflow"])
             missing = [p.slug for p in setup.select("missing", store)]
             self.assertNotIn("groq", missing)
             self.assertNotIn("github", missing)
@@ -413,6 +413,45 @@ class SetupTests(unittest.TestCase):
             except ProcessLookupError:
                 pass
             os.waitpid(pid, 0)
+
+
+class AgyLoginRowTests(unittest.TestCase):
+    """Plan A Task 4: the "Antigravity (Google sign-in)" row beside the Gemini API-key row."""
+
+    def test_agy_row_follows_gemini(self):
+        slugs = [p.slug for p in setup.PROVIDERS]
+        self.assertEqual(slugs[slugs.index("gemini") + 1], "agy",
+                         f"agy must sit directly after gemini, got {slugs[:5]}")
+        # The order the user sees in csl (KEY_PROVIDERS sorted): nvidia, gemini, agy, groq.
+        sys.path.insert(0, str(ROOT / "bin"))
+        import session_picker_model as m
+        order = [p.slug for p in m._key_provider_order()]
+        self.assertEqual(order[:4], ["nvidia", "gemini", "agy", "groq"], order[:6])
+
+    def test_login_row_needs_no_key_file(self):
+        agy = next(p for p in setup.PROVIDERS if p.slug == "agy")
+        self.assertEqual(agy.auth, "login")
+        self.assertEqual(agy.files, ())
+        self.assertEqual(agy.login_cmd, ("agy", "login"))
+        # provider_has_key("agy") is vacuously True (empty files tuple) — proof the login
+        # row's status must never be derived from it. The pilot tests pin the real labels.
+        with tempfile.TemporaryDirectory() as d:
+            sys.path.insert(0, str(ROOT / "bin"))
+            import session_picker_model as m
+            with patch.dict(os.environ, {"LA_API_KEYS_DIR": d}):
+                self.assertTrue(m.provider_has_key("agy"))
+
+    def test_wizard_login_provider_prints_steps_runs_login_saves_nothing(self):
+        agy = next(p for p in setup.PROVIDERS if p.slug == "agy")
+        with tempfile.TemporaryDirectory() as d:
+            store = setup.Store(Path(d))
+            with patch("subprocess.run") as run, \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                setup.wizard(store, [agy])
+            run.assert_called_once()
+            self.assertEqual(tuple(run.call_args.args[0]), ("agy", "login"))
+            self.assertEqual(list(Path(d).iterdir()), [], "the login row saves no key files")
+            self.assertIn("brew install --cask antigravity-cli", out.getvalue())
 
 
 if __name__ == "__main__":

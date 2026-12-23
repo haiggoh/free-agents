@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import subprocess
 import sys
 import termios
 import warnings
@@ -25,6 +26,8 @@ class Provider:
     note: str = "session available; choose model"
     optional: bool = False
     paid: bool = False   # 0.69.0: = registry tier paid (refused free use when re-probed 2026-12-02)
+    auth: str = "key"    # Plan A Task 4: "key" (paste files) | "login" (run login_cmd; no files)
+    login_cmd: tuple = ()
 
 
 def _paid_emoji() -> str:
@@ -46,6 +49,11 @@ PROVIDERS = (
     Provider("gemini", "Google Gemini", "https://aistudio.google.com/apikey",
              "Sign in, choose Create API key, and select a project with free-tier access.",
              ("gemini",), "session available"),
+    Provider("agy", "Antigravity (Google sign-in)", "https://antigravity.google/product/antigravity-cli",
+             "Install with: brew install --cask antigravity-cli. Then choose Sign in: agy opens your "
+             "browser for your Google account. A new account may first need verifying in the browser. "
+             "This is separate from the Gemini API key above and has its own weekly quota.",
+             (), "dispatch only; its own weekly quota", auth="login", login_cmd=("agy", "login")),
     Provider("groq", "Groq", "https://console.groq.com/keys",
              "Create an account, then Create API Key. Name it Local Agents. Free-tier tokens-per-"
              "minute limits are per model, and some (gpt-oss-120b: 8000 TPM) are smaller than Claude "
@@ -335,7 +343,8 @@ def show(store):
         if provider.optional and not PROVIDERS[i - 2].optional:
             print("\nOptional accounts (select individually):")
         note = f"{PAID_LABEL}; {provider.note}" if provider.paid else provider.note
-        print(f" {i:2}) {provider.name:23} {store.status(provider):21} {note}")
+        status = "sign-in row" if provider.auth == "login" else store.status(provider)
+        print(f" {i:2}) {provider.name:23} {status:21} {note}")
 
 
 def wizard(store, providers, terminal=None):
@@ -343,8 +352,18 @@ def wizard(store, providers, terminal=None):
     ask = terminal.read if terminal else input
     try:
         for i, provider in enumerate(providers, 1):
-            missing = [n for n in provider.files if store.state(n) == "missing"]
             print(f"\n[{i}/{len(providers)}] {provider.name}")
+            if provider.auth == "login":
+                # Plan A Task 4: a sign-in provider has no key files — run its login command
+                # interactively (agy opens the browser itself); nothing is stored here.
+                print(provider.url)
+                print(provider.steps)
+                try:
+                    subprocess.run(list(provider.login_cmd), check=False)
+                except OSError as exc:
+                    print(f"Could not run {' '.join(provider.login_cmd)}: {exc}")
+                continue
+            missing = [n for n in provider.files if store.state(n) == "missing"]
             if not missing:
                 print("Existing files kept; nothing to add.")
                 continue

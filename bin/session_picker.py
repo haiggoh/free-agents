@@ -3136,6 +3136,19 @@ class Picker(PointerShapeMixin, App):
             # Find provider name for the prompt
             self._open_prompt("prompt:keys:key")
             return
+        if target.startswith("tool:keys:login:"):
+            # Plan A Task 4: hand the real terminal to the sign-in command (agy opens the
+            # browser itself), then rebuild the screen so the status label re-reads.
+            slug = target.split(":", 3)[3]
+            prov = next((p for p in m.KEY_PROVIDERS if p.slug == slug), None)
+            self.run_child(tuple(prov.login_cmd) if prov else ("agy", "login"))
+            if isinstance(self.screen_model, m.APIKeysScreen):
+                fresh = m.APIKeysScreen(self.settings, self.screen_model.owner)
+                fresh.back_label = self.screen_model.back_label
+                fresh.accordion.open_group = slug
+                self.screen_model = fresh
+            self.render_model()
+            return
         if target.startswith("tool:keys:"):
             # API keys with specific provider (tool:keys:add:<slug>)
             slug = target.split(":", 3)[3] if target.count(":") >= 3 else target.split(":", 2)[2]
