@@ -4,6 +4,11 @@
 
 ### Fixed — R5 finally works end to end (it shipped dead in 0.65.0)
 
+- **The backend manager opts in to the network shim explicitly.** Since 46099c03 the `install/hf-ipv4`
+  patches (IPv4 forcing, Keychain truststore) are opt-in via `FA_HF_IPV4=1` / `FA_TLS_INJECT=1`, but
+  `install/manage-backend.py` never set them, so release discovery lost IPv4 forcing and could hang on
+  home wifi again. The manager now sets both (an explicit `0` still wins) and exports them to its pip/venv
+  children; the sitecustomize TLS test opts in the same way.
 - **csl now marks a catalog-listed model that cannot actually be reached, greys it, and refuses to
   launch it.** The 0.65.0 picker had four dead wires: a dash-filename import that only worked under
   a test shim, a re-check key calling a nonexistent `probe`, greying on ANY mark, and no sweeper
