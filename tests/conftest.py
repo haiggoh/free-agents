@@ -29,6 +29,14 @@ SCRUBBED_ENV = sorted(k for k in os.environ
 for _k in SCRUBBED_ENV:
     del os.environ[_k]
 
+# Same class of leak for the launcher's CSL_* resume vars (0.10x): a resumed free-agents
+# session exports CSL_RESUME_INFO/CSL_RESUME_BANNER, the picker then pushes a resume-offer
+# modal at startup, and that modal swallows the first hotkey — measured 2026-12-23: the
+# repo's OWN test_reachable_from_home_* failed inside a resumed session while passing from
+# a plain shell. Tests that exercise the resume path set them themselves.
+for _k in ("CSL_RESUME_INFO", "CSL_RESUME_BANNER"):
+    os.environ.pop(_k, None)
+
 os.environ.setdefault("LA_URL_OPENER", "true")
 
 # Quota-ledger sandbox (0.50.3): remote-agent-dispatch appends to the quota ledger after every
