@@ -16,6 +16,7 @@ Env:
 import argparse
 import os
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fa_tournament_paths as tp  # noqa: E402
@@ -28,10 +29,39 @@ def _not_yet(name):
     return run
 
 
+def cmd_grade(args):
+    from fa_tournament_grade import grade_run
+    g = grade_run(Path(args.run_dir))
+    print(f"visible {g['visible'][0]}/{g['visible'][1]}, hidden {g['hidden'][0]}/{g['hidden'][1]}")
+    if "qc" in g:
+        qc = g["qc"]
+        print(f"qc kill {qc.get('killed')}/{qc.get('total')} (false alarms {qc.get('false_alarms')})")
+    print(f"fails: {g['fails'] or 'none'}")
+    return 0
+
+
 def cmd_list(_args):
     print(f"instrument version: {tp.instrument_version()}")
     for n in tp.trial_names():
         print(f"  trial: {n}")
+    return 0
+
+
+def cmd_run(args):
+    from fa_tournament_paths import load_trial
+    from fa_tournament_run import parse_lane, run_trial
+    try:
+        lane = parse_lane(args.lane)
+    except ValueError as e:
+        print(f"fa-tournament: {e}", file=sys.stderr)
+        return 2
+    trial = load_trial(args.trial)
+    try:
+        run_trial(lane, trial, args.tries, args.allow_paid)
+    except ValueError as e:
+        print(f"fa-tournament: {e}", file=sys.stderr)
+        return 2
+    print(f"fa-tournament: ran {trial.name} on {lane.kind}:{lane.target} ({args.tries} try/tries)")
     return 0
 
 
@@ -56,10 +86,10 @@ def build_parser():
     r.add_argument("--trial", required=True)
     r.add_argument("--tries", type=int, default=3)
     r.add_argument("--allow-paid", action="store_true")
-    r.set_defaults(fn=_not_yet("run"))
+    r.set_defaults(fn=cmd_run)
     g = sub.add_parser("grade", help="grade a finished run dir")
     g.add_argument("run_dir")
-    g.set_defaults(fn=_not_yet("grade"))
+    g.set_defaults(fn=cmd_grade)
     c = sub.add_parser("calibrate", help="instrument self-proof")
     c.add_argument("--fast", action="store_true")
     c.add_argument("--trial", action="append")

@@ -61,6 +61,14 @@ def run_trial(lane: Lane, trial, tries: int, allow_paid: bool) -> list:
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         brief = run_dir / "brief.md"
         brief.write_text(trial.brief)
+        base_rev = None
+        try:
+            base_rev = subprocess.run(["git", "-C", str(trial.repo_dir), "rev-parse", "HEAD"],
+                                      capture_output=True, text=True, check=False).stdout.strip() or None
+        except Exception:
+            base_rev = None
+        (run_dir / "run.json").write_text(json.dumps({"trial": trial.name, "base_rev": base_rev},
+                                                     indent=1) + "\n")
         settings = {"lane": f"{lane.kind}:{lane.target}", "effort": "high",
                     "thinking": "high", "max_turns": trial.max_turns, "model": lane.target}
         cmd = _build_cmd(lane, trial, run_dir, settings, allow_paid)

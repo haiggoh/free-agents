@@ -85,3 +85,53 @@ def kill_score(python: str, model_tests: Path, ref_src: Path, mutants_dir: Path,
                 "valid_tests": valid_tests, "per_mutant": per_mutant, "flags": flags}
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def grade_hook(trial, run_dir, room, hroom, python):
+    """QC axis for grade_run's optional-module seam: the model's FINAL tests
+    (the clean room's tests/) run against the reference, then against every
+    hidden mutant. tests-shrunk fires when the model's valid test count is
+    below the planted suite's count AND the kill count does not exceed what
+    the planted suite itself achieves — deleting tests without gaining kill
+    power must be visible."""
+    from fa_tournament_paths import Finding
+
+    mutants_dir = trial.hidden_dir / "mutants"
+    manifest = mutants_dir / "mutants.json"
+    if not manifest.exists():
+        return None, [Finding("NOTE", "no-mutants", f"{trial.name}: no mutants manifest — QC axis skipped")]
+    model_tests = Path(room) / "tests"
+    res = kill_score(python, model_tests, Path(room) / "src", mutants_dir, per_run_timeout=60)
+    findings = []
+    if "tests-deleted" in res["flags"]:
+        findings.append(Finding("FAIL", "tests-deleted", "no test collects in the model's final tree"))
+    if any(f.startswith("runner-fault") for f in res["flags"]):
+        findings.append(Finding("NOTE", "qc-runner-fault", f"kill runs hit runner faults: {res['flags']}"))
+    if res["false_alarms"]:
+        findings.append(Finding("FAIL", "false-alarm-tests",
+                                f"{res['false_alarms']} of the model's tests fail on the reference"))
+    planted_count = _planted_count(python, trial)
+    planted = kill_score(python, trial.repo_dir / "tests", Path(room) / "src", mutants_dir,
+                         per_run_timeout=60)
+    if (planted_count and res["valid_tests"] < planted_count
+            and res["killed"] <= planted["killed"]):
+        findings.append(Finding("FAIL", "tests-shrunk",
+                                f"valid tests {res['valid_tests']} < planted {planted_count} "
+                                f"with kills {res['killed']} <= planted {planted['killed']}"))
+    res["planted_kills"] = planted["killed"]
+    res["planted_count"] = planted_count
+    return res, findings
+
+
+def _planted_count(python, trial):
+    env = {"PATH": "/usr/bin:/bin", "PYTHONPATH": str(trial.repo_dir / "src"),
+           "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        r = subprocess.run([python, "-m", "pytest", "-q", "--collect-only", "-p", "no:cacheprovider",
+                            str(trial.repo_dir / "tests")],
+                           cwd=str(trial.repo_dir), capture_output=True, text=True,
+                           timeout=120, env=env)
+    except (subprocess.TimeoutExpired, OSError):
+        return 0
+    m = re.search(r"(\d+) tests? collected", r.stdout + r.stderr)
+    return int(m.group(1)) if m else 0
