@@ -1,0 +1,160 @@
+"""fa-auto-continue (user 2026-12-24 "Build auto-continue"): after keyswitch answers `swapped` for a
+wall, wait out the key helper's TTL, then send the walled session ONE "continue" message through a
+headless free-lane messenger (SendMessage), so the walled turn resumes on the new key with nobody
+typing. Measured 2026-12-24 00:35Z: 748a88f9 continued in the same process on its next input.
+
+Every test runs the REAL script as a subprocess (spawn seam). The launcher is a stub (never a real
+lane), HOME / KEYSWITCH_CONFIG_DIR / FA_TAKEOVER_DIR are tmp, FA_NOTIFY_SINK records notices."""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "bin" / "fa-auto-continue.py"
+SID = "11111111-2222-3333-4444-555555555555"
+WALL = {"type": "assistant", "timestamp": "2026-12-24T00:35:07Z", "isApiErrorMessage": True,
+        "apiErrorStatus": 422,
+        "message": {"role": "assistant",
+                    "content": [{"type": "text", "text": "API Error: 422 Budget has been exceeded!"}]}}
+REPLY = {"type": "assistant", "timestamp": "2026-12-24T00:36:00Z",
+         "message": {"role": "assistant", "model": "m-x", "content": [{"type": "text", "text": "ok"}]}}
+
+STUB = r'''#!/usr/bin/env python3
+"""Stub remote-session.sh: records the lane, and in 'deliver' mode appends a user record with the
+messenger nonce to the target transcript (what a real SendMessage delivery produces)."""
+import json, os, re, sys
+alias = sys.argv[1]
+with open(os.environ["STUB_LOG"], "a") as fh:
+    fh.write(alias + "\n")
+if alias in os.environ.get("STUB_FAIL", "").split(","):
+    sys.exit(1)
+prompt = open(sys.argv[sys.argv.index("--prompt-file") + 1]).read()
+nonce = re.search(r"auto-continue ([0-9a-f]{12})", prompt).group(1)
+to = re.search(r'to = "([^"]+)"', prompt).group(1)
+with open(os.environ["STUB_SEEN_TO"], "a") as fh:
+    fh.write(to + "\n")
+with open(os.environ["STUB_TRANSCRIPT"], "a") as fh:
+    fh.write(json.dumps({"type": "user", "message": {"role": "user", "content":
+             "Another Claude session sent a message: continue [auto-continue " + nonce + "]"}}) + "\n")
+'''
+
+
+def _setup(tmp_path, recs=(WALL,), verdict="swapped", alive=True, fail=""):
+    tr = tmp_path / "t.jsonl"
+    tr.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    kcfg = tmp_path / "ks"
+    (kcfg / "verdicts").mkdir(parents=True)
+    wall_id = f"{SID}-{len(recs)}"
+    if verdict:
+        (kcfg / "verdicts" / wall_id).write_text(json.dumps(
+            {"verdict": verdict, "key": "Joyia-CodeB", "app": "desktop", "wall_id": wall_id}))
+    sess = tmp_path / "home" / ".claude" / "sessions"
+    sess.mkdir(parents=True)
+    pid = os.getpid() if alive else 999999
+    (sess / f"{pid}.json").write_text(json.dumps(
+        {"sessionId": SID, "pid": pid, "name": "walled one",
+         "messagingSocketPath": "/tmp/cc-socks/4242.sock"}))
+    stub = tmp_path / "launcher"
+    stub.write_text(STUB)
+    stub.chmod(0o755)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path / "home"),
+           "KEYSWITCH_CONFIG_DIR": str(kcfg), "FA_TAKEOVER_DIR": str(tmp_path / "takeovers"),
+           "FA_NOTIFY_SINK": str(tmp_path / "notify.jsonl"), "FA_AUTO_CONTINUE_DELAY_S": "0",
+           "FA_AUTO_CONTINUE_CONFIRM_S": "2", "FA_AUTO_CONTINUE_LAUNCHER": str(stub),
+           "FA_AUTO_CONTINUE_LANES": "lane-a,lane-b", "STUB_LOG": str(tmp_path / "lanes.log"),
+           "STUB_SEEN_TO": str(tmp_path / "to.log"), "STUB_TRANSCRIPT": str(tr), "STUB_FAIL": fail}
+    return tr, wall_id, env
+
+
+def _run(tmp_path, wall_id, tr, env, *extra):
+    return subprocess.run([sys.executable, str(SCRIPT), "run", "--session", SID, "--wall-id", wall_id,
+                           "--transcript", str(tr), *extra], env=env, capture_output=True, text=True,
+                          timeout=60)
+
+
+def _lines(p):
+    return p.read_text().split() if p.exists() else []
+
+
+def _notices(tmp_path):
+    p = tmp_path / "notify.jsonl"
+    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+
+
+def test_help_and_unknown_flag():
+    r = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True)
+    assert r.returncode == 0 and "FA_AUTO_CONTINUE_LANES" in r.stdout
+    r = subprocess.run([sys.executable, str(SCRIPT), "run", "--bogus"], capture_output=True, text=True)
+    assert r.returncode == 2 and "usage" in r.stderr.lower()
+
+
+def test_swapped_wall_sends_one_continue_to_the_sessions_socket(tmp_path):
+    tr, wall_id, env = _setup(tmp_path)
+    r = _run(tmp_path, wall_id, tr, env)
+    assert r.returncode == 0, r.stderr
+    assert _lines(tmp_path / "lanes.log") == ["lane-a"]            # first lane delivered
+    assert _lines(tmp_path / "to.log") == ["uds:/tmp/cc-socks/4242.sock"]  # deterministic address
+    assert _notices(tmp_path) == []
+
+
+def test_once_per_wall_id(tmp_path):
+    tr, wall_id, env = _setup(tmp_path)
+    assert _run(tmp_path, wall_id, tr, env).returncode == 0
+    r = _run(tmp_path, wall_id, tr, env)
+    assert r.returncode == 0 and _lines(tmp_path / "lanes.log") == ["lane-a"], r.stderr
+
+
+def test_never_when_the_session_already_answered_after_the_wall(tmp_path):
+    tr, wall_id, env = _setup(tmp_path, recs=(WALL, REPLY))
+    r = _run(tmp_path, wall_id, tr, env)
+    assert r.returncode == 0 and _lines(tmp_path / "lanes.log") == [], r.stderr
+
+
+def test_never_when_the_verdict_is_not_swapped(tmp_path):
+    for v in ("handover", "stop", "switch", None):
+        sub = tmp_path / str(v)
+        sub.mkdir()
+        tr, wall_id, env = _setup(sub, verdict=v)
+        r = _run(sub, wall_id, tr, env)
+        assert r.returncode == 0 and _lines(sub / "lanes.log") == [], (v, r.stderr)
+
+
+def test_never_when_the_session_is_gone(tmp_path):
+    tr, wall_id, env = _setup(tmp_path, alive=False)
+    r = _run(tmp_path, wall_id, tr, env)
+    assert r.returncode == 0 and _lines(tmp_path / "lanes.log") == [], r.stderr
+
+
+def test_falls_over_to_the_next_lane(tmp_path):
+    tr, wall_id, env = _setup(tmp_path, fail="lane-a")
+    r = _run(tmp_path, wall_id, tr, env)
+    assert r.returncode == 0, r.stderr
+    assert _lines(tmp_path / "lanes.log") == ["lane-a", "lane-b"]
+
+
+def test_a_lane_that_claims_success_without_delivery_is_not_trusted(tmp_path):
+    """Delivery is proven by the nonce landing in the walled transcript, never by exit 0."""
+    tr, wall_id, env = _setup(tmp_path)
+    env["STUB_TRANSCRIPT"] = str(tmp_path / "elsewhere.jsonl")   # stub exits 0, delivers nowhere
+    r = _run(tmp_path, wall_id, tr, env)
+    assert r.returncode == 1
+    assert _lines(tmp_path / "lanes.log") == ["lane-a", "lane-b"]
+
+
+def test_every_lane_failing_is_loud(tmp_path):
+    tr, wall_id, env = _setup(tmp_path, fail="lane-a,lane-b")
+    r = _run(tmp_path, wall_id, tr, env)
+    assert r.returncode == 1
+    notes = _notices(tmp_path)
+    assert len(notes) == 1 and SID[:8] in notes[0]["text"] and "send" in notes[0]["text"], notes
+    log = (tmp_path / "takeovers" / "auto-continue" / "auto-continue.log").read_text()
+    assert "MISSED" in log and wall_id in log
+
+
+def test_set_but_invalid_override_aborts_naming_it(tmp_path):
+    tr, wall_id, env = _setup(tmp_path)
+    env["FA_AUTO_CONTINUE_DELAY_S"] = "soon"
+    r = _run(tmp_path, wall_id, tr, env)
+    assert r.returncode == 2 and "FA_AUTO_CONTINUE_DELAY_S" in r.stderr
+    assert _lines(tmp_path / "lanes.log") == []

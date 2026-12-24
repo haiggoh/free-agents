@@ -428,6 +428,18 @@ lineage — source plus every successor — explicit and keeps exactly ONE drive
   successor by `hooks/inbox-notice.py` (PostToolUse) and to an idle one by the inbox watcher it
   arms at launch (`fa_lineage.py watch <sid>`).
 
+## Auto-continue after a key switch (Unreleased)
+
+When joyia-keyswitch heals a budget wall by switching the key (verdict `swapped`), the walled session
+still sits on the error until something sends it input. `bin/fa-auto-continue.py` closes that gap:
+the wall capture starts it detached; it waits out the key helper's TTL (`FA_AUTO_CONTINUE_DELAY_S`,
+default 75 s), re-checks the verdict, that the session is alive and has not answered since the wall,
+then a one-shot headless free-lane session sends it ONE "continue" message by `SendMessage` (addressed
+by the session's own messaging socket). One message per wall, at most one headless run per lane tried
+(`FA_AUTO_CONTINUE_LANES`). Delivery counts only when the message's nonce appears in the walled
+transcript. If no lane delivers you get one notice ("send it any message") and a MISSED line in
+`<takeover root>/auto-continue/auto-continue.log`. Turn it off with `FA_AUTO_CONTINUE=0`.
+
 ## Automatic handover (📡)
 
 The budget-wall takeover above launches a free successor **automatically** — the feature is ON

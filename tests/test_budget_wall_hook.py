@@ -54,7 +54,9 @@ def base_env(tmp_path):
             "FA_AUTO_TAKEOVER": "0",
             # 0.71.0 Task 4 fence: never reach the real launchctl from hook tests (tmp HOME
             # would look like a fresh install)
-            "FA_ENSURE_WATCHER": "0"}
+            "FA_ENSURE_WATCHER": "0",
+            # 2026-12-24 fence: a `swapped` verdict must not start a real auto-continue messenger
+            "FA_AUTO_CONTINUE": "0"}
 
 
 def packages(tmp_path):
@@ -355,6 +357,38 @@ def test_consult_swapped_skips_capture(tmp_path, monkeypatch):
     assert not list((tmp_path / "takeovers" / ".pending").glob("*.json"))  # spool consumed
     assert not list((tmp_path / "takeovers" / ".seen").glob("*"))          # no claim
     assert "swapped" in json.loads(out)["systemMessage"]
+
+
+def test_consult_swapped_spawns_auto_continue_with_an_argv_its_parser_accepts(tmp_path, monkeypatch):
+    """User 2026-12-24 "Build auto-continue": every swapped wall gets ONE detached fa-auto-continue.
+    Spawn seam: the argv the hook builds is fed to the real script."""
+    import subprocess
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    seen = []
+    monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: seen.append(argv))
+    env = _ks_env(tmp_path)
+    env.pop("FA_AUTO_CONTINUE")
+    _run_pending(tmp_path, monkeypatch, env)
+    assert len(seen) == 1, seen
+    argv = seen[0]
+    ks = tmp_path / "ks-empty"
+    ks.mkdir()
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=30,
+                       env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "FA_AUTO_CONTINUE_DELAY_S": "0",
+                            "KEYSWITCH_CONFIG_DIR": str(ks), "FA_TAKEOVER_DIR": str(tmp_path / "takeovers")})
+    assert r.returncode == 0, r.stderr      # parsed; no verdict file -> nothing sent
+    log = (tmp_path / "takeovers" / "auto-continue" / "auto-continue.log").read_text()
+    assert "is not 'swapped'" in log
+
+
+def test_consult_swapped_with_auto_continue_off_spawns_nothing(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    seen = []
+    monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: seen.append(argv))
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert seen == []
 
 
 def test_consult_stop_skips_capture(tmp_path, monkeypatch):

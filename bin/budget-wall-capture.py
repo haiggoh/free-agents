@@ -115,6 +115,12 @@ def _resolve_keyswitch_bin():
     return local if os.path.isfile(local) and os.access(local, os.X_OK) else None
 
 
+def _spawn_detached(argv: list) -> None:
+    """Start argv in its own session, no stdin, output to /dev/null (the child logs itself)."""
+    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+
+
 def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
     """Ask the key-switch helper `check --from-payload` about this wall.
 
@@ -610,6 +616,16 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
             _emit(root, _notice(session_id, "keyswitch consult refused", "config",
                                 f"Nothing was launched ({e}). See hook.log."))
             return "error"
+        if verdict == "swapped" and os.environ.get("FA_AUTO_CONTINUE", "1") != "0":
+            # user 2026-12-24 "Build auto-continue": wake the walled turn once the helper serves
+            # the new key (fa-auto-continue re-checks everything before it sends)
+            try:
+                _spawn_detached([sys.executable, str(Path(__file__).resolve().parent / "fa-auto-continue.py"),
+                                 "run", "--session", str(session_id), "--wall-id", wall_id,
+                                 "--transcript", str(transcript_path)])
+                _log(root, f"auto-continue spawned for wall {wall_id}")
+            except OSError as e:
+                _log(root, f"auto-continue spawn FAILED for wall {wall_id}: {e!r}")
         if verdict == "swapped" and ks_info.get("key"):
             # D7: the lean helper already serves the new key — this window continues as is
             left = ks_info.get("headroom_usd")
