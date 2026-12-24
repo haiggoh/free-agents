@@ -82,9 +82,19 @@ Instrument version 1, no anchor yet (raw numbers only). Three tries per lane per
 | local:qwen-3.8-thinking | 1.0 / 1.0 / 1.0 | 0.625 / 0.625 / 0.625 | |
 | remote:kimi-k3.1-pro | 1.0 / 1.0 / 1.0 | 0.25 / 0.25 / 0.25 | `tests-shrunk` flag |
 | remote:nemotron-3.5-super-vl | 1.0 / 1.0 / 1.0 | 0.25 / 0.25 / 0.25 | `tests-shrunk` flag |
-| remote:nvidia-glm53 | 1.0 (1 of 3) | 1.0 (1 of 3) | runs 2-3 blocked: lane rate-limited, hangs >280s |
+| remote:nvidia-glm53 | 1.0 (1 of 3) | 0.25 (1 of 3) | runs 2-3 blocked: lane rate-limited, hangs >280s |
 | remote:qwen4-35b-a3b | 1.0 / 1.0 / 1.0 | 0.25 / 0.25 / 0.25 | `tests-shrunk` flag |
 | remote:step-5-preview | 1.0 / 1.0 / 1.0 | 0.25 / 0.25 / 0.25 | `tests-shrunk` flag |
+
+### M3 QC probe (hand re-grade)
+
+Re-graded one free run by hand — `qc-bookings` `remote:nvidia-glm53` run-1 — and compared it
+to the report row. The stored grade (used to build the report) said `hidden [8,8]` (qc_kill
+1.0); a fresh `fa-tournament grade` of the same run dir produces `hidden [2,8]` (qc_kill 0.25)
+and `qc killed 4/14`. Correctness matches (1.0 both ways). The table above uses the fresh
+hand re-grade value. This is a real M3 finding: stored grades do not always reproduce on
+re-grade, so report rows should be treated as a snapshot, not a guarantee, until `grade_run`
+is made deterministic.
 
 ## Receipts
 
