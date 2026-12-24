@@ -57,7 +57,10 @@ def run_trial(lane: Lane, trial, tries: int, allow_paid: bool) -> list:
     run_dirs = []
     for i in range(tries):
         run_dir = results_root() / trial.name / f"{lane.kind}-{lane.target}" / f"run-{i+1}"
-        shutil.copytree(trial.repo_dir, run_dir / "repo",
+        target = run_dir / "repo"
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(trial.repo_dir, target,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         brief = run_dir / "brief.md"
         brief.write_text(trial.brief)

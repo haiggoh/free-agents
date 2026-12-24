@@ -64,6 +64,27 @@ def test_parse_lane_forms():
         raise AssertionError(f"parse_lane({bad!r}) accepted a bad spec")
 
 
+def test_run_trial_reruns_over_existing_repo(tmp_path, monkeypatch):
+    monkeypatch.setenv("FA_TOURNAMENT_DIR", str(tmp_path / "results"))
+    binds = _fake_bin(tmp_path)
+    os.environ["PATH"] = str(binds) + os.pathsep + os.environ["PATH"]
+    root = Path(os.environ["FA_TOURNAMENT_DIR"])
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    trial = Trial(name="smoke", brief="smoke brief", max_turns=80, timeout_s=10,
+                  allowed_paths=["src/**"], test_affecting=["tests/**"],
+                  repo_dir=repo, hidden_dir=tmp_path / "hidden",
+                  extra={"package": "x", "visible_tests": "tests", "oracle": None})
+    lane = fr.parse_lane("remote:nvidia-glm53")
+    fr.run_trial(lane, trial, 1, allow_paid=False)
+    # re-running over the same run dir must not raise FileExistsError on copytree;
+    # both runs write the same run-1 receipt, so it is overwritten, not duplicated
+    fr.run_trial(lane, trial, 1, allow_paid=False)
+    walls = sorted(root.rglob("rc_wall.txt"))
+    assert len(walls) == 1, walls
+    assert (walls[0].parent / "repo").is_dir()  # repo re-copied cleanly over itself
+
+
 def test_rc_wall_written_after_exit(tmp_path, monkeypatch):
     monkeypatch.setenv("FA_TOURNAMENT_DIR", str(tmp_path / "results"))
     binds = _fake_bin(tmp_path)
