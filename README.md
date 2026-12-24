@@ -428,7 +428,7 @@ lineage — source plus every successor — explicit and keeps exactly ONE drive
   successor by `hooks/inbox-notice.py` (PostToolUse) and to an idle one by the inbox watcher it
   arms at launch (`fa_lineage.py watch <sid>`).
 
-## Auto-continue after a key switch (Unreleased)
+## Auto-continue after a key switch (0.104.0)
 
 When joyia-keyswitch heals a budget wall by switching the key (verdict `swapped`), the walled session
 still sits on the error until something sends it input. `bin/fa-auto-continue.py` closes that gap:

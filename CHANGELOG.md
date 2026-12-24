@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.104.0] — 2026-12-24 — auto-continue + swapped-wall watchdog
+
 ### Added — a walled session continues on its own once keyswitch switched its key
 - When joyia-keyswitch answers `swapped` for a budget wall, `budget-wall-capture.py` now starts
   `bin/fa-auto-continue.py` (detached). After the key helper's TTL (default 75 s) it sends the walled
