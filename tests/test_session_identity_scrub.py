@@ -107,7 +107,10 @@ class RemoteLaunchScrubsTheIdentity(_Sandbox):
     # items; full local runs still execute them. (The band-contention half of this got a
     # root-cause fix below: the proxy port is bind-probed above the band, so a busy band
     # no longer hangs the launch — the mark stays for the other load axes.)
-    pytestmark = pytest.mark.load_sensitive
+    # NOTE: no module-wide pytestmark here — that would deselect every test in the file,
+    # including test_a_headless_child_keeps_the_identity, which the port bind-probe above
+    # already fixed so it runs in the gate. Only the evidenced flaky test keeps the mark.
+    # (rtc-test-gate-deselects-all: never mark a whole module.)
 
     def _free_claim_port(self):
         # bind-probe, above the live proxy band (cf. tests/test_proxy_band_single_source.py:

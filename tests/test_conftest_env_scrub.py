@@ -15,9 +15,9 @@ import pytest
 
 # load_sensitive: the outer test spawns a child pytest run (its inner probe) that contends for
 # the proxy band with ~30 sessions live and timed out at 120 s in this release's first gate
-# (same box passed in a full run hours earlier). The repo gate (-m 'not load_sensitive') deselects
-# it like its 0.92.1 siblings; it still runs in full-suite runs.
-pytestmark = pytest.mark.load_sensitive
+# (same box passed in a full run hours earlier). Marked per-test below (never module-wide:
+# test_inner_probe_sees_no_inherited_launcher_vars runs in the gate via its skipif knob).
+# (rtc-test-gate-deselects-all: never mark a whole module.)
 
 PROBE = "LA_TEST_SCRUB_PROBE"
 PLANTED = {"LA_LIVE_CONFIG_DIR": "/nonexistent/poisoned-live-config",
