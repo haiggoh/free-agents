@@ -233,6 +233,25 @@
         "utility"
       ],
       "note": "Self-hosted (extensa v0.7.0, CUDA, Linux/WSL2): runs only if you keep ~/.api_keys/extensa AND set FA_DISPATCH_INCLUDE_UNTESTED=1, with the box reachable at 127.0.0.1:8087 (SSH tunnel). Last on purpose: a self-hosted lane never leads a default ladder. smoke_tested stays false until the Task 7 hardware receipt exists; speed is per the upstream README, not measured here."
+    },
+    {
+      "id": "meta-muse-ember",
+      "kind": "remote",
+      "provider": "meta",
+      "model": "muse-ember-1.1",
+      "display": "Meta Muse Ember 1.1 (paid)",
+      "family": "meta",
+      "paid": true,
+      "price_per_mtok": {
+        "in": 0.07,
+        "out": 0.35
+      },
+      "smoke_tested": false,
+      "roles": [
+        "operator",
+        "utility"
+      ],
+      "note": "Meta Model API, pay-as-you-go; runs only when named or with the paid-fallback opt-in"
     }
   ],
   "task_exceptions": {

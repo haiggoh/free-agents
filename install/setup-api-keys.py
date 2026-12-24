@@ -108,6 +108,10 @@ PROVIDERS = (
              "Create a fine-grained token with \"Make calls to Inference Providers\". Free accounts get "
              "no monthly credits (PRO: $2/month); calls fail with 402 once credits run out.",
              ("huggingface",), "paid credits; choose model", True, paid=True),
+    Provider("meta", "Meta Model API (Muse)", "https://dev.meta.ai",
+             "Sign in at dev.meta.ai with a Meta account, open the Model API dashboard, add a "
+             "payment method (pay-as-you-go), then Create API key; keys start with LLM_.",
+             ("meta",), "dispatch only; its own weekly quota", paid=True),
 )
 
 

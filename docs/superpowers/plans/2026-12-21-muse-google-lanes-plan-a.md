@@ -276,16 +276,16 @@ The planted-bug prompt (use verbatim): `Code review task. Reply with a numbered 
   - Roster `meta-muse-ember`: `model_id: muse-ember-1.1`, `display: Meta Muse Ember 1.1`, `tier: paid`.
   - Dispatch entry: `{"id": "meta-muse-ember", "kind": "remote", "provider": "meta", "model": "muse-ember-1.1", "display": "Meta Muse Ember 1.1 (paid)", "family": "meta", "paid": true, "price_per_mtok": {"in": 0.07, "out": 0.35}, "smoke_tested": false, "roles": ["operator", "utility"], "note": "Meta Model API, pay-as-you-go; runs only when named or with the paid-fallback opt-in"}`.
   - `Provider("meta", "Meta Model API (Muse)", "https://dev.meta.ai", "<steps>", ("meta",), paid=True)`. Steps: `Sign in at dev.meta.ai with a Meta account, open the Model API dashboard, add a payment method (pay-as-you-go), then Create API key; keys start with LLM_.`
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `test_meta_provider_is_paid_tier`;
   - the `NEW_ROUTES` row `("meta", "META_MODEL_API_KEY", "https://api.meta.ai/v1")`;
   - the provider-count pins +1;
   - facts entry present (null plus `reason: "paid-only; not probed without a key"` is allowed);
   - display maker-first (`Meta …`).
-- [ ] **Step 2: Run** those files. Expected: FAIL.
-- [ ] **Step 3: Implement**, then regenerate the registry. Whether csl sessions can use Meta's Anthropic-compatible `/v1/messages`: only if `_anthropic_base meta` works with an `anthropic_base: https://api.meta.ai` field and no new code. Otherwise leave sessions on the LiteLLM path the registry already uses for OpenAI-format providers.
-- [ ] **Step 4: Run** the files from Step 1, then `remote-session.sh --inventory | grep meta-muse-ember` (from the worktree): the alias is present.
-- [ ] **Step 5: Commit** with `feat(meta): Meta Model API provider + Muse Ember (paid)`.
+- [x] **Step 2: Run** those files. Expected: FAIL.
+- [x] **Step 3: Implement**, then regenerate the registry. Whether csl sessions can use Meta's Anthropic-compatible `/v1/messages`: only if `_anthropic_base meta` works with an `anthropic_base: https://api.meta.ai` field and no new code. Otherwise leave sessions on the LiteLLM path the registry already uses for OpenAI-format providers.
+- [x] **Step 4: Run** the files from Step 1, then `remote-session.sh --inventory | grep meta-muse-ember` (from the worktree): the alias is present.
+- [x] **Step 5: Commit** with `feat(meta): Meta Model API provider + Muse Ember (paid)`.
 
 ### Task 6: the paid-lane gate (`free:session`)
 
