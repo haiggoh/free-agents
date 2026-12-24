@@ -162,32 +162,44 @@ def resolve_lineage(root, arg: str) -> str:
     and every non-root sid, so live double driving looked absent (2026-12-24, bcb8b177). Raises
     LookupError naming the problem when nothing matches or a prefix is ambiguous — never an empty
     lineage. An unsafe ARG raises ValueError from journal_path's own _safe_sid."""
-    if journal_path(root, arg).is_file():
-        return arg
+    journal_path(root, arg)  # validates ARG (unsafe -> ValueError) before any scan
     try:
-        files = sorted((Path(root) / "lineage").glob("*.jsonl"),
-                       key=lambda f: f.stat().st_mtime, reverse=True)
+        files = sorted((Path(root) / "lineage").glob("*.jsonl"))
     except OSError:
         files = []
-    found = {}  # full sid -> journal stems naming it
+    found = {}  # full sid -> {journal stem: ts of the newest event in it naming that sid}
     for f in files:
         try:
-            names = {f.stem} | set(members(read(root, f.stem)))
+            events = read(root, f.stem)
         except ValueError:  # a stray file whose name is no safe sid
             continue
-        for sid in names:
-            if sid.startswith(arg):
-                found.setdefault(sid, []).append(f.stem)
+        if not events:  # empty or unreadable journal names nobody (review F2: never an empty table)
+            continue
+        named = {f.stem: max((e.get("ts") or "" for e in events), default="")}
+        for e in events:
+            k = e.get("kind")
+            s = e.get("successor") if k == "launch" else e.get("sid") if k in ("wall", "recovered") else None
+            if isinstance(s, str) and s:
+                named[s] = max(named.get(s, ""), e.get("ts") or "")
+        for s, t in named.items():
+            if s.startswith(arg):
+                found.setdefault(s, {})[f.stem] = t
+    if arg in found:  # an exact id beats every longer id it prefixes (review F6)
+        found = {arg: found[arg]}
     if not found:
         raise LookupError(f"no lineage journal names {arg!r} under {Path(root) / 'lineage'}")
     if len(found) > 1:
         raise LookupError(f"ambiguous session id {arg!r}: matches "
                           + ", ".join(sorted(s[:13] for s in found)) + " — pass more characters")
     sid, stems = next(iter(found.items()))
+    launched_in = lineage_root_for(root, sid)
+    if launched_in != sid:  # a launch decides membership, even over the sid's own file (review F1)
+        return launched_in
     if sid in stems:  # it is a lineage root itself
         return sid
-    launched_in = lineage_root_for(root, sid)
-    return launched_in if launched_in != sid else stems[0]  # stems[0]: newest journal naming it
+    # named only by wall/recovered (a fork): the journal that named it LAST, stem as a deterministic
+    # tie-break (review F4/F5: file mtime tracks any event, not this sid's membership)
+    return max(stems, key=lambda s: (stems[s], s))
 
 
 def key_hint(token: str) -> str:

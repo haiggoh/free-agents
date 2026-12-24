@@ -293,6 +293,46 @@ def test_show_prefers_the_journal_that_launched_the_successor(tmp_path, monkeypa
     assert rc == 0 and ROOT_R[:8] in rows and other[:8] not in rows
 
 
+def test_show_a_launch_beats_the_successors_own_journal(tmp_path, monkeypatch, capsys):
+    """Review F1: a successor that ALSO has a journal file of its own still shows the lineage that
+    launched it — for the full id and the prefix alike."""
+    _lineage_r(tmp_path)
+    fl.append(tmp_path, SUCC_S, {"kind": "wall", "sid": SUCC_S})
+    for arg in (SUCC_S, SUCC_S[:8]):
+        rc, rows, _err = _show(tmp_path, monkeypatch, capsys, arg)
+        assert rc == 0 and ROOT_R[:8] in rows, (arg, rows)
+
+
+def test_show_empty_or_corrupt_journal_fails_loudly(tmp_path, monkeypatch, capsys):
+    """Review F2: a 0-byte or garbage-only journal must not render an empty lineage with exit 0."""
+    empty, garbage = "aaaa0000-0000-4000-8000-000000000006", "bbbb0000-0000-4000-8000-000000000007"
+    (tmp_path / "lineage").mkdir(parents=True, exist_ok=True)
+    fl.journal_path(tmp_path, empty).write_bytes(b"")
+    fl.journal_path(tmp_path, garbage).write_text("not json\n{truncated\n")
+    for arg in (empty, empty[:8], garbage):
+        rc, rows, err = _show(tmp_path, monkeypatch, capsys, arg)
+        assert rc == 1 and rows == [] and "no lineage journal" in err, (arg, rc, err)
+
+
+def test_show_fork_resolves_to_the_journal_that_named_it_last(tmp_path, monkeypatch, capsys):
+    """Review F4: by the newest event NAMING the fork, not by file mtime (which any event bumps)."""
+    a, b = "aaaa1111-0000-4000-8000-000000000008", "bbbb1111-0000-4000-8000-000000000009"
+    fl.append(tmp_path, a, {"kind": "recovered", "sid": FORK_F, "ts": "2026-12-23T10:00:00Z"})
+    fl.append(tmp_path, b, {"kind": "recovered", "sid": FORK_F, "ts": "2026-12-23T12:00:00Z"})
+    fl.append(tmp_path, a, {"kind": "wall", "sid": a, "ts": "2026-12-23T13:00:00Z"})  # bumps a's mtime
+    os.utime(fl.journal_path(tmp_path, a), (2_000_000_000, 2_000_000_000))
+    rc, _rows, err = _show(tmp_path, monkeypatch, capsys, FORK_F[:8])
+    assert rc == 0 and f"lineage {b}" in err, err
+
+
+def test_show_exact_id_beats_a_longer_id_it_prefixes(tmp_path, monkeypatch, capsys):
+    """Review F6: the complete id is never 'ambiguous'."""
+    fl.append(tmp_path, ROOT_R, {"kind": "launch", "tk": "tk-1", "successor": "s1", "route": "r"})
+    fl.append(tmp_path, "q-root", {"kind": "wall", "sid": "s10"})
+    rc, rows, err = _show(tmp_path, monkeypatch, capsys, "s1")
+    assert rc == 0 and f"lineage {ROOT_R}" in err and "s1" in rows, err
+
+
 def test_show_unknown_sid_fails_loudly(tmp_path, monkeypatch, capsys):
     _lineage_r(tmp_path)
     rc, rows, err = _show(tmp_path, monkeypatch, capsys, "deadbeef")
