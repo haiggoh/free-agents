@@ -1,5 +1,34 @@
 # Changelog
 
+
+### Fixed
+- **The 2026-12-21 proxy-band outage class is now auditable and rescuable.** Every kill and
+  record-clear site (exit-trap, orphan sweep, explicit stop, alloc reclaim) appends a dated
+  tombstone line to `$RUNDIR/stops.log` — stop output used to die with the session, leaving
+  15 dead band proxies and 9 stranded ECONNREFUSED sessions with no trace anywhere.
+- **A failed `ps` read is a blind spot, never an absence.** `_port_attached` and
+  `_owner_alive` treat an unreadable `ps` (load, sandbox) as "assume attached / alive": the
+  allocator's reclaim must never act on a blind read, and `_is_our_proxy`'s rc 2 (pid runs,
+  ps unreadable) no longer clears a live proxy's pid record — the blind read that
+  manufactured the pidless corpses of that outage.
+- **`--stop <port>` reaches a listening proxy whose pidfile a prior kill removed** (kept
+  without `--force`, stopped with it after a cmdline identity check) — the state that left
+  orphan 4155 unstoppable for hours. The pidless rescue takes the pid whose command line is
+  ours from `lsof -sTCP:LISTEN`, not `head -1` of a list that also holds client sockets.
+- **The test function extractors fail loudly** when an extracted body calls an in-script
+  helper that was not extracted — the harness defect that made the zombie/pid-reuse guard
+  compare empty == empty since 0.88.2 (production was unaffected by that part); the check
+  immediately found three more silently missing helpers in the queue-wait tests.
+- **The budget-wall tmpdir test is hermetic under `env -i`.** It built its throwaway project
+  under pytest's tmp_path, which with TMPDIR unset resolves to /tmp — a root the throwaway
+  rule deliberately never uses — so a gate running `env -i` classified a probe project as a
+  real session and wrote it a takeover package. The project now lives under getconf's
+  per-user temp dir, where launchd's world actually puts it; the hook itself was right.
+- **`remote-session.sh --dry-run` survives the stock bash 3.2.** Expanding the empty
+  `MCP_FLAG` / `EXTRA_BT_FLAGS` arrays as `"${ARR[@]}"` aborted with "unbound variable"
+  under macOS `/bin/bash` with `set -u` — every launch died for anyone whose PATH picks the
+  stock bash. Both use the file's own `${ARR[@]+"${ARR[@]}"}` guard idiom now (the
+  `FALLBACK_NAMES` call was already guarded by a count check).
 # Changelog
 
 ## [0.105.1] — 2026-12-25 — proxy-band tombstones/rescue + two release-gate fixes (patch on 0.104.6)
@@ -913,7 +942,6 @@ the ledger tap; the paid wire now pins `identity`.
   mock of it — the pin-marker refusal, fork-binary validation); the sha-comparison and
   approval-check mutations RED. Registry contracts green (13 managers; picker ops `("remove",)`).
 
-## [Unreleased] — Resume a session on a free model, and claude flag passthrough
 ## [0.88.0] — 2026-12-18 — csl resume + claude flag passthrough
 
 ### Added — `csl` resume flow
