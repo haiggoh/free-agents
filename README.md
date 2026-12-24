@@ -438,7 +438,14 @@ then a one-shot headless free-lane session sends it ONE "continue" message by `S
 by the session's own messaging socket). One message per wall, at most one headless run per lane tried
 (`FA_AUTO_CONTINUE_LANES`). Delivery counts only when the message's nonce appears in the walled
 transcript. If no lane delivers you get one notice ("send it any message") and a MISSED line in
-`<takeover root>/auto-continue/auto-continue.log`. Turn it off with `FA_AUTO_CONTINUE=0`.
+`<takeover root>/auto-continue/auto-continue.log`. Turn it off with `FA_AUTO_CONTINUE=0`. At most one continue
+is sent per session per new key: a Desktop process can keep the OLD key for hours after a switch (measured
+2026-12-24), and a continue that lands there walls again.
+
+**Watchdog.** If the session still has not answered `FA_SWAP_WATCHDOG_S` (default 300 s) after a `swapped` wall,
+the wall is treated like an unswapped one: its kept spool is replayed through `budget-wall-capture.py
+--watchdog-replay` and the usual takeover successor is launched (once per session per new key, with a notice and
+a `WATCHDOG FIRED` log line). Turn it off with `FA_SWAP_WATCHDOG=0`.
 
 ## Automatic handover (📡)
 

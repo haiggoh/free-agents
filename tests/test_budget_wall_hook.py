@@ -56,7 +56,7 @@ def base_env(tmp_path):
             # would look like a fresh install)
             "FA_ENSURE_WATCHER": "0",
             # 2026-12-24 fence: a `swapped` verdict must not start a real auto-continue messenger
-            "FA_AUTO_CONTINUE": "0"}
+            "FA_AUTO_CONTINUE": "0", "FA_SWAP_WATCHDOG": "0"}
 
 
 def packages(tmp_path):
@@ -369,6 +369,7 @@ def test_consult_swapped_spawns_auto_continue_with_an_argv_its_parser_accepts(tm
     monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: seen.append(argv))
     env = _ks_env(tmp_path)
     env.pop("FA_AUTO_CONTINUE")
+    env.pop("FA_SWAP_WATCHDOG")
     _run_pending(tmp_path, monkeypatch, env)
     assert len(seen) == 1, seen
     argv = seen[0]
@@ -397,10 +398,45 @@ def test_an_invalid_auto_continue_switch_is_logged_and_spawns_nothing(tmp_path, 
     _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
     seen = []
     monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: seen.append(argv))
-    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path, FA_AUTO_CONTINUE="yes"))
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path, FA_AUTO_CONTINUE="yes", FA_SWAP_WATCHDOG="1"))
     assert seen == []
     log = (tmp_path / "takeovers" / "hook.log").read_text()
     assert "FA_AUTO_CONTINUE='yes'" in log, log
+
+
+def test_swapped_wall_keeps_its_spool_for_the_watchdog(tmp_path, monkeypatch):
+    """User 2026-12-24 "Build the watchdog": the swapped wall's own spool is kept (0600) so a
+    takeover can be launched later through the SAME capture path if the swap did not revive."""
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: None)
+    env = _ks_env(tmp_path)
+    env["FA_SWAP_WATCHDOG"] = "1"
+    _run_pending(tmp_path, monkeypatch, env)
+    kept = list((tmp_path / "takeovers" / "auto-continue" / "watch").glob("*.json"))
+    assert len(kept) == 1 and (kept[0].stat().st_mode & 0o777) == 0o600, kept
+    assert packages(tmp_path) == []
+
+
+def test_watchdog_replay_packages_without_consulting_keyswitch(tmp_path, monkeypatch):
+    marker = tmp_path / "ks-called"
+    _stub_keyswitch(tmp_path, monkeypatch, f"touch {marker}; exit 0")   # would answer swapped
+    pend = _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    kept = tmp_path / "kept.json"
+    (pend / "1.json").rename(kept)
+    for k, v in _ks_env(tmp_path).items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr("sys.stdout", io.StringIO())
+    assert bwc.main(["--watchdog-replay", str(kept)]) == 0
+    assert len(packages(tmp_path)) == 1          # the unswapped-wall path ran
+    assert not marker.exists()                   # keyswitch was NOT asked again
+    assert not kept.exists()                     # the kept spool is consumed
+
+
+def test_watchdog_replay_needs_an_existing_file(tmp_path, monkeypatch):
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    assert bwc.main(["--watchdog-replay"]) == 2
+    assert bwc.main(["--watchdog-replay", str(tmp_path / "missing.json")]) == 2
 
 
 def test_consult_stop_skips_capture(tmp_path, monkeypatch):

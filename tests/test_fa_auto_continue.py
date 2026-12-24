@@ -63,7 +63,8 @@ def _setup(tmp_path, recs=(WALL,), verdict="swapped", alive=True, fail=""):
            "FA_NOTIFY_SINK": str(tmp_path / "notify.jsonl"), "FA_AUTO_CONTINUE_DELAY_S": "0",
            "FA_AUTO_CONTINUE_CONFIRM_S": "2", "FA_AUTO_CONTINUE_LAUNCHER": str(stub),
            "FA_AUTO_CONTINUE_LANES": "lane-a,lane-b", "STUB_LOG": str(tmp_path / "lanes.log"),
-           "STUB_SEEN_TO": str(tmp_path / "to.log"), "STUB_TRANSCRIPT": str(tr), "STUB_FAIL": fail}
+           "STUB_SEEN_TO": str(tmp_path / "to.log"), "STUB_TRANSCRIPT": str(tr), "STUB_FAIL": fail,
+           "FA_SWAP_WATCHDOG": "0"}
     return tr, wall_id, env
 
 
@@ -103,6 +104,28 @@ def test_once_per_wall_id(tmp_path):
     assert _run(tmp_path, wall_id, tr, env).returncode == 0
     r = _run(tmp_path, wall_id, tr, env)
     assert r.returncode == 0 and _lines(tmp_path / "lanes.log") == ["lane-a"], r.stderr
+    log = (tmp_path / "takeovers" / "auto-continue" / "auto-continue.log").read_text()
+    assert f"{wall_id}: already handled" in log, log     # the per-wall claim, not only the key guard
+
+
+def test_once_per_session_per_new_key_across_wall_ids(tmp_path):
+    """Loop guard (2026-12-24): a continue that lands in a process still holding the OLD key walls
+    again with a NEW wall id but the SAME verdict key (already-rotated). That must not resend."""
+    tr, wall_id, env = _setup(tmp_path)
+    assert _run(tmp_path, wall_id, tr, env).returncode == 0
+    wall2 = f"{SID}-99"
+    (Path(env["KEYSWITCH_CONFIG_DIR"]) / "verdicts" / wall2).write_text(json.dumps(
+        {"verdict": "swapped", "key": "Joyia-CodeB", "action": "already-rotated", "wall_id": wall2}))
+    tr.write_text(tr.read_text() + json.dumps(WALL) + "\n")          # walled again after the continue
+    r = _run(tmp_path, wall2, tr, env)
+    assert r.returncode == 0 and _lines(tmp_path / "lanes.log") == ["lane-a"], r.stderr
+    log = (tmp_path / "takeovers" / "auto-continue" / "auto-continue.log").read_text()
+    assert "Joyia-CodeB" in log and "already sent" in log, log
+    wall3 = f"{SID}-100"                                              # a NEW key -> one more send
+    (Path(env["KEYSWITCH_CONFIG_DIR"]) / "verdicts" / wall3).write_text(json.dumps(
+        {"verdict": "swapped", "key": "Joyia-CodeC", "wall_id": wall3}))
+    assert _run(tmp_path, wall3, tr, env).returncode == 0
+    assert _lines(tmp_path / "lanes.log") == ["lane-a", "lane-a"]
 
 
 def test_never_when_the_session_already_answered_after_the_wall(tmp_path):
@@ -187,3 +210,78 @@ def test_defaults_are_the_documented_ones(tmp_path, monkeypatch):
     vdir.mkdir(parents=True)
     (vdir / "w-1").write_text('{"verdict": "swapped"}')
     assert mod._verdict("w-1") == {"verdict": "swapped"}
+
+
+# ---- swapped-wall watchdog (user 2026-12-24 "Build the watchdog") ---------------------------------
+
+REPLAY = """#!/bin/sh
+echo "$@" >> "$STUB_REPLAY_LOG"
+"""
+
+
+def _watch(tmp_path, tr, wall_id, env, keep=True):
+    stub = tmp_path / "replay"
+    stub.write_text(REPLAY)
+    stub.chmod(0o755)
+    env.update({"FA_SWAP_WATCHDOG": "1", "FA_SWAP_WATCHDOG_S": "0", "FA_AUTO_CONTINUE": "0",
+                "FA_SWAP_WATCHDOG_REPLAY": str(stub), "STUB_REPLAY_LOG": str(tmp_path / "replay.log")})
+    wdir = tmp_path / "takeovers" / "auto-continue" / "watch"
+    wdir.mkdir(parents=True, exist_ok=True)
+    if keep:
+        (wdir / f"{wall_id}.json").write_text("#fa-endpoint https://llmgw.example/v1\n{}\n")
+    return wdir / f"{wall_id}.json"
+
+
+def test_watchdog_launches_a_takeover_when_the_swap_did_not_revive(tmp_path):
+    tr, wall_id, env = _setup(tmp_path)
+    kept = _watch(tmp_path, tr, wall_id, env)
+    r = _run(tmp_path, wall_id, tr, env)
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "replay.log").read_text().split() == [str(kept)]
+    assert _lines(tmp_path / "lanes.log") == []             # FA_AUTO_CONTINUE=0: no message
+    notes = _notices(tmp_path)
+    assert len(notes) == 1 and SID[:8] in notes[0]["text"] and "takeover" in notes[0]["text"], notes
+    log = (tmp_path / "takeovers" / "auto-continue" / "auto-continue.log").read_text()
+    assert "WATCHDOG FIRED" in log
+
+
+def test_watchdog_stays_quiet_when_the_session_recovered(tmp_path):
+    tr, wall_id, env = _setup(tmp_path, recs=(WALL, REPLY))
+    kept = _watch(tmp_path, tr, wall_id, env)
+    assert _run(tmp_path, wall_id, tr, env).returncode == 0
+    assert not (tmp_path / "replay.log").exists() and _notices(tmp_path) == []
+    assert not kept.exists()          # the kept payload is not left lying around
+
+
+def test_watchdog_fires_once_per_session_per_key(tmp_path):
+    tr, wall_id, env = _setup(tmp_path)
+    _watch(tmp_path, tr, wall_id, env)
+    assert _run(tmp_path, wall_id, tr, env).returncode == 0
+    wall2 = f"{SID}-77"
+    (Path(env["KEYSWITCH_CONFIG_DIR"]) / "verdicts" / wall2).write_text(json.dumps(
+        {"verdict": "swapped", "key": "Joyia-CodeB", "wall_id": wall2}))
+    _watch(tmp_path, tr, wall2, env)
+    assert _run(tmp_path, wall2, tr, env).returncode == 0
+    assert len((tmp_path / "replay.log").read_text().split()) == 1
+
+
+def test_watchdog_without_a_kept_spool_is_loud(tmp_path):
+    tr, wall_id, env = _setup(tmp_path)
+    _watch(tmp_path, tr, wall_id, env, keep=False)
+    assert _run(tmp_path, wall_id, tr, env).returncode == 1
+    assert not (tmp_path / "replay.log").exists()
+    notes = _notices(tmp_path)
+    assert len(notes) == 1 and "no takeover" in notes[0]["text"].lower(), notes
+
+
+def test_watchdog_off_switch_and_invalid_value(tmp_path):
+    tr, wall_id, env = _setup(tmp_path)
+    _watch(tmp_path, tr, wall_id, env)
+    env["FA_SWAP_WATCHDOG"] = "0"
+    assert _run(tmp_path, wall_id, tr, env).returncode == 0
+    assert not (tmp_path / "replay.log").exists()
+    tr2, w2, env2 = _setup(tmp_path / "b" if (tmp_path / "b").mkdir() is None else tmp_path)
+    _watch(tmp_path / "b", tr2, w2, env2)
+    env2["FA_SWAP_WATCHDOG"] = "maybe"
+    r = _run(tmp_path / "b", w2, tr2, env2)
+    assert r.returncode == 2 and "FA_SWAP_WATCHDOG" in r.stderr

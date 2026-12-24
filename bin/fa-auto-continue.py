@@ -22,7 +22,11 @@ Env:   FA_AUTO_CONTINUE_DELAY_S   wait before sending (default 75 = helper TTL 6
        FA_AUTO_CONTINUE_LANES     comma-separated free lanes, tried in order (default
                                   nvidia-glm53,gemini-3.8-flash)
        FA_AUTO_CONTINUE_LAUNCHER  messenger launcher (default bin/remote-session.sh; must be executable)
-       FA_AUTO_CONTINUE=0         (read by budget-wall-capture.py) never spawn this
+       FA_AUTO_CONTINUE=0         no continue message (the watchdog may still run)
+       FA_SWAP_WATCHDOG=0         no watchdog (default 1): with no real reply FA_SWAP_WATCHDOG_S
+                                  (default 300; 0-7200) after the wall, the kept spool is replayed
+                                  as a takeover (budget-wall-capture.py --watchdog-replay)
+       FA_SWAP_WATCHDOG_REPLAY    replay command override (must be executable; tests)
        KEYSWITCH_CONFIG_DIR, FA_TAKEOVER_DIR, FA_NOTIFY_SINK, HOME (session records)
 Every override that is SET but invalid aborts with exit 2 naming it.
 """
@@ -72,9 +76,22 @@ def _settings() -> dict:
     launcher = os.environ.get("FA_AUTO_CONTINUE_LAUNCHER") or str(BIN / "remote-session.sh")
     if not (os.path.isfile(launcher) and os.access(launcher, os.X_OK)):
         raise Invalid(f"FA_AUTO_CONTINUE_LAUNCHER={launcher!r} is not an executable file")
+    flags = {}
+    for name in ("FA_AUTO_CONTINUE", "FA_SWAP_WATCHDOG"):
+        raw = os.environ.get(name) or "1"
+        if raw not in ("0", "1"):
+            raise Invalid(f"{name}={raw!r} must be 0 or 1")
+        flags[name] = raw == "1"
+    replay_raw = os.environ.get("FA_SWAP_WATCHDOG_REPLAY")
+    if replay_raw and not (os.path.isfile(replay_raw) and os.access(replay_raw, os.X_OK)):
+        raise Invalid(f"FA_SWAP_WATCHDOG_REPLAY={replay_raw!r} is not an executable file")
+    replay = ([replay_raw] if replay_raw
+              else [sys.executable, str(BIN / "budget-wall-capture.py"), "--watchdog-replay"])
     return {"delay": _num_env("FA_AUTO_CONTINUE_DELAY_S", 75.0, 0, 600),
             "confirm": _num_env("FA_AUTO_CONTINUE_CONFIRM_S", 60.0, 1, 600),
-            "lanes": lanes, "launcher": launcher}
+            "watchdog_s": _num_env("FA_SWAP_WATCHDOG_S", 300.0, 0, 7200),
+            "continue": flags["FA_AUTO_CONTINUE"], "watchdog": flags["FA_SWAP_WATCHDOG"],
+            "replay": replay, "lanes": lanes, "launcher": launcher}
 
 
 def _root() -> Path:
@@ -173,6 +190,7 @@ def _send_once(st: dict, lane: str, to: str, key: str, transcript: str) -> bool:
 def run(sid: str, wall_id: str, transcript: str) -> int:
     st = _settings()  # validate overrides BEFORE claiming, so a bad config does not burn the wall
     root = _root()
+    t0 = time.monotonic()
     if not _claim(root, wall_id):
         _log(root, f"{wall_id}: already handled — nothing sent")
         return 0
@@ -183,6 +201,19 @@ def run(sid: str, wall_id: str, transcript: str) -> int:
     if verdict.get("verdict") != "swapped":
         _log(root, f"{wall_id}: verdict {verdict.get('verdict')!r} is not 'swapped' — nothing sent")
         return 0
+    key = str(verdict.get("key") or "?")
+    rc = _continue(st, root, sid, wall_id, transcript, key) if st["continue"] else 0
+    if st["watchdog"]:
+        rc = max(rc, _watchdog(st, root, sid, wall_id, transcript, key, t0))
+    return rc
+
+
+def _continue(st: dict, root: Path, sid: str, wall_id: str, transcript: str, key: str) -> int:
+    # Loop guard (2026-12-24): a continue that reached a process still holding the OLD key walls
+    # again under a new wall id but the same verdict key — one attempt per session per new key.
+    if not _claim(root, f"key-{sid}-{key}"):
+        _log(root, f"{wall_id}: a continue for key {key} was already sent to session {sid[:8]} — nothing sent")
+        return 0
     for lane in st["lanes"]:
         if _answered(transcript):
             _log(root, f"{wall_id}: the session answered after its wall — nothing sent")
@@ -191,7 +222,7 @@ def run(sid: str, wall_id: str, transcript: str) -> int:
         if to is None:
             _log(root, f"{wall_id}: session {sid[:8]} is not alive — nothing sent")
             return 0
-        if _send_once(st, lane, to, str(verdict.get("key") or "?"), transcript):
+        if _send_once(st, lane, to, key, transcript):
             _log(root, f"{wall_id}: SENT continue via {lane}")
             return 0
         _log(root, f"{wall_id}: lane {lane} did not deliver")
@@ -201,6 +232,47 @@ def run(sid: str, wall_id: str, transcript: str) -> int:
                      f"Key switched, but no free lane could wake session {sid[:8]} — send it any "
                      f"message to continue.", caller="fa-auto-continue")
     return 1
+
+
+def _watchdog(st: dict, root: Path, sid: str, wall_id: str, transcript: str, key: str, t0: float) -> int:
+    """User 2026-12-24 "Build the watchdog": no real reply within FA_SWAP_WATCHDOG_S of the wall =
+    the swap did not reach the running process (measured: it can keep the old key for hours) ->
+    the takeover an unswapped wall would have got, through budget-wall-capture's own path."""
+    left = st["watchdog_s"] - (time.monotonic() - t0)
+    if left > 0:
+        time.sleep(left)
+    kept = root / "watch" / f"{wall_id}.json"
+    why = None
+    if _answered(transcript):
+        why = "the session recovered, no takeover"
+    elif _address(sid) is None:
+        why = f"session {sid[:8]} is gone, no takeover"
+    elif not _claim(root, f"watchdog-{sid}-{key}"):
+        why = f"already fired for session {sid[:8]} on key {key}"
+    if why:
+        _log(root, f"{wall_id}: watchdog — {why}")
+        kept.unlink(missing_ok=True)  # the kept payload holds the last assistant message
+        return 0
+    import fa_notify
+    if not kept.is_file():
+        _log(root, f"{wall_id}: WATCHDOG MISSED — no kept spool at {kept}")
+        fa_notify.notify("free-agents: swapped wall watchdog",
+                         f"Session {sid[:8]} made no reply after its key switch and no takeover could "
+                         f"be launched (no kept spool) — type a message in it to continue.",
+                         caller="fa-auto-continue")
+        return 1
+    try:
+        r = subprocess.run(st["replay"] + [str(kept)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600, check=False)
+        rc = r.returncode
+    except (OSError, subprocess.TimeoutExpired) as e:
+        rc = repr(e)
+    _log(root, f"{wall_id}: WATCHDOG FIRED — no reply {st['watchdog_s']:g} s after the switch to {key}; "
+               f"takeover replay exit {rc}")
+    fa_notify.notify("free-agents: swapped wall watchdog",
+                     f"Session {sid[:8]} made no reply after its key switch to {key} — a takeover "
+                     f"successor was requested (replay exit {rc}).", caller="fa-auto-continue")
+    return 0 if rc == 0 else 1
 
 
 def main(argv=None) -> int:
