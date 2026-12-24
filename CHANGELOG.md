@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Fixed — a never-launched takeover claim no longer blocks every later wall of a session
+- `fa-takeover auto` keeps one successor per budget-wall episode by a claim per source session; a later wall gets
+  a new successor once the session has produced a real reply since the previous launch. When the claiming package
+  never wrote `launch.json` (claimed, then superseded or its launch died), that launch time was unknown and the
+  claim refused FOREVER: 748a88f9's auto-launches at 00:35Z and 13:15Z on 2026-12-24 both said "already launched
+  … one successor per budget-wall episode" for a claim from 12-23 11:16Z. This also blocked the 0.104.0 watchdog's
+  replay. Now a claim older than 15 min (`CLAIM_STALE_S`) without a launch record uses the claim's own time as the
+  episode start; a fresh one (a launch still in flight) keeps refusing.
+
+### Fixed — the Desktop swapped-wall notice says what actually revives the session
+- "continue in this window with your next message" is false for a running Claude Desktop process: measured the
+  same day, it keeps the OLD key; background notices and messages from other sessions walled again, and only a
+  prompt typed in the session's own Desktop window (a new process) carried the new key. The Desktop notice now
+  says so; the CLI wording is unchanged.
+
 ## [0.104.0] — 2026-12-24 — auto-continue + swapped-wall watchdog
 
 ### Added — a walled session continues on its own once keyswitch switched its key

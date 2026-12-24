@@ -439,6 +439,29 @@ def test_watchdog_replay_needs_an_existing_file(tmp_path, monkeypatch):
     assert bwc.main(["--watchdog-replay", str(tmp_path / "missing.json")]) == 2
 
 
+def _swapped_route(route):
+    return ("echo '{\"verdict\": \"swapped\", \"wall\": \"real\", \"key\": \"Joyia-CodeB\", "
+            f"\"route\": \"{route}\", \"headroom_usd\": 12.5}}'; exit 0")
+
+
+def test_desktop_swap_notice_asks_for_a_prompt_typed_in_the_window(tmp_path, monkeypatch):
+    """Measured 2026-12-24 (748a88f9): a running Desktop process keeps the OLD key; background
+    notices and messages from other sessions walled again; only a prompt TYPED in the session's
+    Desktop window (a new process, startedAt 12:45:28Z) carried the new key."""
+    _stub_keyswitch(tmp_path, monkeypatch, _swapped_route("desktop"))
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    msg = json.loads(_run_pending(tmp_path, monkeypatch, _ks_env(tmp_path)))["systemMessage"]
+    assert "Joyia-CodeB" in msg and "type a message in this session's Desktop window" in msg, msg
+    assert "messages from other sessions" in msg and "next message" not in msg, msg
+
+
+def test_cli_swap_notice_keeps_continue_in_this_window(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, _swapped_route("lean"))
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    msg = json.loads(_run_pending(tmp_path, monkeypatch, _ks_env(tmp_path)))["systemMessage"]
+    assert "continue in this window with your next message" in msg and "Desktop window" not in msg, msg
+
+
 def test_consult_stop_skips_capture(tmp_path, monkeypatch):
     _stub_keyswitch(tmp_path, monkeypatch, "exit 3")
     _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")

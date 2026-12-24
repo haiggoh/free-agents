@@ -691,10 +691,16 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
             left = ks_info.get("headroom_usd")
             _log(root, f"keyswitch verdict swapped for wall {wall_id} — key "
                        f"{ks_info['key']}, no package")
+            # Measured 2026-12-24 (748a88f9): a running Desktop process keeps the OLD key; only a
+            # prompt typed in its window (a new process) carried the new one.
+            then = (" — type a message in this session's Desktop window to continue (messages from "
+                    "other sessions do not pick up the new key)."
+                    if ks_info.get("route") == "desktop"
+                    else " — continue in this window with your next message.")
             _emit(root, _notice(session_id, "no takeover (keyswitch switched key)", wall_id,
                                 f"Now on key {ks_info['key']}"
                                 + (f" (${left:.2f} left)" if isinstance(left, (int, float)) else "")
-                                + " — continue in this window with your next message."))
+                                + then))
             return "done"
         if verdict in ("swapped", "stop"):
             _log(root, f"keyswitch verdict {verdict} for wall {wall_id} — no package")
