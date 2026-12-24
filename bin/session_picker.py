@@ -2098,6 +2098,11 @@ class Picker(PointerShapeMixin, App):
             self.screen_model = m.RemoteScreen(s, remote, nav.owner)
             if remote is not None:
                 self._hydrate_catalogs(self.screen_model)   # cached lists paint at once
+            if remote:                       # R5 Task 3: the startup sweep (worker thread)
+                threading.Thread(
+                    target=m.run_sweeper,
+                    args=([(a.alias, a.provider, a.model_id) for a in remote],),
+                    daemon=True, name="csl-r5-sweeper").start()
         elif nav.target == "lowkey":
             local = self.cache.get("local")
             self.screen_model = m.LowkeyScreen(s, local, nav.owner,
@@ -2526,12 +2531,33 @@ class Picker(PointerShapeMixin, App):
         info.update(sm.info_text(item_id))
         info.display = True
 
+    def _show_action_info(self, olist, index) -> bool:
+        """Home (any actions-only screen): the info box follows the hovered/highlighted ACTION
+        row. row_ids covers #rows only — empty on Home — so without this hop an actions hover
+        always fell back to the screen header (user 2026-12-21). Returns True when it routed:
+        the caller must then stop, or the row_ids fallback below clobbers the action's info.
+        Gate: only screens that declare HOME_ROW_INFO understand action keys — lane screens'
+        info_text takes model ids, and their actions hover keeps the old highlight fallback."""
+        sm = self.screen_model
+        if index is None or not 0 <= index < olist.option_count or getattr(sm, "HOME_ROW_INFO", None) is None:
+            return False
+        oid = olist.get_option_at_index(index).id or ""
+        if not oid.startswith("a:"):
+            return False
+        ai = int(oid[2:])
+        if ai >= len(getattr(self, "action_ids", [])):
+            return False
+        self._update_info(self.action_ids[ai].key, from_hover=True)
+        return True
+
     def on_hover_option_list_hovered(self, event):
         # 0.56.2: the actions-pane swap must run BEFORE the row_ids guard — row_ids covers
         # #rows only (empty on Home), so an actions index would otherwise always bail out.
         olist = getattr(event, "option_list", None)   # synthetic Hovered(index) has no list
         if olist is not None and olist.id == "actions":
             self._swap_quit_icon(event.index)    # user 2026-11-09: ⏻ -> ⏼ on hover
+            if self._show_action_info(olist, event.index):
+                return
         if event.index is None or event.index >= len(self.row_ids):
             self._update_info()                  # pointer left: fall back to the highlight
             return
@@ -2585,8 +2611,7 @@ class Picker(PointerShapeMixin, App):
                 self.screen_model.accordion.selected_id = h[1]
             self._update_info()
         elif event.option_list.id == "actions":
-            # Update status to show action description
-            pass
+            self._show_action_info(event.option_list, event.option_index)  # not .index: that is Hovered's field
 
     def on_option_list_option_selected(self, event):
         if event.option_list.id == "rows":

@@ -51,7 +51,18 @@ case "$1" in
 esac
 cmd="${@: -1}"
 case "$cmd" in
-  *"command -v nvcc"*) echo "${SHIM_HAS_NVCC:-no}" ;;
+  *"command -v nvcc"*)
+    # the script resolves nvcc by PATH or the toolkit's standard location; SHIM_HAS_NVCC=yes|no
+    # forces the answer, auto models "installed but off the non-login PATH" via SHIM_CUDA_PATH
+    case "${SHIM_HAS_NVCC:-auto}" in
+      yes) echo /usr/bin/nvcc ;;
+      no) : ;;
+      auto) if [ "${SHIM_CUDA_PATH:-no}" = "yes" ] && [[ "$cmd" == *"/usr/local/cuda"* ]]; then
+              echo /usr/local/cuda/bin/nvcc
+            fi ;;
+    esac ;;
+  *"/etc/os-release"*) printf '%s' "${SHIM_DISTRO:-ubuntu}" ;;
+  *"uname -r"*) echo "${SHIM_KERNEL:-5.15.167.4-microsoft-standard-WSL2}" ;;
   *"nvcc --version"*) echo "Cuda compilation tools, release 13.0, V13.0.48" ;;
   *"&& printf"*) echo "ninja-build g++ pkg-config liburing-dev libpcre2-dev git" ;;  # receipt: present
   *"dpkg -s"*) printf '%s' "${SHIM_MISSING:-}" ;;                                   # probe: missing
@@ -158,6 +169,23 @@ class Behaviour(unittest.TestCase):
         r2, _ = run_ps1("-DryRun", SHIM_DRIVER="400.00", SHIM_DRIVER2="590.10", SHIM_HAS_NVCC="no")
         self.assertEqual(r2.returncode, 1, out(r2))
 
+    # ---- F6: Ubuntu + WSL2 gate (the CUDA repo this script adds is wsl-ubuntu-only) ----
+    def test_non_ubuntu_distro_refuses_f6(self) -> None:
+        r, calls = run_ps1("-DryRun", SHIM_DISTRO="debian", SHIM_HAS_NVCC="no")
+        self.assertEqual(r.returncode, 1, out(r))
+        self.assertIn("Ubuntu", out(r))
+        self.assertFalse([c for c in calls if "apt-get" in c],
+                         f"the gate must precede every mutation: {calls}")
+
+    def test_wsl1_kernel_refuses_f6(self) -> None:
+        r, _ = run_ps1("-DryRun", SHIM_KERNEL="4.4.0-19041-Microsoft", SHIM_HAS_NVCC="no")
+        self.assertEqual(r.returncode, 1, out(r))
+        self.assertIn("WSL2", out(r))
+
+    def test_ubuntu_wsl2_flows_through_f6(self) -> None:
+        r, _ = run_ps1("-DryRun", SHIM_HAS_NVCC="no")
+        self.assertEqual(r.returncode, 0, out(r))
+
     def test_no_wsl_with_an_old_driver_is_refused_before_the_wsl_install_f2(self) -> None:
         # review finding 1: the driver gate must precede the wsl --install mutation
         r, calls = run_ps1(SHIM_WSL_STATUS="1", SHIM_DRIVER="572.16", SHIM_HAS_NVCC="no")
@@ -182,6 +210,19 @@ class Behaviour(unittest.TestCase):
         self.assertIn("[-u] [root]", inst[0], inst)
         self.assertIn("apt-get update &&", inst[0], inst)
         self.assertIn("apt-get install -y liburing-dev", inst[0], inst)
+
+    # ---- F5: nvcc off the non-login PATH ---------------------------------------------
+    def test_toolkit_at_the_standard_path_is_not_reinstalled_f5(self) -> None:
+        # F5: after an install nvcc lives at /usr/local/cuda*/bin/nvcc but is NOT on the
+        # non-login PATH a bare `wsl -- bash -c` gets — the probe must find it there, or
+        # every re-run re-downloads the multi-GB toolkit and the receipt says MISSING
+        r, calls = run_ps1(SHIM_HAS_NVCC="auto", SHIM_CUDA_PATH="yes", SHIM_DRIVER="590.10")
+        self.assertEqual(r.returncode, 0, out(r))
+        self.assertIn("CUDA toolkit already present inside WSL", out(r))
+        self.assertIn("release 13.0", out(r))  # the version is resolved via the found path
+        self.assertIn("/usr/local/cuda/bin", out(r))  # and the script says where it sits
+        self.assertFalse([c for c in calls if "apt-get" in c or "wget" in c or "dpkg -i" in c],
+                         f"re-ran the toolkit install: {calls}")
 
     # ---- F4: injection ---------------------------------------------------------------
     def test_hostile_cuda_package_never_reaches_wsl_f4(self) -> None:

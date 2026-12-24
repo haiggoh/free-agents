@@ -223,3 +223,19 @@ check a ROUTINE step is a later decision, once the dispatch has proven cheap (us
 recommended, not required — the check must not make the handover expensive enough to risk a budget
 kill before it). Note the format matters: open-ended bug-hunt dispatches from weak models return
 mostly false positives; the value is the questions-only format aimed at the real executor.
+
+
+## Launch-verify predicates (obs 0304)
+
+- **A `--verify` predicate must prove the EFFECT, not an artifact's existence.** The launcher
+  creates the transcript even when the session dies seconds later at a trust prompt — bare
+  existence (`test -f`, `find -name`, `grep -rl`) passes on a corpse. Assert growth or a
+  downstream artifact: the shipped recipe filters with `find -size +4000c` — a first-stage
+  corpse filter only. Trust-prompt deaths stay tiny under it; a session that connects but
+  refuses every payload still grows its transcript and clears it (measured 2026-12-21 box 2).
+  `bin/handover-verify.sh --expect` remains the started-work proof.
+- **A lane/catalog check is not generation.** A model can be catalog-listed yet refuse every
+  real payload (measured 2026-12-21: a free-tier 402 "too large for this model's free
+  per-minute token limit" on a full-stack prompt while `--verify <alias>` passed).
+- **run-in-terminal re-evaluates the `--verify` value each poll** in the invoking user's
+  context — the `\$` escapes in the recipe are what make it sample live.

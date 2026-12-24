@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -748,6 +749,25 @@ def strip_leading_name(display: str, note: str) -> str:
     return note
 
 
+_LOCAL_NOTES_PATH = Path(__file__).resolve().parent.parent / "config" / "model-notes.json"
+
+
+def local_model_note(subdir: str, path: Path | None = None) -> str:
+    """Short note for the local info box, keyed by the weights subdir (aliases and profiles
+    vary per registration; the directory is the stable identity — Task 10, 2026-12-20).
+    Same contract as model_note(): a missing or malformed file, an unlisted subdir or a
+    non-string value yields "" — the box is an aid, never a reason the picker fails."""
+    import json
+    if not subdir:
+        return ""
+    try:
+        notes = json.loads((path or _LOCAL_NOTES_PATH).read_text())
+    except (OSError, ValueError):
+        return ""
+    note = notes.get(subdir)
+    return note if isinstance(note, str) else ""
+
+
 PAID_TIERS = ("paid", "paid_only")
 PAID_LABEL = f"{ec.EMOJI_PAID_STR} paid — fails without credits"   # same text as remote-session.sh PAID_LABEL
 
@@ -791,20 +811,38 @@ def tier_label(tier: str, provider: str) -> str:
 
 
 # --- R5: catalog-listed-but-unreachable models (probe results, expiring marks) --------------
+_CSL_PROBE = None
+
+
+def _load_csl_probe():
+    """Load bin/csl-model-probe.py BY PATH. The dash filename can never be
+    import_module'd, and the picker shipped `import_module("csl_model_probe")` for months
+    — masked in tests only by the shim in test_csl_model_probe.py, dead in production
+    (waypoint free-agents-left-in-mutant, 2026-12-11 note). Cached."""
+    global _CSL_PROBE
+    if _CSL_PROBE is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "csl_model_probe", Path(__file__).resolve().parent / "csl-model-probe.py")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["csl_model_probe"] = mod
+        spec.loader.exec_module(mod)
+        _CSL_PROBE = mod
+    return _CSL_PROBE
+
+
 def _unreachable_marks() -> dict:
     """The ONE marks reader for the picker (R5): probe results under the R1-A config dir,
     TTL-expired entries already dropped by the probe module. Never reads the env directly."""
     try:
-        import importlib
-        import session_menu_state as sms
-        probe = importlib.import_module("csl_model_probe")
+        probe = _load_csl_probe()
         cfg = sms.config_dir()
         return probe.load_marks(cfg)
     except Exception:
         return {}
 
 
-def unreachable_sentence(mark, key: str = "P") -> str:
+def unreachable_sentence(mark, key: str = "R") -> str:
     """The infobox sentence for a marked model (no-hidden-changes: say WHY it is greyed)."""
     if not isinstance(mark, dict):
         return ""
@@ -1061,6 +1099,29 @@ class Group:
     label: str
     items: list
     style: str = ""     # a Rich style for the header; a styled empty group is an ACTION row
+
+
+_R5_SWEEP_DONE = False
+
+
+def run_sweeper(listed, cfg=None):
+    """R5 Task 3: the startup sweep, in a worker thread — AT MOST ONE per process (the
+    nav handler fires on every entry into the remote screen; overlapping sweeps would
+    double-probe the same providers, review N-2b F5). Probes the listed-but-unmarked
+    models through the real probe module in the HIGH limiter-priority lane, which travels
+    as a per-call argument — the process environment is never touched (F6: launched
+    children must not inherit the probe lane). Writes marks to disk; never touches the
+    UI (the next render reads the marks file).
+    Test seam: FA_CSL_SWEEP_OFF=1 disables the sweep (the PTY harness drives the real
+    picker and must touch no provider)."""
+    global _R5_SWEEP_DONE
+    if os.environ.get("FA_CSL_SWEEP_OFF"):
+        return
+    if _R5_SWEEP_DONE:
+        return
+    _R5_SWEEP_DONE = True
+    csl = _load_csl_probe()
+    csl.sweep(listed, cfg=cfg or sms.config_dir(), priority=True)
 
 
 class Accordion:
@@ -1558,7 +1619,8 @@ class HomeScreen(Screen):
         self.catalog_total = catalog_total
         # Server clean-up rows. orphan_count None = not measured yet (the row stays clickable:
         # --orphans only ever stops unattached servers). The escalation row stays hidden until
-        # the orphan row has run once. evict_next_tier is what the escalation row's NEXT press
+        # the orphan row has run once, or until the count reads 0 (nothing harmless left to try).
+        # evict_next_tier is what the escalation row's NEXT press
         # runs: 1 spares live sessions; a held-back tier 1 (exit 3) arms 2, and any run of
         # tier 2 drops back to 1, so the emergency step is never one repeat-click away.
         self.orphan_count: int | None = None
@@ -1604,13 +1666,15 @@ class HomeScreen(Screen):
         acts.append(tools[1])                     # Backend manager (blank line after it)
         acts.append(Action("c", f"{ec.gap(ec.EMOJI_CLOUD_CONFIG_STR)}Cloud session configuration…", lambda: Nav("cloud_config", HOME_OWNED), section="tools"))  # ☁️ only — 🔧 is the backend manager's, adjacent now (user 2026-10-30)
         # Server clean-up (la-evict). Row 1 is orphans-only and safe to run any time; it greys out
-        # while none are left. Row 2 (escalation) appears only after row 1 has run once.
+        # while none are left. Row 2 (escalation) appears once row 1 has run, or immediately when
+        # no orphans exist (2026-12-22, free-agents-38: a greyed row 1 must not dead-end a user
+        # under memory pressure — there is nothing harmless left to try first).
         n = self.orphan_count
         tail = " — working…" if self.evict_busy else (" — none left" if n == 0 else (f" ({n} found)" if n else ""))
-        acts.append(Action("x", f"{ec.gap(ec.EMOJI_REMOVE_STR)}Clean up orphans — stop idle model servers{tail}",
+        acts.append(Action("x", f"{ec.gap(ec.EMOJI_REMOVE_STR)}Active local model servers: Clean up orphans — stop idle ones{tail}",
                            lambda: self._evict("orphans", ["--orphans"]),
                            enabled=not self.evict_busy and n != 0, section="tools"))
-        if self.evict_ran_once:
+        if self.evict_ran_once or n == 0:
             t = self.evict_next_tier
             label = ("Free more RAM — stop 1 server, sparing live sessions" if t == 1 else
                      "EMERGENCY — stop 1 server even if a live session is using it")
@@ -1625,6 +1689,28 @@ class HomeScreen(Screen):
         acts.append(Action("q", f"{ec.gap(ec.quit_label())}Quit", lambda: QUIT, section="nav"))  # user 2026-11-09: ⏻ icon (GUI port)
         check_action_table(acts)
         return acts
+
+    # 2026-12-21 (user): Home never had the per-row infobox the lane screens got in R5 — the
+    # front end opts in via info_text, keyed by the ACTION KEY each row is looked up by.
+    HOME_ROW_INFO = {
+        "l": "Open the local lane: sessions served by local MLX models on this Mac. The count is sessions on disk.",
+        "r": "Open the remote lane: sessions on free cloud APIs (NVIDIA, Gemini, Groq, Mistral, ...). The count is what the catalog lists.",
+        "o": "Open Lowkey: a chat to evaluate local models before committing to one.",
+        "k": "Set up and check the API keys the remote lane draws on.",
+        "d": "Download local models to this Mac so they can serve sessions.",
+        "v": "Install, update and inspect the local serving backends (Rapid-MLX, llama.cpp, vLLM-MLX, ...).",
+        "c": "Cloud session configuration: keyswitch, role routing, provider exclusions.",
+        "x": "Sweep the active local model servers for orphans — servers still holding VRAM/RAM but serving no session — and stop those. Safe: idle ones only, a live session's server is never touched. Greys out while none are left.",
+        "e": "Escalation under memory pressure: stop one server. Appears once the orphan sweep ran, or when no orphans exist (nothing harmless left to try). Tier 1 spares servers that live sessions use; the EMERGENCY tier does not.",
+        "h": "Pick the picker's accent colors.",
+        "i": "Version, repo and config paths of this install.",
+        "q": "Leave the picker. Sessions and model servers keep running.",
+    }
+
+    def info_text(self, item_id: str | None) -> str:  # R5
+        if item_id in self.HOME_ROW_INFO:
+            return self.HOME_ROW_INFO[item_id]
+        return "csl Home — pick a lane or a tool. Hover a row (or move with the arrows) for what it does."
 
 
 @dataclass
@@ -1846,9 +1932,13 @@ class LocalScreen(Screen):
             return "Highlight a model to see its alias and backend."
         serve = (f"Backend: {mdl.backend}" + (", thinking" if mdl.thinking else "")
                  if mdl.backend else "Backend: not registered yet")
-        # Roles omitted from the session picker's info box too (user 2026-10-31) — they only
-        # matter for delegate dispatch, not for choosing a session launch model.
-        return f"{model_names.readable(mdl.alias)}\nAlias: {mdl.alias}\n{serve}"
+        body = f"{model_names.readable(mdl.alias)}\nAlias: {mdl.alias}\n{serve}"
+        # Task 10 (2026-12-20): the tournament verdict rides along as the last line, keyed by
+        # the weights subdir; no note -> exactly the old three lines.
+        note = local_model_note(mdl.subdir)
+        if note:
+            note = strip_leading_name(model_names.readable(mdl.alias), note)   # 0.49.3 (H4)
+        return f"{body}\n{note}" if note else body
 
     def actions(self):
         s = self.settings
@@ -2120,6 +2210,10 @@ class RemoteScreen(Screen):
         self._catalog_stale: set = set()
         self.catalog_refresh_error: dict = {}
         self.search = ""                     # the live model filter; "" = show every provider
+        # R5 Task 3: the expiry re-probe trigger (maybe_reprobe_expired) is once-per-alias
+        # per session, and one re-probe batch in flight at a time.
+        self._reprobed_expired: set = set()
+        self._reprobing_expired = False
         if agents is not None:
             self.agents = agents
             self._regroup()
@@ -2167,9 +2261,15 @@ class RemoteScreen(Screen):
             # The rebuild iterates the AGENTS (pinned) — never the built Item list,
             # which has no .alias (2026-11-28: R5 regression, 44 picker tests red on main).
             marks = _unreachable_marks()
-            items = [Item(a.alias, self._pin_row_label(prov, a) + "  · not reachable"
-                         if marks.get(a.alias) else self._pin_row_label(prov, a))
-                     for a in pinned]
+            # Only a probe that SAW the target and found silence greys the row: an
+            # "unknown" mark (limiter refused / 429) is not evidence of unreachability.
+            def _greyed(a):
+                mark = marks.get(a.alias)
+                if mark is not None and mark.get("state") == "unreachable":
+                    return Item(a.alias, self._pin_row_label(prov, a) + "  · not reachable",
+                                style="dim")
+                return Item(a.alias, self._pin_row_label(prov, a))
+            items = [_greyed(a) for a in pinned]
             items += self._catalog_items(prov, pinned)
             # 0.51.0 (user): when local-capable rows ARE shown, they sit at the very BOTTOM
             # of their provider group (by default they are filtered out entirely by
@@ -2478,6 +2578,7 @@ class RemoteScreen(Screen):
         return "Choose model…" if not self._choose_model_visible else "Choose model (shown)"
 
     def actions(self):
+        self.maybe_reprobe_expired()         # R5 Task 3: the once-per-alias expiry trigger
         s = self.settings
         acts = [
             *model_settings_rows(s, effort_get=lambda: s.remote_effort, effort_set=self._set_effort,
@@ -2510,9 +2611,9 @@ class RemoteScreen(Screen):
         # R5: re-check key for a marked unreachable model (only shows when the selected row is marked)
         marks = _unreachable_marks()
         sel = self.accordion.selected_id
-        if False:  # MUTANT: guard removed
-                acts.append(Action("p", f"{ec.gap(ec.EMOJI_REFRESH_STR)}Re-check reachability",
-                                   lambda: self._trigger_recheck(model), section="models"))
+        if sel in marks:
+            acts.append(Action("r", f"{ec.gap(ec.EMOJI_REGISTRY_SYNC_STR)}Re-check reachability",
+                               lambda: self._trigger_recheck(sel), section="models"))
         acts += self.nav_actions()
         check_action_table(acts)
         return acts
@@ -2534,19 +2635,54 @@ class RemoteScreen(Screen):
     def _cycle_effort(self):
         self._set_effort(_next(effort_choices("remote_api_session"), self.settings.remote_effort))
 
+    def maybe_reprobe_expired(self):
+        """R5 Task 3: an expired mark re-probes ONCE per session (no periodic sweep) —
+        cheap expiry check on the render path, re-probe in a worker thread."""
+        if getattr(self, "_reprobing_expired", False):
+            return
+        try:
+            csl = _load_csl_probe()
+            gone = [a for a in csl.expired_aliases(sms.config_dir())
+                    if a not in self._reprobed_expired]
+        except Exception:
+            return
+        if not gone:
+            return
+        self._reprobed_expired.update(gone)
+        self._reprobing_expired = True
+        def _work():
+            try:
+                for alias in gone:
+                    self._probe_and_mark(alias)
+            finally:
+                self._reprobing_expired = False
+        threading.Thread(target=_work, daemon=True).start()
+
     def _trigger_recheck(self, model: str):
         """Re-probe a single model on demand (the re-check key). Runs the probe, updates the
         mark (or drops it if reachable), and refreshes the screen."""
-        import probe
-        st = probe.probe_provider(model, gate_provider=None, deadline_s=20.0)
-        if st["state"] == "reachable":
-            # drop the mark
-            probe.delete_mark(config_dir=None, alias=model)
-        else:
-            # update the mark with the fresh state (and TTL)
-            import csl_model_probe as probe_mod
-            probe_mod.save_mark(None, model, st["state"], ttl_s=900.0, now=time.time())
+        st = self._probe_and_mark(model)
         self._regroup()
+        return st
+
+    def _probe_and_mark(self, model):
+        """One re-probe through the real probe module (the re-check key AND the TTL-expiry
+        re-probe share this). Reachable drops the mark at once; anything else refreshes it.
+        Returns the state, or None when the alias is not a known row."""
+        csl = _load_csl_probe()
+        agent = next((a for a in self.agents if a.alias == model), None)
+        if agent is None:
+            return None
+        st = csl.probe_alias(
+            model,
+            send=lambda: csl.send_for_provider(agent.provider, agent.model_id, deadline_s=20.0),
+            gate=lambda: csl.limiter_gate(agent.provider), deadline_s=20.0)
+        cfg = sms.config_dir()
+        if st["state"] == "reachable":
+            csl.delete_mark(cfg, model)          # recovered: the hint must go at once
+        else:
+            csl.save_mark(cfg, model, st["state"], ttl_s=900.0, now=time.time())
+        return st["state"]
 
     def _set_effort(self, value):
         s = self.settings
@@ -2579,6 +2715,9 @@ class RemoteScreen(Screen):
         return self._request_for(agent.alias, agent.tier)
 
     def _request_for(self, alias: str, tier: str, remote_model: str = ""):
+        mark = _unreachable_marks().get(alias)
+        if mark is not None and mark.get("state") == "unreachable":
+            return None                      # greyed alias: EVERY launch route refuses here
         s = self.settings
         # A catalog pick is remembered as "<alias>@<model>" so Go launch repeats the same model.
         remembered = f"{alias}@{remote_model}" if remote_model else alias

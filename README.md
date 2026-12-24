@@ -94,7 +94,10 @@ via-symlink / broken-install / bare-relative-link).
 
 ## Install
 
-Pick **one** of these. They are listed in order of preference.
+Pick **one** of these — by platform: **macOS** → A (marketplace) or B (Homebrew). **Linux and
+Windows via WSL2** → C (the one-line installer) or A inside Claude Code; B is macOS-only. On a
+fresh Windows box, set up WSL2 first (option C's companion script does it: see
+[Linux, WSL2 and CUDA](#linux-wsl2-and-cuda) below).
 
 ### A. Claude Code marketplace (recommended)
 
@@ -154,6 +157,27 @@ System Settings → Privacy & Security), so use the one-liner, or `bash install-
 
 Each release also ships `free-agents-<version>.tar.gz`, the same files as the plugin, for offline
 inspection.
+
+### Linux, WSL2 and CUDA
+
+free-agents runs inside WSL2 the same way it runs on macOS: the one-line installer (option C) works
+under `curl … | bash`, detects the distribution, and since 0.98.0 **offers to install Claude Code
+itself** when it is missing (via the official native installer, which lands it in `~/.local/bin` —
+`claude.com/download` has no Linux answer and no `apt-get install claude` exists). It offers
+`python3` the same way on the distributions it knows. Prompts are read from `/dev/tty`, so they work
+through the pipe; with `--yes` (or no terminal at all) the defaults are taken silently.
+
+For the CUDA engine path on WSL2 or Linux:
+
+```bash
+./install/install-backend.sh --backend cuda-extensa   # source build; prereqs checked before the clone
+```
+
+On a fresh Windows machine, `install/setup-wsl-cuda.ps1` (run in PowerShell) bootstraps the Windows
+side first: WSL2 itself, the NVIDIA driver check (it is never installed), the in-WSL CUDA toolkit
+and the build prerequisites — then hands off to the installer above. The full hardware-receipt
+procedure lives in [docs/measurements/extensa-task7-runbook.md](docs/measurements/extensa-task7-runbook.md).
+Speed figures remain "per upstream README" until that receipt exists.
 
 ### Dependencies: checked and installed at launch (0.68.0)
 

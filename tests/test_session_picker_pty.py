@@ -9,10 +9,13 @@ proxy or provider is touched. Skips (loudly) when the picker venv is absent.
 
 Run: ~/.local/share/free-agents/picker-venv/bin/python -m pytest tests/test_session_picker_pty.py
 """
+import json
 import os
 import sys
 import termios
 import unittest
+import json
+import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -761,6 +764,37 @@ class LocalInfoBox(PilotCase):
             self.assertIn("Alias: deepseek-r1-architect", str(info.render()))
         self.run_picker(s, start="local")
 
+    def test_info_box_shows_model_note(self):
+        """Task 10 (2026-12-20): a row whose weights subdir has a note (config/model-notes.json)
+        shows it as the box's last line, through the real picker."""
+        # The picker prefetches the inventory at startup, so the stub is rewritten and the
+        # loader repointed BEFORE the app starts (a scenario-time rewrite lands after the read).
+        stub = Path(os.environ["CSL_SELF"])
+        stub.write_text(inventory_stub(
+            "qwen4-35b-a3b\trapid\thigh\t\t\t\tQwen4-35B-A3B-MLX-AD-4bit\n"
+            "deepseek-r1-architect\trapid\thigh\t\t\n"))
+        notes = Path(os.environ["FREE_AGENTS_CONFIG_DIR"]) / "model-notes.json"
+        notes.write_text(json.dumps(
+            {"Qwen4-35B-A3B-MLX-AD-4bit":
+             "Tournament winner; the default pick for graded sessions."}))
+        original = self.m._LOCAL_NOTES_PATH
+        self.m._LOCAL_NOTES_PATH = notes
+        self.addCleanup(setattr, self.m, "_LOCAL_NOTES_PATH", original)
+
+        async def s(app, pilot, h):
+            from textual.widgets import Static
+            await h.press("c")
+            await h.settle(0.5)
+            await h.open_group("Qwen")   # one-open accordion: DeepSeek holds the open slot
+            await h.wait_for(lambda: any("35b-a3b" in r.lower() for r in h.labels("rows")),
+                             "the qwen4 row to appear")   # readable name: "Alibaba Qwen 4 35B-A3B"
+            await h.goto_row("item", "qwen4-35b-a3b")
+            await h.settle(0.3)
+            info = app.query_one("#info", Static)
+            self.assertIn("Tournament winner; the default pick for graded sessions.",
+                          str(info.render()))
+        self.run_picker(s, start="local")
+
 
 class InputFrames(PilotCase):
     # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
@@ -919,7 +953,12 @@ class NavPanePosition(PilotCase):
     """User 2026-10-31: api-keys setup showed "Back to Home" as the very first row — its actions
     pane is nav-ONLY and the pane renders above #rows, while every other submenu has Back as the
     last option. A nav-only pane must render BELOW the rows; screens with real actions keep the
-    pane on top (nav last inside it)."""
+    pane on top (nav last inside it).
+    User 2026-12-04 (4cac5b60): the pane gains ONE more nav-section row — the top-level
+    "Paid providers (need credits)" ON/OFF toggle beside Back (the harmonica sub-entry was
+    dropped). This test pinned the OLD all-Back composition and has failed since; the pane is
+    still nav-section-only, so the new contract is pinned EXACTLY (count + identity + order):
+    any future action leaking onto this pane still fails here."""
 
     # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
     @pytest.mark.load_sensitive
@@ -932,9 +971,10 @@ class NavPanePosition(PilotCase):
             self.assertIn("rows", ids)
             self.assertLess(ids.index("rows"), ids.index("actions"),
                             f"nav-only actions pane must sit below the rows, got {ids}")
-            acts = h.labels("actions")
-            self.assertTrue(acts and all("Back" in a for a in acts),
-                            f"the api-keys actions pane is nav-only: {acts}")
+            acts = [a.strip() for a in h.labels("actions")]
+            self.assertEqual(len(acts), 2, f"the api-keys pane is nav-section rows only: {acts}")
+            self.assertIn("Paid providers (need credits)", acts[0], acts)
+            self.assertTrue(any("Back" in a for a in acts), acts)
             # 0.56.5 (user): compact-rows — the pane follows the accordion after two blank
             # rows (#gap height 2), it is NOT pinned to the window bottom
             layout = app.query_one("#layout")
@@ -995,3 +1035,29 @@ class NavPanePosition(PilotCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class R5GreyedRow(PilotCase):
+    """R5 Task 2, visible geometry: a marked alias renders the inline hint in the REAL
+    picker list (the mark is pre-placed on disk; the sweep seam keeps providers alone)."""
+
+    def test_marked_row_shows_the_hint_in_the_visible_list(self):
+        (self.cfg / "csl-unreachable-marks.local.json").write_text(json.dumps(
+            {"nvidia-a": {"state": "unreachable",
+                          "since": time.time() - 60.0, "ttl": 900.0}}))
+
+        async def s(app, pilot, h):
+            if h.screen() != "RemoteScreen":
+                await h.press("r")
+            await h.wait_screen("RemoteScreen")
+            await h.press("c")                     # the model list is hidden by default
+            await h.wait_text("· not reachable")   # the row itself, not a handler log
+            self.assertIn("NVIDIA A", h.text())
+            info = app.query_one("#info")          # harness convention: widget state, not scraping
+            rows = app.query_one("#rows")
+            rows.focus()
+            rows.highlighted = next(i for i, r in enumerate(app.row_ids)
+                                    if r and "nvidia-a" in str(r))
+            await pilot.pause(0.2)
+            self.assertIn("temporarily not reachable", str(info.render()))
+        self.run_picker(s)
