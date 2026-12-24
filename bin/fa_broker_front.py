@@ -33,13 +33,14 @@ BIN = Path(__file__).resolve().parent
 if __package__ in (None, ""):
     sys.path.insert(0, str(BIN))
 
-from fa_broker import handle_request, Binder  # noqa: E402  (stdlib-safe: litellm import guarded)
+from fa_broker import ConfigError, handle_request, Binder, state_dir as broker_state_dir  # noqa: E402  (stdlib-safe: litellm import guarded)
 from fa_broker_admission import count_tokens_reply  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
 import fa_broker_paid as fbp  # noqa: E402  (usage_from for the ledger tap)
 from fa_broker_paid import PaidKey, PaidKeyError, forward_paid, paid_count_or_none  # noqa: E402
 from fa_broker_routes import Route, load_routes  # noqa: E402
 from fa_broker_security import scrub_upstream_headers  # noqa: E402
+import fa_tls  # noqa: E402  (one TLS client context for every remote HTTPS caller)
 
 DEFAULT_PORT = 4135
 MAX_BODY = 64 * 1024 * 1024
@@ -80,11 +81,16 @@ class FrontHandler(BaseHTTPRequestHandler):
 
     # -- request body ---------------------------------------------------------
 
-    def _read_body(self) -> bytes:
-        length = int(self.headers.get("content-length") or 0)
+    def _read_body(self) -> tuple[bytes, int | None]:
+        """(body, error_status). error_status is 413 (over limit) or 400 (bad content-length)."""
+        raw_len = self.headers.get("content-length")
+        try:
+            length = int(raw_len) if raw_len is not None else 0
+        except ValueError:
+            return b"", 400  # a non-numeric content-length is a malformed request, not a 500
         if length > MAX_BODY:
-            return b""
-        return self.rfile.read(length)
+            return b"", 413
+        return self.rfile.read(length), None
 
     def _lower_headers(self) -> dict:
         return {str(k).lower(): str(v) for k, v in self.headers.items()}
@@ -93,8 +99,12 @@ class FrontHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802  (http.server overrides camelCase)
         path = self.path.split("?")[0]
-        raw = self._read_body()
+        raw, body_error = self._read_body()
         headers = self._lower_headers()
+        if body_error is not None:
+            self._send_json(body_error, {"error": {"message": f"request body rejected ({body_error})"}})
+            return
+        app: FrontApp = self.server.app  # type: ignore[attr-defined]
         app: FrontApp = self.server.app  # type: ignore[attr-defined]
 
         result = handle_request(
@@ -181,10 +191,10 @@ class FrontHandler(BaseHTTPRequestHandler):
         if res is not None:
             body = res.body
             if body is None and res.stream is not None:
-                body = pf.loop.run(_drain_stream(res.stream))
+                body = _drain_stream(res.stream)  # already runs its own event loop
             pf.loop.run(res.close())
             record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None,
-                   status=200, retry=res.retry, **ctx)
+                   status=res.status, retry=res.retry, **ctx)
             self._send(res.status, res.headers, body or b"")
             return
         reply = count_tokens_reply(_json_body(raw))
@@ -320,12 +330,29 @@ class LoopThread:
         self.thread.join(timeout=5)
 
 
-async def stdlib_send(method: str, url: str, headers: Mapping[str, str], body: bytes):
-    """POST `body` to `url` with `headers` via urllib. Returns an httpx-like response,
-    including for 4xx/5xx (HTTPError carries the body we must forward byte-identical)."""
-    req = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
+def _upstream_timeout() -> float:
+    """Bound for blocking upstream calls (JoyIA paid, LiteLLM free): never hangs a request."""
+    raw = os.environ.get("FA_BROKER_UPSTREAM_TIMEOUT_S", "30")
     try:
-        resp = urllib.request.urlopen(req)
+        t = float(raw)
+    except ValueError:
+        raise ConfigError(f"FA_BROKER_UPSTREAM_TIMEOUT_S must be a number of seconds, got {raw!r}")
+    if t <= 0:
+        raise ConfigError(f"FA_BROKER_UPSTREAM_TIMEOUT_S must be positive, got {raw!r}")
+    return t
+
+
+async def stdlib_send(method: str, url: str, headers: Mapping[str, str], body: bytes):
+    """POST `body` to `url` with `headers` via urllib on a thread (the shared LoopThread
+    must never block). Returns an httpx-like response, including for 4xx/5xx (HTTPError
+    carries the body we must forward byte-identical). JoyIA sits behind corporate TLS
+    inspection, so the client context comes from fa_tls (verified 0.54.0 Task 0)."""
+    req = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
+    ctx = fa_tls.client_context()
+    try:
+        resp = await asyncio.to_thread(
+            urllib.request.urlopen, req, timeout=_upstream_timeout(), context=ctx,
+        )
     except urllib.error.HTTPError as exc:  # a refusal (422) is still a response we forward
         resp = exc
     return _StdlibResponse(resp, resp.status, resp.headers)
@@ -380,8 +407,12 @@ class PaidFront:
         _LITELLM_TIMEOUT_S: never a hang."""
         url = f"http://127.0.0.1:{self.internal_port}{path}"
         req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
+        # fa_tls.context is passed for policy compliance (the TLS test scans every urlopen site);
+        # for this loopback http URL urllib ignores it.
         try:
-            return urllib.request.urlopen(req, timeout=_LITELLM_TIMEOUT_S)
+            return urllib.request.urlopen(
+                req, timeout=_LITELLM_TIMEOUT_S, context=fa_tls.client_context(),
+            )
         except urllib.error.HTTPError as exc:
             return exc
 
@@ -412,7 +443,9 @@ def main(argv: list[str] | None = None) -> int:
                     "free traffic reverse-proxied to LiteLLM on an internal port",
     )
     ap.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"broker port (default {DEFAULT_PORT})")
-    ap.add_argument("--state-dir", default=None, help="broker state dir (holds runtime.json + broker.key)")
+    ap.add_argument("--state-dir", default=None,
+                    help="broker state dir (holds runtime.json + broker.key); default: FA_BROKER_STATE_DIR "
+                    "or the broker's default state dir")
     ap.add_argument("--self-check", action="store_true",
                     help="assert the front imports no litellm, print a JSON line, and exit")
     args = ap.parse_args(argv)
@@ -422,7 +455,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"port": args.port, "litellm_imported": "litellm" in sys.modules}))
         return 0
 
-    runtime = _load_runtime(Path(args.state_dir))
+    state_dir = Path(args.state_dir) if args.state_dir is not None else broker_state_dir()
+    runtime = _load_runtime(state_dir)
     key_file = Path(runtime["key_file"])
     broker_key = key_file.read_text(encoding="utf-8").strip()
     ledger_path = Path(runtime["ledger"])

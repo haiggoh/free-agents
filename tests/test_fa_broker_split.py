@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import http.client
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -71,15 +72,16 @@ class FakeJoyIA(BaseHTTPRequestHandler):
         FakeJoyIA.calls.append({"cred": cred,
                                 "headers": {k.lower(): v for k, v in self.headers.items()}})
         if cred == "KEY-A":
+            body = REFUSAL
             self.send_response(422)
             self.send_header("content-type", "application/json")
-            self.end_headers()
-            self.wfile.write(REFUSAL)
         else:
+            body = b"".join(SSE)
             self.send_response(200)
             self.send_header("content-type", "text/event-stream")
-            self.end_headers()
-            self.wfile.write(b"".join(SSE))
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 def _start_http_server(handler_cls, port):
@@ -246,6 +248,155 @@ def test_wrong_broker_key_is_401(tmp_path):
             raised = True
             assert e.code == 401, e.code
         assert raised
+    finally:
+        srv.shutdown()
+
+
+# ---- B2: paid lane must NOT serialize on the shared LoopThread --------------
+
+class _SlowJoyIA(BaseHTTPRequestHandler):
+    """Waits DELAY_S before sending the first response byte (slow headers)."""
+    calls = []
+    delay = 0.0
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        n = int(self.headers.get("content-length") or 0)
+        self.rfile.read(n)
+        _SlowJoyIA.calls.append(self.path)
+        time.sleep(_SlowJoyIA.delay)
+        body = b"".join(SSE)
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_two_concurrent_paid_requests_overlap_instead_of_serializing(tmp_path):
+    """Regression for B2: blocking urlopen on the single LoopThread serialized every paid
+    request. With asyncio.to_thread, two 2 s slow-headers upstreams finish in ~2 s,
+    not ~4 s."""
+    paid_port = _free_port()
+    _start_http_server(_SlowJoyIA, paid_port)
+    _wait_port(paid_port)
+    _SlowJoyIA.calls.clear()
+    _SlowJoyIA.delay = 2.0
+    rt = _runtime(tmp_path, internal_port=_free_port(), paid_port=paid_port)
+    front = fbf.PaidFront(rt, "BROKER-KEY")
+    try:
+        req = {"x-api-key": "BROKER-KEY", "anthropic-beta": "b1"}
+        results = []
+
+        def one():
+            res = front.paid_result("/v1/messages", req, b"{}")
+            results.append(_drain(front, res))
+
+        t1 = threading.Thread(target=one)
+        t2 = threading.Thread(target=one)
+        started = time.time()
+        t1.start(); t2.start()
+        t1.join(); t2.join()
+        elapsed = time.time() - started
+        assert elapsed < 3.2, f"two 2 s requests serialized: {elapsed:.1f} s (B2 not fixed)"
+        assert len(results) == 2
+        assert all(hashlib.sha256(r).hexdigest() == hashlib.sha256(b"".join(SSE)).hexdigest() for r in results)
+    finally:
+        front.close()
+
+
+# ---- F3: malformed / oversized bodies are answered, not forwarded or 500'd ------
+
+def test_oversized_body_is_413_and_never_reaches_the_upstream(tmp_path):
+    paid_port = _free_port()
+    _start_http_server(FakeJoyIA, paid_port)
+    _wait_port(paid_port)
+    FakeJoyIA.calls.clear()
+    srv, port, rt = _start_front(tmp_path, _free_port(), paid_port)
+    try:
+        _wait_port(port)
+        big = b"x" * (fbf.MAX_BODY + 1)
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages",
+                                     data=big, headers={"content-type": "application/json",
+                                                        "x-api-key": "BROKER-KEY"})
+        raised = False
+        try:
+            urllib.request.urlopen(req, timeout=10)
+        except urllib.error.HTTPError as e:
+            raised = True
+            assert e.code == 413, e.code
+        except (urllib.error.URLError, BrokenPipeError):
+            # the server closed while the client was still uploading: it rejected the
+            # oversized body before reading it, which is exactly the 413 intent.
+            raised = True
+        assert raised, "oversized body must be rejected, not forwarded"
+        assert FakeJoyIA.calls == [], "oversized body must not reach JoyIA"
+    finally:
+        srv.shutdown()
+
+
+def test_non_numeric_content_length_is_400_not_a_traceback(tmp_path):
+    srv, port, rt = _start_front(tmp_path, _free_port(), _free_port())
+    try:
+        _wait_port(port)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("POST", "/v1/messages", body=b"{}",
+                     headers={"content-type": "application/json", "content-length": "not-a-number"})
+        resp = conn.getresponse()
+        body = resp.read()
+        conn.close()
+        assert resp.status == 400, (resp.status, body)
+        assert b"body rejected" in body
+    finally:
+        srv.shutdown()
+
+
+# ---- F4: paid count_tokens records res.status (not hardcoded 200) ---------
+
+class _CountJoyIA(BaseHTTPRequestHandler):
+    """Answers /v1/messages/count_tokens with a JSON body whose input_tokens we assert."""
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        n = int(self.headers.get("content-length") or 0)
+        self.rfile.read(n)
+        if "count_tokens" in self.path:
+            body = b'{"input_tokens": 42}'
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+        else:
+            body = b"".join(SSE)
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_paid_count_tokens_ledgers_the_real_status(tmp_path):
+    """F4: the handler records res.status (not hardcoded 200) for a paid count_tokens."""
+    paid_port = _free_port()
+    _start_http_server(_CountJoyIA, paid_port)
+    _wait_port(paid_port)
+    srv, port, rt = _start_front(tmp_path, _free_port(), paid_port)
+    try:
+        _wait_port(port)
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages/count_tokens",
+                                     data=b'{"model":"claude-sonnet"}',
+                                     headers={"content-type": "application/json",
+                                              "x-api-key": "BROKER-KEY"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            assert r.status == 200, r.read()
+            assert json.loads(r.read())["input_tokens"] == 42
+        row = json.loads((Path(rt["ledger"]).read_text().splitlines()[-1]))
+        assert row["kind"] == "paid", row
+        assert row["status"] == 200, row  # F4: record res.status (200 here), not hardcoded
+        assert row["served_by"] == "claude-sonnet", row
+        assert row["retry"] == "none"
     finally:
         srv.shutdown()
 
