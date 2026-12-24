@@ -42,6 +42,36 @@ def _read(run_dir: Path, name: str):
         return None
 
 
+def _axis_value(grade: dict, axis: str) -> float | None:
+    """Real grade_run writes visible=[passed,total] / hidden=[passed,total];
+    the older synthetic shape writes axes.correctness / axes.qc_kill. Accept both."""
+    axes = grade.get("axes")
+    if isinstance(axes, dict) and axes.get(axis) is not None:
+        return axes[axis]
+    if axis == "correctness":
+        v = grade.get("visible")
+    elif axis == "qc_kill":
+        v = grade.get("hidden")
+    else:
+        return None
+    if isinstance(v, list) and len(v) == 2 and v[1]:
+        return v[0] / v[1]
+    return None
+
+
+def _anchor_axis_mean(anchor: dict, trial: str, axis: str) -> float | None:
+    vals = []
+    for a in anchor.get("tries", []):
+        if not isinstance(a, dict) or a.get("trial") != trial:
+            continue
+        axes = a.get("axes")
+        if isinstance(axes, dict) and axes.get(axis) is not None:
+            vals.append(axes[axis])
+    if not vals:
+        return None
+    return statistics.mean(vals)
+
+
 def build_report(version: str, trial: str, run_dirs, anchor: dict | None):
     run_dirs = [Path(d) for d in run_dirs]
     rows = []
@@ -55,17 +85,13 @@ def build_report(version: str, trial: str, run_dirs, anchor: dict | None):
             "turns": settings.get("turns"),
             "median_latency_s": settings.get("median_latency_s"),
         }
-        axes = grade.get("axes", {}) if isinstance(grade, dict) else {}
         raw = {}
         ratio = {}
         for axis in AXES:
-            v = axes.get(axis)
+            v = _axis_value(grade, axis)
             raw[axis] = v
             if anchor is not None and v is not None:
-                mean = statistics.mean(
-                    a["axes"].get(axis) for a in anchor.get("tries", [])
-                    if isinstance(a, dict) and a.get("trial") == trial
-                    and a["axes"].get(axis) is not None)
+                mean = _anchor_axis_mean(anchor, trial, axis)
                 if mean:
                     ratio[axis] = round(v / mean, 3)
         row["correctness_raw"] = raw.get("correctness")

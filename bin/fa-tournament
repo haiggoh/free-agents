@@ -76,6 +76,24 @@ def cmd_calibrate(args):
     return 1 if fails else 0
 
 
+def cmd_report(args):
+    from fa_tournament_paths import load_trial, results_root
+    import fa_tournament_report as repmod
+    trial = load_trial(args.trial)
+    version = tp.instrument_version()
+    root = results_root()
+    trial_root = root / trial.name
+    run_dirs = sorted(run for lane in trial_root.iterdir() if lane.is_dir()
+                      for run in lane.iterdir() if run.is_dir())
+    anchor = repmod.load_anchor(version, root / "anchors")
+    text, _report = repmod.build_report(version, trial.name, run_dirs, anchor)
+    print(text)
+    out = root / f"{trial.name}-report.md"
+    out.write_text(text + "\n")
+    print(f"fa-tournament: wrote {out}")
+    return 0
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="fa-tournament", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -96,7 +114,7 @@ def build_parser():
     c.set_defaults(fn=cmd_calibrate)
     rp = sub.add_parser("report", help="anchor-relative report")
     rp.add_argument("--trial", required=True)
-    rp.set_defaults(fn=_not_yet("report"))
+    rp.set_defaults(fn=cmd_report)
     return p
 
 
