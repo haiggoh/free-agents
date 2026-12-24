@@ -11,7 +11,13 @@
 
 ## [0.103.1] — 2026-12-24 — local-fallback tests use a per-test port (main's gate is green again)
 
-- (release notes go here)
+### Fixed — local fallback tests no longer read live machine state
+- `tests/test_local_fallback_up.py` used a module-level hardcoded port (`8642`) shared by all
+  tests, so any server left listening on 8642 (a prior run's stub, or live machine state) made
+  `models_up()` return 200 and every up-path test short-circuit before exercising
+  `bin/la-local-fallback-up.sh` — all six were red on clean main. Each test now binds its own
+  ephemeral port via `socket.bind(("127.0.0.1", 0))`, matching the repo's existing port-isolation
+  pattern (`test_swap_preflight_bucket.py`). The gate is green again: 3538 passed, 110 skipped.
 
 ## [0.103.0] — 2026-12-23 — installer: interactive CUDA chain, GUI hotfix
 
