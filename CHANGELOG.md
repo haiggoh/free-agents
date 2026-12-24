@@ -9,6 +9,10 @@
   Each test now binds its own ephemeral port via `socket.bind(("127.0.0.1", 0))`, matching the
   repo's existing port-isolation pattern (`test_swap_preflight_bucket.py`).
 
+## [0.103.1] — 2026-12-24 — local-fallback tests use a per-test port (main's gate is green again)
+
+- (release notes go here)
+
 ## [0.103.0] — 2026-12-23 — installer: interactive CUDA chain, GUI hotfix
 
 ### Fixed — the one-line installer now works on bare machines
