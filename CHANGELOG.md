@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.104.1] — 2026-12-24 — serve=prism lane: vocabulary pin + hotswap branch; manifest lane sha256 pin fix; Bonsai acquisitions
+## [Unreleased]
 
 ## [0.104.0] — 2026-12-24 — auto-continue + swapped-wall watchdog
 
@@ -21,70 +21,38 @@
   continue can land in a stale process and wall again under a new wall id. The guard keys on session + verdict
   key, so that never becomes a loop.
 
-### Added — a walled session continues on its own once keyswitch switched its key
-- When joyia-keyswitch answers `swapped` for a budget wall, `budget-wall-capture.py` now starts
-  `bin/fa-auto-continue.py` (detached). After the key helper's TTL (default 75 s) it sends the walled
-  session ONE "continue" message through a one-shot headless free-lane messenger (`send-message`), so
-  the walled turn resumes on the new key without anyone typing. Your decision 2026-12-24 ("Build
-  auto-continue"); measured the same night: a running Desktop session continued in the same process
-  on its next input after a swap (748a88f9, 00:35Z).
-- Sends nothing when the wall was already handled (one claim per wall id), the verdict is not
-  `swapped`, the session answered after its wall, or the session is gone. Delivery is proven by a
-  nonce landing in the walled transcript, never by a lane's exit code. Lanes fall over in order
-  (`FA_AUTO_CONTINUE_LANES`, default `nvidia-glm53,gemini-3.8-flash`); when none delivers, one notice
-  says to send the session a message and `auto-continue.log` records MISSED. Off: `FA_AUTO_CONTINUE=0`.
-- **At most one continue per session per new key.** Measured 2026-12-24: a running Desktop process kept the OLD
-  key for ~3 h after the switch (four 422s naming the old key while `state-desktop` named the new one), so a
-  continue can land in a stale process and wall again under a new wall id. The guard keys on session + verdict
-  key, so that never becomes a loop.
+### Added — swapped-wall watchdog (your decision 2026-12-24, "Build the watchdog")
+- If the walled session makes no real reply within `FA_SWAP_WATCHDOG_S` (default 300 s) of a `swapped` wall, the
+  swap did not reach it: the wall's spool (kept 0600 under `<takeover root>/auto-continue/watch/`) is replayed
+  through `budget-wall-capture.py --watchdog-replay FILE`, the SAME packaging + takeover path an unswapped wall
+  takes, with keyswitch not asked again. Once per session per new key; never when the session recovered or is
+  gone (the kept spool is then deleted); one notice + a `WATCHDOG FIRED` log line when it fires, a notice when it
+  cannot (no kept spool). Off: `FA_SWAP_WATCHDOG=0`. Values other than 0/1 for either switch are logged and start
+  nothing.
 
-## [0.100.1] — 2026-12-23 — the serve=prism lane, the race-reap guard, the Bonsai acquisitions, the Qwen tournament (three version races folded)
+## [0.103.1] — 2026-12-24 — local-fallback tests use a per-test port (main's gate is green again)
 
-- `install/managers/llama_cpp.py`: the manifest lane (`LA_LLAMACPP_SOURCE=manifest`) now rejects an existing install directory that lacks the correct `.pinned-sha256` marker, instead of silently trusting any existing dir as validated. Previously a github-lane directory (ggml-org bytes) could count as byte-parity for the Atomic mirror's bytes; now only a marker matching the manifest's current pin is accepted. Refusal names the directory, expected and found pins, and tells the user to remove and re-install.
-- A verified manifest unpack writes `.pinned-sha256` into the target directory after the sha256 check passes, so a failed install can never leave a marked directory behind.
+### Fixed — local fallback tests no longer read live machine state
+- `tests/test_local_fallback_up.py` used a module-level hardcoded port (`8642`) shared by all
+  tests, so any server left listening on 8642 (a prior run's stub, or live machine state) made
+  `models_up()` return 200 and every up-path test short-circuit before exercising
+  `bin/la-local-fallback-up.sh` — all six were red on clean main. Each test now binds its own
+  ephemeral port via `socket.bind(("127.0.0.1", 0))`, matching the repo's existing port-isolation
+  pattern (`test_swap_preflight_bucket.py`). The gate is green again: 3538 passed, 110 skipped.
 
-### Added — rate-limiter race control: torn-state fail-safe detection (0.86.2 gate fix)
+## [0.103.0] — 2026-12-23 — installer: interactive CUDA chain, GUI hotfix
 
-- `bin/rate_limiter.py`: the inter-process race harness now reports the L2 fail-safe ("failing SAFE") per worker, so a torn state write (writer preempted between ftruncate and os.write) stalls grants instead of silently overspending. A torn tail artifact can be replayed deterministically; the overspend check still catches lost-update races. Both manifestations detected by `_race_shown`; exactly-40-with-intact-state proves nothing and is rejected. Mutation-checked both drills.
+### Fixed — the one-line installer now works on bare machines
+- With `claude` absent on Linux/WSL2, the installer now offers to install it via the official native installer (`claude.ai/install.sh` — `claude.com/download` has no Linux answer and `apt-get install claude` does not exist), lands `claude` in `~/.local/bin`, and continues the flow. Verified end to end by `tests/test_install_free_agents.sh` with a stubbed installer and plugin cache (13/13 tests pass).
+- `python3` is offered the same way on known distributions.
+- With `claude` already present (any install location on PATH), nothing changes — installer proceeds as before.
 
-### Added — llama-cpp manifest lane comment fix
+### Changed — macOS and GPU-less Linux no longer left out
+- Non-CUDA hosts now get `install-backend.sh` run without `--backend` when you opt into local inference, so the default backend set is installed. Previously only CUDA hardware got a backend; macOS users got nothing.
+- Model downloads: CUDA backends get `extensa-qwen4-35b` + `extensa-qwen4-35b-dflash2` (`~48 GB`); all other hosts get the default set via `download-models.sh` with no args. Previously `cuda-extensa` was hard-coded on every platform.
 
-- `install/managers/llama_cpp.py`: marker comment changed from "proof an existing dir came from this pin" to "install-time provenance" — the dotfile is writable and not cryptographic proof of current content.
-
-### Added — tests
-
-- `tests/test_llama_cpp_manager.py`: new manifest refusal tests (no marker, different pin) and pin-write+reuse test; refusal mutants turn two tests red.
-- `tests/test_rate_limiter.py`: deterministic torn-write scenario test and race-free rejection control; mutation drills on both guards turn each test red when its guard is disabled.
-
-### Fixed — 0.86.2 gate failure (test_prompt_names_project_branch_title)
-
-- The auto-takeover launch line exceeded the 1000-byte tty line limit on repo layouts with long tmp/worktree paths. `AUTO_LAUNCH_PROMPT` and `ARM_SENTENCE` tightened ~60 bytes; all load-bearing content kept verbatim including the asserted "start your lineage inbox watcher with run_in_background" phrase.
-
-## [0.100.1] — 2026-12-23 — the serve=prism lane, the race-reap guard, the Bonsai acquisitions, the Qwen tournament (three version races folded)
-
-## [0.103.0] — 2026-12-23 — serve=prism lane: vocabulary pin + hotswap branch; manifest lane sha256 pin fix; Bonsai acquisitions
-
-### Added — llama-cpp manifest lane: pin validate to source pin (0.88.x fix)
-
-- `install/managers/llama_cpp.py`: the manifest lane (`LA_LLAMACPP_SOURCE=manifest`) now rejects an existing install directory that lacks the correct `.pinned-sha256` marker, instead of silently trusting any existing dir as validated. Previously a github-lane directory (ggml-org bytes) could count as byte-parity for the Atomic mirror's bytes; now only a marker matching the manifest's current pin is accepted. Refusal names the directory, expected and found pins, and tells the user to remove and re-install.
-- A verified manifest unpack writes `.pinned-sha256` into the target directory after the sha256 check passes, so a failed install can never leave a marked directory behind.
-
-### Added — rate-limiter race control: torn-state fail-safe detection (0.86.2 gate fix)
-
-- `bin/rate_limiter.py`: the inter-process race harness now reports the L2 fail-safe ("failing SAFE") per worker, so a torn state write (writer preempted between ftruncate and os.write) stalls grants instead of silently overspending. A torn tail artifact can be replayed deterministically; the overspend check still catches lost-update races. Both manifestations detected by `_race_shown`; exactly-40-with-intact-state proves nothing and is rejected. Mutation-checked both drills.
-
-### Added — llama-cpp manifest lane comment fix
-
-- `install/managers/llama_cpp.py`: marker comment corrected from "proof an existing dir came from this pin" to "install-time provenance" — the dotfile is writable and not cryptographic proof of current content.
-
-### Added — tests
-
-- `tests/test_llama_cpp_manager.py`: new manifest refusal tests (no marker, different pin) and pin-write+reuse test.
-- `tests/test_rate_limiter.py`: deterministic torn-write scenario test and race-free rejection control; mutation drills on both guards turn each test red when its guard is disabled.
-
-### Fixed — 0.86.2 gate failure (test_prompt_names_project_branch_title)
-
-- The auto-takeover launch line exceeded the 1000-byte tty line limit on repo layouts with long tmp/worktree paths. `AUTO_LAUNCH_PROMPT` and `ARM_SENTENCE` tightened ~60 bytes; all load-bearing content kept verbatim including the asserted "start your lineage inbox watcher with run_in_background" phrase.
+### Fixed — fresh installs can download the extensa models
+- The stub `claude` used by tests now seeds `config.example.sh` with the extensa `la_register` lines, so the alias resolves before download. Previously a fresh install's `download-models.sh --select extensa-qwen4-35b` failed with "unknown alias".
 
 ## [0.102.0] — 2026-12-23 — csl greys out listed-but-unreachable models (R5, finished)
 
@@ -127,10 +95,193 @@
 
 Shipped by the release coordinator: 2b's own turn was blocked by NVIDIA 429s.
 
-## [0.98.0] — 2026-12-22 — free takeovers open in the free Herdr space
+## [0.101.0] — 2026-12-22 — free takeovers open in the free Herdr space
 
-- (release notes go here)
+### Added — the takeover launch path picks the Herdr space
 
+- **Free-session takeovers now pass `--space free` to the vendored spawn kit, so they group in
+  their own `free` Herdr workspace; keyswitched (paid) launches stay in the source's space,
+  untouched.** `_open_terminal_window` gained `space_name`; only the free path (the auto/handover
+  route) sets it. Proven on live state before shipping: a real `hc run --label herdr.space=free`
+  created the `free` workspace in Herdr's own `view.json` (and the terminal record carries the
+  labels), probe removed after. Guarded by `tests/test_takeover_spawn_space.py` (recorder-stub
+  kit; free must pass the flag, paid must not; both mutation directions drilled) and
+  `test_herdr_source_opens_a_herdr_tab` parametrized to the spec (switch → inherits the source's
+  space, handover → `free`). Kit side: run-to-completion's spawn kit, already vendored in 0.97.0.
+- **`remote-session.sh` refuses a retired (410 EOL) alias on the launch path** (rides this
+  release, merged from `fix/retired-alias-launch-refusal` 63d51e5b per the coordinator): the
+  retirement ADDENDUM is now enforced at the choke point instead of only in the roster docs —
+  a session launched through a dead alias fails loudly naming the alias, never falls through to
+  a silent route change. TDD'd with a live-alias control; tests in
+  `tests/test_glm53_retired_0493.py` (load_sensitive — run that file serially before roster or
+  launcher changes).
+
+## [0.100.0] — 2026-12-22 — extensa review findings: pinned upstream clone, WSL gates, interactive installer
+
+### Fixed — the extensa engine can no longer be installed from a moved tag
+
+- `install/managers/_cuda.py` verifies the clone's HEAD against a pinned commit
+  (`v0.7.0` -> `92f6e3e1`, read via ls-remote); a moved upstream tag now refuses loudly,
+  names both hashes, and cleans the target, instead of silently changing the binary
+  users run (the same class 0.86.3 closed for the llama.cpp manifest).
+
+### Fixed — the Task 7 WSL bootstrap refuses hosts it cannot serve
+
+- `install/setup-wsl-cuda.ps1` gates on the default distro being Ubuntu and the kernel
+  being WSL2 before any mutation: the CUDA repo it adds is the wsl-ubuntu one, and WSL1
+  has no CUDA GPU support. Both gates are reads; refusals name the exact fix.
+
+### Changed — the one-line installer asks instead of refusing
+
+- With `claude` missing on Linux/WSL2 the installer now offers to install it
+  (`claude.com/download` has no Linux answer; `apt-get install claude` does not exist):
+  the official native installer runs, lands `claude` in `~/.local/bin`, and the flow
+  continues — verified end to end by `tests/test_install_free_agents.sh` with a stubbed
+  installer and plugin cache. `python3` is offered the same way on the known
+  distributions, and a DECLINED offer stops the installer instead of falling through to
+  a success line (cross-family pre-release review finding; `FA_INSTALLER_REPLY` gives
+  scripted installs deterministic answers). The README's install section now routes by
+  platform and documents the WSL2/Linux/CUDA story.
+
+### Fixed — csl Home: the OOM escalation row is reachable at zero orphans
+
+- `6370ec29` (authored for `fix/csl-evict-escalation-reach`; already carried by v0.99.1's
+  fallback route — this release's fold-in merge was content-neutral): the orphan row greys out
+  at zero orphaned servers and the escalation row only appeared after it had run once —
+  under memory pressure with no orphans there was no way to reach
+  "Free more RAM / EMERGENCY — stop 1 server" at all. The escalation row now appears
+  once the sweep has run, or immediately when the orphan count reads 0; the
+  harmless-first ladder is unchanged (found by free-agents-38 during its 0.98.1 ship).
+
+## [0.99.1] — 2026-12-22 — Task 7 in one script + the evict-escalation hotfix (Linux/WSL2)
+
+### Added — `install/setup-wsl-extensa.sh`: Task 7 in one script (Linux/WSL2, inside Ubuntu)
+- Checks the GPU (`nvidia-smi`), installs the CUDA toolkit from NVIDIA's apt repo when `nvcc` is
+  missing (`wsl-ubuntu` on WSL; `cuda-toolkit` only — never `cuda`/`cuda-drivers`, which would
+  replace WSL's Windows-driver passthrough), adds it to PATH once, refuses CUDA < 13 on Blackwell
+  (compute cap 12+), installs the build prerequisites, then runs the shipped installer, downloader
+  and hotswap, one real generation and `/metrics` — all output appended to one receipt file.
+  Fetched alone it clones free-agents first. `--dry-run` (delegates run their own `--dry-run`),
+  `--skip-models`, `--skip-launch`, `--help`. Tests: `tests/test_setup_wsl_extensa.sh` (stubbed
+  system tools; the CUDA-13 gate and the toolkit-only install are mutation-checked).
+- `install/setup-wsl-cuda.ps1`: default `-CudaPackage` is now `cuda-toolkit` (newest) instead of
+  `cuda-toolkit-12-8`, which is older than the CUDA 13 upstream extensa requires on Blackwell.
+
+### Fixed — the evict-escalation hotfix rides this release (merged per the coordinator)
+
+- **csl Home: the OOM escalation row is reachable when there are no orphans.** The
+  "Clean up orphans" row greys out at zero orphaned servers, and the escalation row
+  ("Free more RAM — stop 1 server…") only appeared after that row had run once — with no
+  orphans, a user under memory pressure had no way to reach the emergency stop at all
+  (found by free-agents-38 during its 0.98.1 ship, 2026-12-22). The escalation row now
+  appears once the sweep has run, or immediately when the orphan count reads 0; an
+  unmeasured count (None) still hides it, and orphans-present still hides it
+  (harmless-first, unchanged). (Merged from `fix/csl-evict-escalation-reach`; that branch
+  carries its own TDD + mutation-drill receipts.)
+
+### Changed
+- Version note: v0.98.1, v0.98.2 and v0.99.0 landed mid-queue from the other
+  slots while this branch held its turn (the coordinator's slot queue); the
+  PowerShell half of this release is main's reviewed state.
+- Attribution correction: the K-review fixes in 0.96.1's sibling commit 19f4969b carried a
+  Gemini Co-Authored-By trailer; the reviewer was nvidia-qwen4-35b (review: out-of-family
+  dispatch, 2026-12-22). Fix-forward note — no trailer rewrite.
+
+## [0.99.0] — 2026-12-22 — the Qwen tournament: graded local-model ranking, picker verdict notes, R5 surface fix
+
+> Renumbered for the third version race in this queue: v0.98.0 (csl Home infobox + nvcc probe)
+> landed while this branch sat in gates — re-derived from tags at bump time.
+
+> Renumbered for a version race: another session's v0.97.0 (the proxy bridge fix) landed while
+> this branch sat in its gates — same precedent as 0.97.0's own note.
+
+### Added — the tournament harness (feat/qwen4-35b-a3b-catalog)
+
+- **Stage B task suite + graders** (`bin/tournament_suite.py`, `config/tournament-suite/`):
+  20 graded tasks in 5 categories (code via hidden pytest, tool chains against a mock
+  environment, JSON extraction, long-context needle retrieval, reasoning), a frozen sha per
+  suite, and `--tasks-file` to run any frozen suite. Suite v2 (harder, re-frozen three times
+  through adversarial review + independent blind solves) is the field-run instrument; every
+  category's keys are independently verified, and the mock now serves duplicate identical tool
+  calls in order (tools-03's poll-until-DONE design was unsatisfiable under first-match).
+- **Field plumbing**: `--suite`/`--tasks`/`--rerun-*` on `bin/tournament-dispatch.py`, a rerun
+  driver (`bin/tournament-reruns.sh`) with per-alias idempotency, a results merge tool that
+  only ever replaces truncations/runtime-errors (never answers), and a cross-transport ranker
+  (`bin/tournament_rank.py`, Spearman vs the dispatch ladder).
+- **Picker verdict notes** (Task 10): `config/model-notes.json` carries one verdict note per
+  weights subdir for the whole tournament field; the local info box appends it as its last
+  line (safe-empty contract, name-echo strip). A completeness guard fails any field model
+  shipped note-less.
+- **R5 surface fix + residue barrier** (session b06d54dd's 00371974): the "Re-check
+  reachability" key shipped dead inside its own feature commit (an `if False:  # MUTANT` guard,
+  2026-11-27); the guard is restored and `tests/test_no_mutant_residue.py` now fails any
+  left-in mutation marker under `bin/`. The full R5 (sweeper + probe plumbing) remains its own
+  release per the 2026-12-11 decision.
+- **Launcher passthrough test** aligned to the merged implementation (shared
+  `fa_claude_flags_check` gate, optional leading `--`), race-free assertions (herestring).
+- **Docs**: `docs/measurements/2026-12-qwen-tournament.md` — the 24-entry field table,
+  thinking-mode findings, the Rapid-504 root cause (Rapid's own 1800 s default), verdicts.
+
+## [0.98.2] — 2026-12-21 — broker config uses the registry's litellm prefix
+
+### Fixed
+- **The broker no longer skips its nvidia and extensa routes at start.** `_write_config` built each
+  LiteLLM model as `<provider id>/<model>`, but `nvidia` must be `nvidia_nim` and `extensa` must be
+  `openai` with a static `api_base`; LiteLLM answered "LLM Provider NOT provided" and dropped three free
+  routes at every broker start. The config now takes `litellm_prefix`, `key_env` and the static
+  `api_base` from `config/remote-registry.json` (providers it does not know keep the old naming).
+  Waypoint `broker-start-logs-error`. A running broker picks this up at its next restart.
+- **A registry that is valid JSON but not an object no longer crashes the broker start** — it falls
+  back to provider-id naming like an unreadable registry (adversarial dispatch review finding; both
+  new guards mutation-verified).
+- **The conftest launch-env guard joins `load_sensitive`** (0.92.1's precedent, third launch-heavy
+  guard): its outer test spawns a child pytest run that contended for the proxy band under load and
+  timed out at 120 s in this release's first gate (same box, passed hours earlier); the gate now
+  deselects it like its siblings, it still runs in full-suite runs. `PORTABLE-BUILD.json`'s
+  source_commit is also restamped as a full sha (the C2 schema test caught a short-sha stamp).
+
+## [0.98.1] — 2026-12-22 — free-session-handover: launch --verify predicates assert growth, not existence
+
+### Docs
+
+- **`skills/free-session-handover/SKILL.md`: the sudo-in-terminal fallback recipe's `--verify`
+  no longer proves mere existence.** `grep -rlF $sid ~/.claude/sessions` passed when the
+  launcher had merely created a transcript — even if the session died seconds later at a trust
+  prompt (obs 0304's corpse-verify). The recipe now requires the matched file to exceed
+  4000 bytes, and step 3 names the existence-only trap plus the lane-verify-is-not-generation
+  gap (measured 2026-12-21: a catalog-listed free-tier model refused every real payload with a
+  402 too-large error while `--verify <alias>` passed).
+
+## [0.98.0] — 2026-12-21 — csl Home infobox + F5 nvcc probe
+
+### Added
+- **csl Home has a per-row infobox.** Hover (or arrow onto) any Home row and the info box —
+  which the lane screens have had since R5 — now explains what the row opens, what it costs
+  and what is protected. Home only needed to opt in plus an actions-row hop in the front end:
+  the keyboard branch there was a literal `pass`, and the hover path knew `#rows` only (empty
+  on Home), so an actions hover always fell back to the screen header. The router is gated on
+  `HOME_ROW_INFO` so the lane screens' model-id `info_text` contract is untouched (13 lane
+  Pilot tests still green).
+- **The orphan row names its domain.** "Clean up orphans" (0.92.2) became "Active local model
+  servers: Clean up orphans — stop idle ones" — the row says what it acts on before what it
+  does (user 2026-12-21).
+
+### Fixed
+- **F5: the WSL CUDA bootstrap no longer re-downloads the toolkit on every re-run, and the
+  receipt no longer says MISSING-INSIDE-WSL after a successful install.** `nvcc` lands in
+  `/usr/local/cuda-13.0/bin/`, which the non-login PATH a bare `wsl -- bash -c` gets never
+  includes; the probe now resolves nvcc by PATH first and by the toolkit's standard install
+  location second, the version display and receipt use the resolved path, and when nvcc was
+  found off-PATH the script prints NVIDIA's post-install PATH hint for interactive builds.
+  Also null-safe: a `wsl` call returning nothing crashed the receipt under
+  `$ErrorActionPreference = "Stop"` (latent in the old code too). Mutation-checked both ways.
+- **`tests/live_proxy/test_stream_timeout.py` joins `load_sensitive`.** Every test drives real
+  LiteLLM proxies (cold starts measured 5.6–63 s shared-box) against wall-clock asserts
+  (client timeouts 40–60 s, cooldown queues, `elapsed < 30`); under ~20 concurrent sessions a
+  proxy start alone can eat the client's budget, so the pre-flight gate flaked on
+  `test_time_queued_in_the_limiter...` while the same test passed serially on the same box
+  minutes later. Mechanism sound, timing flaky — the repo gate and pre-flight both deselect
+  the marker; full-suite runs keep it. Same treatment as the takeover-hold family.
 ## [0.97.1] — 2026-12-22 — ack-on-supersede: lineage deltas acked when a successor is superseded
 
 > Renumbered four times for version races: peers shipped v0.94.0, v0.96.0, v0.96.1 and v0.97.0
@@ -138,7 +289,6 @@ Shipped by the release coordinator: 2b's own turn was blocked by NVIDIA 429s.
 > Content unchanged apart from the number.
 
 ### Fixed
-
 ## [0.97.0] — 2026-12-21 — proxy: the 1.114.0 zero-content bridge is survived, not relayed
 
 > Renumbered twice for version races: v0.96.0 (serve=prism + race-reap) landed while this
@@ -224,8 +374,6 @@ Shipped by the release coordinator: 2b's own turn was blocked by NVIDIA 429s.
   transport seam, the candidate/approved selection, the extraction quirks) + the race-reap
   planted positive (a module-level slow-exit child).
 
-## [Unreleased]
-
 ## [0.94.1] — 2026-12-21 — extensa review fixes: DFLASH_DIR override test, Task 7 runbook download step, drafter size
 
 ### Fixed — three findings from the adversarial review of the 0.87.0 extensa work, plus one gate-caught test defect
@@ -287,46 +435,6 @@ Shipped by the release coordinator: 2b's own turn was blocked by NVIDIA 429s.
   message instead of a generic "unrecognised option".
 - **`bin/fa-claude-flags.sh` is executable**, as its own `--help` / `--check` usage says (it was
   mode 644, so running it directly failed with "Permission denied").
-
-### Tests
-- **Four timing tests are now marked `load_sensitive`**, so the ship gate (`-m 'not load_sensitive'`)
-  skips them on a loaded box: the broker port-taken race, the hotswap-timeout stop, the
-  last-moment keystroke abort and the interactive remote launch identity scrub. All four failed
-  the first 0.92.1 gate at load ~25 and failed on unchanged main too (2 of 4 and 1 of 4 on
-  reruns), so they flaked on timing rather than regressing. They still run in a direct pytest run.
-  The loadscale guard that pins memguard's marked set now expects the keystroke abort too, and
-  asserts every marked test drops from the gate's `-m 'not load_sensitive'` collection.
-- **Seven more subprocess-timing tests are marked `load_sensitive`** after the second 0.92.1 gate
-  run lost them at load ~21 while each passed solo immediately after: the conftest env-scrub
-  nested probe (120 s cap), both cloud-agent-intercept hook runs (30 s / 10 s caps), the
-  budget-wall consult timeout assert (28.5 s > the 15 s margin), the free-agent-tool `--list`
-  probe (60 s cap), the dispatch-holder server-exit wait and the swap pre-flight stub race.
-- **The gate's worker count is load-derived.** Both 0.92.1 gate runs also lost xdist workers
-  ("node down") to contention. `test_cmd` now runs 12 workers on a quiet box and 6 when loadavg1
-  is >= 10 — the same boundary the marker mechanism was built for — and a loadscale guard asserts
-  the load probe stays in `test_cmd`.
-- **Mistral Medium 2604 / Small 2603 being `paid_only` is now pinned.** 0.92.0's registry fix
-  (`b6f7b2c3`) shipped without a test. The new check reads both committed artifacts with stdlib
-  (no pyyaml needed): the generated `remote-registry.json` AND the `LA_REMOTE_AGENTS` array in
-  `config/remote-agents.sh` — the roster `bin/remote-session.sh` actually executes, and the
-  drift/parity tests that would catch a desync there both skip without pyyaml. RED-proven
-  against the pre-fix tree and against a `.sh`-only revert; both artifacts must agree on
-  `paid_only`.
-- **Pinned the `--inventory` folding contract:** `_effective_tier` returns `paid` for every row
-  of a paid provider — even a `paid_only` row — so the inventory tier cannot discriminate a row
-  tier change; the hide/label behavior of the two rows is pinned instead, with the check names
-  saying so.
-
-
-
-### Changed
-- **Qwen 4 joins the full-session ladder as the fourth fallback** (`nvidia-qwen4` after Inkling
-  2 Small): 1.2 s API tool probe and a 42 s headless session smoke with a Read-tool token round
-  trip (2026-12-21). MiniMax M3.1 Flash and Kimi K3.1 Pro stay out — NVIDIA's deployments
-  returned zero bytes across 5+ windows each, including the user's own manual launches.
-- Version note: v0.92.1 and v0.92.2 were published mid-flight by independent lines
-  (WSL-CUDA hardening; csl Home evict rows — both ancestry-verified); this release re-bumped
-  twice per the immutability rule.
 
 ## [0.92.2] — 2026-12-21 — csl Home: la-evict clean-up rows
 
@@ -4233,6 +4341,8 @@ ROADMAP rules.)
   the resume waypoint and committing this fix. `mask_quoted()` now masks quoted
   contents before the verb regexes run; the port search and the launch detection
   stay on the raw command, so a quoted pattern naming the endpoint port inside a
+  real process-ending command still denies. Self-test 40/40, subprocess tests
+  24/24, mutation-checked (mask removed -> FP cases deny again).
 
 ## [0.49.6] — 2026-10-31
 
@@ -4283,20 +4393,6 @@ ROADMAP rules.)
   Mutation-checked: stripping the mark turns 10 pins red; restored (cmp-identical) all 68 green.
 - Session picker (Textual) untouched — its lane emojis already shipped; no emoji inside
   markup-processed strings.
-
-## [0.49.2] — 2026-10-31
-
-### Fixed — own-endpoint guard false positive on quoted prose
-
-- `hooks/guard-own-endpoint.py`: verb regexes (kill-family, service-stop,
-  `remote-session.sh --stop`) scanned the RAW command, so a quoted argument of an
-  unrelated command that merely quoted the standing rule (a waypoints `--point`
-  string, a commit message) was DENIED — measured live 2026-10-31 while writing
-  the resume waypoint and committing this fix. `mask_quoted()` now masks quoted
-  contents before the verb regexes run; the port search and the launch detection
-  stay on the raw command, so a quoted pattern naming the endpoint port inside a
-  real process-ending command still denies. Self-test 40/40, subprocess tests
-  24/24, mutation-checked (mask removed -> FP cases deny again).
 
 ## [0.49.1] — 2026-10-31
 
@@ -7802,11 +7898,6 @@ Groundwork for separating downloadable artifact identity from runnable model pro
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
 # Changelog
-
-## [0.59.2] — 2026-11-15 — Wave D: portable guidance package (C1/C2)
-
-
-All notable changes to `free-agents` are documented in this file.
 
 ## [0.22.5] — 2026-10-04
 
