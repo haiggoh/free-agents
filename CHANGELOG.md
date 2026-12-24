@@ -2,7 +2,43 @@
 
 ## [0.104.1] — 2026-12-24 — serve=prism lane: vocabulary pin + hotswap branch; manifest lane sha256 pin fix; Bonsai acquisitions
 
-### Added — llama-cpp manifest lane: pin validate to source pin (0.88.x fix)
+## [0.104.0] — 2026-12-24 — auto-continue + swapped-wall watchdog
+
+### Added — a walled session continues on its own once keyswitch switched its key
+- When joyia-keyswitch answers `swapped` for a budget wall, `budget-wall-capture.py` now starts
+  `bin/fa-auto-continue.py` (detached). After the key helper's TTL (default 75 s) it sends the walled
+  session ONE "continue" message through a one-shot headless free-lane messenger (`SendMessage`), so
+  the walled turn resumes on the new key without anyone typing. Your decision 2026-12-24 ("Build
+  auto-continue"); measured the same night: a running Desktop session continued in the same process
+  on its next input after a swap (748a88f9, 00:35Z).
+- Sends nothing when the wall was already handled (one claim per wall id), the verdict is not
+  `swapped`, the session answered after its wall, or the session is gone. Delivery is proven by a
+  nonce landing in the walled transcript, never by a lane's exit code. Lanes fall over in order
+  (`FA_AUTO_CONTINUE_LANES`, default `nvidia-glm53,gemini-3.8-flash`); when none delivers, one notice
+  says to send the session a message and `auto-continue.log` records MISSED. Off: `FA_AUTO_CONTINUE=0`.
+- **At most one continue per session per new key.** Measured 2026-12-24: a running Desktop process kept the OLD
+  key for ~3 h after the switch (four 422s naming the old key while `state-desktop` named the new one), so a
+  continue can land in a stale process and wall again under a new wall id. The guard keys on session + verdict
+  key, so that never becomes a loop.
+
+### Added — a walled session continues on its own once keyswitch switched its key
+- When joyia-keyswitch answers `swapped` for a budget wall, `budget-wall-capture.py` now starts
+  `bin/fa-auto-continue.py` (detached). After the key helper's TTL (default 75 s) it sends the walled
+  session ONE "continue" message through a one-shot headless free-lane messenger (`send-message`), so
+  the walled turn resumes on the new key without anyone typing. Your decision 2026-12-24 ("Build
+  auto-continue"); measured the same night: a running Desktop session continued in the same process
+  on its next input after a swap (748a88f9, 00:35Z).
+- Sends nothing when the wall was already handled (one claim per wall id), the verdict is not
+  `swapped`, the session answered after its wall, or the session is gone. Delivery is proven by a
+  nonce landing in the walled transcript, never by a lane's exit code. Lanes fall over in order
+  (`FA_AUTO_CONTINUE_LANES`, default `nvidia-glm53,gemini-3.8-flash`); when none delivers, one notice
+  says to send the session a message and `auto-continue.log` records MISSED. Off: `FA_AUTO_CONTINUE=0`.
+- **At most one continue per session per new key.** Measured 2026-12-24: a running Desktop process kept the OLD
+  key for ~3 h after the switch (four 422s naming the old key while `state-desktop` named the new one), so a
+  continue can land in a stale process and wall again under a new wall id. The guard keys on session + verdict
+  key, so that never becomes a loop.
+
+## [0.100.1] — 2026-12-23 — the serve=prism lane, the race-reap guard, the Bonsai acquisitions, the Qwen tournament (three version races folded)
 
 - `install/managers/llama_cpp.py`: the manifest lane (`LA_LLAMACPP_SOURCE=manifest`) now rejects an existing install directory that lacks the correct `.pinned-sha256` marker, instead of silently trusting any existing dir as validated. Previously a github-lane directory (ggml-org bytes) could count as byte-parity for the Atomic mirror's bytes; now only a marker matching the manifest's current pin is accepted. Refusal names the directory, expected and found pins, and tells the user to remove and re-install.
 - A verified manifest unpack writes `.pinned-sha256` into the target directory after the sha256 check passes, so a failed install can never leave a marked directory behind.
