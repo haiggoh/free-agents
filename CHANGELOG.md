@@ -2,13 +2,6 @@
 
 ## [Unreleased]
 
-### Fixed — local fallback tests are hermetic (do not read live machine state)
-- `tests/test_local_fallback_up.py` used a module-level hardcoded port (`8642`) shared by all
-  tests, so any server left listening on 8642 (a prior run's stub, or live machine state) made
-  `models_up()` return 200 and every test short-circuit before exercising `la-local-fallback-up.sh`.
-  Each test now binds its own ephemeral port via `socket.bind(("127.0.0.1", 0))`, matching the
-  repo's existing port-isolation pattern (`test_swap_preflight_bucket.py`).
-
 ## [0.103.1] — 2026-12-24 — local-fallback tests use a per-test port (main's gate is green again)
 
 ### Fixed — local fallback tests no longer read live machine state
