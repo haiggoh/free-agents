@@ -9,6 +9,10 @@
 - Notes: while a proxy holds the probe claim, all of that proxy's own concurrent requests pass ("we hold the probe slot"), so a probe can span several requests; PROBE_TTL (60 s) is shorter than a typical GLM stream, so a second prober can start mid-stream. Both are acceptable by design.
 - Fixes fa-limiter-shared-cooldown-strands (GLM proxies stalled at the 900 s cap while other proxies on the same key kept getting 200s). New tests in tests/test_limiter_probe.py (red-then-green, mutation-drilled).
 
+### Fixed — shell suites hermetic under a loaded box
+
+- `tests/test_hotswap_extensa_branch.sh`, `test_hotswap_moespresso_branch.sh`, `test_manifest_gate.sh`, `test_serve_default.sh`: stub `la-ram-preflight.sh` (exit 0) in each suite's sandbox copy so the suites never read live machine RAM. The real preflight probes `vm_stat`/`sysctl` and refuses on a loaded box (oMLX holding a ~37 GB model), short-circuiting every hotswap/gate path before the code under test. Mirrors `test_local_fallback_up.py`'s `PREFLIGHT_OK` pattern. Fixes the 4 shell-suite reds that blocked the v0.104.1 gate on clean main.
+
 ## [0.104.0] — 2026-12-24 — auto-continue + swapped-wall watchdog
 
 ### Added — a walled session continues on its own once keyswitch switched its key
