@@ -58,6 +58,22 @@ class ProbeGateTests(unittest.TestCase):
                 self.assertGreater(b.model_gate(M), 0.0, "a second proxy must not stampede")
                 self.assertEqual(a.try_acquire(model=M), 0.0, "the probe itself gets a token")
 
+    def test_colliding_claimer_ids_cannot_both_hold_probe(self):
+        """Two proxies whose probe-claimer ids collide (e.g. same pid across
+        processes) must not both believe they hold the probe slot; the second
+        caller keeps failing over. id(self) alone is only unique within one
+        process, so the claimer id folds in os.getpid()."""
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__):
+                a, b = self.pair(cls)
+                a.note_429(model=M)
+                self.expire(a)
+                # Cross-process collision: same pid for both instances.
+                with mock.patch.object(os, "getpid", return_value=424242):
+                    self.assertEqual(a.model_gate(M), 0.0, "first caller after expiry probes")
+                    self.assertGreater(b.model_gate(M), 0.0,
+                                       "colliding claimer id must not both hold probe")
+
     def test_probe_success_clears_for_everyone(self):
         for cls in CLASSES:
             with self.subTest(cls=cls.__name__):

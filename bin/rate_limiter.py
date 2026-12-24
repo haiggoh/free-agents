@@ -1130,7 +1130,7 @@ class SmoothTokenBucket(_GrantLoopMixin):
             now = self._clock()
             self._load_state(fd, now)
             wait = _model_gate(self._models, self._probe_claims, model, now,
-                               id(self), PROBE_TTL)
+                               f"{os.getpid()}-{id(self)}", PROBE_TTL)
             self._save_state(fd)
             return wait
         finally:
