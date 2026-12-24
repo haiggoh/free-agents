@@ -10,6 +10,7 @@ recorded (omlx.pid), never a pattern kill.
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -21,7 +22,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "bin" / "la-local-fallback-up.sh"
-PORT = 8642
+
+
+def _free_port():
+    """Return a currently-free TCP port on localhost (ephemeral bind, then release).
+
+    Each test needs its own port: a module-level constant collides with live machine
+    state (a server left listening on 8642) and with other tests in the same run,
+    so models_up() short-circuits with 200 before the script under test is exercised.
+    """
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
 
 STUB_OMLX = textwrap.dedent("""\
     #!/usr/bin/env python3
@@ -71,7 +86,7 @@ class LocalFallbackUpTests(unittest.TestCase):
         (stubs / "la-ram-preflight.sh").write_text(PREFLIGHT_OK)
         os.chmod(stubs / "la-ram-preflight.sh", 0o755)
         self.argv_file = self.root / "omlx-argv.log"
-        self.port = PORT
+        self.port = _free_port()
         self._write_cfg()
         self.env = dict(os.environ,
                         PATH=f"{stubs}:{os.environ['PATH']}",
