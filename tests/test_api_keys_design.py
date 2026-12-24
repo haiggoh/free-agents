@@ -51,16 +51,21 @@ class APIKeysDesignTests(unittest.TestCase):
         self.assertEqual(api_keys.accordion.open_group, "nvidia")
 
     def test_group_items_are_open_add_and_hide_toggle(self):
-        """Each group has 3 items since 0.50.0: 'open:<slug>', 'add:<slug>', hide/show toggle."""
+        """Each group has 3-4 items: 'open:<slug>', 'add:<slug>', optional delete, hide/show toggle."""
         api_keys = m.APIKeysScreen(self.settings)
         for group in api_keys.groups():
             # Skip structural rows (separator, blanks, back row)
             if group.id.startswith("__"):
                 continue
-            self.assertEqual(len(group.items), 3)
+            self.assertGreaterEqual(len(group.items), 3)
+            self.assertLessEqual(len(group.items), 4)
             self.assertTrue(group.items[0].id.startswith("open:"))
             self.assertTrue(group.items[1].id.startswith("add:"))
-            self.assertTrue(group.items[2].id.startswith(("hide:", "show:")))
+            # Last item is always the hide/show toggle
+            self.assertTrue(group.items[-1].id.startswith(("hide:", "show:")))
+            # If 4 items, third is delete
+            if len(group.items) == 4:
+                self.assertTrue(group.items[2].id.startswith("delete:"))
             # Items should reference the same slug
             open_slug = group.items[0].id[5:]
             add_slug = group.items[1].id[4:]
@@ -503,6 +508,29 @@ async def hl_enter(app, case, h, needle):
     await h.press("enter")
 
 
+async def expand_group(app, h, name):
+    """Ensure the provider group is expanded: press Enter only if it is collapsed
+    (▸ prefix). If already expanded (▾ prefix) this is a no-op — pressing Enter on an
+    already-expanded group would collapse it and hide its child rows."""
+    from textual.widgets import OptionList
+    pane = app.query_one("#rows", OptionList)
+    pane.focus()
+    acts = h.labels("rows")
+    idx = next((i for i, a in enumerate(acts) if f"{name}:" in a), None)
+    if idx is None:
+        return False
+    if acts[idx].startswith("▸"):
+        pane.highlighted = idx
+        await h.press("enter")
+        await h.wait_for(
+            lambda: any(f"▾ {name}:" in r for r in h.labels("rows")),
+            f"{name} group expanded",
+            secs=15,
+        )
+        return True
+    return True   # already expanded
+
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from picker_harness import PilotCase  # noqa: E402
 
@@ -521,9 +549,27 @@ class TestAddKeyFlow(PilotCase):
     def _hl_enter(self, app, h, needle):
         return hl_enter(app, h.case, h, needle)
 
+    async def _settle_kilo_row(self, app, h):
+        """Wait until the kilo group's async model-list load has settled before Enter."""
+        await h.wait_for(
+            lambda: any(
+                r.startswith("▾ Kilo:") and "loading" not in r
+                or r.startswith("▸ Kilo:")
+                for r in h.labels("rows")
+            ),
+            "kilo group renders",
+            secs=30,
+        )
+
     async def _drive_add_key(self, app, pilot, h, slug, name, key):
         """The real add-key flow: harmonica row -> hidden key prompt -> Enter."""
-        await self._hl_enter(app, h, f"{name}:")          # expand the provider group
+        await self._settle_kilo_row(app, h)               # kilo loads asynchronously
+        await expand_group(app, h, name)                  # expand the provider group (no-op if open)
+        await h.wait_for(
+            lambda: any(f"Add {name} key" in r for r in h.labels("rows")),
+            f"Add {name} key row appears",
+            secs=15,
+        )
         await self._hl_enter(app, h, f"Add {name} key")
         from textual.widgets import Input
         prompt = app.query_one("#prompt", Input)
@@ -741,6 +787,18 @@ class TestDeleteKeyFlow(PilotCase):
     def _hl_enter(self, app, h, needle):
         return hl_enter(app, h.case, h, needle)
 
+    async def _settle_kilo_row(self, app, h):
+        """Wait until the kilo group's async model-list load has settled before Enter."""
+        await h.wait_for(
+            lambda: any(
+                r.startswith("▾ Kilo:") and "loading" not in r
+                or r.startswith("▸ Kilo:")
+                for r in h.labels("rows")
+            ),
+            "kilo group renders",
+            secs=30,
+        )
+
     def _managed_secondary(self, slug, label):
         """A secondary the WIZARD created (ownership manifest), not a foreign file."""
         spec = importlib.util.spec_from_file_location(
@@ -754,7 +812,13 @@ class TestDeleteKeyFlow(PilotCase):
         return {p.name: p.read_text() for p in sorted(self.keys.iterdir())}
 
     async def _activate_delete(self, app, pilot, h, slug, name):
-        await self._hl_enter(app, h, f"{name}:")          # expand the provider group
+        """Expand the provider group, then activate its Delete saved key row."""
+        await expand_group(app, h, name)              # expand if collapsed (no-op if open)
+        await h.wait_for(
+            lambda: any("🗑 Delete saved key" in r for r in h.labels("rows")),
+            "delete row appears",
+            secs=15,
+        )
         await self._hl_enter(app, h, "🗑 Delete saved key")
 
     def test_delete_row_only_for_providers_with_a_saved_key(self):
@@ -762,10 +826,14 @@ class TestDeleteKeyFlow(PilotCase):
         (self.keys / "kilo").chmod(0o600)
 
         async def scenario(app, pilot, h):
-            await self._hl_enter(app, h, "Kilo:")          # expand kilo
-            h.case.assertIn("🗑 Delete saved key", h.labels("rows"))
-            await self._hl_enter(app, h, "Groq:")          # expand groq
-            h.case.assertNotIn("🗑 Delete saved key", h.labels("rows"))
+            await self._settle_kilo_row(app, h)
+            await expand_group(app, h, "Kilo")          # expand kilo
+            # substring over the JOINED labels: rendered child rows carry a 4-space indent,
+            # and `in` on a LIST is equality, not substring (the assertIn on the raw list
+            # failed while the row was visibly present — measured 2026-12-23).
+            h.case.assertIn("🗑 Delete saved key", "\n".join(h.labels("rows")))
+            await expand_group(app, h, "Groq")          # expand groq (no delete row)
+            h.case.assertNotIn("🗑 Delete saved key", "\n".join(h.labels("rows")))
 
         self.run_picker(scenario, start="api_keys")
 
@@ -775,24 +843,27 @@ class TestDeleteKeyFlow(PilotCase):
         before = self._snapshot()
 
         async def scenario(app, pilot, h):
+            await self._settle_kilo_row(app, h)
             await self._activate_delete(app, pilot, h, "kilo", "Kilo")
             await h.wait_panel("reversible")             # question carries the warning
             await h.press("escape")
             h.case.assertIsNone(h.panel())
             h.case.assertEqual(self._snapshot(), before)
+            await self._settle_kilo_row(app, h)
             await self._activate_delete(app, pilot, h, "kilo", "Kilo")
             await h.wait_panel("reversible")
             await h.press("enter")                       # Delete
             await h.wait_panel("reversible")             # second confirm
             await h.press("escape")
             h.case.assertEqual(self._snapshot(), before)
+            await self._settle_kilo_row(app, h)
             await self._activate_delete(app, pilot, h, "kilo", "Kilo")
             await h.wait_panel("reversible")
             await h.press("enter")
             await h.wait_panel("reversible")
-            await h.press("enter")                       # Delete now
+            await h.press("enter")                       # Delete now (second confirm)
             await h.wait_for(lambda: "kilo" not in self._snapshot(), "primary deleted")
-            h.case.assertNotIn("🗑 Delete saved key", h.labels("rows"))  # row gone on re-render
+            h.case.assertNotIn("🗑 Delete saved key", "\n".join(h.labels("rows")))  # row gone on re-render
 
         self.run_picker(scenario, start="api_keys")
 
@@ -802,6 +873,7 @@ class TestDeleteKeyFlow(PilotCase):
         self._managed_secondary("kilo", "work")
 
         async def scenario(app, pilot, h):
+            await self._settle_kilo_row(app, h)
             await self._activate_delete(app, pilot, h, "kilo", "Kilo")
             await h.wait_panel("reversible")
             h.case.assertIn("kilo-work", h.panel_text())  # listed as a checkbox item
@@ -817,10 +889,12 @@ class TestDeleteKeyFlow(PilotCase):
         self._managed_secondary("kilo", "work")           # no primary: the row exists for it
 
         async def scenario(app, pilot, h):
+            await self._settle_kilo_row(app, h)
             await self._activate_delete(app, pilot, h, "kilo", "Kilo")
             await h.wait_panel("reversible")
-            await h.press("space")                        # tick kilo-work
-            await h.press("tab")                          # focus the choice list
+            await h.press("tab")                          # choices has focus on mount: move to the tick list
+            await h.press("space")                        # tick kilo-work (space toggles only on cp-pick)
+            await h.press("tab")                          # back to the choice list
             await h.press("enter")                        # Delete
             await h.wait_panel("reversible")
             await h.press("enter")                        # confirm
@@ -833,8 +907,9 @@ class TestDeleteKeyFlow(PilotCase):
         (self.keys / "kilo").chmod(0o644)                 # protected
 
         async def scenario(app, pilot, h):
-            await self._hl_enter(app, h, "Kilo:")          # expand kilo
-            h.case.assertNotIn("🗑 Delete saved key", h.labels("rows"))
+            await self._settle_kilo_row(app, h)
+            await expand_group(app, h, "Kilo")          # expand kilo (no delete row for protected)
+            h.case.assertNotIn("🗑 Delete saved key", "\n".join(h.labels("rows")))
 
         self.run_picker(scenario, start="api_keys")
 

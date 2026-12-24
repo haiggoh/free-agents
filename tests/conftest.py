@@ -18,6 +18,13 @@ green from a plain shell, on identical code (test-shell-suites-red-live, 2026-10
 suites one at a time with `env -u` covered three of them. The scrub lives here because it is the
 one step every gate route shares; the run's tests must not depend on which shell started it.
 LA_TEST_* (test-harness knobs) are kept.
+
+The launcher's CSL_* state is scrubbed for the same reason (2026-12-23): a session started with
+--resume exports CSL_RESUME_INFO/CSL_RESUME_BANNER, the picker then opens its resume ConfirmPanel
+over EVERY test screen, the panel takes focus, and the tests' Enter presses answer the resume
+question instead of driving the screen under test (12 accordion-flow tests red from a resumed
+session, green from a plain shell). Resume tests set their own values per test; the harness sets
+CSL_SELF/CSL_REMOTE_LAUNCHER per test too, so nothing depends on inheriting them.
 """
 import os
 from pathlib import Path
@@ -25,7 +32,7 @@ from pathlib import Path
 import pytest
 
 SCRUBBED_ENV = sorted(k for k in os.environ
-                      if k.startswith(("LA_", "_LA_")) and not k.startswith("LA_TEST_"))
+                      if k.startswith(("LA_", "_LA_", "CSL_")) and not k.startswith("LA_TEST_"))
 for _k in SCRUBBED_ENV:
     del os.environ[_k]
 
