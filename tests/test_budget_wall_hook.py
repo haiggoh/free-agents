@@ -736,9 +736,10 @@ def test_tmpdir_rule_survives_an_unset_tmpdir(tmp_path, monkeypatch):
     """launchd's watcher may run without TMPDIR: the per-user temp dir must still be
     recognised (measured 2026-12-06: python in an empty environment -> /tmp). The throwaway
     project must therefore live under getconf's per-user temp dir — NOT under pytest's
-    tmp_path, which under `env -i` (no TMPDIR) resolves to /tmp, a root the rule deliberately
+    tmp_path, which when TMPDIR is unset resolves to /tmp, a root the rule deliberately
     never uses ("real projects live under $HOME") — so a tmp_path project would be classified
-    a real session and get a package (measured 2026-12-22: exactly that, ship gate env -i)."""
+    a real session and get a package (measured 2026-12-22: exactly that, in a ship gate that
+    ran without an environment)."""
     if not _shutil.which("getconf"):
         import pytest
         pytest.skip("no getconf (not macOS)")
