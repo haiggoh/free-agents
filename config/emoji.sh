@@ -59,6 +59,8 @@ EMOJI_LOADING_DONE="⌛️"    # loading animation frame 2
 
 # API-key provider emojis (picker API keys screen; slug-keyed, upper-cased)
 EMOJI_PROVIDER_GEMINI="🔍"
+# T4: Google AI Studio key provider emoji.
+EMOJI_PROVIDER_GOOGLE="✨"
 EMOJI_PROVIDER_GROQ="⚡"
 EMOJI_PROVIDER_OPENROUTER="🔀"
 EMOJI_PROVIDER_CLOUDFLARE="☁️"

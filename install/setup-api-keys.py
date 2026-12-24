@@ -47,6 +47,13 @@ PROVIDERS = (
     Provider("gemini", "Google Gemini", "https://aistudio.google.com/apikey",
              "Sign in, choose Create API key, and select a project with free-tier access.",
              ("gemini",), "session available"),
+    # T4 (infobox only — no in-repo OAuth mechanism): Google AI Studio free tier. Its infobox
+    # text lives in PROVIDER_INFOS["google"]; the limits renderer honestly reports "unknown" for
+    # providers without a provider-limits.json entry rather than inventing a quota.
+    Provider("google", "Google AI Studio", "https://aistudio.google.com/apikey",
+             "Sign in to Google AI Studio, choose Get API key, and create a key in a project "
+             "with free-tier access.",
+             ("google",), "session available"),
     Provider("groq", "Groq", "https://console.groq.com/keys",
              "Create an account, then Create API Key. Name it Local Agents. Free-tier tokens-per-"
              "minute limits are per model, and some (gpt-oss-120b: 8000 TPM) are smaller than Claude "

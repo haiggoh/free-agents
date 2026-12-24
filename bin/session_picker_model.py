@@ -3790,6 +3790,14 @@ class APIKeysScreen(Screen):
     def _get_provider_status(self, slug: str, key_files: tuple) -> str:
         """Get status of a provider by checking actual key files in ~/.api_keys"""
         status = f"{ec.EMOJI_OK_STR} Saved" if provider_has_key(slug) else f"{ec.EMOJI_MISSING_STR} Missing"
+        # T5: a provider whose only credentials are legacy (pre-PAT) files is in a keyless-boot
+        # state — mark it with "!" and it offers no Delete row (provider_deletable_files
+        # excludes legacy files, so nothing is offered for deletion).
+        if not provider_has_key(slug):
+            prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+            if prov is not None and any(
+                    (api_keys_dir() / f).exists() for f in prov.legacy_files):
+                status += " !"
         warning = self.ACCOUNT_WARNINGS.get(slug)
         if warning:
             status = f"{status}  {warning}"

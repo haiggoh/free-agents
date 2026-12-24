@@ -142,6 +142,28 @@ class APIKeysDesignTests(unittest.TestCase):
         # Note: This is approximate since we use first letter
         self.assertNotIn("a", keys, "Generic 'Add API key' action should be removed")
 
+    def test_kilo_legacy_only_shows_keyless_boot_flag(self):
+        """T5: a provider whose only credentials are legacy (pre-PAT) files is in a
+        keyless-boot state: its group label carries the "!" flag and it offers no Delete row."""
+        import os, tempfile
+        from pathlib import Path
+        keys = Path(tempfile.mkdtemp()) / "api_keys"
+        keys.mkdir(mode=0o700)
+        os.environ["LA_API_KEYS_DIR"] = str(keys)
+        self.addCleanup(os.environ.pop, "LA_API_KEYS_DIR", None)
+        self.addCleanup(lambda p=keys: [c.unlink() for c in p.iterdir()] or p.rmdir())
+        # no legacy file present yet: clean missing
+        api_keys = m.APIKeysScreen(self.settings)
+        kilo = next(g for g in api_keys.groups() if g.id == "kilo")
+        self.assertNotIn("!", kilo.label)
+        # Plant only the legacy file (no current "kilo" key): keyless boot.
+        (keys / "kilo-legacy-api-key").write_text("legacy-pat\n")
+        api_keys = m.APIKeysScreen(self.settings)
+        kilo = next(g for g in api_keys.groups() if g.id == "kilo")
+        self.assertIn("!", kilo.label, "legacy-only kilo must carry the keyless-boot ! flag")
+        self.assertNotIn("🗑 Delete saved key", "\n".join(i.id for i in kilo.items),
+                         "keyless-boot provider offers no delete row")
+
 
 class TemperatureIndependenceTests(unittest.TestCase):
     """Tests for independent temperature settings per lane."""
@@ -491,7 +513,7 @@ class TestStoreMutation:
         assert all(p.legacy_files == () for slug, p in by_slug.items() if slug != "kilo")
 
 
-# --- Add-key overwrite/additional flow (plan 2026-12-21-api-keys-harmonica-ux, T2) ---
+# --- Add-key overwrite/additional flow (plan 2026-21-api-keys-harmonica-ux, T2) ---
 
 async def hl_enter(app, case, h, needle):
     """The merged-era navigation idiom for this screen: SET the rows highlight to the
