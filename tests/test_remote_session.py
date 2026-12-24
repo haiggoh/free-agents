@@ -1302,7 +1302,9 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertEqual(link.resolve(), (self.root / 'bin/la_proxy_hooks.py').resolve())
         # Thinking IS disabled by default for Nemotron (thinking='false').
         # Effort no longer flips thinking on; only -thinking suffix does.
-        self.assertEqual(text.count('        enable_thinking: false\n'), self.spoof_id_count)
+        # Count only in the primary block — fallbacks carry their own per-model params.
+        self.assertEqual(self._primary(text).count('        enable_thinking: false\n'),
+                         self.spoof_id_count)
 
         result = write({'LA_REMOTE_PROXY_HOOKS': '0'})
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1341,7 +1343,8 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertEqual(self._primary(text).count('        enable_thinking: true\n'), self.spoof_id_count)
         self.assertNotIn('reasoning_effort', self._primary(text))
         text = write('nvidia', ultra, '')
-        self.assertEqual(text.count('        enable_thinking: false\n'), self.spoof_id_count)
+        self.assertEqual(self._primary(text).count('        enable_thinking: false\n'),
+                         self.spoof_id_count)
 
         # NO per-deployment max_tokens, at any effort. 0.21.5 wrote one per effort level
         # (65536/131072/262144); it never reached the provider, because Claude Code sends
