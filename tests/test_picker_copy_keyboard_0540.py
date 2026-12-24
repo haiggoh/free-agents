@@ -33,7 +33,6 @@ try:
 except ImportError:
     textual = None
 
-pytestmark = pytest.mark.load_sensitive
 
 
 @unittest.skipUnless(textual is not None, "picker venv missing: run under the picker venv python")
@@ -69,6 +68,8 @@ class CopyKeyboardTests(PilotCase):
         app.notify = spy
         return orig
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_cmd_c_without_selection_copies_highlighted_row(self):
         async def scenario(app, pilot, h):
             await h.settle(secs=1.5)
@@ -94,6 +95,8 @@ class CopyKeyboardTests(PilotCase):
 
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_cmd_c_with_selection_copies_selection(self):
         async def scenario(app, pilot, h):
             await h.settle(secs=1.5)
@@ -106,6 +109,8 @@ class CopyKeyboardTests(PilotCase):
 
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_copy_indicator_singular(self):
         async def scenario(app, pilot, h):
             await h.settle(secs=1.5)
@@ -119,6 +124,8 @@ class CopyKeyboardTests(PilotCase):
 
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_copy_failure_is_not_reported_as_copied(self):
         async def scenario(app, pilot, h):
             await h.settle(secs=1.5)
@@ -146,6 +153,8 @@ class CopyKeyboardTests(PilotCase):
 
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_select_in_about_screen_copies_once_and_keeps_selection(self):
         async def scenario(app, pilot, h):
             await h.settle(secs=1.5)
@@ -172,6 +181,8 @@ class CopyKeyboardTests(PilotCase):
 
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_plain_click_does_not_copy(self):
         async def scenario(app, pilot, h):
             await h.settle(secs=1.5)
@@ -183,6 +194,8 @@ class CopyKeyboardTests(PilotCase):
 
 
 class IndicatorSourceScanTests(unittest.TestCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_every_copy_path_uses_one_indicator(self):
         src = (ROOT / "bin/session_picker.py").read_text(encoding="utf-8")
         # no path keeps its own notify with copy text — only _show_copied/_show_copy_failed
@@ -202,6 +215,8 @@ class IndicatorSourceScanTests(unittest.TestCase):
 
 
 class FooterHintTests(unittest.TestCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_help_does_not_claim_cmd_c_on_apple_terminal(self):
         import os as _os
         old = _os.environ.get("TERM_PROGRAM"), _os.environ.get("TERM")

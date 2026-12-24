@@ -22,7 +22,6 @@ import session_menu_state as sms  # noqa: E402
 import pytest  # noqa: E402
 from picker_harness import PilotCase, ROOT  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 V9_FILE = {"schema_version": 9, "memguard": {"registry_auto_sync": True}}
 
@@ -32,6 +31,8 @@ def _cfg():
 
 
 class RegistryMigration(unittest.TestCase):
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_v9_file_migrates_without_loss(self):
         cfg = _cfg()
         (cfg / sms.PREFS_NAME).write_text(json.dumps(V9_FILE))
@@ -44,6 +45,8 @@ class RegistryMigration(unittest.TestCase):
         self.assertEqual(doc.get("local_registry", {}).get("auto_sync"), True)
         self.assertNotIn("registry_auto_sync", doc.get("memguard", {}), "the stale key is dropped")
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_both_keys_explicit_local_registry_wins(self):
         # R19: a file carrying BOTH keys — the explicit local_registry wins; the stale
         # memguard key is dropped on save.
@@ -60,6 +63,8 @@ class RegistryMigration(unittest.TestCase):
         self.assertIs(doc["local_registry"]["auto_sync"], False)
         self.assertNotIn("registry_auto_sync", doc.get("memguard", {}))
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_explicit_false_round_trips(self):
         # M4 minor: an explicit False must persist as False (not fall back to default/absent)
         cfg = _cfg()
@@ -70,6 +75,8 @@ class RegistryMigration(unittest.TestCase):
         doc = json.loads((cfg / sms.PREFS_NAME).read_text())
         self.assertIs(doc["local_registry"]["auto_sync"], False, doc)
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_export_reads_new_key(self):
         cfg = _cfg()
         st = sms.load(cfg)
@@ -79,6 +86,8 @@ class RegistryMigration(unittest.TestCase):
         st.local_registry["auto_sync"] = False
         self.assertEqual(sms.memguard_env(st).get("LA_REGISTRY_AUTO_SYNC"), "0")
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_memguard_save_never_carries_it(self):
         cfg = _cfg()
         sms.save_local_registry(cfg, {"auto_sync": True})
@@ -87,6 +96,8 @@ class RegistryMigration(unittest.TestCase):
         self.assertNotIn("registry_auto_sync", doc.get("memguard", {}),
                          "a memguard save must never resurrect the old key")
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_schema10_file_rejected_or_tolerated_by_v9_reader(self):
         # Review Focus 5: what does the 0.54.0 reader do with a schema-10 file? Run the
         # v0.54.0 _read from git and RECORD the behavior (no silent data loss allowed).
@@ -121,6 +132,8 @@ class LocalRowPilot(PilotCase):
         super().setUp()
         self.addCleanup(_use_cfg(self))
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_local_row_toggle_round_trip(self):
         async def s(app, pilot, h):
             await h.press("l")

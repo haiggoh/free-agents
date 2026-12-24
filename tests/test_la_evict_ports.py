@@ -18,13 +18,14 @@ import pytest
 
 # spawns real processes / guards real ports; flaked under shared-box load in gate runs
 # (2026-11-12) — the gate deselects load_sensitive via -m 'not load_sensitive'
-pytestmark = pytest.mark.load_sensitive
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITE = ROOT / "tests" / "test_la_evict.sh"
 
 
 class LaEvictPortSafetyTests(unittest.TestCase):
+    # load_sensitive: spawns the shell suite + lock-racing subprocesses
+    @pytest.mark.load_sensitive
     def test_concurrent_runs_serialize_via_the_lock(self):
         # 0.49.8 fix: the base scan bound-then-closed its probe sockets, so a parallel run
         # or an external listener could steal a port before the servers bound. The fix is a

@@ -23,7 +23,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from picker_harness import ROOT, PilotCase  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 
 def _action_option(h, key):
@@ -52,6 +51,8 @@ def _glyph_span_style(prompt, glyph):
 
 
 class DisplayStrings(PilotCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_temperature_and_effort_read_not_set(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -74,6 +75,8 @@ class DisplayStrings(PilotCase):
             self.assertNotIn("Provider default", eff, eff)
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_thinking_reads_plain_on(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -102,6 +105,8 @@ class DisplayStrings(PilotCase):
 
 
 class ClassifierRow(PilotCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_glyphs_wrap_everything_after_the_first_colon(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -122,6 +127,8 @@ class ClassifierRow(PilotCase):
 
 
 class GlyphStyling(PilotCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_glyphs_plain_by_default_light_blue_on_hover_no_background(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -156,6 +163,8 @@ class HueBalance(PilotCase):
         for name in ("local-theme.json", "remote-theme.json"):
             shutil.copy(ROOT / "config" / name, self.themes / name)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_hue_value_shifted_one_space_right_to_balance_the_degree(self):
         async def s(app, pilot, h):
             self.seed()
@@ -183,6 +192,8 @@ class LaneAccentRow(PilotCase):
         for name in ("local-theme.json", "remote-theme.json"):
             shutil.copy(ROOT / "config" / name, self.themes / name)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_only_the_colour_name_sits_between_the_glyphs(self):
         async def s(app, pilot, h):
             self.seed()

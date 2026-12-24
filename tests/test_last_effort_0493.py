@@ -28,7 +28,6 @@ import pytest
 # reds on 2026-12-17/18, all green serially, box quiet). COVERAGE NOTE: the gate runs
 # -m 'not load_sensitive', so these tests do NOT run at ship time - run them serially
 # before touching roster/launcher code.
-pytestmark = pytest.mark.load_sensitive
 class _Harness(RemoteSessionTests):
     __test__ = False  # pytest: do not collect the inherited parent tests, only mine below
 
@@ -40,12 +39,16 @@ class LastEffortFileTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(ROOT / "bin/last-effort.py"), *args],
                               env=env, capture_output=True, text=True)
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_help_exits_zero_and_documents_env(self):
         r = self.run_tool("--help")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("LA_LAST_EFFORT_FILE", r.stdout)
         self.assertIn("get", r.stdout)
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_set_get_roundtrip_and_invalid_level_fails_loudly(self):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "s.json"
@@ -57,6 +60,8 @@ class LastEffortFileTests(unittest.TestCase):
             r = self.run_tool("set", "a1", "bogus", env_extra=env)
             self.assertNotEqual(r.returncode, 0, "an invalid level must abort, not fall through")
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_corrupt_state_fails_open(self):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "s.json"
@@ -96,6 +101,8 @@ class EffortDefaultLaunchTests(_Harness):
             f.write_text(json.dumps(data))
         return f
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_dry_run_uses_stored_effort_when_flag_omitted(self):
         sf = self.state_file({"nvidia-mistral-large4": "max"})
         r = self.run_env("--dry-run", "nvidia-mistral-large4",
@@ -104,6 +111,8 @@ class EffortDefaultLaunchTests(_Harness):
         self.assertIn("effort         : max", r.stdout,
                       "omitted --effort must resolve to the stored last-launch effort")
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_explicit_flag_wins_over_stored(self):
         sf = self.state_file({"nvidia-mistral-large4": "max"})
         r = self.run_env("--dry-run", "nvidia-mistral-large4", "--effort", "high",
@@ -111,6 +120,8 @@ class EffortDefaultLaunchTests(_Harness):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("effort         : high", r.stdout)
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_no_state_means_provider_default(self):
         # planted negative: without the store the old behaviour (provider default) must show,
         # proving the dry-run tests above are driven by the state file, not a hardcoded copy
@@ -120,6 +131,8 @@ class EffortDefaultLaunchTests(_Harness):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("effort         : <provider default>", r.stdout)
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_real_launch_records_effort_and_next_dry_run_uses_it(self):
         sf = self.state_file()  # empty
         extra = {"LA_LAST_EFFORT_FILE": str(sf)}

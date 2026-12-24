@@ -16,7 +16,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from picker_harness import ROOT, PilotCase, REMOTE_INV  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 INV = ("nvidia-big\tnvidia\tNVIDIA Big\tunknown\t0\t1\t0\tnvidia/big-1m\n"
        "mistral-c\tmistral\tMistral C\tunknown\t0\t1\t0\tmistral/c-256k\n")
@@ -56,6 +55,8 @@ class _Case(PilotCase):
 
 
 class LimitsInfoboxTests(_Case):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_limits_lines_unit(self):
         lines = self.m.limits_lines("nvidia", "nvidia/big-1m", None)
         self.assertIn("Requests/min: 40", lines)
@@ -69,6 +70,8 @@ class LimitsInfoboxTests(_Case):
         self.assertIn("no — context 262,144 ≤ 256k", small)
         self.assertEqual(self.m.limits_lines("nope"), ["Limits: unknown (no entry in provider-limits.json)"])
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_remote_infobox_shows_limits(self):
         async def s(app, pilot, h):
             await h.press("c")                    # expand the model list

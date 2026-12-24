@@ -38,7 +38,6 @@ try:
 except ImportError:
     textual = None
 
-pytestmark = pytest.mark.load_sensitive
 
 
 def stub_agents():
@@ -56,6 +55,8 @@ def parse_policy(policy: str):
 
 
 class SharedCounting(unittest.TestCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_counts_match_subheadline_same_inventory(self):
         s = m.Settings()
         agents = stub_agents()
@@ -74,6 +75,8 @@ class SharedCounting(unittest.TestCase):
         # the broken row is hidden
         self.assertEqual((vis, hidden), (5, 1))
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_parity_with_partially_loaded_catalog(self):
         s = m.Settings()
         agents = stub_agents()
@@ -130,6 +133,8 @@ class AboutParityPilot(PilotCase):
         else:
             os.environ["LA_EAGER_CATALOGS"] = self._saved_eager
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_about_stats_equal_remote_subheadline(self):
         async def scenario(app, pilot, h):
             # About first: stats gather waits for the roster, then lands

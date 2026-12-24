@@ -15,7 +15,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from picker_harness import ROOT, PilotCase, REMOTE_INV  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 # 8-column inventory rows (broken flag + model id): a <=256k model and a >256k one.
 INV = ("nvidia-big\tnvidia\tNVIDIA Big\tunknown\t0\t1\t0\tnvidia/big-1m\n"
@@ -70,6 +69,8 @@ class _Case(PilotCase):
 
 
 class LargeContextFilterTests(_Case):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_filter_on_by_default_hides_256k_row(self):
         async def s(app, pilot, h):
             await h.press("c")                    # expand the model list
@@ -81,6 +82,8 @@ class LargeContextFilterTests(_Case):
                             f"1M row must be present: {rows}")
         self.run_picker(s, start="remote")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_migrated_v10_file_also_defaults_on(self):
         # a v10 file (no remote_filters section) migrates to large_context_only=True
         cfg = Path(self.env["FREE_AGENTS_CONFIG_DIR"])
@@ -92,6 +95,8 @@ class LargeContextFilterTests(_Case):
             self.assertFalse(any("Groq Small" in r for r in rows), rows)
         self.run_picker(s, start="remote")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_toggle_off_shows_it_and_persists(self):
         # key binding is proven in the TUI; the rendered-row proof runs through the SAME
         # functions the screen renders with (load_remote_agents -> visible_agents)

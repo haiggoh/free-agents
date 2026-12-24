@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.load_sensitive  # spawns real pipx/python subprocesses
 
 REPO = Path(__file__).resolve().parents[1]
 CLI = REPO / "install" / "manage-backend.py"
@@ -52,6 +51,8 @@ class LitellmPipxReportTest(unittest.TestCase):
         return subprocess.run([sys.executable, str(CLI), "--backend", "litellm", *extra, "health"],
                               capture_output=True, text=True, env=self.env)
 
+    # load_sensitive: spawns real pipx/python subprocesses
+    @pytest.mark.load_sensitive
     def test_pipx_install_is_reported_with_its_owner_and_version(self):
         rows = json.loads(self.health("--json").stdout)
         pipx = [r for r in rows if r.get("owner") == "pipx"]
@@ -59,6 +60,8 @@ class LitellmPipxReportTest(unittest.TestCase):
         self.assertEqual(pipx[0]["version"], "1.82.0")
         self.assertEqual(pipx[0]["state"], "complete")
 
+    # load_sensitive: spawns real pipx/python subprocesses
+    @pytest.mark.load_sensitive
     def test_manager_venvs_are_leftovers_to_remove_not_repair(self):
         out = self.health().stdout
         self.assertIn("maintained by pipx", out)
@@ -66,6 +69,8 @@ class LitellmPipxReportTest(unittest.TestCase):
         self.assertIn("remove 1.102.1", out)
         self.assertNotIn("repair 1.102.1", out)
 
+    # load_sensitive: spawns real pipx/python subprocesses
+    @pytest.mark.load_sensitive
     def test_a_leftover_does_not_fail_health(self):
         self.assertEqual(self.health().returncode, 0)
 

@@ -25,7 +25,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "install"))
 from managers import durability  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive  # builds REAL venvs in temp dirs (slow under load)
 
 MM = "%d.%d" % sys.version_info[:2]
 EXE = f"python{MM}"
@@ -96,6 +95,8 @@ class DurabilityTest(unittest.TestCase):
         self.env.stop()
         self.tmp.cleanup()
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_the_fragile_shape_dies_on_a_patch_upgrade(self):
         # The instrument check: WITHOUT normalisation the fixture reproduces the 0.16.1 death.
         keg_based_venv(self.venv, self.brew, "3.0.1")
@@ -104,6 +105,8 @@ class DurabilityTest(unittest.TestCase):
         self.brew.uninstall("3.0.1")
         self.assertFalse(runs(self.venv))
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_a_normalized_venv_survives_the_same_upgrade(self):
         keg_based_venv(self.venv, self.brew, "3.0.1")
         self.assertEqual(durability.venv_durability(self.venv), "pinned-keg")
@@ -114,6 +117,8 @@ class DurabilityTest(unittest.TestCase):
         self.brew.uninstall("3.0.1")
         self.assertTrue(runs(self.venv), "a normalized venv must survive a patch upgrade")
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_an_already_durable_venv_is_left_byte_identical(self):
         keg_based_venv(self.venv, self.brew, "3.0.1")
         durability.normalize_venv_base(self.venv)
@@ -121,6 +126,8 @@ class DurabilityTest(unittest.TestCase):
         self.assertEqual(durability.normalize_venv_base(self.venv), "durable")
         self.assertEqual((self.venv / "pyvenv.cfg").read_bytes(), before)
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_a_normalisation_that_would_not_run_is_rolled_back(self):
         keg_based_venv(self.venv, self.brew, "3.0.1")
         before = (self.venv / "pyvenv.cfg").read_bytes()
@@ -131,6 +138,8 @@ class DurabilityTest(unittest.TestCase):
         self.assertEqual((self.venv / "pyvenv.cfg").read_bytes(), before)
         self.assertTrue(runs(self.venv), "the rollback restored a working venv")
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_durable_python_maps_a_keg_or_bin_path_to_opt(self):
         keg_exe = self.brew.framework_bin("3.0.1") / EXE
         self.assertEqual(durability.durable_python(keg_exe), self.brew.opt / "bin" / EXE)
@@ -138,10 +147,14 @@ class DurabilityTest(unittest.TestCase):
         (self.brew.root / "bin" / EXE).symlink_to(keg_exe)
         self.assertEqual(durability.durable_python(self.brew.root / "bin" / EXE), self.brew.opt / "bin" / EXE)
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_a_non_homebrew_python_passes_through(self):
         other = Path("/usr/bin/python3")
         self.assertEqual(durability.durable_python(other), other)
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_choose_python_returns_the_patch_stable_spelling(self):
         import managers.rapid_mlx  # noqa: F401
         from managers import get_manager
@@ -149,6 +162,8 @@ class DurabilityTest(unittest.TestCase):
         chosen = get_manager("rapid-mlx")(home=Path(self.tmp.name)).choose_python(str(keg_exe))
         self.assertEqual(chosen, self.brew.opt / "bin" / EXE)
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_cli_has_help_and_rejects_unknown_flags(self):
         script = Path(durability.__file__)
         ok = subprocess.run([sys.executable, str(script), "--help"], capture_output=True, text=True)

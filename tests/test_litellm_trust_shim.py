@@ -24,7 +24,6 @@ import unittest
 
 import pytest
 
-pytestmark = pytest.mark.load_sensitive  # spawns real python subprocesses
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 SHIM_DIR = REPO / "install" / "hf-ipv4"
@@ -63,6 +62,8 @@ class TrustShimContract(unittest.TestCase):
                               capture_output=True, text=True, env=env, timeout=60)
         return proc.stdout.strip()
 
+    # load_sensitive: spawns real python subprocesses
+    @pytest.mark.load_sensitive
     def test_shim_exists_and_injects_truststore(self):
         """The fix is worthless if the shim itself stopped calling truststore."""
         self.assertTrue(SHIM_FILE.is_file(), f"missing trust shim: {SHIM_FILE}")
@@ -70,6 +71,8 @@ class TrustShimContract(unittest.TestCase):
         self.assertIn("truststore", text)
         self.assertIn("inject_into_ssl", text)
 
+    # load_sensitive: spawns real python subprocesses
+    @pytest.mark.load_sensitive
     def test_dash_E_defeats_pythonpath(self):
         """CAPTURES THE BUG. With -E the shim is NOT loaded, however set PYTHONPATH is.
 
@@ -83,6 +86,8 @@ class TrustShimContract(unittest.TestCase):
             loaded, str(SHIM_FILE),
             "-E unexpectedly honoured PYTHONPATH; the wrapper's rationale needs rechecking")
 
+    # load_sensitive: spawns real python subprocesses
+    @pytest.mark.load_sensitive
     def test_without_dash_E_the_repo_shim_loads(self):
         """THE FIX'S PREMISE: the same interpreter, minus -E, does load our shim."""
         env = dict(os.environ, PYTHONPATH=str(SHIM_DIR))
@@ -90,6 +95,8 @@ class TrustShimContract(unittest.TestCase):
         self.assertEqual(loaded, str(SHIM_FILE),
                          "the repo shim did not load even without -E")
 
+    # load_sensitive: spawns real python subprocesses
+    @pytest.mark.load_sensitive
     def test_truststore_importable_in_the_litellm_venv(self):
         """A shim that loads but cannot import truststore silently does nothing:
         the shim swallows ImportError by design, so this must be asserted separately."""
@@ -98,6 +105,8 @@ class TrustShimContract(unittest.TestCase):
         self.assertEqual(proc.returncode, 0,
                          f"truststore missing from the litellm venv: {proc.stderr[:200]}")
 
+    # load_sensitive: spawns real python subprocesses
+    @pytest.mark.load_sensitive
     def test_wrapper_exists_and_supports_help(self):
         """Every script we ship answers --help, and --help must NOT start a server."""
         self.assertTrue(WRAPPER.is_file(), f"missing wrapper: {WRAPPER}")
@@ -109,6 +118,8 @@ class TrustShimContract(unittest.TestCase):
         # on stdout and a clean exit is the evidence that it parsed instead of ran.
         self.assertNotIn("Uvicorn running", proc.stdout)
 
+    # load_sensitive: spawns real python subprocesses
+    @pytest.mark.load_sensitive
     def test_wrapper_loads_the_shim_under_the_litellm_interpreter(self):
         """THE ACTUAL CONTRACT: the process that will import litellm.run_server reports
         the REPO shim as its loaded sitecustomize. This is the assertion the spec asks
@@ -123,6 +134,8 @@ class TrustShimContract(unittest.TestCase):
         self.assertIn("truststore=injected", proc.stdout,
                       f"truststore was not injected into ssl; reported: {proc.stdout[:300]}")
 
+    # load_sensitive: spawns real python subprocesses
+    @pytest.mark.load_sensitive
     def test_launcher_no_longer_relies_on_the_bare_console_script(self):
         """remote-session.sh must start the proxy through the wrapper, not `litellm`,
         or the -E path silently returns."""

@@ -14,7 +14,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from picker_harness import PilotCase  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 
 
@@ -99,6 +98,8 @@ class ToggleKnob(PilotCase):
             await h.expand_settings()
         return go
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_binary_rows_draw_a_knob_not_glyphs(self):
         async def s(app, pilot, h):
             await self._open()(h)
@@ -118,6 +119,8 @@ class ToggleKnob(PilotCase):
             self.assertIn("❮", _row(h, "e")[1])
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_toggle_slides_through_intermediate_frames(self):
         async def s(app, pilot, h):
             await self._open()(h)
@@ -141,6 +144,8 @@ class ToggleKnob(PilotCase):
         self.run_picker(s, start="local")
 
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_table_is_well_formed(self):
         """The frame table (user 2026-11-08) is the single source: 1/60 s ticks (Textual's
         MAX_FPS cap, on the 60 and 120 Hz grids), ends on the far end in the NEW state, keeps
@@ -192,6 +197,8 @@ class ToggleKnob(PilotCase):
             out += [(start + d * m_, self.sp._knob_shows_filled(state, on), size, colour)] * ticks
         return out + [((END if on else 0), on, "full", None)]
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_sequence_plays_every_table_row(self):
         """Timer replaced by a recorder: each tick advances exactly one tick of the table, in
         both directions, and every table row is shown for exactly its tick count."""
@@ -216,6 +223,8 @@ class ToggleKnob(PilotCase):
             self.assertEqual(flashed, [ec.KNOB_ON], t.spans)
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_live_frames_follow_the_table(self):
         """Real timers, frames recorded from INSIDE the render: the drawn sequence (consecutive
         duplicates merged) is exactly the table's, so no row is skipped or reordered."""

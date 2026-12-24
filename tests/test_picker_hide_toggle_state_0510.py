@@ -12,7 +12,6 @@ import pytest
 
 # PTY + pbcopy; the xdist worker crashed on this file under shared-box load (2026-11-12) —
 # the gate deselects load_sensitive via -m 'not load_sensitive'
-pytestmark = pytest.mark.load_sensitive
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from picker_harness import PTYCase, PilotCase  # noqa: E402
@@ -23,6 +22,8 @@ class HideToggleState(PilotCase):
         await h.press("k")
         await h.wait_screen("APIKeysScreen")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_toggle_label_reveals_state_and_save_is_confirmed(self):
         async def s(app, pilot, h):
             notes = []
@@ -44,6 +45,8 @@ class HideToggleState(PilotCase):
                             f"no save-confirmation notification, got {notes}")
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_toggle_back_restores_shown_state(self):
         async def s(app, pilot, h):
             await self._open_keys(h)
@@ -64,6 +67,8 @@ class HideSemantics(PilotCase):
     from the MODEL SELECTION lists — it must never hide the provider from the api setup
     screen itself (the provider row and its Open/Add/Show actions stay)."""
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_hide_keeps_provider_in_api_setup_but_removes_it_from_model_lists(self):
         async def s(app, pilot, h):
             await h.press("k")
@@ -112,6 +117,8 @@ class BackendChooserOrder(PilotCase):
     menu options, and the selection marker says "selected", never "current" (the menu is about
     which backend to modify, not which is in use)."""
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_chooser_first_and_marker_says_selected(self):
         async def s(app, pilot, h):
             await h.press("v")
@@ -128,6 +135,8 @@ class BackendChooserOrder(PilotCase):
             self.assertNotIn("← current", text)
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_exactly_two_blank_rows_then_menu_items_not_pinned_to_bottom(self):
         async def s(app, pilot, h):
             await h.press("v")
@@ -149,6 +158,8 @@ class RightClickCopy(PilotCase):
     """0.51.0 item E: right-click (mouse button 3) on a row copies that row's text; Cmd+C
     (super+c) stays bound to copy the terminal selection. A plain left click must NOT copy."""
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_right_click_copies_hovered_row_but_left_click_does_not(self):
         async def s(app, pilot, h):
             from textual.events import MouseUp
@@ -173,6 +184,8 @@ class RightClickCopy(PilotCase):
             self.assertEqual(len(copied), 1, f"left click must not copy: {copied}")
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_cmd_c_stays_bound_to_copy_selection(self):
         async def s(app, pilot, h):
             keys = [b.key for b in app.BINDINGS]
@@ -193,6 +206,8 @@ class RemoteBackAboveList(PilotCase):
         await h.wait_for(lambda: bool(h.labels("rows")), "rows loaded")
         await h.pilot.pause(0.3)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_back_renders_above_the_model_list_and_stays_visible(self):
         async def s(app, pilot, h):
             await self._open_remote_list(h)
@@ -208,6 +223,8 @@ class RemoteBackAboveList(PilotCase):
                              "one less empty line before the first provider (margin_top)")
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_b_key_returns_home(self):
         async def s(app, pilot, h):
             await h.press("r")
@@ -237,6 +254,8 @@ class CloudProbeVerdictSurfaced(unittest.TestCase):
         with mock.patch("subprocess.run", return_value=fake):
             scr._run_probe()
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_refusal_is_flashed_and_shown_in_infobox(self):
         m, scr, flashes = self._screen()
         self._probe(scr, '{"verdict": "refused", "evidence": "this shell is a free lane (http://localhost:4141) — nothing to measure"}')
@@ -245,6 +264,8 @@ class CloudProbeVerdictSurfaced(unittest.TestCase):
                         f"refusal must be flashed visibly, got {flashes}")
         self.assertIn("refused", scr.info_text(None).lower())
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_not_eligible_flashes_verdict(self):
         m, scr, flashes = self._screen()
         self._probe(scr, '{"verdict": "not-eligible", "evidence": "safety notice in stream"}')
@@ -256,6 +277,8 @@ class LowkeyApiGroup(PilotCase):
     """0.51.0 item G: lowkey's API chooser must actually load the remote roster (a row with an
     empty model_id is keyed on its alias, not dropped) regardless of build/load ordering."""
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_api_group_filled_from_remote_inventory(self):
         async def s(app, pilot, h):
             await h.pilot.pause(2.5)
@@ -301,6 +324,8 @@ class RemoteLocalCapableFilterSort(unittest.TestCase):
             m.RemoteAgent("arctic", "nvidia", "Arctic Embed", "unknown", local_capable=True, model_id="arctic"),
         ]
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_local_capable_hidden_by_default(self):
         scr = self._screen(self._agents(), shown=False)
         for g in scr.accordion.groups:
@@ -308,6 +333,8 @@ class RemoteLocalCapableFilterSort(unittest.TestCase):
             self.assertNotIn("laguna", ids)
             self.assertNotIn("arctic", ids)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_when_shown_local_capable_sit_at_bottom_of_group(self):
         scr = self._screen(self._agents(), shown=True)
         nvidia = next(g for g in scr.accordion.groups if g.id == "nvidia")
@@ -327,6 +354,8 @@ class LowkeyUnifiedList(unittest.TestCase):
         import session_picker_model as m
         return m
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_combined_list_api_first_local_wrapper_third_level(self):
         from types import SimpleNamespace
         m = self._model()
@@ -356,6 +385,8 @@ class LowkeyUnifiedList(unittest.TestCase):
         # selecting a nested local model still resolves through _group_of
         self.assertEqual(lk.accordion._group_of("llama-4-scout"), "llama")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_single_choose_model_action_no_api_row(self):
         m = self._model()
         agents = [m.RemoteAgent("a", "nvidia", "A", "unknown", model_id="a")]
@@ -372,6 +403,8 @@ class BackgroundThreadsStopped(PilotCase):
     threads before the harness's tempdir cleanup — that join is what prevents the Errno 66
     rmtree race. Mutation guard: without the stop_background() call, _bg_stop is never set."""
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_bg_threads_stopped_and_joined_after_run(self):
         async def s(app, pilot, h):
             pass
@@ -386,6 +419,8 @@ class ApiKeysHomeRow(PilotCase):
     """0.53.1 (user report): in api setup, Back to Home is the row right AFTER the provider
     (harmonica) list — not pinned at the bottom pane."""
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_back_is_last_actions_pane_item_and_activates_home(self):
         # 0.54.0 (D1, user-answered): Back/Back to Home is the LAST item of the ACTIONS PANE on
         # every screen — never an accordion row. On api keys the nav-only pane renders below the
@@ -408,6 +443,8 @@ class ApiKeysHomeRow(PilotCase):
             await h.wait_screen("HomeScreen")
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_b_key_still_returns_home(self):
         async def s(app, pilot, h):
             import session_picker_model as m
@@ -425,6 +462,8 @@ class LowkeyApiSelect(unittest.TestCase):
     server, not a local model. Root cause: the selection check keyed provider:model_id while
     item ids are provider:(model_id or alias) — empty model_id never matched."""
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_selecting_api_row_sets_api_selection_and_api_launch_argv(self):
         from picker_harness import ROOT
         sys.path.insert(0, str(ROOT / "bin"))
@@ -452,6 +491,8 @@ class TruststoreInject(unittest.TestCase):
     """0.53.1: _inject_os_truststore calls truststore.inject_into_ssl when present and is
     silent when absent (old venv). The HF warm-up needs this on TLS-inspecting networks."""
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_called_when_present_silent_when_absent(self):
         import pytest
         pytest.importorskip("rich")      # session_picker (the app) needs rich/textual —
@@ -475,6 +516,8 @@ class RightClickPty(PTYCase):
     the pty, pbcopy recorder on PATH) — the 0.51.0 test invoked the handler directly, which
     cannot catch a delivery failure."""
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_right_click_on_a_row_reaches_pbcopy(self):
         stubs = Path(self.env["CSL_SELF"]).parent
         pbrec = Path(self.tmp.name) / "pbcopy.log"
@@ -504,6 +547,8 @@ class ClipboardMechanism(PilotCase):
     (pbcopy) even when PATH is stripped, as in a csl-launched child — OSC 52 alone is ignored
     by Terminal.app."""
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_copy_reaches_pbcopy_even_with_empty_path(self):
         async def s(app, pilot, h):
             import subprocess

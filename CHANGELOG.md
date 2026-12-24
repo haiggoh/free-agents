@@ -1,5 +1,48 @@
 # Changelog
 
+## [Unreleased] — gate health under load: fixed real bugs, per-test load_sensitive marks
+
+### Fixed
+
+- **Gate red on clean main (harness git hardening):** the session environment injects
+  `GIT_CONFIG_PARAMETERS='safe.bareRepository=explicit'`, so any git call that discovers a
+  bare repo via cwd/`-C` exits 128. `test_fa_pre_trust`'s scaffolding helper and the vendored
+  `lib/watch/watch-until` self-test (re-vendored from run-to-completion
+  fix/watch-until-bare-repo-safe) now opt their own scratch bare repos in with
+  `-c safe.bareRepository=all`. Both were watched RED with the fix reverted.
+- **13 catalog tests failed only under xdist:** `tests/test_zero_content_rescue.py` set
+  `LA_BROKEN_MODELS_FILE` via a module-level `os.environ.setdefault` (import time, never
+  restored) — every later test in the same pytest process inherited a pointer to a
+  nonexistent file, the broken-models filter failed open, and broken aliases showed.
+  Replaced with the sibling's scoped `setUpModule`/`patch.dict` pattern (with the stop).
+- **Dead venvs reported "incomplete" instead of "broken":** the venv mixin ran
+  `_is_complete` before `venv_health`, so a manager whose completeness marker the dead venv
+  also lacks (mlx-vlm: `bin/mlx_vlm.server`) masked the death. Broken now dominates
+  completeness (pinned by test_venv_health's dead-is-broken matrix); all 8 managers green.
+- **`test_tmpdir_rule_survives_an_unset_tmpdir` failed under `env -i`:** pytest's tmp_path
+  follows the ambient TMPDIR, so in a scrubbed environment the probe project landed in /tmp
+  — which the throwaway rule must NOT treat as per-user temp. The probe now builds under
+  `getconf DARWIN_USER_TEMP_DIR` explicitly; RED→GREEN→RED mutation-verified.
+
+### Changed
+
+- **Per-test `load_sensitive` marks repo-wide (no more module-wide `pytestmark`):** a
+  module-level mark silently deselects every test in the file — including future ones —
+  from the ship gate (`-m 'not load_sensitive'`). Hit three times on 2026-12-22 alone
+  (watch-until in run-to-completion, `test_port_queue_wait.py`,
+  `live_proxy/test_stream_timeout.py` in 0.98.0). All 49 module-wide marks are split onto
+  the evidenced tests/classes (wall-clock races, real-process spawn/PTY drivers keep the
+  mark with a dated why; logic tests, the lsof-stub-fixed parent-death test and the
+  load-robust zero-queue test run IN the gate), one mark was dropped outright
+  (test_local_action_emoji — pure in-process), and a new guard test
+  (`tests/test_no_module_wide_load_sensitive.py`) fails the gate on any future module-wide
+  mark. Gate deselect set is unchanged apart from the newly exposed tests named above.
+- `test_port_queue_wait.py`: 6 wall-clock/race tests keep the mark (freed_port flaked again
+  serially 2026-12-22, green on immediate rerun); 5 logic tests enter the gate.
+- `test_session_identity_scrub.py`: `RemoteLaunchScrubsTheIdentity` keeps its documented
+  class mark (180 s launch budget at load ~25-27); LocalLaunch, TakeoverWindow and
+  OneIdentityList enter the gate.
+
 ## [0.97.1] — 2026-12-22 — ack-on-supersede: lineage deltas acked when a successor is superseded
 
 > Renumbered four times for version races: peers shipped v0.94.0, v0.96.0, v0.96.1 and v0.97.0

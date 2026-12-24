@@ -25,7 +25,6 @@ spec = importlib.util.spec_from_file_location("fa_prefill_measure", TOOL)
 fpm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fpm)
 
-pytestmark = pytest.mark.load_sensitive  # launches real claude -p through a lane proxy (subprocess); flaked under gate load 2026-11-22
 
 CANNED_RESULT = {
     "type": "result",
@@ -80,6 +79,8 @@ class MeasureTests(unittest.TestCase):
         for k in ("ANTHROPIC_BASE_URL", "CLAUDE_CODE_SESSION_ID"):
             self.env[k] = self.env.get(k, "")
 
+    # load_sensitive: launches real claude -p through a lane proxy (subprocess); flaked under gate load 2026-11-22
+    @pytest.mark.load_sensitive
     def test_total_prefill_is_the_sum_of_usage_fields(self):
         # Fails if the tool reports a made-up total or drops a cache field: the prefill the
         # request carried is uncached + written + read, all three, straight from usage.
@@ -91,6 +92,8 @@ class MeasureTests(unittest.TestCase):
         self.assertIn("at", res)
         self.assertIn("inputs_hash", res)
 
+    # load_sensitive: launches real claude -p through a lane proxy (subprocess); flaked under gate load 2026-11-22
+    @pytest.mark.load_sensitive
     def test_levers_reach_the_launcher_as_env(self):
         # Fails if a lever only changes the cache key: the measurement must actually RUN
         # differently — mcp=none and mcp=all must set LA_REMOTE_ENABLE_MCP for the launch.
@@ -101,6 +104,8 @@ class MeasureTests(unittest.TestCase):
         env_off = (Path(self.tmp.name) / "launcher-env.txt").read_text()
         self.assertIn("LA_REMOTE_ENABLE_MCP=0", env_off)
 
+    # load_sensitive: launches real claude -p through a lane proxy (subprocess); flaked under gate load 2026-11-22
+    @pytest.mark.load_sensitive
     def test_cache_round_trip_and_staleness(self):
         # Fails if a measurement is recomputed when nothing changed, or REUSED when the
         # machine's inputs changed: the inputs hash (CLAUDE.md among them) is the cache key.
@@ -117,6 +122,8 @@ class MeasureTests(unittest.TestCase):
         fresh = fpm.measure("remote", {}, env=env2)
         self.assertNotEqual(fresh["inputs_hash"], first["inputs_hash"])
 
+    # load_sensitive: launches real claude -p through a lane proxy (subprocess); flaked under gate load 2026-11-22
+    @pytest.mark.load_sensitive
     def test_never_runs_against_a_cloud_base_url(self):
         # Fails if the tool would run inside a paid session's env: a nested bare claude
         # inherits the ambient base URL and BILLS (measured $0.19 surprise, handoff rule 8).
@@ -128,6 +135,8 @@ class MeasureTests(unittest.TestCase):
         self.assertEqual((Path(self.tmp.name) / "launcher-argv.txt").exists(), launcher_before,
                          "nothing may launch when the guard fires")
 
+    # load_sensitive: launches real claude -p through a lane proxy (subprocess); flaked under gate load 2026-11-22
+    @pytest.mark.load_sensitive
     def test_unsupported_lane_names_the_gap_instead_of_running(self):
         # Fails if an unimplemented lane silently runs the remote vehicle: the receipt must
         # never mislabel a lane.
@@ -135,6 +144,8 @@ class MeasureTests(unittest.TestCase):
             fpm.measure("local", {}, env=dict(self.env, ANTHROPIC_BASE_URL=""))
         self.assertIn("local", str(cm.exception))
 
+    # load_sensitive: launches real claude -p through a lane proxy (subprocess); flaked under gate load 2026-11-22
+    @pytest.mark.load_sensitive
     def test_launcher_failure_is_an_error_not_a_zero(self):
         # Fails if a broken launch is cached as a measurement: a failed run produces no
         # number at all.
@@ -143,6 +154,8 @@ class MeasureTests(unittest.TestCase):
             fpm.measure("remote", {}, env=dict(self.env, ANTHROPIC_BASE_URL=""))
         self.assertIsNone(fpm.cached("remote", {}, env=dict(self.env, ANTHROPIC_BASE_URL="")))
 
+    # load_sensitive: launches real claude -p through a lane proxy (subprocess); flaked under gate load 2026-11-22
+    @pytest.mark.load_sensitive
     def test_failure_reports_the_structured_verdict_first(self):
         # Fails if a failed launch reports the stderr tail instead of the verdict the
         # launcher already printed on stdout: stderr carries teardown noise (measured: a
@@ -156,6 +169,8 @@ class MeasureTests(unittest.TestCase):
         self.assertIn("quota", msg)
         self.assertNotIn("Fertig", msg, "teardown noise must not be the diagnosis")
 
+    # load_sensitive: launches real claude -p through a lane proxy (subprocess); flaked under gate load 2026-11-22
+    @pytest.mark.load_sensitive
     def test_failure_without_a_verdict_still_names_exit_and_output(self):
         # Fails if the structured-verdict path breaks the plain failure report: a launch
         # that printed nothing parseable must still raise with the exit code and the
@@ -167,6 +182,8 @@ class MeasureTests(unittest.TestCase):
         self.assertIn("exit 1", msg)
         self.assertIn("boom", msg)
 
+    # load_sensitive: launches real claude -p through a lane proxy (subprocess); flaked under gate load 2026-11-22
+    @pytest.mark.load_sensitive
     def test_cli_json_and_guard(self):
         # Fails if the CLI cannot print the measured JSON or skips the cloud guard.
         clean = dict(os.environ, **self.env)
@@ -196,6 +213,8 @@ class TimeoutCleanupTests(unittest.TestCase):
     orphaned a live LiteLLM proxy on a scratch port (measured 2026-10-25: the 08:46
     measurement run's proxy outlived its 900 s timeout and had to be killed by hand)."""
 
+    # load_sensitive: launches real claude -p through a lane proxy (subprocess); flaked under gate load 2026-11-22
+    @pytest.mark.load_sensitive
     def test_timeout_kills_the_whole_process_group(self):
         # Fails if only the launcher process is killed: the stub launcher backgrounds a
         # sleeper and traps SIGTERM itself, so a bare process kill leaves the sleeper alive.

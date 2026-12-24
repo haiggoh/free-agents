@@ -30,7 +30,6 @@ import pytest
 # reds on 2026-12-17/18, all green serially, box quiet). COVERAGE NOTE: the gate runs
 # -m 'not load_sensitive', so these tests do NOT run at ship time - run them serially
 # before touching roster/launcher code.
-pytestmark = pytest.mark.load_sensitive
 def registry_rows():
     return [(alias, provider, model_id)
             for alias, provider, model_id in ROW_RE.findall(REGISTRY_YAML.read_text())]
@@ -41,6 +40,8 @@ def broken_aliases():
 
 
 class BrokenListTests(unittest.TestCase):
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_glm_full_alias_listed_as_end_of_life(self):
         # 2026-11-02: one entry per model — the -thinking variant row is gone from the
         # registry, so only the base alias needs the broken-list entry
@@ -54,6 +55,8 @@ class BrokenListTests(unittest.TestCase):
             self.assertIn("2026-10-28T08:00:00Z", e["reason"],
                           "the EOL date from the 410 detail must be recorded")
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_every_registry_row_for_the_eol_id_is_hidden(self):
         # a row for a retired id may exist (RETIRED note, like Kimi K3) but must be hidden
         glm_full = {a for a, _, mid in registry_rows() if mid == "z-ai/glm-5.3"}
@@ -61,6 +64,8 @@ class BrokenListTests(unittest.TestCase):
         self.assertLessEqual(glm_full, broken_aliases(),
                              "a registry row for a retired id must be hidden via broken-nvidia-models.json")
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_flash_stays_visible(self):
         flash = {a for a, _, mid in registry_rows() if mid == "z-ai/glm-5.3-flash"}
         self.assertTrue(flash, "GLM 5.3 Flash rows must stay in the registry")
@@ -82,6 +87,8 @@ class CliListTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             return r.stdout
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_list_hides_glm_full_and_le_chonk_but_shows_flash(self):
         out = self.run_list()
         self.assertNotIn("nvidia-glm53-full", out,
@@ -93,12 +100,16 @@ class CliListTests(unittest.TestCase):
         self.assertNotIn("nvidia-mistral-large4", out,
                          "retired Le Chonk must be hidden by default")
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_show_broken_reveals_glm_full(self):
         out = self.run_list(args=("--show-broken", "--list"))
         self.assertIn("nvidia-glm53-full", out, "--show-broken must reveal the retired rows")
         self.assertIn("nvidia-mistral-large4", out,
                       "--show-broken must reveal Le Chonk too (retired 2026-12-18)")
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_mutation_empty_broken_list_reveals_glm_full(self):
         # planted positive for the guard: with an empty broken file the rows must reappear,
         # proving the default-hide above is caused by the file, not by a hardcoded copy

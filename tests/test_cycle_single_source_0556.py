@@ -24,7 +24,6 @@ try:
 except (ImportError, SystemExit):
     session_picker = None
 
-pytestmark = pytest.mark.load_sensitive
 
 PICKER = ROOT / "bin" / "session_picker.py"
 MODEL = ROOT / "bin" / "session_picker_model.py"
@@ -40,6 +39,8 @@ def _code_lines(path: Path):
 @unittest.skipUnless(session_picker is not None,
                      "session_picker needs the picker venv (rich/textual): run under the venv python")
 class HoverColourSingleSource(unittest.TestCase):
+    # load_sensitive: needs the picker venv (Textual app); picker-family timing
+    @pytest.mark.load_sensitive
     def test_hover_colour_has_one_definition(self):
         src = PICKER.read_text()
         self.assertNotIn("bright_blue", src,
@@ -53,6 +54,8 @@ class HoverColourSingleSource(unittest.TestCase):
         self.assertIn(f"color: {ec.CYCLE_HOVER_CSS};", session_picker.Picker.CSS,
                       "the hover rule must read the derived constant")
 
+    # load_sensitive: needs the picker venv (Textual app); picker-family timing
+    @pytest.mark.load_sensitive
     def test_glyph_literals_only_in_emoji_constants(self):
         for path in (PICKER, MODEL):
             for n, code in enumerate(_code_lines(path), 1):

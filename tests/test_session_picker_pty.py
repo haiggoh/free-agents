@@ -19,10 +19,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from picker_harness import RECORDER, ROOT, PilotCase, PTYCase, inventory_stub  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive  # drives the real picker in PTY processes
 
 
 class PickerNavigation(PilotCase):
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_home_has_quit_not_back_and_q_exits(self):
         async def s(app, pilot, h):
             acts = h.labels("actions")
@@ -36,6 +37,8 @@ class PickerNavigation(PilotCase):
             self.assertEqual(app.return_code, 0)
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_home_owned_local_has_back_no_quit_and_back_returns_home(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -47,6 +50,8 @@ class PickerNavigation(PilotCase):
             await h.wait_screen("HomeScreen")
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_direct_root_remote_has_quit_no_back_and_switch_keeps_owner(self):
         async def s(app, pilot, h):
             self.assertEqual(h.screen(), "RemoteScreen")
@@ -60,6 +65,8 @@ class PickerNavigation(PilotCase):
             self.assertFalse(any("Back to" in a for a in acts), acts)
         self.run_picker(s, start="remote")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_digits_launch_nothing_even_with_twelve_models(self):
         async def s(app, pilot, h):
             await h.press("c")
@@ -78,6 +85,8 @@ class PickerLaunch(PilotCase):
         await h.press("enter")
         await h.wait_for(lambda: self.launches(), "a recorded launch")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_launch_passes_effort_cwd_and_returns_to_same_picker(self):
         async def s(app, pilot, h):
             await self._launch_first_local(h)
@@ -90,6 +99,8 @@ class PickerLaunch(PilotCase):
             self.assertEqual(self.saved_state()["last_launched"]["local_session"], "deepseek-r1-architect")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_failed_child_still_returns_to_picker(self):
         os.environ["STUB_RC"] = "7"
         self.addCleanup(os.environ.pop, "STUB_RC", None)
@@ -100,6 +111,8 @@ class PickerLaunch(PilotCase):
             self.assertEqual(h.screen(), "LocalScreen")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_failed_launch_pauses_so_its_error_stays_readable(self):
         """User 2026-10-15 (the deepseek-v4 silent bounce): a launch that fails must NOT be painted
         over by the menu. The child's output stays on screen until Enter, like a tool's."""
@@ -115,6 +128,8 @@ class PickerLaunch(PilotCase):
         self.run_picker(s, start="local")
         self.assertTrue(any("exit 7" in p for p in prompts), f"no pause after the failed launch: {prompts}")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_successful_launch_does_not_pause(self):
         import builtins
         prompts = []
@@ -126,6 +141,8 @@ class PickerLaunch(PilotCase):
         self.run_picker(s, start="local")
         self.assertEqual(prompts, [], "a session that exits cleanly returns straight to the menu")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_remote_provider_default_omits_effort_and_is_persisted(self):
         async def s(app, pilot, h):
             await h.expand_settings()              # 0.47.2: settings rows live under the folded group
@@ -144,6 +161,8 @@ class PickerLaunch(PilotCase):
             self.assertEqual(rec["argv"][-1], "nvidia-a")
         self.run_picker(s, start="remote")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_trials_visible_by_default_and_filter_hides(self):
         async def s(app, pilot, h):
             await h.press("c")
@@ -194,6 +213,8 @@ class PickerRegistryOffers(PilotCase):
         await h.press("enter")
         await h.wait_panel(f"{alias} cannot launch")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_register_decline_launches_nothing(self):
         async def s(app, pilot, h):
             await h.press("c")
@@ -207,6 +228,8 @@ class PickerRegistryOffers(PilotCase):
             self.assertEqual(self.launches(), [])       # recorder logs every stub call: NONE ran
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_register_accept_runs_register_then_launch(self):
         async def s(app, pilot, h):
             await h.press("c")
@@ -224,6 +247,8 @@ class PickerRegistryOffers(PilotCase):
             self.assertEqual(recs[1]["argv"][1], "auto-dream-7b")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_unregistered_model_is_yellow_and_pinned_entry_registers_without_launch(self):
         # User 2026-10-17: new on-disk models are easy to miss inside the folds; mark them
         # yellow and pin one "Register new local models found on disk" row above every group.
@@ -269,6 +294,8 @@ class PickerRegistryOffers(PilotCase):
             + RECORDER.split("\n", 1)[1])
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_cleanup_offer_is_a_panel_question_first(self):
         # User 2026-10-16: the typed yes/no sat ABOVE a grey explanation and read as detail.
         # Now a modal panel: the question is its first line, each missing model is listed.
@@ -280,6 +307,8 @@ class PickerRegistryOffers(PilotCase):
             self.assertIn("Keep", h.panel_text())
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_cleanup_accept_moves_missing_model_to_tombstone(self):
         async def s(app, pilot, h):
             await self._click_red_row(h)
@@ -294,6 +323,8 @@ class PickerRegistryOffers(PilotCase):
                              "a removed model must leave the list at once")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_cleanup_per_model_choice_removes_only_ticked(self):
         async def s(app, pilot, h):
             await self._click_red_row(h)
@@ -316,6 +347,8 @@ class PickerRegistryOffers(PilotCase):
             HYGIENE_INV + "#missing\tlost-model\tlost-model-v1\n"))
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_cleanup_result_does_not_follow_you_out_of_the_local_lane(self):
         # User 2026-10-16: "moved N missing model(s)" stayed on Home and Remote.
         async def s(app, pilot, h):
@@ -335,6 +368,8 @@ class PickerRegistryOffers(PilotCase):
             self.assertNotIn("missing model", h.status())
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_entering_local_opens_no_panel_by_itself(self):
         # User 2026-10-16: the red rows are warning enough; the question waits for a click.
         async def s(app, pilot, h):
@@ -348,6 +383,8 @@ class PickerRegistryOffers(PilotCase):
             self.assertEqual(self.launches(), [])
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_missing_model_row_is_red_and_says_so(self):
         # User 2026-10-16: a registered model whose weights are gone must not look launchable.
         async def s(app, pilot, h):
@@ -364,6 +401,8 @@ class PickerRegistryOffers(PilotCase):
             self.assertIn("2 model(s) on disk", app.screen_model.policy, "a missing model is not counted as on disk")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_selecting_missing_model_reopens_cleanup_never_launches(self):
         async def s(app, pilot, h):
             await self._click_red_row(h)
@@ -404,6 +443,8 @@ class RegistryAutoSync(PilotCase):
         if values:
             sms.save_memguard(self.cfg, values)
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_on_syncs_without_asking_and_says_what_it_did(self):
         self._stub()
         self._prefs({"registry_auto_sync": True})   # 0.55.8: migrate-on-read accepts the old key
@@ -423,6 +464,8 @@ class RegistryAutoSync(PilotCase):
             self.assertFalse(any("weights missing" in r for r in h.labels("rows")))
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_off_is_unchanged_nothing_runs(self):
         self._stub()
 
@@ -435,6 +478,8 @@ class RegistryAutoSync(PilotCase):
 
 
 class PickerTools(PilotCase):
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_downloader_lists_catalog_cancel_zero_calls_confirm_exact_aliases(self):
         async def s(app, pilot, h):
             # Regression (0.22.3-0.23.0): the catalog was never loaded, so this list was empty.
@@ -456,6 +501,8 @@ class PickerTools(PilotCase):
                              ["--select", "qwen-3.8-operator", "--select", "gemma-4-26b"])
         self.run_picker(s, start="download")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_rate_limiter_reset_is_a_panel_and_defaults_to_cancel(self):
         async def s(app, pilot, h):
             state = Path(self.tmp.name) / "limiter-state.json"
@@ -475,6 +522,8 @@ class PickerTools(PilotCase):
             await h.wait_for(lambda: not state.exists(), "the state file to go")
         self.run_picker(s, start="remote")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_rate_limiter_screen_persists_and_is_child_of_remote(self):
         async def s(app, pilot, h):
             await h.press("n")                       # the limiter lives on the Remote lane now
@@ -495,12 +544,16 @@ class PickerTools(PilotCase):
 class PickerTerminalEdge(PTYCase):
     """Only what a real terminal can show."""
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_q_exits_zero_from_home(self):
         self.spawn()
         self.wait_for("Claude Code Free-Agents: Session Launcher")
         self.send("q")
         self.assertEqual(self.exit_code(), 0)
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_ctrl_c_restores_terminal_modes(self):
         self.spawn("local")
         self.wait_for("Local Session Picker")
@@ -517,6 +570,8 @@ class PickerTerminalEdge(PTYCase):
         self.assertIn("\x1b[?25h", self.buf, "cursor was not restored")
         self.assertIn("\x1b[?1000l", self.buf, "mouse reporting was not disabled")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_bash_entry_points_reach_the_picker(self):
         # remote-session.sh with no alias -> Remote direct root (a real script, stubbed inventory)
         self.spawn(entry=[str(ROOT / "bin/remote-session.sh")])
@@ -526,6 +581,8 @@ class PickerTerminalEdge(PTYCase):
 
 
 class RemoteInfoBox(PilotCase):
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_info_box_follows_highlight_and_hides_with_list(self):
         async def s(app, pilot, h):
             info = app.query_one("#info")
@@ -568,6 +625,8 @@ class ThemeScreenColors(PilotCase):
         marker = "Local" if which == "local" else "Remote"
         return next(lbl for lbl in h.labels("actions") if marker in lbl)
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_local_row_arrows_enter_click_and_wrap(self):
         self.seed()
         async def s(app, pilot, h):
@@ -592,6 +651,8 @@ class ThemeScreenColors(PilotCase):
         self.assertEqual(saved["theme"]["accent_color"], "#FF00FF")     # persisted to the override
         self.assertEqual(self.repo_accents(), ["#FFD700", "#ADFF2F"])   # repo untouched
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_remote_row_steps_and_d_restores(self):
         self.seed()
         async def s(app, pilot, h):
@@ -609,6 +670,8 @@ class ThemeScreenColors(PilotCase):
         self.assertEqual(saved["theme"]["accent_color"], "#ADFF2F")
         self.assertEqual(self.repo_accents(), ["#FFD700", "#ADFF2F"])
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_lane_row_prompt_keeps_rich_text_styles(self):
         """User 2026-10-15: swatch, hex colour, border slice and fixed swatch column must
         RENDER. render_model used to f-string the label into the Option prompt, flattening
@@ -646,6 +709,8 @@ class LocalLiveFilter(PilotCase):
     """The Remote list's live filter on the LOCAL list too (user 2026-10-22): the box opens
     with the list, holds focus, narrows from the first character, Escape closes the list."""
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_typing_filters_the_local_list(self):
         async def s(app, pilot, h):
             from textual.widgets import Input
@@ -664,6 +729,8 @@ class LocalLiveFilter(PilotCase):
             await h.wait_text("DeepSeek R1 Architect")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_enter_launches_the_filtered_model(self):
         async def s(app, pilot, h):
             await h.press("c")
@@ -678,6 +745,8 @@ class LocalLiveFilter(PilotCase):
 
 
 class LocalInfoBox(PilotCase):
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_info_box_shows_the_alias_of_the_highlighted_model(self):
         """0.41.0: local rows read as names, so the exact alias -- what `csl <alias>`
         takes -- lives in the info box under the open list, as on the Remote screen."""
@@ -694,6 +763,8 @@ class LocalInfoBox(PilotCase):
 
 
 class InputFrames(PilotCase):
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_every_input_keeps_the_round_frame_when_focused(self):
         """User 2026-10-22: the symmetric rounded frame must be on EVERY text input. Textual's
         own Input:focus rule draws `tall`; ours must win in the focused state too."""
@@ -716,6 +787,8 @@ class RemoteLiveFilter(PilotCase):
     remote model list, takes focus the moment the list opens, and narrows the list from the
     FIRST typed character — no separate search action row, no Enter to apply."""
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_box_opens_with_the_list_and_filters_from_the_first_character(self):
         async def s(app, pilot, h):
             from textual.widgets import Input
@@ -741,6 +814,8 @@ class RemoteLiveFilter(PilotCase):
                              "the empty filter to show every provider again", secs=8)
         self.run_picker(s, start="remote")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_digits_filter_too_and_nomatch_points_at_the_box(self):
         # The needle must be digits-LED (the point: numbers filter too) but collision-proof:
         # a bare "7" matches real catalog ids (Cerebras lists llama-3.3-70b), and under load
@@ -761,6 +836,8 @@ class RemoteLiveFilter(PilotCase):
             self.assertTrue(any("Edit the live filter" in r for r in rows), rows)
         self.run_picker(s, start="remote")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_enter_from_the_box_launches_the_highlighted_model(self):
         async def s(app, pilot, h):
             await h.press("c")
@@ -774,6 +851,8 @@ class RemoteLiveFilter(PilotCase):
             self.assertEqual(rec["argv"][-1], "nvidia-a")
         self.run_picker(s, start="remote")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_typing_with_focus_on_the_list_lands_in_the_box(self):
         async def s(app, pilot, h):
             from textual.widgets import Input, OptionList
@@ -787,6 +866,8 @@ class RemoteLiveFilter(PilotCase):
             self.assertFalse(any("Gemini Flash" in r for r in h.labels("rows")))
         self.run_picker(s, start="remote")
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_escape_closes_the_list_and_the_filter_survives_reopening(self):
         async def s(app, pilot, h):
             from textual.widgets import Input
@@ -803,6 +884,8 @@ class RemoteLiveFilter(PilotCase):
         self.run_picker(s, start="remote")
 
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_every_text_input_wears_a_symmetric_border(self):
         """No input may render Textual's default `tall` border — its left side draws barbs
         the right side has not (user 2026-10-22: "the left side has barbs protruding
@@ -825,6 +908,8 @@ class HfWarmCap(PilotCase):
     """User 2026-10-31: the HF warm-up cap must cover a whole provider catalog (NVIDIA lists 85
     models), or the tail rows render without a parameter size forever."""
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_warm_cap_covers_a_full_provider_catalog(self):
         self.assertGreaterEqual(self.sp.HF_WARM_LIMIT, 100,
                                 f"HF_WARM_LIMIT={self.sp.HF_WARM_LIMIT} would leave tail rows unsized")
@@ -836,6 +921,8 @@ class NavPanePosition(PilotCase):
     last option. A nav-only pane must render BELOW the rows; screens with real actions keep the
     pane on top (nav last inside it)."""
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_nav_only_actions_pane_renders_below_rows_on_api_keys(self):
         async def s(app, pilot, h):
             await h.press("k")
@@ -856,6 +943,8 @@ class NavPanePosition(PilotCase):
             self.assertEqual(layout.query_one("#gap").styles.height.value, 2)
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_lane_screens_keep_actions_pane_on_top(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -865,6 +954,8 @@ class NavPanePosition(PilotCase):
                             f"lane screens keep the actions pane on top, got {ids}")
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_about_screen_keeps_actions_pane_on_top(self):
         # Out-of-family review finding 2 (2026-10-31): AboutScreen is nav-only but has NO
         # accordion groups — moving its pane below an empty 1fr #rows shoved Back under a
@@ -877,6 +968,8 @@ class NavPanePosition(PilotCase):
                             f"nav-only screen WITHOUT rows keeps the pane on top, got {ids}")
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in PTY processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_arrow_nav_follows_dom_order_when_pane_is_below_rows(self):
         # Out-of-family review finding 1 (2026-10-31): the Up/Down handler assumed the
         # actions pane is above #rows; with the pane below, Down from the last row must reach

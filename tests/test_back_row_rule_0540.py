@@ -35,7 +35,6 @@ sp = None
 if textual is not None:
     import session_picker as sp  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 _SCREEN_EXTRAS = {
     "AboutScreen": {},
@@ -88,6 +87,8 @@ class BackRowRuleTests(PilotCase):
         for name in ("local-theme.json", "remote-theme.json"):
             shutil.copy(ROOT / "config" / name, Path(self.env["LA_THEME_CONFIG_DIR"]) / name)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_back_is_last_item_of_actions_pane_on_every_screen(self):
         subclasses = _screen_subclasses()
         self.assertGreater(len(subclasses), 5)
@@ -124,6 +125,8 @@ class BackRowRuleTests(PilotCase):
 
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_back_visible_without_scrolling_on_model_list_screens(self):
         async def scenario(app, pilot, h):
             from textual.widgets import OptionList
@@ -143,6 +146,8 @@ class BackRowRuleTests(PilotCase):
 
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_back_below_accordion_on_backend_manager(self):
         # 0.56.5 (user): APIKeysScreen no longer uses the actions pane — Back is the last
         # accordion row there with two blank rows above it (covered in test_0564_user_issues.py).
@@ -166,6 +171,8 @@ class BackRowRuleTests(PilotCase):
 
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_b_key_still_navigates_back_on_every_screen(self):
         for cls in _screen_subclasses():
             if cls is m.HomeScreen:

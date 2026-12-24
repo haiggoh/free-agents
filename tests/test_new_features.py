@@ -22,12 +22,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from picker_harness import RECORDER, ROOT, PilotCase, PTYCase  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive  # UI flows drive the real picker (pilot/PTY)
 
 sys.path.insert(0, str(ROOT / "bin"))
 
 
 class BackendManagerScreen(PilotCase):
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_reachable_from_home_with_its_actions_and_back(self):
         async def s(app, pilot, h):
             await h.press("v")
@@ -45,6 +46,8 @@ class BackendManagerScreen(PilotCase):
             await h.wait_screen("HomeScreen")
         self.run_picker(s)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_backend_cycles_and_hides_ops_its_manager_lacks(self):
         # 0.50.0 item 5: backends are CHOSEN via the chooser accordion (no cycling "c" row);
         # the op rows still hide for backends whose manager lacks them.
@@ -94,6 +97,8 @@ class BackendManagerScreen(PilotCase):
         sp._mb = lambda backend, *a: [str(stub), "--backend", backend, *a]
         self.addCleanup(setattr, sp, "_mb", real)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_remove_picks_from_list_and_asks_twice(self):
         self._stub_manager()
         async def s(app, pilot, h):
@@ -129,6 +134,8 @@ class BackendManagerScreen(PilotCase):
             self.assertEqual(self.launches()[-1]["argv"], ["--backend", "rapid-mlx", "remove", "0.15.3", "--yes"])
         self.run_picker(s)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_launchd_install_and_uninstall_are_panel_questions(self):
         self._stub_manager()
         async def s(app, pilot, h):
@@ -148,6 +155,8 @@ class BackendManagerScreen(PilotCase):
             self.assertEqual(self.launches()[-1]["argv"][-2:], ["launchd", "install"])
         self.run_picker(s)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_last_rapid_mlx_version_is_never_offered_for_removal(self):
         self._stub_manager(installed="0.16.1         complete   /x/rapid-mlx-0.16.1\n")
         async def s(app, pilot, h):
@@ -162,6 +171,8 @@ class BackendManagerScreen(PilotCase):
             self.assertEqual(self.launches(), [])
         self.run_picker(s)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_install_picks_a_release_from_the_list(self):
         self._stub_manager()
         async def s(app, pilot, h):
@@ -178,6 +189,8 @@ class BackendManagerScreen(PilotCase):
             self.assertEqual(self.launches()[-1]["argv"], ["--backend", "rapid-mlx", "install", "0.17.0"])
         self.run_picker(s)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_a_failed_release_fetch_says_so_instead_of_no_releases(self):
         # 2026-10-29: the PyPI fetch timed out (IPv6 black hole) and the screen said "no releases
         # found" — a failure dressed up as an empty answer, which read as a regression.
@@ -212,6 +225,8 @@ class APIKeysScreen(PilotCase):
     def _key(self, name):
         return (self.keys / name).read_text()
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_reachable_from_home_nvidia_first_with_missing_status(self):
         async def s(app, pilot, h):
             await h.press("k")
@@ -230,6 +245,8 @@ class APIKeysScreen(PilotCase):
             self.assertTrue(rows[5].lstrip("▸▾ ").startswith("Google Gemini"), rows[5])
         self.run_picker(s)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_info_box_shows_the_highlighted_providers_requirements(self):
         """0.38.1: the same bordered info box the remote model list has, under the provider list:
         it must SHOW (display on) and say what the account needs -- Vercel's credit card."""
@@ -247,6 +264,8 @@ class APIKeysScreen(PilotCase):
             self.assertIn("CREDIT CARD", str(info.render()))
         self.run_picker(s)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_open_signup_page_uses_the_opener_not_a_real_browser(self):
         async def s(app, pilot, h):
             await h.press("k")
@@ -259,6 +278,8 @@ class APIKeysScreen(PilotCase):
             self.assertEqual(h.screen(), "APIKeysScreen")
         self.run_picker(s)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_add_key_is_inline_hidden_and_label_shown_once(self):
         async def s(app, pilot, h):
             await h.press("k")
@@ -271,6 +292,8 @@ class APIKeysScreen(PilotCase):
             self.assertEqual(self.launches(), [], "must not hand off to the old wizard")
         self.run_picker(s)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_typed_key_waits_for_enter_then_saves_600(self):
         async def s(app, pilot, h):
             await h.press("k")
@@ -287,6 +310,8 @@ class APIKeysScreen(PilotCase):
         self.assertEqual(self._key("nvidia"), "nvapi-TYPED1\n")
         self.assertEqual(stat.S_IMODE((self.keys / "nvidia").stat().st_mode), 0o600)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_paste_advances_and_strips_all_whitespace(self):
         from textual import events
 
@@ -303,6 +328,8 @@ class APIKeysScreen(PilotCase):
         self.run_picker(s)
         self.assertEqual(self._key("groq"), "gsk-ABCDEF12\n")
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_trailing_newline_is_dropped_silently_and_blank_paste_waits(self):
         from textual import events
 
@@ -320,6 +347,8 @@ class APIKeysScreen(PilotCase):
         self.run_picker(s)
         self.assertEqual(self._key("gemini"), "AIza-KEY\n")
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_empty_enter_skips_without_saving(self):
         async def s(app, pilot, h):
             await h.press("k")
@@ -330,6 +359,8 @@ class APIKeysScreen(PilotCase):
         self.run_picker(s)
         self.assertEqual(list(self.keys.iterdir()), [])
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_existing_key_is_never_overwritten(self):
         (self.keys / "nvidia").write_text("nvapi-ORIGINAL\n")
         (self.keys / "nvidia").chmod(0o600)
@@ -343,6 +374,8 @@ class APIKeysScreen(PilotCase):
         self.run_picker(s)
         self.assertEqual(self._key("nvidia"), "nvapi-ORIGINAL\n")
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_cloudflare_fills_token_then_account_id(self):
         acct = "0123456789abcdef0123456789abcdef"
 
@@ -365,6 +398,8 @@ class ArrowKeysCycleSettings(PilotCase):
     def _effort(self, h):
         return next(a for a in h.labels() if "Effort:" in a).split("Effort:", 1)[1].strip()
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_right_and_left_cycle_effort(self):
         async def s(app, pilot, h):
             await h.expand_settings()              # 0.47.2: settings rows live under the folded group
@@ -377,6 +412,8 @@ class ArrowKeysCycleSettings(PilotCase):
             self.assertEqual(self._effort(h), first)
         self.run_picker(s, start="local")
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_right_left_toggle_boolean_mcps(self):
         async def s(app, pilot, h):
             await h.expand_settings()              # 0.47.2: settings rows live under the folded group
@@ -387,6 +424,8 @@ class ArrowKeysCycleSettings(PilotCase):
             await h.wait_text("Load MCPs in session: ENABLED")
         self.run_picker(s, start="local")
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_settings_hotkey_works_while_collapsed(self):
         # 0.47.2: a folded settings row keeps its hotkey — cycling must not require expanding.
         async def s(app, pilot, h):
@@ -398,6 +437,8 @@ class ArrowKeysCycleSettings(PilotCase):
 
 
 class LastLaunchedPersistence(PilotCase):
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_local_launch_offers_go_launch_and_persists(self):
         async def s(app, pilot, h):
             await h.press("c")
@@ -409,6 +450,8 @@ class LastLaunchedPersistence(PilotCase):
             self.assertEqual(self.saved_state()["last_launched"]["local_session"], "deepseek-r1-architect")
         self.run_picker(s, start="local")
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_remote_launch_persists(self):
         async def s(app, pilot, h):
             await h.press("c")
@@ -435,6 +478,8 @@ class RemoteLiveCatalog(PilotCase):
             "  [ \"$a\" = --models ] && { sleep 1.5; printf 'vendor/pinned\\t{\"tools\": true}\\nvendor/extra\\t{\"tools\": true}\\n'; exit 0; }\n"
             "done\n" + RECORDER.split("\n", 1)[1])
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_open_group_lists_catalog_and_launches_with_remote_model(self):
         async def s(app, pilot, h):
             await h.press("c")
@@ -457,6 +502,8 @@ class RemoteLiveCatalog(PilotCase):
                              "nvidia-a@vendor/extra")
         self.run_picker(s, start="remote")
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_cached_catalog_renders_at_first_paint_and_revises(self):
         # T2: rows from the provider's disk cache are on screen before the live fetch
         # answers; the background revision then adds new ids and removes vanished ones.
@@ -495,6 +542,8 @@ class RemoteAgeFilterAndShowOld(PilotCase):
             "vendor/ancient": {"total": None, "repo": None,
                                "created": "2023-01-01T00:00:00.000Z", "at": time.time()}}))
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_old_row_hidden_by_default(self):
         async def s(app, pilot, h):
             await h.press("c")
@@ -502,12 +551,16 @@ class RemoteAgeFilterAndShowOld(PilotCase):
             self.assertNotIn("Ancient", h.text())
         self.run_picker(s, start="remote")
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_show_old_flag_shows_the_old_row_from_the_start(self):
         async def s(app, pilot, h):
             await h.press("c")
             await h.wait_text("Ancient", secs=10)
         self.run_picker(s, start="remote", show_old=True)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_env_cutoff_moves_the_hidden_set(self):
         # 240 months = 20 years: the 2023 date is young again, so the row shows without
         # the flag — the cutoff, not the row, decided.
@@ -536,6 +589,8 @@ class RemoteModelSearch(PilotCase):
             "  [ \"$a\" = --models ] && { printf ''; exit 0; }\n"
             "done\n" + RECORDER.split("\n", 1)[1])
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_search_opens_every_matching_provider(self):
         async def s(app, pilot, h):
             await h.press("c")
@@ -563,6 +618,8 @@ class ModelParamCountUnits(unittest.TestCase):
     must come back in the SAME unit (billions), or every HF-only row outranks every
     id-stated row regardless of true size."""
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_hf_cached_count_is_billions_like_the_id_count(self):
         import tempfile
         try:
@@ -582,6 +639,8 @@ class ModelParamCountUnits(unittest.TestCase):
 
 
 class StaleSecurityReviewOverride(PilotCase):
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_startup_removes_a_leftover_override_and_says_so(self):
         # Plugin not installed, our override still in Claude Code's settings.json: csl removes ONLY
         # our key and shows the removal (0.42.0). Runs against the sandboxed CLAUDE_CONFIG_DIR.
@@ -604,6 +663,8 @@ class StaleSecurityReviewOverride(PilotCase):
 
 
 class MemoryGuardSettings(PilotCase):
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_local_y_toggles_auto_sync_and_it_is_saved_and_reloaded(self):
         # 0.43.0: the row lives ON the Local screen (user 2026-10-23); no guard detour.
         async def s(app, pilot, h):
@@ -625,6 +686,8 @@ class MemoryGuardSettings(PilotCase):
 
 
 class DownloaderQueue(PilotCase):
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_space_queues_and_unqueues_like_the_status_line_says(self):
         async def s(app, pilot, h):
             await h.wait_text("Alibaba Qwen 3.8 Operator")
@@ -638,6 +701,8 @@ class DownloaderQueue(PilotCase):
 
 
 class LoadingLine(PTYCase):
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_no_loading_flash_on_fast_quit(self):
         self.spawn()
         self.wait_for("Claude Code Free-Agents: Session Launcher")
@@ -659,6 +724,8 @@ class LoadingLine(PTYCase):
 class StartupLoadingAnimates(PTYCase):
     """The subtitle's startup label used to be drawn once and never updated, so it looked frozen."""
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_startup_label_animates_until_prefetch_lands(self):
         stub = Path(self.env["CSL_REMOTE_LAUNCHER"])
         slow = stub.with_name("slow-remote.sh")
@@ -683,6 +750,8 @@ class StartupLoadingAnimates(PTYCase):
 
 
 class EmojiConstants(unittest.TestCase):
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_emoji_constants_from_config(self):
         import emoji_constants as ec
         self.assertEqual(ec.SESSION_EMOJI_LOCAL_STR, "🦾")
@@ -693,18 +762,24 @@ class EmojiConstants(unittest.TestCase):
         self.assertEqual(ec.EMOJI_MCP_STR, "🔌")
         self.assertEqual(ec.EMOJI_KEY_STR, "🔑")
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_emoji_constants_used_in_screens(self):
         import session_picker_model as m
         acts = m.HomeScreen(m.Settings(), local_count=12, remote_count=36).actions()
         self.assertIn("🦾", next(a for a in acts if a.key == "l").label)
         self.assertIn("📡", next(a for a in acts if a.key == "r").label)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_emoji_spacing_in_effort_labels(self):
         import session_picker_model as m
         for screen in (m.LocalScreen(m.Settings(), models=[]), m.RemoteScreen(m.Settings(), agents=[])):
             effort = next(a for a in screen.actions() if a.key == "e")
             self.assertIn("⚙️  Effort", effort.label)
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_emoji_spacing_in_other_labels(self):
         import session_picker_model as m
         for action in m.LocalScreen(m.Settings(), models=[]).actions():
@@ -726,6 +801,8 @@ class ThinkingToggleWiring(PilotCase):
     callback — the row would reset on every picker restart. End to end through the real
     Picker: hydrate from the store, cycle the row, find it persisted."""
 
+    # load_sensitive: UI flows drive the real picker (pilot/PTY); 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_hydrates_the_stored_choice_and_persists_through_the_row(self):
         import session_menu_state as sms
         sms.save_thinking_session(self.cfg, False)      # the store already says OFF

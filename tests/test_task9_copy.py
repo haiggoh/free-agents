@@ -20,10 +20,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from picker_harness import PilotCase  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 
 class ClipboardFallbackTests(PilotCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_no_clipboard_command_anywhere_fails_visibly(self):
         async def s(app, pilot, h):
             with mock.patch("shutil.which", return_value=None), \
@@ -38,6 +39,8 @@ class ClipboardFallbackTests(PilotCase):
 
 
 class InfoBoxSelectTests(PilotCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_info_box_drag_selection_copies_once(self):
         async def s(app, pilot, h):
             await h.press("c")                     # open the remote model list (info box shows)

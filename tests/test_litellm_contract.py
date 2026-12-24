@@ -45,7 +45,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 from rate_limiter import _cool_key  # noqa: E402 — the product's per-model cooldown key (0.69.1)
 import pytest      # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive  # spawns real litellm proxy processes
 LITELLM_PY = Path(os.environ.get("LA_LITELLM_PY") or
                   Path.home() / ".local/pipx/venvs/litellm/bin/python")
 MASTER = "sk-local-agents-remote"
@@ -73,6 +72,8 @@ def read_json_with_retry(path, timeout=10.0):
 
 
 class StateFileReadTests(unittest.TestCase):
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_retries_until_the_state_file_becomes_valid_json(self):
         """0.49.8: the limiter writes its state file while the proxy serves; under gate
         load the read can land on an empty/partial file (JSONDecodeError at char 0, seen
@@ -269,16 +270,22 @@ class LiteLLMContract(unittest.TestCase):
     def msg(self, model, **extra):
         return {"model": model, "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}], **extra}
 
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_1_openai_route_uses_chat_completions(self):
         status, _ = self.post(self.msg("chat-route"))
         self.assertEqual(status, 200)
         self.assertEqual([r["path"] for r in self.up.requests], ["/chat/completions"])
 
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_2_failure_is_not_masked_by_a_cooldown(self):
         self.up.status, self.up.body = 404, {"error": {"message": "fixture not found"}}
         codes = [self.post(self.msg("chat-route"))[0] for _ in range(3)]
         self.assertEqual(codes, [404, 404, 404], "a cooldown 429 would hide the real error")
 
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_3_account_refusal_reaches_client_as_402(self):
         # 0.40.0: an account refusal is KEY-WIDE, and the fallback chain is same-provider
         # same-key, so every chain member refuses identically, the chain exhausts within this
@@ -294,12 +301,16 @@ class LiteLLMContract(unittest.TestCase):
         self.assertIn("ACCOUNT", json.dumps(body))
         self.assertIn("Insufficient balance", json.dumps(body))
 
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_4_groq_never_carries_prompt_cache_key(self):
         status, body = self.post(self.msg("groq-route", metadata={"user_id": json.dumps({"session_id": "abc"})}))
         self.assertEqual(status, 200, body)
         self.assertTrue(self.up.requests)
         self.assertNotIn("prompt_cache_key", self.up.requests[0]["body"])
 
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_5_native_lane_forwards_thinking_and_effort(self):
         status, _ = self.post({"model": "native-route", "max_tokens": 64000,
                                "thinking": {"type": "adaptive"}, "output_config": {"effort": "high"},
@@ -315,6 +326,8 @@ class LiteLLMContract(unittest.TestCase):
         self.assertTrue(all("output_config" not in m for m in req["body"]["messages"]))
 
 
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_6_primary_throttle_fails_over_in_place(self):
         """0.40.0: a 429 on the session model is answered by the first HEALTHY fallback on the
         same port -- no restart, and no 429 ever reaches Claude Code. Covers the spoofed id
@@ -345,14 +358,20 @@ class LiteLLMContract(unittest.TestCase):
         self.assertIn("PONG", raw)
 
 
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_7_cooling_primary_fails_over_with_no_upstream_hit(self):
         self._cooling_primary_case("sliding_window")
 
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_7b_same_in_smooth_bucket_mode(self):
         """The picker can save mode=smooth_bucket (the maintainer's machine had): the bucket
         must fast-fail a cooling model too, or the whole per-model cooldown is inert there."""
         self._cooling_primary_case("smooth_bucket")
 
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_8_one_request_books_one_slot(self):
         """0.40.1 hotfix: a /v1/messages request to an NVIDIA model runs the deployment hook
         TWICE with one litellm_call_id -- the anthropic_messages call as it arrives and the
@@ -365,6 +384,8 @@ class LiteLLMContract(unittest.TestCase):
                     self._cooling_primary_case(mode, cooling=False, stream=stream)
 
     @unittest.expectedFailure
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_8b_a_hidden_sdk_retry_that_succeeds_books_its_slot(self):
         """KNOWN GAP (0.40.1, waypoint): a 429 the OpenAI SDK retries ITSELF and then wins
         reaches no hook -- no failure event, one deployment-hook pass -- so 2 upstream
@@ -656,6 +677,8 @@ class TpmReceiptContract(unittest.TestCase):
             f"with {want_settled} newly settled receipt(s) within {timeout}s "
             f"[snapshot: day0={self._day0} req0={self._req0} settled0={sorted(self._settled0)}]: {last}")
 
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_tpm_route_settles_exact_receipt_over_http(self):
         self.up.chat_usage = {"prompt_tokens": 1000, "completion_tokens": 250,
                               "total_tokens": 1250}
@@ -678,6 +701,8 @@ class TpmReceiptContract(unittest.TestCase):
             leaked = [k for k in r["body"] if str(k).startswith("_la_")]
             self.assertEqual(leaked, [], f"private keys forwarded upstream: {leaked}")
 
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_two_overlapping_requests_out_of_order_over_http(self):
         # A parks 3 s inside the delayed upstream; B is fired 0.6 s later with no delay
         # and settles FIRST. Each request settles its OWN receipt: the sidecar ends at
@@ -705,6 +730,8 @@ class TpmReceiptContract(unittest.TestCase):
         stamps = [s for s in q["tpm"]["stamps"] if s["t"] >= self._t0]
         self.assertEqual(sum(s["n"] for s in stamps), 1250 + 300)
 
+    # load_sensitive: spawns real litellm proxy processes
+    @pytest.mark.load_sensitive
     def test_no_private_keys_upstream_over_http(self):
         # The 0.63.1 rule re-asserted on the receipt routes: nothing internal may ride
         # to the provider, on any provider.

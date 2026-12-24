@@ -40,7 +40,6 @@ sp = None
 if textual is not None:
     import session_picker as sp  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive  # some tests drive model_param_count (HF cache reads)
 
 # The user-named nvidia models that must carry a size in the row name.
 NAMED_NVIDIA_IDS = [
@@ -75,6 +74,8 @@ class NamedNvidiaSizes(unittest.TestCase):
             os.environ["LA_HF_PARAMS_CACHE"] = self._saved
         shutil.rmtree(self._tmp, ignore_errors=True)
 
+    # load_sensitive: some tests drive model_param_count via real HF cache reads (slow under load)
+    @pytest.mark.load_sensitive
     def test_every_named_nvidia_model_resolves_a_size(self):
         assert sp is not None
         missing = [mid for mid in NAMED_NVIDIA_IDS
@@ -95,6 +96,8 @@ class RowLabelsAndSort(unittest.TestCase):
         sm._regroup()
         return sm
 
+    # load_sensitive: some tests drive model_param_count via real HF cache reads (slow under load)
+    @pytest.mark.load_sensitive
     def test_pin_row_label_carries_size_and_never_duplicates_it(self):
         sm = self._screen({"x/big": 123.0})
         label = sm._pin_row_label("nvidia", next(a for a in sm.agents if a.alias == "nvidia-big"))
@@ -106,6 +109,8 @@ class RowLabelsAndSort(unittest.TestCase):
         label2 = sm2._pin_row_label("nvidia", a)
         self.assertEqual(label2.count("123B"), 1, f"size duplicated in row name: {label2!r}")
 
+    # load_sensitive: some tests drive model_param_count via real HF cache reads (slow under load)
+    @pytest.mark.load_sensitive
     def test_catalog_rows_sorted_large_to_small_unknowns_last(self):
         sizes = {"x/big": 300.0, "x/mid": 30.0, "x/small": 3.0, "x/huge": 1050.0}
         sm = self._screen(sizes)
@@ -122,6 +127,8 @@ class RowLabelsAndSort(unittest.TestCase):
         self.assertIn("1.05T", labels["cat:nvidia:x/huge"])
         self.assertIn("300B", labels["cat:nvidia:x/big"])
 
+    # load_sensitive: some tests drive model_param_count via real HF cache reads (slow under load)
+    @pytest.mark.load_sensitive
     def test_infobox_does_not_repeat_the_model_name(self):
         import tempfile
         tmp = Path(tempfile.mkdtemp())
