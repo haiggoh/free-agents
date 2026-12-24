@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.104.1] — 2026-12-24 — limiter probe gate ends shared-cooldown stranding
 
 ### Fixed — shared per-model cooldown no longer strands honoring proxies
 
@@ -8,6 +8,99 @@
 - `bin/la_proxy_hooks.py`: the inner/upstream hook layer now gates on `bucket.model_gate(model)` instead of always fast-failing on `model_cooling`, so an expired cooldown is probed by exactly one proxy; the outer `anthropic_messages` layer keeps the pure `model_cooling` read (one /v1/messages request runs the hook twice). Mixed fleets without `model_gate` fall back to `model_cooling`.
 - Notes: while a proxy holds the probe claim, all of that proxy's own concurrent requests pass ("we hold the probe slot"), so a probe can span several requests; PROBE_TTL (60 s) is shorter than a typical GLM stream, so a second prober can start mid-stream. Both are acceptable by design.
 - Fixes fa-limiter-shared-cooldown-strands (GLM proxies stalled at the 900 s cap while other proxies on the same key kept getting 200s). New tests in tests/test_limiter_probe.py (red-then-green, mutation-drilled).
+
+## [0.104.0] — 2026-12-24 — auto-continue + swapped-wall watchdog
+
+### Added — a walled session continues on its own once keyswitch switched its key
+- When joyia-keyswitch answers `swapped` for a budget wall, `budget-wall-capture.py` now starts
+  `bin/fa-auto-continue.py` (detached). After the key helper's TTL (default 75 s) it sends the walled
+  session ONE "continue" message through a one-shot headless free-lane messenger (`SendMessage`), so
+  the walled turn resumes on the new key without anyone typing. Your decision 2026-12-24 ("Build
+  auto-continue"); measured the same night: a running Desktop session continued in the same process
+  on its next input after a swap (748a88f9, 00:35Z).
+- Sends nothing when the wall was already handled (one claim per wall id), the verdict is not
+  `swapped`, the session answered after its wall, or the session is gone. Delivery is proven by a
+  nonce landing in the walled transcript, never by a lane's exit code. Lanes fall over in order
+  (`FA_AUTO_CONTINUE_LANES`, default `nvidia-glm53,gemini-3.8-flash`); when none delivers, one notice
+  says to send the session a message and `auto-continue.log` records MISSED. Off: `FA_AUTO_CONTINUE=0`.
+- **At most one continue per session per new key.** Measured 2026-12-24: a running Desktop process kept the OLD
+  key for ~3 h after the switch (four 422s naming the old key while `state-desktop` named the new one), so a
+  continue can land in a stale process and wall again under a new wall id. The guard keys on session + verdict
+  key, so that never becomes a loop.
+
+### Added — swapped-wall watchdog (your decision 2026-12-24, "Build the watchdog")
+- If the walled session makes no real reply within `FA_SWAP_WATCHDOG_S` (default 300 s) of a `swapped` wall, the
+  swap did not reach it: the wall's spool (kept 0600 under `<takeover root>/auto-continue/watch/`) is replayed
+  through `budget-wall-capture.py --watchdog-replay FILE`, the SAME packaging + takeover path an unswapped wall
+  takes, with keyswitch not asked again. Once per session per new key; never when the session recovered or is
+  gone (the kept spool is then deleted); one notice + a `WATCHDOG FIRED` log line when it fires, a notice when it
+  cannot (no kept spool). Off: `FA_SWAP_WATCHDOG=0`. Values other than 0/1 for either switch are logged and start
+  nothing.
+
+## [0.103.1] — 2026-12-24 — local-fallback tests use a per-test port (main's gate is green again)
+
+### Fixed — local fallback tests no longer read live machine state
+- `tests/test_local_fallback_up.py` used a module-level hardcoded port (`8642`) shared by all
+  tests, so any server left listening on 8642 (a prior run's stub, or live machine state) made
+  `models_up()` return 200 and every up-path test short-circuit before exercising
+  `bin/la-local-fallback-up.sh` — all six were red on clean main. Each test now binds its own
+  ephemeral port via `socket.bind(("127.0.0.1", 0))`, matching the repo's existing port-isolation
+  pattern (`test_swap_preflight_bucket.py`). The gate is green again: 3538 passed, 110 skipped.
+
+## [0.103.0] — 2026-12-23 — installer: interactive CUDA chain, GUI hotfix
+
+### Fixed — the one-line installer now works on bare machines
+- With `claude` absent on Linux/WSL2, the installer now offers to install it via the official native installer (`claude.ai/install.sh` — `claude.com/download` has no Linux answer and `apt-get install claude` does not exist), lands `claude` in `~/.local/bin`, and continues the flow. Verified end to end by `tests/test_install_free_agents.sh` with a stubbed installer and plugin cache (13/13 tests pass).
+- `python3` is offered the same way on known distributions.
+- With `claude` already present (any install location on PATH), nothing changes — installer proceeds as before.
+
+### Changed — macOS and GPU-less Linux no longer left out
+- Non-CUDA hosts now get `install-backend.sh` run without `--backend` when you opt into local inference, so the default backend set is installed. Previously only CUDA hardware got a backend; macOS users got nothing.
+- Model downloads: CUDA backends get `extensa-qwen4-35b` + `extensa-qwen4-35b-dflash2` (`~48 GB`); all other hosts get the default set via `download-models.sh` with no args. Previously `cuda-extensa` was hard-coded on every platform.
+
+### Fixed — fresh installs can download the extensa models
+- The stub `claude` used by tests now seeds `config.example.sh` with the extensa `la_register` lines, so the alias resolves before download. Previously a fresh install's `download-models.sh --select extensa-qwen4-35b` failed with "unknown alias".
+
+## [0.102.0] — 2026-12-23 — csl greys out listed-but-unreachable models (R5, finished)
+
+### Fixed — R5 finally works end to end (it shipped dead in 0.65.0)
+
+- **The tournament code grader no longer trusts the first test-runner binary on PATH.** `_pytest_cmd()` now
+  probes each candidate with `--version` (PATH binary, then `sys.executable -m`) and uses the first that works.
+  A PATH binary that dies in the caller's environment (`No module named '_pytest'`, measured in the ship gate
+  2026-12-23) used to score every code task 0.0 'wrong'; eight tournament tests were red in the gate and green alone.
+- **The backend manager opts in to the network shim explicitly.** Since 46099c03 the `install/hf-ipv4`
+  patches (IPv4 forcing, Keychain truststore) are opt-in via `FA_HF_IPV4=1` / `FA_TLS_INJECT=1`, but
+  `install/manage-backend.py` never set them, so release discovery lost IPv4 forcing and could hang on
+  home wifi again. The manager now sets both (an explicit `0` still wins) and exports them to its pip/venv
+  children; the sitecustomize TLS test opts in the same way.
+- **csl now marks a catalog-listed model that cannot actually be reached, greys it, and refuses to
+  launch it.** The 0.65.0 picker had four dead wires: a dash-filename import that only worked under
+  a test shim, a re-check key calling a nonexistent `probe`, greying on ANY mark, and no sweeper
+  that ever created marks. Now:
+  - a path-based loader serves both call sites;
+  - only `state == "unreachable"` greys and refuses. An `unknown` (for example a rate-limiter
+    refusal) renders normally;
+  - a sweeper probes listed-but-unmarked models once per process, one in flight per provider;
+  - an expired mark is re-probed once per session from the render path.
+- **The `r` key ("Re-check reachability")** is restored on the remote screen. It shipped behind an
+  `if False:` mutant guard, with an unbound variable and a key clash on `p`. It re-probes the
+  selected alias and drops a recovered model's mark at once.
+- **Launch refusal at the choke point.** An unreachable mark is refused in `_request_for`, the one
+  step every launch route uses (the catalog-pick route used to bypass it).
+- **Correctness fixes from two review rounds:**
+  - swept marks were stamped with the monotonic clock but read against epoch time, so every mark
+    read as about 1.7 billion seconds expired;
+  - a timeout wrapped by `urlopen` (`URLError(reason=TimeoutError)`) now counts as unreachable;
+  - on Python 3.9, the plugin's floor, `socket.timeout` is not `TimeoutError`, so both are caught;
+  - the marks store is now serialized in process (a lock) and across processes (an flock), with
+    one temp file per writer;
+  - the sweep's high-priority lane is a per-call argument, no longer a process-wide
+    `LA_LIMITER_PRIORITY` leaked into launched children.
+- Known and deferred: the `r` probe runs on the TUI event loop, so a silent provider can freeze the
+  screen for up to 20 s.
+
+Shipped by the release coordinator: 2b's own turn was blocked by NVIDIA 429s.
 
 ## [0.101.0] — 2026-12-22 — free takeovers open in the free Herdr space
 
@@ -66,8 +159,6 @@
   "Free more RAM / EMERGENCY — stop 1 server" at all. The escalation row now appears
   once the sweep has run, or immediately when the orphan count reads 0; the
   harmless-first ladder is unchanged (found by free-agents-38 during its 0.98.1 ship).
-
-## [Unreleased]
 
 ## [0.99.1] — 2026-12-22 — Task 7 in one script + the evict-escalation hotfix (Linux/WSL2)
 

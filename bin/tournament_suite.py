@@ -37,9 +37,14 @@ def _pytest_cmd():
             sys.exit(f"tournament_suite: FA_PYTEST_PYTHON is set but not an executable file: {env!r}")
         return [env, "-m", "pytest"]
     w = shutil.which("pytest")
-    if w:
-        return [w]
-    return [sys.executable, "-m", "pytest"]
+    cands = ([[w]] if w else []) + [[sys.executable, "-m", "pytest"]]
+    for c in cands:  # 2026-12-23: a PATH pytest can be dead in the caller's env — verify, don't trust the first
+        try:
+            if subprocess.run([*c, "--version"], capture_output=True, timeout=60).returncode == 0:
+                return c
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return cands[-1]  # nothing verified: the old last resort, so the grader's own failure stays visible
 
 
 def _code(text):
