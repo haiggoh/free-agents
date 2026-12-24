@@ -353,6 +353,24 @@ def test_non_numeric_content_length_is_400_not_a_traceback(tmp_path):
         srv.shutdown()
 
 
+def test_negative_content_length_is_400_not_a_hang(tmp_path):
+    """item 1 from re-review: int("-5") passes but rfile.read(-5) reads until the client
+    closes, hanging a handler thread. Answer 400 for any negative length instead."""
+    srv, port, rt = _start_front(tmp_path, _free_port(), _free_port())
+    try:
+        _wait_port(port)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("POST", "/v1/messages", body=b"{}",
+                     headers={"content-type": "application/json", "content-length": "-5"})
+        resp = conn.getresponse()
+        body = resp.read()
+        conn.close()
+        assert resp.status == 400, (resp.status, body)
+        assert b"body rejected" in body
+    finally:
+        srv.shutdown()
+
+
 # ---- F4: paid count_tokens records res.status (not hardcoded 200) ---------
 
 class _CountJoyIA(BaseHTTPRequestHandler):

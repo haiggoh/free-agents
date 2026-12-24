@@ -88,6 +88,9 @@ class FrontHandler(BaseHTTPRequestHandler):
             length = int(raw_len) if raw_len is not None else 0
         except ValueError:
             return b"", 400  # a non-numeric content-length is a malformed request, not a 500
+        if length < 0:
+            return b"", 400  # a negative content-length would make rfile.read(-5) block until the
+                             # client closes, hanging a handler thread forever; refuse it instead
         if length > MAX_BODY:
             return b"", 413
         return self.rfile.read(length), None
