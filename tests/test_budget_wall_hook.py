@@ -462,6 +462,27 @@ def test_cli_swap_notice_keeps_continue_in_this_window(tmp_path, monkeypatch):
     assert "continue in this window with your next message" in msg and "Desktop window" not in msg, msg
 
 
+def test_watchdog_spool_is_kept_even_when_another_consumer_took_the_spool_mid_consult(tmp_path, monkeypatch):
+    """2026-12-24 hook.log L4926: two consumers handled wall …-14134; the other one unlinked the
+    spool while this one waited on keyswitch, and re-reading it for the watchdog copy failed with
+    FileNotFoundError, so that wall had no watchdog. The bytes are captured before the consult."""
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    spool = tmp_path / "takeovers" / ".pending" / "1.json"
+    original = spool.read_bytes()
+
+    def consult(path, *_a, **_k):
+        spool.unlink()                       # the concurrent consumer finished first
+        return "swapped", {}
+    monkeypatch.setattr(bwc, "consult_keyswitch", consult)
+    monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: None)
+    env = _ks_env(tmp_path)
+    env["FA_SWAP_WATCHDOG"] = "1"
+    _run_pending(tmp_path, monkeypatch, env)
+    kept = list((tmp_path / "takeovers" / "auto-continue" / "watch").glob("*.json"))
+    assert len(kept) == 1 and kept[0].read_bytes() == original, kept
+    assert "spool keep FAILED" not in (tmp_path / "takeovers" / "hook.log").read_text()
+
+
 def test_consult_stop_skips_capture(tmp_path, monkeypatch):
     _stub_keyswitch(tmp_path, monkeypatch, "exit 3")
     _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
