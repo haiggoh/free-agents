@@ -101,6 +101,17 @@ def _wait_port(port, timeout=5.0):
 
 # ---- paid: straight to JoyIA, byte-identical, no LiteLLM involved ----
 
+def _drain(front, res) -> bytes:
+    async def go():
+        if res.stream is not None:
+            out = b"".join([c async for c in res.stream])
+        else:
+            out = res.body or b""
+        await res.close()
+        return out
+    return front.loop.run(go())
+
+
 def test_paid_request_streams_byte_identical_without_litellm(tmp_path):
     paid_port = _free_port()
     _start_http_server(FakeJoyIA, paid_port)
@@ -108,25 +119,41 @@ def test_paid_request_streams_byte_identical_without_litellm(tmp_path):
     FakeJoyIA.calls.clear()
     rt = _runtime(tmp_path, internal_port=_free_port(), paid_port=paid_port)
     front = fbf.PaidFront(rt, "BROKER-KEY")
-    res = front.forward_paid("POST", "/v1/messages",
-                             {"x-api-key": "BROKER-KEY", "anthropic-beta": "b1"}, b"{}")
-    status, headers, body, retry = res
-    assert status == 200 and retry == "none", (status, retry)
-    assert hashlib.sha256(body).hexdigest() == hashlib.sha256(b"".join(SSE)).hexdigest()
-    assert FakeJoyIA.calls[0]["cred"] == "KEY-B", "paid key (from helper) must reach JoyIA"
-    assert "BROKER-KEY" not in json.dumps(FakeJoyIA.calls[0]["headers"]), "broker key must not reach JoyIA"
+    try:
+        res = front.paid_result("/v1/messages",
+                                {"x-api-key": "BROKER-KEY", "anthropic-beta": "b1"}, b"{}")
+        assert res.status == 200 and res.retry == "none", (res.status, res.retry)
+        body = _drain(front, res)
+        assert hashlib.sha256(body).hexdigest() == hashlib.sha256(b"".join(SSE)).hexdigest()
+        assert FakeJoyIA.calls[0]["cred"] == "KEY-B", "paid key (from helper) must reach JoyIA"
+        assert "BROKER-KEY" not in json.dumps(FakeJoyIA.calls[0]["headers"]), "broker key must not reach JoyIA"
+    finally:
+        front.close()
 
 
 def test_free_route_returns_503_when_litellm_is_down(tmp_path):
-    rt = _runtime(tmp_path, internal_port=_free_port(), paid_port=_free_port())
-    front = fbf.PaidFront(rt, "BROKER-KEY")
-    started = time.time()
-    status, headers, body = front.reverse_proxy_free("/v1/messages", {"x-api-key": "BROKER-KEY"}, b"{}")
-    assert time.time() - started < 5, "must not hang"
-    assert status == 503, (status, body)
-    err = json.loads(body)
-    assert "free lane" in err["error"]["message"].lower(), err
-    assert "LiteLLM" in err["error"]["message"], err
+    """Through a REAL front whose internal port has nothing listening: the client gets a
+    fast 503 JSON naming the free lane (paid traffic would keep working)."""
+    srv, port, rt = _start_front(tmp_path, _free_port(), _free_port())
+    try:
+        _wait_port(port)
+        started = time.time()
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages",
+                                     data=b'{"model":"claude-free-e2e-free","stream":true}',
+                                     headers={"content-type": "application/json", "x-api-key": "BROKER-KEY"})
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            raised = False
+        except urllib.error.HTTPError as e:
+            raised = True
+            assert e.code == 503, e.code
+            err = json.loads(e.read())
+        assert raised
+        assert time.time() - started < 5, "must not hang"
+        assert "free lane" in err["error"]["message"].lower(), err
+        assert "litellm" in err["error"]["message"].lower(), err
+    finally:
+        srv.shutdown()
 
 
 # ---- end to end: a real front on a scratch port ----------------------------

@@ -21,6 +21,7 @@ import json
 import os
 import signal
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -33,9 +34,12 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(BIN))
 
 from fa_broker import handle_request, Binder  # noqa: E402  (stdlib-safe: litellm import guarded)
+from fa_broker_admission import count_tokens_reply  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
-from fa_broker_paid import PaidKey, PaidKeyError, forward_paid  # noqa: E402
+import fa_broker_paid as fbp  # noqa: E402  (usage_from for the ledger tap)
+from fa_broker_paid import PaidKey, PaidKeyError, forward_paid, paid_count_or_none  # noqa: E402
 from fa_broker_routes import Route, load_routes  # noqa: E402
+from fa_broker_security import scrub_upstream_headers  # noqa: E402
 
 DEFAULT_PORT = 4135
 MAX_BODY = 64 * 1024 * 1024
@@ -104,43 +108,95 @@ class FrontHandler(BaseHTTPRequestHandler):
             self._send_json(result["status"], {"error": {"message": result["body"]["error"]["message"]}})
             return
 
-        if action == "count_tokens":  # free route, answered locally
+        if action == "count_tokens":  # free route: answered (and ledgered) locally by handle_request
             self._send_json(200, result["body"])
             return
 
-        if action == "forward":
-            ctx = result["ledger"]
-            if ctx["kind"] == "paid":
-                self._forward_paid(path, headers, raw, ctx)
-            else:
-                self._reverse_proxy_free(path, headers, raw, ctx)
+        ctx = result["ledger"]
+        if path.endswith("/count_tokens"):  # paid count: JoyIA's answer or the local estimate
+            self._paid_count_tokens(headers, raw, ctx)
             return
+        if ctx["kind"] == "paid":
+            self._forward_paid(path, headers, raw, ctx)
+        else:
+            self._reverse_proxy_free(path, headers, raw, ctx)
 
-        self._send_json(500, {"error": {"message": f"unknown broker action: {action}"}})
-
-    # -- paid: straight to JoyIA ----------------------------------------------
+    # -- paid: straight to JoyIA (streamed) ------------------------------------
 
     def _forward_paid(self, path: str, headers: dict, raw: bytes, ctx: dict) -> None:
         app = self.server.app  # type: ignore[attr-defined]
+        pf = app.paid_front
         try:
-            status, out_headers, body, retry = app.paid_front.forward_paid(
-                "POST", path, headers, raw
-            )
+            res = pf.paid_result(path, headers, raw)
         except PaidKeyError as exc:  # helper failed past the stale window
-            record(app.ledger_path, ts=time.time(), session_id=ctx["session_id"], model=ctx["model"],
-                   route=ctx["route"], kind="paid", served_by=app.paid_front.paid_base,
-                   in_tokens=None, out_tokens=None, status=503, retry="gave-up:helper")
+            record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None, status=503, **ctx)
             self._send_json(503, {"error": {"message": f"paid key unavailable: {exc}"}})
             return
-        record(app.ledger_path, ts=time.time(), session_id=ctx["session_id"], model=ctx["model"],
-               route=ctx["route"], kind="paid", served_by=app.paid_front.paid_base,
-               in_tokens=None, out_tokens=None, status=status, retry=retry)
-        self._send(status, out_headers, body)
+        except Exception as exc:
+            record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None, status=502, **ctx)
+            self._send_json(502, {"error": {"message": f"paid upstream unavailable: {exc.__class__.__name__}"}})
+            return
+        head, tail = b"", b""
+        try:
+            self.send_response(res.status)
+            for k, v in res.headers.items():
+                self.send_header(k, v)  # fbp already stripped hop-by-hop headers
+            self.end_headers()
+            if res.stream is not None:
+                agen = res.stream
+                while True:
+                    try:
+                        chunk = pf.loop.run(agen.__anext__())
+                    except StopAsyncIteration:
+                        break
+                    if len(head) < 8192:
+                        head += chunk[:8192 - len(head)]
+                    tail = (tail + chunk)[-8192:]
+                    self.wfile.write(chunk)
+            else:
+                head = tail = res.body or b""
+                self.wfile.write(res.body or b"")
+            tokens_in, tokens_out = fbp.usage_from(head, tail)
+            record(app.ledger_path, ts=time.time(), in_tokens=tokens_in, out_tokens=tokens_out,
+                   status=res.status, retry=res.retry, **ctx)
+        except (BrokenPipeError, ConnectionResetError):
+            record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None,
+                   status=res.status, retry=res.retry, **ctx)  # the row is still the request's outcome
+        finally:
+            try:
+                pf.loop.run(res.close())
+            except Exception:
+                pass
+
+    # -- paid count_tokens: JoyIA's answer, or the local estimate (Desktop asks ~60x/run)
+
+    def _paid_count_tokens(self, headers: dict, raw: bytes, ctx: dict) -> None:
+        app = self.server.app  # type: ignore[attr-defined]
+        pf = app.paid_front
+        res = None
+        try:
+            res = pf.paid_count_or_none("/v1/messages/count_tokens", headers, raw)
+        except Exception:
+            res = None
+        if res is not None:
+            body = res.body
+            if body is None and res.stream is not None:
+                body = pf.loop.run(_drain_stream(res.stream))
+            pf.loop.run(res.close())
+            record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None,
+                   status=200, retry=res.retry, **ctx)
+            self._send(res.status, res.headers, body or b"")
+            return
+        reply = count_tokens_reply(_json_body(raw))
+        record(app.ledger_path, ts=time.time(), in_tokens=reply["input_tokens"], out_tokens=None,
+               status=200, **{**ctx, "served_by": "local-estimate"})
+        self._send_json(200, reply)
 
     # -- free: reverse-proxy to LiteLLM ---------------------------------------
 
     def _reverse_proxy_free(self, path: str, headers: dict, raw: bytes, ctx: dict) -> None:
         app = self.server.app  # type: ignore[attr-defined]
+        pf = app.paid_front
         # A bound session's paid-named request follows its binding: rewrite the model to the
         # free route's wire name so LiteLLM (which knows free routes only) serves it.
         try:
@@ -150,24 +206,54 @@ class FrontHandler(BaseHTTPRequestHandler):
         if isinstance(body_obj, dict) and body_obj.get("model") != ctx["route"]:
             body_obj["model"] = ctx["route"]
             raw = json.dumps(body_obj).encode()
-        status, out_headers, body = app.paid_front.reverse_proxy_free(path, headers, raw)
-        if status >= 500:
-            record(app.ledger_path, ts=time.time(), session_id=ctx["session_id"], model=ctx["model"],
-                   route=ctx["route"], kind="free", served_by=f"http://127.0.0.1:{app.paid_front.internal_port}",
-                   in_tokens=None, out_tokens=None, status=status, retry=None)
-        self._send(status, out_headers, body)
+        # LiteLLM authenticates with the broker key (its master-key layer); the client's
+        # own credential never rides along. scrub_upstream_headers drops credentials,
+        # host and forwarded headers; hop-by-hop and content-length are re-set here.
+        fwd = scrub_upstream_headers(headers)
+        for k in [k for k in fwd if str(k).lower() in
+                  ("content-length", "connection", "keep-alive", "transfer-encoding", "accept-encoding")]:
+            del fwd[k]
+        fwd["x-api-key"] = app.broker_key
+        fwd["accept-encoding"] = "identity"  # LiteLLM's answer must stay readable (not gzipped)
+        fwd["content-length"] = str(len(raw))
+        try:
+            resp = pf.open_free(path, fwd, raw)
+        except (OSError, urllib.error.URLError) as exc:
+            # LiteLLM down: paid traffic keeps working; free gets a clear, fast error
+            record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None, status=503, **ctx)
+            self._send_json(503, {"error": {"message": f"free lane unavailable: LiteLLM on "
+                                        f"127.0.0.1:{pf.internal_port} is not running ({exc})"}})
+            return
+        try:
+            self.send_response(resp.status)
+            for k, v in resp.headers.items():
+                if str(k).lower() in ("connection", "keep-alive", "transfer-encoding", "content-length"):
+                    continue
+                self.send_header(k, v)
+            self.end_headers()
+            while True:
+                chunk = resp.read(65536)  # streamed: free SSE reaches Desktop as it arrives
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the client went away; LiteLLM's hooks still ledger the outcome
+        finally:
+            resp.close()
 
-    # -- GET /health ----------------------------------------------------------
+    # -- GET /health (also /health/liveliness: start's readiness probe and any external check) --
 
     def do_GET(self) -> None:  # noqa: N802
-        if self.path.split("?")[0] == _HEALTH:
+        if self.path.split("?")[0] in (_HEALTH, "/health/liveliness"):
             self._send_json(200, {"status": "ok"})
         else:
             self._send_json(404, {"error": {"message": "not found"}})
 
 
-def app_ledger(handler: FrontHandler) -> Path:
-    return handler.server.app.ledger_path  # type: ignore[attr-defined]
+def _drain_stream(stream) -> bytes:
+    async def go():
+        return b"".join([c async for c in stream])
+    return asyncio.run(go())
 
 
 def _json_body(raw: bytes) -> Any:
@@ -186,12 +272,15 @@ def assert_no_litellm() -> None:
 
 class _StdlibResponse:
     """urllib-based stand-in for an httpx streamed response (status_code, headers, aread,
-    aiter_raw, aclose). Reads the whole body once; streaming callers get it as one chunk.
-    That is byte-identical, which is what the paid wire requires."""
+    aiter_raw, aclose). `aiter_raw` reads the socket incrementally, so a paid SSE answer
+    streams to Desktop as it arrives (byte-identical, which is what the paid wire requires);
+    `aread` is used for refusals, which are read in full anyway."""
+
+    _CHUNK = 65536
 
     def __init__(self, raw, status: int, headers: Mapping[str, str]):
         self._raw = raw
-        self.status_code = status
+        self.status_code = int(status)
         self.headers = dict(headers)
         self._body: bytes | None = None
 
@@ -201,10 +290,34 @@ class _StdlibResponse:
         return self._body
 
     async def aiter_raw(self):
-        yield await self.aread()
+        while True:
+            chunk = await asyncio.to_thread(self._raw.read, self._CHUNK)
+            if not chunk:
+                break
+            yield chunk
 
     async def aclose(self) -> None:
         await asyncio.to_thread(self._raw.close)
+
+
+class LoopThread:
+    """One persistent event loop on its own thread. Every paid coroutine in this process
+    runs on IT, so the shared rotation asyncio.Lock binds to exactly one loop (a lock used
+    from per-request loops would raise 'bound to a different event loop' on concurrent
+    refusals), and handler threads can pull stream chunks one at a time."""
+
+    def __init__(self):
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True, name="fa-broker-front-loop")
+        self.thread.start()
+
+    def run(self, coro):
+        """Run `coro` on the loop thread; block the caller until it is done."""
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
+
+    def stop(self) -> None:
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(timeout=5)
 
 
 async def stdlib_send(method: str, url: str, headers: Mapping[str, str], body: bytes):
@@ -236,44 +349,41 @@ class PaidFront:
                        for r in routes}
         aux = runtime.get("aux_free_route")
         self.binder = Binder(aux_free_route=self.routes.get(aux) if aux else None)
+        self.loop = LoopThread()
 
-    def forward_paid(self, method: str, path: str, headers: dict, body: bytes):
-        """Run one forward_paid coroutine on a fresh event loop; drain the stream."""
+    def _paid_coro(self, path: str, headers: dict, body: bytes):
+        return forward_paid(
+            stdlib_send, method="POST", url=self.paid_base + path,
+            inbound_headers=headers, body=body, key=self.key,
+            rotate=self.rotate, lock=self.lock,
+        )
+
+    def paid_result(self, path: str, headers: dict, body: bytes):
+        """forward_paid on the shared loop thread. The PaidResult's stream stays open;
+        the caller drains it chunk by chunk (also on this loop) and must close it."""
+        return self.loop.run(self._paid_coro(path, headers, body))
+
+    def paid_count_or_none(self, path: str, headers: dict, body: bytes):
+        """JoyIA's count_tokens answer, or None when it cannot give one (Desktop asks
+        ~60x per run: a failing count degrades to the local estimate, never an error)."""
         async def go():
-            res = await forward_paid(
-                stdlib_send, method=method, url=self.paid_base + path,
-                inbound_headers=headers, body=body, key=self.key,
-                rotate=self.rotate, lock=self.lock,
-            )
-            if res.stream is not None:
-                body_out = b"".join([c async for c in res.stream])
-            else:
-                body_out = res.body or b""
-            await res.close()
-            return res.status, dict(res.headers), body_out, res.retry
-        return asyncio.run(go())
+            return await paid_count_or_none(lambda: self._paid_coro(path, headers, body))
+        return self.loop.run(go())
 
-    def reverse_proxy_free(self, path: str, headers: dict, body: bytes):
-        """Reverse-proxy a free-route request to LiteLLM on the internal port.
+    def close(self) -> None:
+        self.loop.stop()
 
-        Returns (status, headers, body_bytes). A connection error -> 503 JSON naming the
-        free lane, never a hang (timeout-bounded).
-        """
+    def open_free(self, path: str, headers: dict, body: bytes):
+        """POST to LiteLLM on the internal port; returns the raw urllib response (an
+        HTTPError IS a response and is returned as such). Raises OSError/URLError when
+        LiteLLM is down — the caller turns that into the 503 JSON. Bounded by
+        _LITELLM_TIMEOUT_S: never a hang."""
         url = f"http://127.0.0.1:{self.internal_port}{path}"
+        req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
         try:
-            req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
-            with urllib.request.urlopen(req, timeout=_LITELLM_TIMEOUT_S) as resp:
-                return resp.status, dict(resp.headers), resp.read()
+            return urllib.request.urlopen(req, timeout=_LITELLM_TIMEOUT_S)
         except urllib.error.HTTPError as exc:
-            try:
-                body_bytes = exc.read()
-            except Exception:  # pragma: no cover - defensive
-                body_bytes = b""
-            return exc.code, dict(exc.headers), body_bytes
-        except (OSError, urllib.error.URLError) as exc:
-            payload = json.dumps({"error": {"message": f"free lane unavailable: LiteLLM on "
-                                   f"127.0.0.1:{self.internal_port} is not running ({exc})"}}).encode()
-            return 503, {"content-type": "application/json"}, payload
+            return exc
 
 
 class FrontApp:
@@ -286,6 +396,9 @@ class FrontApp:
         self.ledger_path = ledger_path
         self.strict_free = strict_free
         self.broker_key = broker_key
+
+    def close(self) -> None:
+        self.paid_front.close()
 
 
 def _load_runtime(state_dir: Path) -> dict:
@@ -320,13 +433,16 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps({"status": "front-listening", "port": args.port, "pid": os.getpid()}), flush=True)
 
     def _shutdown(*_):
-        server.shutdown()
+        # shutdown() blocks until serve_forever exits; the signal handler runs in the
+        # serve_forever thread itself, so stopping from here would deadlock.
+        threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
     try:
         server.serve_forever()
     finally:
         server.server_close()
+        app.close()
     return 0
 
 
