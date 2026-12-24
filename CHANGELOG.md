@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased] — broker: cloudflare route writes a per-account api_base
+
+### Fixed
+
+- **Cloudflare free route sent its token to api.openai.com:** `_write_config` only wrote an
+  `api_base` for `api_base_mode: static`, so the cloudflare provider (`api_base_mode: cloudflare`,
+  key `CLOUDFLARE_API_TOKEN`) got `model: openai/<model>` with no `api_base` and LiteLLM forwarded
+  the Cloudflare bearer token to api.openai.com. The cloudflare lane now writes
+  `api_base: https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1`, filling
+  `{CLOUDFLARE_ACCOUNT_ID}` from the env, and aborts loudly (exit 2, `ConfigError`) when it is unset.
+- **False "registry prefix" warning on every nvidia route:** the warning fired for any non-pid
+  `litellm_prefix`; nvidia's `nvidia_nim` is a real LiteLLM provider. Warn only for the generic
+  `openai` prefix with no `api_base`.
+
 ## [0.103.0] — 2026-12-23 — installer: interactive CUDA chain, GUI hotfix
 
 ### Fixed — the one-line installer now works on bare machines

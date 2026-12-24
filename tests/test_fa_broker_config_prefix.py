@@ -4,6 +4,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 import fa_broker  # noqa: E402
 from fa_broker_routes import Route  # noqa: E402
@@ -119,3 +121,26 @@ def test_openai_prefix_without_base_url_warns(monkeypatch, tmp_path, capsys):
                     ' "api_base_mode": "static"}}}')
     _cfg("github/test-model")
     assert "without an api_base" in capsys.readouterr().err
+
+
+def test_cloudflare_writes_per_account_api_base(monkeypatch):
+    # cloudflare's endpoint embeds {CLOUDFLARE_ACCOUNT_ID}, filled from the env (real registry row)
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "cf-acct-123")
+    cfg = _cfg("cloudflare/llama-3.1-8b")
+    assert "api_base: https://api.cloudflare.com/client/v4/accounts/cf-acct-123/ai/v1" in cfg
+    assert "model: openai/llama-3.1-8b" in cfg
+    assert "os.environ/CLOUDFLARE_API_TOKEN" in cfg
+
+
+def test_cloudflare_refuses_without_account_id(monkeypatch):
+    # no CLOUDFLARE_ACCOUNT_ID -> abort loudly instead of sending the token to api.openai.com
+    monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
+    with pytest.raises(fa_broker.ConfigError):
+        _cfg("cloudflare/llama-3.1-8b")
+
+
+def test_nvidia_does_not_warn_about_registry_prefix(monkeypatch, capsys):
+    # nvidia's nvidia_nim prefix is a real LiteLLM provider: no false warning on every route
+    _cfg("nvidia/stepfun-ai/step-5-preview")
+    err = capsys.readouterr().err
+    assert "without an api_base" not in err

@@ -212,12 +212,25 @@ def _write_config(state: Path, routes: list[Route]) -> Path:
                 # a slash-less upstream cannot be split: write it verbatim (old behaviour)
                 lines.append(f"      model: {r.upstream}")
             lines.append(f"      api_key: os.environ/{prov.get('key_env') or pid.upper() + '_API_KEY'}")
-            if prov.get("api_base_mode") == "static" and prov.get("base_url"):
+            mode = prov.get("api_base_mode")
+            if mode == "static" and prov.get("base_url"):
                 lines.append(f"      api_base: {prov['base_url']}")
-            elif prefix != pid:
-                # a non-pid prefix without an api_base sends the model to LiteLLM's default
-                # endpoint with a foreign key - say so instead of failing silently
-                print(f"fa_broker: route {r.name}: registry prefix '{prefix}' without an api_base "
+            elif mode == "cloudflare":
+                # Cloudflare's OpenAI-compatible endpoint is per-account and is NOT in the
+                # registry (it embeds {CLOUDFLARE_ACCOUNT_ID}). Fill it from the env; refuse
+                # to write a config that would send the Cloudflare token to api.openai.com.
+                account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
+                if not account_id or not account_id.strip():
+                    raise ConfigError(
+                        f"route {r.name}: cloudflare provider needs CLOUDFLARE_ACCOUNT_ID set "
+                        f"(your Cloudflare account id); refusing to forward the Cloudflare token "
+                        f"to api.openai.com")
+                lines.append(f"      api_base: https://api.cloudflare.com/client/v4/accounts/{account_id.strip()}/ai/v1")
+            elif prefix == "openai":
+                # a generic openai prefix with no api_base routes to LiteLLM's default endpoint
+                # with a foreign provider key - say so instead of failing silently. nvidia's
+                # nvidia_nim prefix is a real LiteLLM provider and must not warn here.
+                print(f"fa_broker: route {r.name}: registry prefix 'openai' without an api_base "
                       f"- LiteLLM will use its own default endpoint", file=sys.stderr)
     lines += [
         "litellm_settings:",
@@ -522,7 +535,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         return 2
     routes = load_routes(catalog)
     warnings = _prepare_local_routes(catalog, routes)
-    cfg = _write_config(state, routes)
+    try:
+        cfg = _write_config(state, routes)
+    except ConfigError as exc:  # cloudflare without CLOUDFLARE_ACCOUNT_ID
+        print(f"fa-broker: {exc}", file=sys.stderr)
+        return 2
     free_routes = [r for r in routes if r.kind == "free"]
     runtime = {
         "routes": [asdict(r) for r in routes],
