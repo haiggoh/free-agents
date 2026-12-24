@@ -158,3 +158,32 @@ def test_set_but_invalid_override_aborts_naming_it(tmp_path):
     r = _run(tmp_path, wall_id, tr, env)
     assert r.returncode == 2 and "FA_AUTO_CONTINUE_DELAY_S" in r.stderr
     assert _lines(tmp_path / "lanes.log") == []
+    # QC D6 (Gemini 3.8 Flash, 2026-12-24): detached, stderr goes nowhere — the log and a notice
+    # must carry a config error too
+    log = (tmp_path / "takeovers" / "auto-continue" / "auto-continue.log").read_text()
+    assert "FA_AUTO_CONTINUE_DELAY_S" in log and "nothing sent" in log, log
+    assert any("FA_AUTO_CONTINUE_DELAY_S" in n["text"] for n in _notices(tmp_path)), _notices(tmp_path)
+
+
+def _module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fa_auto_continue", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_defaults_are_the_documented_ones(tmp_path, monkeypatch):
+    """QC M1/M2/M4: the defaults are part of the contract (helper TTL 60 s + margin, two lanes)."""
+    for k in ("FA_AUTO_CONTINUE_DELAY_S", "FA_AUTO_CONTINUE_CONFIRM_S", "FA_AUTO_CONTINUE_LANES",
+              "FA_AUTO_CONTINUE_LAUNCHER", "KEYSWITCH_CONFIG_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    mod = _module()
+    st = mod._settings()
+    assert st["delay"] == 75.0 and st["confirm"] == 60.0
+    assert st["lanes"] == ["nvidia-glm53", "gemini-3.8-flash"]
+    vdir = tmp_path / ".config" / "joyia-keyswitch" / "verdicts"
+    vdir.mkdir(parents=True)
+    (vdir / "w-1").write_text('{"verdict": "swapped"}')
+    assert mod._verdict("w-1") == {"verdict": "swapped"}

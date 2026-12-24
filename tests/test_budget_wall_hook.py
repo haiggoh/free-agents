@@ -391,6 +391,18 @@ def test_consult_swapped_with_auto_continue_off_spawns_nothing(tmp_path, monkeyp
     assert seen == []
 
 
+def test_an_invalid_auto_continue_switch_is_logged_and_spawns_nothing(tmp_path, monkeypatch):
+    """QC D7: a set-but-invalid FA_AUTO_CONTINUE never silently means on (or off)."""
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    seen = []
+    monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: seen.append(argv))
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path, FA_AUTO_CONTINUE="yes"))
+    assert seen == []
+    log = (tmp_path / "takeovers" / "hook.log").read_text()
+    assert "FA_AUTO_CONTINUE='yes'" in log, log
+
+
 def test_consult_stop_skips_capture(tmp_path, monkeypatch):
     _stub_keyswitch(tmp_path, monkeypatch, "exit 3")
     _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")

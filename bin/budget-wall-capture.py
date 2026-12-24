@@ -616,7 +616,11 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
             _emit(root, _notice(session_id, "keyswitch consult refused", "config",
                                 f"Nothing was launched ({e}). See hook.log."))
             return "error"
-        if verdict == "swapped" and os.environ.get("FA_AUTO_CONTINUE", "1") != "0":
+        auto = os.environ.get("FA_AUTO_CONTINUE") or "1"
+        if verdict == "swapped" and auto not in ("0", "1"):
+            _log(root, f"FA_AUTO_CONTINUE={auto!r} is invalid (0 or 1) — auto-continue NOT started "
+                       f"for wall {wall_id}")
+        if verdict == "swapped" and auto == "1":
             # user 2026-12-24 "Build auto-continue": wake the walled turn once the helper serves
             # the new key (fa-auto-continue re-checks everything before it sends)
             try:

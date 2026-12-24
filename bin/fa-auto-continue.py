@@ -176,6 +176,8 @@ def run(sid: str, wall_id: str, transcript: str) -> int:
     if not _claim(root, wall_id):
         _log(root, f"{wall_id}: already handled — nothing sent")
         return 0
+    # QC D1: the claim comes first (it is the dedupe); this line shows a claim whose run died mid-wait
+    _log(root, f"{wall_id}: claimed — waiting {st['delay']:g} s for the key helper")
     time.sleep(st["delay"])
     verdict = _verdict(wall_id)
     if verdict.get("verdict") != "swapped":
@@ -214,6 +216,15 @@ def main(argv=None) -> int:
         return run(args.session, args.wall_id, args.transcript)
     except Invalid as e:
         print(f"fa-auto-continue: {e}", file=sys.stderr)
+        # QC D6: detached, stderr goes nowhere — leave the error where the user can find it
+        try:
+            _log(_root(), f"{args.wall_id}: CONFIG ERROR {e} — nothing sent")
+            import fa_notify
+            fa_notify.notify("free-agents: auto-continue misconfigured",
+                             f"{e} — session {args.session[:8]} was not woken; send it any message.",
+                             caller="fa-auto-continue")
+        except Exception as e2:  # the config error itself is already on stderr
+            print(f"fa-auto-continue: could not record the config error: {e2!r}", file=sys.stderr)
         return 2
 
 
