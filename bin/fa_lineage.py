@@ -161,8 +161,7 @@ def resolve_lineage(root, arg: str) -> str:
     Reading lineage/<ARG>.jsonl by literal name printed an EMPTY table with exit 0 for every prefix
     and every non-root sid, so live double driving looked absent (2026-12-24, bcb8b177). Raises
     LookupError naming the problem when nothing matches or a prefix is ambiguous — never an empty
-    lineage."""
-    _safe_sid(arg)
+    lineage. An unsafe ARG raises ValueError from journal_path's own _safe_sid."""
     if journal_path(root, arg).is_file():
         return arg
     try:
