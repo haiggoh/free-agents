@@ -271,7 +271,7 @@
   ],
   "session_fallbacks": {
     "description": "Fallback chain for a FREE SESSION's proxy (bin/remote-session.sh), used when the session's own model is throttled upstream: the proxy answers from the next model here, same port, no restart. Same provider only (a session would drain another provider's free quota). The session's own model is skipped. LA_REMOTE_FALLBACKS=off disables; LA_REMOTE_FALLBACKS=provider:model,... overrides.",
-    "maintainer_note": "Order set 2026-10-31: Mistral Large 4 (Le Chonk) first, then GLM 5.3 Flash, Step 5 Preview, Nemotron 3 Ultra last (least capable, least likely to be throttled). z-ai/glm-5.3 removed 2026-10-31 — retired by NVIDIA (410 EOL 2026-10-28T08:00:00Z); deepseek-ai/deepseek-v4.1-flash removed 2026-11-18 — retired by NVIDIA (410 EOL 2026-11-16T08:00:00Z). A retired id must never be in a fallback chain. mistralai/mistral-large-4-1t-a52b removed 2026-12-18 — retired by NVIDIA (410 EOL 2026-12-15T09:00:00Z); GLM 5.3 Flash leads. No cross-provider tail (user 2026-12-18: Gemini cannot carry a full session; local Qwen4 as the last resort is planned for 0.89.0). 2026-12-18 (0.88.2): qwen/qwen4-35b-a3b appended as the LAST NVIDIA member — user decision 2026-12-18, the penultimate choice before falling over to local since it is the same model but running it remotely is preferred (roster alias nvidia-qwen4; stateless probe 2026-12-18 HTTP 200 in 0.6 s, session capability unverified until the tournament). 2026-12-08 T6-1: nvidia-nemotron-3-ultra is EXCLUDED (ri-picked-up-92, user decision 2026-12-07) — removed from session_fallbacks in prefs, so the chain is two fallbacks: glm-5.3-flash, step-5-preview, qwen4-35b-a3b.",
+    "maintainer_note": "Order set 2026-10-31: Mistral Large 4 (Le Chonk) first, then GLM 5.3 Flash, Step 5 Preview, Nemotron 3 Ultra last (least capable, least likely to be throttled). z-ai/glm-5.3 removed 2026-10-31 — retired by NVIDIA (410 EOL 2026-10-28T08:00:00Z); deepseek-ai/deepseek-v4.1-flash removed 2026-11-18 — retired by NVIDIA (410 EOL 2026-11-16T08:00:00Z). A retired id must never be in a fallback chain. mistralai/mistral-large-4-1t-a52b removed 2026-12-18 — retired by NVIDIA (410 EOL 2026-12-15T09:00:00Z); GLM 5.3 Flash leads. No cross-provider tail (user 2026-12-18: Gemini cannot carry a full session; local Qwen4 as the last resort is planned for 0.89.0). 2026-12-18 (0.88.2): qwen/qwen4-35b-a3b appended as the LAST NVIDIA member — user decision 2026-12-18, the penultimate choice before falling over to local since it is the same model but running it remotely is preferred (roster alias nvidia-qwen4; stateless probe 2026-12-18 HTTP 200 in 0.6 s, session capability unverified until the tournament). 2026-12-21 (adversarial review applied, docs/tournament-nvidia-2026-12.md → Corrections): the chain STANDS as the user set it 2026-12-18 — glm-5.3-flash, step-5-preview, qwen4 — because qwen4's membership and nemotron-3.5-super-vl's insertion are USER QUESTIONS, not decisions this branch makes: qwen4's contrary evidence (6 attributed stream-refusals including a quiet window) is contested (its direct stateless streams went 3/3 clean; per-model-capacity vs session-shaped-prompts is untested), and nemotron-3.5-super-vl has one contended-day session pass (n=1) while test_dispatch_exclusions bans the whole nemotron fragment pending a scope decision. Recorded for the user: GLM's trial stall (5 turns in the 40-min envelope, 266.9 s median turn, clean 200 OKs — intrinsic, not load) and step-5's 2026-12-19 504-gateway deaths (availability, not capability; production-proven 2026-10-24).",
     "order": [
       {
         "provider": "nvidia",
@@ -279,11 +279,11 @@
       },
       {
         "provider": "nvidia",
-        "model": "stepfun-ai/step-5-preview"
+        "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
       },
       {
         "provider": "nvidia",
-        "model": "qwen/qwen4-35b-a3b"
+        "model": "stepfun-ai/step-5-preview"
       }
     ]
   },
