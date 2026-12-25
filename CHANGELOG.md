@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.104.6] — 2026-12-25 — a takeover no longer names a project from the session's old work
+
 ### Fixed — a takeover no longer names a project from the session's old work
 - When the walled session's cwd is not a repo, the takeover took its project and branch from the newest file the
   session had ever edited in a repo, however old. A coordinator that edited a tournament worktree three days earlier
