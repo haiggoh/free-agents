@@ -37,8 +37,8 @@ def _answers(port: int) -> bool:
 
 def ensure() -> str:
     """'' when nothing was done, else the notice for the restart it launched."""
-    if os.environ.get("FA_BROKER_ENSURE", "1") == "0":
-        return ""
+    if os.environ.get("FA_BROKER_ENSURE", "1") == "0" or not BROKER.is_file():
+        return ""  # opted out, or the portable build (no bin/, so no broker to start)
     state = _state_dir()
     try:
         rec = json.loads((state / "state.json").read_text(encoding="utf-8"))
