@@ -397,6 +397,42 @@ def test_auto_notice_line_through_hook(tmp_path, monkeypatch):
     assert "continue autonomously" in handoff and "then wait" not in handoff
 
 
+def test_a_wall_without_keyswitch_installed_gets_the_same_free_successor(tmp_path, monkeypatch):
+    """S1 (user 12-24: free-agents must work the same WITHOUT the private key-rotation helper): no FA_KEYSWITCH_BIN,
+    no keyswitch on PATH or in ~/.local/bin. The wall still launches the free successor with the same notice, and
+    nothing it launches names keyswitch."""
+    bwc = _load("budget_wall_capture", REPO / "bin" / "budget-wall-capture.py")
+    import io
+    import shutil as _sh
+    sink = tmp_path / "sink.jsonl"
+    pl = {"hook_event_name": "StopFailure", "session_id": "sess-nk",
+          "transcript_path": str(FIX / "budget_wall.jsonl"),
+          "last_assistant_message": "API Error: 422 Budget has been exceeded! Key=Test-Key",
+          "cwd": "/tmp"}
+    env = _hook_env(tmp_path, sink)
+    del env["FA_KEYSWITCH_BIN"]
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("FA_TAKEOVER_KEYSWITCH", raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert _sh.which("joyia-keyswitch") is None and not (tmp_path / ".local" / "bin" / "joyia-keyswitch").exists()
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(pl)))
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    assert bwc.main([]) == 0
+    (line,) = json.loads(out.getvalue())["systemMessage"].splitlines()
+    (pkg_dir,) = list((tmp_path / "takeovers").glob("tk-*"))
+    route = fa_capture.resolve_takeover_route(None).alias
+    assert line == (bwc.NOTICE_PREFIX
+                    + f"successor launched ({route}) for session sess-nk. "
+                      f"Verify: fa-takeover verify {pkg_dir.name}")
+    windows = [r for r in window_records(sink) if r.get("kind") == "window"]
+    assert len(windows) == 1
+    blob = json.dumps(windows).replace(str(tmp_path), "<tmp>")  # the tmp dir is named after this test
+    at = blob.find("keyswitch")
+    assert at < 0, blob[max(0, at - 120):at + 60]
+
+
 # --- D9: the first prompt leads with the source topic ------------------------------
 
 def test_first_prompt_leads_with_source_topic(tmp_path, monkeypatch):
