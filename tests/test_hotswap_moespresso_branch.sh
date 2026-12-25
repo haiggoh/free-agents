@@ -94,12 +94,13 @@ PY
 
 # --- the scratch tree: ports the stub can own, no real binary anywhere ------------------------
 SCRATCH="$WORK/repo"; mkdir -p "$SCRATCH"
-cp -RL "$REPO/bin" "$REPO/config" "$SCRATCH/" 2>/dev/null
 # Hermeticity: stub the RAM preflight so this suite never reads live machine RAM.
 # The real preflight probes vm_stat/sysctl and refuses on a loaded box, so every hotswap
-# path short-circuits with "Not launching ... RAM preflight".
-printf '#!/bin/sh\nexit 0\n' > "$SCRATCH/bin/la-ram-preflight.sh"
+# path (not just the happy one) short-circuits with "Not launching ... RAM preflight".
+printf '#!/bin/sh\nexit 0
+' > "$SCRATCH/bin/la-ram-preflight.sh"
 chmod +x "$SCRATCH/bin/la-ram-preflight.sh"
+cp -RL "$REPO/bin" "$REPO/config" "$SCRATCH/" 2>/dev/null
 rm -f "$SCRATCH/config/config.local.sh"
 cat > "$SCRATCH/config/config.local.sh" <<CFG
 LA_MODELS_DIR=$MODELS

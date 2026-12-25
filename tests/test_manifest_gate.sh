@@ -23,11 +23,6 @@ SB="$(cd -P "$SB" && pwd -P)"
 trap 'rm -rf "$SB"' EXIT INT TERM HUP
 
 la_test_sandbox "$SB" local-agent-system-prompt.txt shared-agent-shipping-rules.txt || { echo "sandbox build failed"; exit 1; }
-# Hermeticity: stub the RAM preflight so this suite never reads live machine RAM.
-# The launcher's --dry-run runs la-ram-preflight.sh (vm_stat/sysctl) before emitting the
-# dry-run result, so on a loaded box valid and missing-manifest cases exit 1 before the gate.
-printf '#!/bin/sh\nexit 0\n' > "$SB/bin/la-ram-preflight.sh"
-chmod +x "$SB/bin/la-ram-preflight.sh"
 mkdir -p "$SB/home/.models"
 
 # Helper to run launcher with stubbed PATH

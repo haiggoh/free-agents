@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.104.3] — 2026-12-25 — limiter probe gate ends shared-cooldown stranding
+
+- (release notes go here)
+
 ## [0.104.1] — 2026-12-24 — limiter probe gate ends shared-cooldown stranding
 
 ### Fixed — shared per-model cooldown no longer strands honoring proxies
