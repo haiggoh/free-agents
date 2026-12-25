@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed — a takeover no longer names a project from the session's old work
+- When the walled session's cwd is not a repo, the takeover took its project and branch from the newest file the
+  session had ever edited in a repo, however old. A coordinator that edited a tournament worktree three days earlier
+  and only ran commands since was briefed to "Continue fa-tournament-battery (feat/tournament-battery)", and three
+  successors in a row worked on the wrong task. Only an edit within 12 hours of the session's last record now names
+  the project; older edits fall back to the cwd name, with no branch.
+- The newest edit now wins: a file edited first, then another repo, then the first file again, names the first
+  file's repo (the list was ranked by each file's first touch).
+
 ## [0.104.5] — 2026-12-25 — Desktop broker split: paid front independent of LiteLLM, both keep-alive guards, works without the key-rotation helper
 
 ### Added — the Desktop broker is split: paid traffic no longer depends on LiteLLM
