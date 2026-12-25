@@ -27,7 +27,7 @@ This is power-user tooling, not a one-click app.
 Automatic takeovers keep your work going when a paid session hits the budget wall: a free
 model picks up where the paid one stopped, without you starting anything.
 
-- **Key rotation runs first**: When a paid key runs out, key rotation (`joyia-keyswitch`)
+- **Key rotation runs first**: When a paid key runs out, key rotation (`keyswitch` (the optional key-rotation helper))
   is tried first. Only when every key is spent does a free successor take over
   automatically, with the work context handed over.
 - **Launch surface: Herdr first** (0.89.0): a successor opens as a **Herdr tab whenever Herdr is
@@ -430,7 +430,7 @@ lineage — source plus every successor — explicit and keeps exactly ONE drive
 
 ## Auto-continue after a key switch (0.104.0)
 
-When joyia-keyswitch heals a budget wall by switching the key (verdict `swapped`), the walled session
+When keyswitch heals a budget wall by switching the key (verdict `swapped`), the walled session
 still sits on the error until something sends it input. `bin/fa-auto-continue.py` closes that gap:
 the wall capture starts it detached; it waits out the key helper's TTL (`FA_AUTO_CONTINUE_DELAY_S`,
 default 75 s), re-checks the verdict, that the session is alive and has not answered since the wall,
@@ -524,7 +524,7 @@ bin/fa-broker agent-status
   after `FA_BROKER_STOP_GRACE_S` (default 5; an invalid value aborts with exit 2), keeping
   state and exiting 1 if the proxy survived.
 - Credentials: paid routes take their key only from `FA_BROKER_HELPER` (default
-  `joyia-keyswitch-helper`); a missing or failing helper aborts `start` with exit 2 before
+  `keyswitch-helper` (the helper's `…-helper` command); a missing or failing helper aborts `start` with exit 2 before
   anything is written. The gateway key is **never in LiteLLM's environment or config** (0.90.0),
   and helper output (keys, prompt text) is never printed or logged. Free upstreams receive
   nothing client-supplied; the paid lane (below) forwards Default's wire but never a
@@ -543,7 +543,7 @@ bin/fa-broker agent-status
     reaches running Desktop sessions within the TTL, no restart, no new session. If the helper
     fails the last good key serves for up to 10 minutes, then the broker answers 503.
   - **Rotate and retry**: when the gateway answers 422 *"Budget has been exceeded"*, the broker
-    runs `joyia-keyswitch refused --app desktop` (refusal on stdin, 8 s limit; `FA_BROKER_KEYSWITCH`,
+    runs `keyswitch refused --app desktop` (refusal on stdin, 8 s limit; `FA_BROKER_KEYSWITCH`,
     else PATH, else `~/.local/bin`) under one lock and retries **once** on the new key — Desktop
     never sees the wall. Concurrent refusals rotate once. Everything else (keyswitch cannot rotate:
     exit 3/4/1 or timeout, a second refusal, a non-budget 422) returns the **original answer
@@ -2141,4 +2141,5 @@ request reused 13,824. Measured latency fell from 75.8 seconds cold to 9.7 and
 The cache is persistent under
 `~/.cache/local-agents/omlx-auto` by default. Set
 `LA_AUTO_MODE_RUNTIME=rapid` to retain the existing Rapid path.
+
 
