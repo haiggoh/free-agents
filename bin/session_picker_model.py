@@ -3878,21 +3878,23 @@ class APIKeysScreen(Screen):
         so one screen build costs at most one live probe no matter how often it renders."""
         import os
         import agy_client
+        # every glyph from config/emoji.sh (the picker's single emoji source); ⚠️ is a narrow
+        # base + VS16 that draws 2 columns, so it takes two spaces (test_narrow_vs16_*)
         if agy_client.agy_bin(dict(os.environ)) is None:
-            return "📦 Not installed"
+            return f"{ec.EMOJI_INSTALL_STR} Not installed"
         try:
             st = agy_client.usage_cached(dict(os.environ))
         except Exception:
-            return "❔ Could not check"
+            return f"{ec.EMOJI_UNCHECKED_STR} Could not check"
         if st.state == "ready" and st.remaining_pct is not None:
             return f"{ec.EMOJI_OK_STR} Ready ({st.remaining_pct}% of the weekly quota left)"
         if st.state == "not_signed_in":
             return f"{ec.EMOJI_KEY_STR} Not signed in"
         if st.state == "not_eligible":
-            return f"{ec.EMOJI_WARNING_STR} Not eligible: verify your Google account in the browser"
+            return f"{ec.EMOJI_WARNING_STR}  Not eligible: verify your Google account in the browser"
         if st.state == "not_installed":
-            return "📦 Not installed"
-        return "❔ Could not check"
+            return f"{ec.EMOJI_INSTALL_STR} Not installed"
+        return f"{ec.EMOJI_UNCHECKED_STR} Could not check"
 
     def _hide_item(self, slug: str) -> tuple:
         """(item_id, label) for the hide/show toggle — the id flips with the state so
@@ -3940,8 +3942,8 @@ class APIKeysScreen(Screen):
             # (Review Focus 4). A plain Action, not setting(): setting() drops its setter's return
             # value, and turning ON must open the consent panel instead of saving.
             pf = paid_lane_policy.paid_fallback_enabled()
-            acts.append(Action("f", "💳 Allow paid models as fallback when free lanes are blocked: "
-                                    f"{'ON' if pf else 'OFF'}", self._toggle_paid_fallback,
+            acts.append(Action("f", f"{ec.EMOJI_PAID_STR} Allow paid models as fallback when free "
+                                    f"lanes are blocked: {'ON' if pf else 'OFF'}", self._toggle_paid_fallback,
                                section="nav"))
         if self.owner == HOME_OWNED:
             acts.append(Action("b", f"{ec.EMOJI_HOME_STR} Back to Home", lambda: Nav("home", HOME_OWNED), section="nav"))
