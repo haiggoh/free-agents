@@ -1,7 +1,6 @@
 # Changelog
 
-
-- (release notes go here)
+## [0.105.1] — 2026-12-25 — proxy-band tombstones/rescue + two release-gate fixes (patch on 0.104.6)
 
 
 ### Fixed
