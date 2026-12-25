@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.104.2] — 2026-12-25 — stale takeover claim retired; numeric resolver pick; watchdog spool kept; truthful Desktop notice
+
 ### Fixed — the takeover watcher has been running 0.99.1's code since 0.100.0
 - `bin/free-agents-resolve.sh` picks the highest installed version from the plugin cache, but it compared
   `${dir##*/}` of paths ending in `/`, which is EMPTY: every version compared equal and the lexically last
