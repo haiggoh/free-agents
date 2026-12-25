@@ -1,5 +1,31 @@
 # Changelog
 
+## [Unreleased]
+
+## [0.104.4] — 2026-12-25 — Google sign-in lane (agy), Meta Muse Ember behind a paid-fallback opt-in (OFF by default), Muse Glimmer on oMLX
+
+### Added — Google sign-in lane (Antigravity `agy`)
+
+- New `cli` dispatch kind and `bin/agy-dispatch.py`: **Google Gemini 4 Hydrogen (agy sign-in)** (`google-agy-hydrogen`) runs through the user's own Google sign-in, with no API key. Each call runs in a fresh empty cwd with `--sandbox`. The sign-in URL is never kept. Availability reasons and the quota floor show in `--list`, and a hung `agy usage` skips the lane rather than blocking.
+- **Weekly quota:** this lane spends the user's Antigravity weekly limit (about 2% per dispatch). `agy usage` shows what is left, and the lane steps aside below its floor.
+- API Keys menu: an "Antigravity (Google sign-in)" row beside the Gemini key row, with status labels. Sign in runs `agy login`.
+
+### Added — Meta Muse Ember 1.1 (paid) and the paid-fallback opt-in, OFF by default
+
+- New provider `meta` (Meta Model API, pay-as-you-go) and the roster entry **Meta Muse Ember 1.1 (paid)** (`meta-muse-ember`, $0.07 in / $0.35 out per million tokens).
+- **Ember ships `smoke_tested: false`:** no live answer from Meta has been recorded, so the dispatcher skips it, even when it is pinned or the opt-in is ON, until it is smoke-tested or `FA_DISPATCH_INCLUDE_UNTESTED=1` is set. The gate and the consent screen are in place for when it is.
+- `bin/paid_lane_policy.py`: a paid lane runs only when a dispatch names it in `lanes`, or after the user turns on **Allow paid models as fallback** (the API Keys menu row directly above Paid providers, or `paid_lane_policy.py set 1 --yes`). It is gated on every route: `run()`, `--background` and `--resume`. Kept paid entries always run after every free entry, cheapest first. The envelope reports `"paid"`.
+- Turning the opt-in ON first shows a consent screen. It lists every paid model the dispatcher would load and its typical cost, and Enter / Escape answer No. Turning it OFF needs no consent. Unreadable settings read as OFF, and ON is refused while the roster cannot be read.
+
+### Added — Muse Glimmer 1.5 30B oQ4e on oMLX (catalog only)
+
+- `config/model-catalog.acquisitions.omlx.psv`: `glimmer-1.5-oq4e`, pinned to revision `a1db109e`, status `evaluation`. Smoke (2026-12-25): plain generation OK (a thinking model at about 24 tok/s, so give it a generous `max_tokens`), and a tool call is clean. It is not in the dispatch ladder.
+
+### Fixed
+
+- The agy lane's scratch directory, which holds the prompt, is removed after every dispatch.
+- The branch's own picker reds: provider emoji for `agy` (🛸) and `meta` (🦙), plus `EMOJI_UNCHECKED` (❔) from `config/emoji.sh`. The model-facts check now understands `cli` lanes.
+
 ## [0.104.3] — 2026-12-25 — limiter probe gate ends shared-cooldown stranding
 
 ### Fixed — shared per-model cooldown no longer strands honoring proxies
