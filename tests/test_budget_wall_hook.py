@@ -439,6 +439,50 @@ def test_watchdog_replay_needs_an_existing_file(tmp_path, monkeypatch):
     assert bwc.main(["--watchdog-replay", str(tmp_path / "missing.json")]) == 2
 
 
+def _swapped_route(route):
+    return ("echo '{\"verdict\": \"swapped\", \"wall\": \"real\", \"key\": \"Joyia-CodeB\", "
+            f"\"route\": \"{route}\", \"headroom_usd\": 12.5}}'; exit 0")
+
+
+def test_desktop_swap_notice_asks_for_a_prompt_typed_in_the_window(tmp_path, monkeypatch):
+    """Measured 2026-12-24 (748a88f9): a running Desktop process keeps the OLD key; background
+    notices and messages from other sessions walled again; only a prompt TYPED in the session's
+    Desktop window (a new process, startedAt 12:45:28Z) carried the new key."""
+    _stub_keyswitch(tmp_path, monkeypatch, _swapped_route("desktop"))
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    msg = json.loads(_run_pending(tmp_path, monkeypatch, _ks_env(tmp_path)))["systemMessage"]
+    assert "Joyia-CodeB" in msg and "type a message in this session's Desktop window" in msg, msg
+    assert "messages from other sessions" in msg and "next message" not in msg, msg
+
+
+def test_cli_swap_notice_keeps_continue_in_this_window(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, _swapped_route("lean"))
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    msg = json.loads(_run_pending(tmp_path, monkeypatch, _ks_env(tmp_path)))["systemMessage"]
+    assert "continue in this window with your next message" in msg and "Desktop window" not in msg, msg
+
+
+def test_watchdog_spool_is_kept_even_when_another_consumer_took_the_spool_mid_consult(tmp_path, monkeypatch):
+    """2026-12-24 hook.log L4926: two consumers handled wall …-14134; the other one unlinked the
+    spool while this one waited on keyswitch, and re-reading it for the watchdog copy failed with
+    FileNotFoundError, so that wall had no watchdog. The bytes are captured before the consult."""
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    spool = tmp_path / "takeovers" / ".pending" / "1.json"
+    original = spool.read_bytes()
+
+    def consult(path, *_a, **_k):
+        spool.unlink()                       # the concurrent consumer finished first
+        return "swapped", {}
+    monkeypatch.setattr(bwc, "consult_keyswitch", consult)
+    monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: None)
+    env = _ks_env(tmp_path)
+    env["FA_SWAP_WATCHDOG"] = "1"
+    _run_pending(tmp_path, monkeypatch, env)
+    kept = list((tmp_path / "takeovers" / "auto-continue" / "watch").glob("*.json"))
+    assert len(kept) == 1 and kept[0].read_bytes() == original, kept
+    assert "spool keep FAILED" not in (tmp_path / "takeovers" / "hook.log").read_text()
+
+
 def test_consult_stop_skips_capture(tmp_path, monkeypatch):
     _stub_keyswitch(tmp_path, monkeypatch, "exit 3")
     _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")

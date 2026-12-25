@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -232,6 +233,47 @@ def test_resumed_session_gets_a_new_successor_on_a_new_wall(tmp_path, monkeypatc
     assert len([r for r in window_records(sink) if r.get("kind") == "window"]) == 2
     assert (root / ".launched" / "sess-bw").read_text().strip() == second.takeover_id
     assert ft.main(["auto", second.takeover_id]) == 3  # the new episode is claimed once
+
+
+def test_a_claim_whose_package_never_recorded_a_launch_is_retired_once_the_session_resumed(tmp_path, monkeypatch):
+    """2026-12-24 (waypoint fa-takeover-stale-episode-claim): 748a88f9's claim was held by a package
+    that was claimed but never wrote launch.json (SUPERSEDED). _resumed_since had no launch time and
+    refused for ever, so every later wall's auto-launch said "already launched … one successor per
+    budget-wall episode" (hook.log 00:35Z and 13:15Z). The claim's own mtime is the episode start."""
+    first, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    monkeypatch.setattr(ft, "STARTUP_GRACE_S", 0)
+    assert ft.main(["auto", first.takeover_id]) == 0
+    (root / first.takeover_id / "launch.json").unlink()          # the planted stale claim
+    (root / first.takeover_id / "SUPERSEDED").write_text("")
+    old = time.time() - 3600                                       # claimed an hour ago, never launched
+    os.utime(root / ".launched" / "sess-bw", (old, old))
+    second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
+    assert ft.main(["auto", second.takeover_id]) == 0
+    assert (root / ".launched" / "sess-bw").read_text().strip() == second.takeover_id
+
+
+def test_a_never_launched_claim_still_refuses_while_the_session_only_retried(tmp_path, monkeypatch):
+    first, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    monkeypatch.setattr(ft, "STARTUP_GRACE_S", 0)
+    assert ft.main(["auto", first.takeover_id]) == 0
+    (root / first.takeover_id / "launch.json").unlink()
+    second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=False))
+    assert ft.main(["auto", second.takeover_id]) == 3          # same episode: still one successor
+
+
+def test_a_fresh_claim_without_launch_record_is_an_inflight_launch_and_still_refuses(tmp_path, monkeypatch):
+    first, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    monkeypatch.setattr(ft, "STARTUP_GRACE_S", 0)
+    assert ft.main(["auto", first.takeover_id]) == 0
+    (root / first.takeover_id / "launch.json").unlink()            # claimed seconds ago, no record yet
+    second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
+    assert ft.main(["auto", second.takeover_id]) == 3
 
 
 def test_retry_into_the_wall_is_not_a_new_episode(tmp_path, monkeypatch):
@@ -869,7 +911,7 @@ def _race_new_episode(tmp_path, monkeypatch, n=4):
     monkeypatch.setattr(ft, "STARTUP_GRACE_S", 0)
     assert ft.main(["auto", first.takeover_id]) == 0          # the old episode holds the claim
     second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
-    monkeypatch.setattr(ft, "_resumed_since", lambda *_a: True)
+    monkeypatch.setattr(ft, "_resumed_since", lambda *_a, **_k: True)
     real_holder = ft._claim_holder
     local, order = threading.local(), itertools.count()
 
