@@ -273,3 +273,43 @@ def test_a_litellm_that_never_gets_ready_fails_start_and_takes_the_front_along(t
     assert seen, "the front never came up before LiteLLM's readiness wait"
     assert not alive(seen["pid"]) and not _healthy(seen["port"]), "a failed start left the paid front running"
     assert not (tmp_path / "state" / "state.json").exists()
+
+
+def test_start_refuses_while_a_stop_is_in_progress(tmp_path):
+    """QC a2: a start racing `stop` (front already down, LiteLLM still stopping) must not respawn a front the stop
+    then orphans."""
+    env = base_env(tmp_path)
+    _ok(["start", "--port", "0"], env)
+    st = _state(tmp_path)
+    try:
+        os.kill(st["pid"], signal.SIGKILL)
+        assert _wait(lambda: not alive(st["pid"]), 5)
+        (tmp_path / "state" / "state.json").write_text(json.dumps(dict(st, stopping=True)))
+        r = run_cli(["start", "--port", "0"], env)
+        assert r.returncode == 1 and "stop" in r.stderr, r.stderr[-300:]
+        assert _state(tmp_path)["pid"] == st["pid"], "start respawned a front into a stop"
+    finally:
+        (tmp_path / "state" / "state.json").write_text(json.dumps(st))
+        run_cli(["stop"], env)
+
+
+def test_a_front_respawned_while_stop_removed_the_record_is_taken_down(tmp_path, monkeypatch):
+    """QC a3: `run` respawning a front while `stop` finishes must not resurrect the record or leave the front."""
+    fb = _fa_broker()
+    state = tmp_path / "state"
+    state.mkdir()
+    sf = state / "state.json"
+    rec = {"pid": 1, "port": 1, "litellm": {"pid": 2}}
+    sf.write_text(json.dumps(rec))
+    spawned = []
+
+    def fake_spawn(_state, _port):
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        spawned.append(p)
+        sf.unlink()  # `stop` completed while the front booted
+        return p, None
+    monkeypatch.setattr(fb, "_spawn_front", fake_spawn)
+    why = fb._front_back(sf, dict(rec))
+    assert why and "stop" in why
+    assert not sf.exists(), "the stopped broker's record was written back"
+    assert spawned[0].wait(timeout=5) is not None, "the respawned front was left running"

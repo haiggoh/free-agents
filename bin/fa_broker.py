@@ -536,6 +536,14 @@ def _front_back(state_file: Path, rec: dict):
     proc, why = _spawn_front(state_file.parent, port)
     if why or proc is None:
         return f"{why}; see {state_file.parent / 'front.log'}"
+    try:  # QC a3: a `stop` may have finished while the front booted; never write its record back
+        now = read_state(state_file)
+    except StateError:
+        now = None
+    if now is None or now.get("stopping"):
+        proc.kill()
+        proc.wait()
+        return "the broker was stopped while the front was starting"
     rec.update(pid=proc.pid, proc_start=proc_start(proc.pid), ready=True)
     write_state(state_file, rec)
     return None
@@ -599,6 +607,9 @@ def cmd_start(args: argparse.Namespace) -> int:
             return 1
         if pid_alive(int(prev["pid"])) and proc_start(int(prev["pid"])) == prev.get("proc_start"):
             print(f"fa-broker: already running (pid {prev['pid']}, port {prev['port']}); run `fa-broker stop` first", file=sys.stderr)
+            return 1
+        if prev.get("stopping"):  # QC a2: a front started now would be orphaned when that stop removes the record
+            print("fa-broker: a stop is in progress; start again once it has finished", file=sys.stderr)
             return 1
         lit = prev.get("litellm")
         if _alive_as(lit) and (existing.parent / "runtime.json").exists():  # only the front died: LiteLLM keeps running
@@ -865,6 +876,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                 pid, stamp = int(rec["pid"]), rec["proc_start"]
                 continue
             why = _front_back(state_file, rec)  # LiteLLM keeps running, dead or alive: paid traffic needs only the front
+            if why and not state_file.exists():
+                break  # a stop finished meanwhile: decided below (exit 0)
             if why:
                 print(json.dumps({"status": "run-ended", "reason": "front-died", "why": why}), file=sys.stderr)
                 return 1
@@ -879,7 +892,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         return rc
     # `fa-broker stop` kills the broker FIRST and removes the record a moment later (up to its SIGTERM grace
     # plus the SIGKILL wait): give it that long before reading "dead but record present" as a crash.
-    settle = time.time() + grace + 3
+    settle = time.time() + 2 * grace + 5  # QC a5: stop now takes down two processes, each up to grace + 2 s
     while time.time() < settle and state_file.exists():
         _reap(state_file)
         time.sleep(0.2)
