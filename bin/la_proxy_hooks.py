@@ -1058,6 +1058,22 @@ def local_fallback_cfg() -> dict | None:
     return _LOCAL_FB_CACHE["cfg"]
 
 
+def _cooling_fast_fail(model: str, wait: float, why: str = "cooling"):
+    """The 0.40.0 fail-over refusal (probed on LiteLLM 1.105.1): raising in the pre-call
+    hook makes the router answer from the next fallback at once -- ZERO upstream calls to
+    the cooling model, and no 40 RPM slot spent (the fallback needs it). The exception
+    message keeps its historical wording; `why` only distinguishes the log line."""
+    import litellm
+    print(f"la_proxy_hooks: {model} {why} {wait:.0f}s after 429s "
+          f"-> failing over to a fallback at once", file=sys.stderr)
+    fast_fail = litellm.RateLimitError(
+        message=f"model cooling {wait:.0f}s after consecutive upstream 429s",
+        llm_provider="nvidia_nim", model=model)
+    fast_fail.la_self_raised = True   # L8: our own refusal is never booked
+    fast_fail.la_cooldown_seconds = wait
+    return fast_fail
+
+
 class LAProxyHooks(CustomLogger):
     def __init__(self):
         if CustomLogger is not object:
@@ -1175,62 +1191,38 @@ class LAProxyHooks(CustomLogger):
         if bucket is not None:
             model = str(kwargs.get("model") or "")
             ct = getattr(call_type, "value", call_type)
-            # 0.40.1: one /v1/messages request runs this hook TWICE with one call id -- here
-            # as it arrives, and again as the translated acompletion that actually goes upstream.
-            # NIM has no native /v1/messages, so the inner call always follows: it books the
-            # slot via the probe gate, this outer layer must not take it away.
+            chain = os.environ.get("LA_PROXY_FALLBACK_NAMES", "")
+            # 0.40.1: one /v1/messages request runs this hook TWICE with one call id --
+            # here as it arrives, and again as the translated acompletion that actually
+            # goes upstream. NIM has no native /v1/messages, so the inner call always
+            # follows: it books the slot via the probe gate, this outer layer must not
+            # take it away.
             if ct == "anthropic_messages":
                 # outer layer: pure read only, never claims the probe slot
-                cooling = bucket.model_cooling(model)
-                if cooling > 0 and os.environ.get("LA_PROXY_FALLBACK_NAMES", ""):
-                    import litellm
-                    print(f"la_proxy_hooks: {model} cooling {cooling:.0f}s after 429s "
-                          f"-> failing over to a fallback at once", file=sys.stderr)
-                    fast_fail = litellm.RateLimitError(
-                        message=f"model cooling {cooling:.0f}s after consecutive upstream 429s",
-                        llm_provider="nvidia_nim", model=model)
-                    fast_fail.la_self_raised = True   # L8: our own refusal is never booked
-                    fast_fail.la_cooldown_seconds = cooling
-                    raise fast_fail
+                if chain:
+                    cooling = bucket.model_cooling(model)
+                    if cooling > 0:
+                        raise _cooling_fast_fail(model, cooling)
                 return normalize_nvidia_kwargs(kwargs)
-            # inner / upstream layer: only ONE proxy may probe an expired cooldown;
-            # the rest keep failing over until the probe's 200 clears it, its 429
-            # re-arms it, or the claim's TTL lapses (lost probe frees the slot).
-            model_gate = getattr(bucket, "model_gate", None)
-            if model_gate is not None:
-                wait = model_gate(model)
-                if wait > 0:
-                    import litellm
-                    print(f"la_proxy_hooks: {model} probe held {wait:.0f}s after 429s "
-                          f"-> failing over to a fallback at once", file=sys.stderr)
-                    fast_fail = litellm.RateLimitError(
-                        message=f"model probe held {wait:.0f}s after consecutive upstream 429s",
-                        llm_provider="nvidia_nim", model=model)
-                    fast_fail.la_self_raised = True   # L8: our own refusal is never booked
-                    fast_fail.la_cooldown_seconds = wait
-                    raise fast_fail
-                # we hold the probe slot: fall through to aacquire_grant which takes the token
-            else:
-                # mixed fleet: pre-receipt limiter without model_gate keeps model_cooling behavior
-                cooling = bucket.model_cooling(model)
-                if cooling > 0 and os.environ.get("LA_PROXY_FALLBACK_NAMES", ""):
-                    import litellm
-                    print(f"la_proxy_hooks: {model} cooling {cooling:.0f}s after 429s "
-                          f"-> failing over to a fallback at once", file=sys.stderr)
-                    fast_fail = litellm.RateLimitError(
-                        message=f"model cooling {cooling:.0f}s after consecutive upstream 429s",
-                        llm_provider="nvidia_nim", model=model)
-                    fast_fail.la_self_raised = True   # L8: our own refusal is never booked
-                    fast_fail.la_cooldown_seconds = cooling
-                    raise fast_fail
-            if getattr(call_type, "value", call_type) == "anthropic_messages":
-                # 0.40.1: one /v1/messages request runs this hook TWICE with one call id --
-                # here, as it arrives, and again as the translated acompletion that actually
-                # goes upstream (probed on LiteLLM 1.105.1). NIM has no native /v1/messages,
-                # so the inner call always follows: it books the slot, this one must not, or
-                # 40 RPM is really 20. A router retry repeats BOTH layers, so it still books
-                # exactly one -- which a dedupe on the call id would have swallowed.
-                return normalize_nvidia_kwargs(kwargs)
+            if chain:
+                # inner / upstream layer WITH a fallback chain: only ONE proxy may probe
+                # an expired cooldown; the rest keep failing over until the probe's 200
+                # clears it, its 429 re-arms it, or the claim's TTL lapses (lost probe
+                # frees the slot). Without a chain there is nothing to fail over to:
+                # queue in aacquire exactly as before (L1), and never claim -- a queued
+                # request holding the probe claim would mislead the other proxies.
+                model_gate = getattr(bucket, "model_gate", None)
+                if model_gate is not None:
+                    wait = model_gate(model)
+                    if wait > 0:
+                        raise _cooling_fast_fail(model, wait, why="probe held")
+                    # we hold the probe slot: fall through to aacquire_grant
+                else:
+                    # mixed fleet: pre-receipt limiter without model_gate
+                    cooling = bucket.model_cooling(model)
+                    if cooling > 0:
+                        raise _cooling_fast_fail(model, cooling)
+            # no chain (or the gate passed): queue in aacquire exactly as before
             try:
                 # L1 (0.62.0): pass the model so a cooling model waits out its cooldown
                 # inside the queue instead of firing at it. C3: the wait budget is
