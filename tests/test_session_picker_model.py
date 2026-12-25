@@ -643,8 +643,8 @@ class GroupingTests(unittest.TestCase):
             nav = [a for a in sc.actions() if a.section == "nav"]
             with self.subTest(screen=cls.__name__):
                 # 0.70.0: API Keys carries the paid-providers ON/OFF toggle; Plan A Task 7 adds the
-                # paid-FALLBACK opt-in (f) directly below it, then Back
-                want = ["p", "f", "b"] if cls is m.APIKeysScreen else ["b"]
+                # paid-FALLBACK opt-in (f) directly above it; the toggle stays right above Back
+                want = ["f", "p", "b"] if cls is m.APIKeysScreen else ["b"]
                 self.assertEqual([a.key for a in nav], want)
                 self.assertIs(nav[-1].run(), m.BACK)
                 self.assertIs(sc.handle_key("escape"), m.BACK)

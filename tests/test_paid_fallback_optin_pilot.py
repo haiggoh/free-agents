@@ -35,7 +35,9 @@ async def _activate(app, h, needle):
 
 
 class PaidFallbackOptIn(PilotCase):
-    def test_row_below_paid_providers_row(self):
+    def test_row_directly_above_paid_providers_row(self):
+        """Beside the display switch, above it: that switch keeps its 0.70.0 place right above
+        Back (user 2026-12-04), and the two paid rows stay together (spec: one place)."""
         seen = {}
 
         async def scenario(app, pilot, h):
@@ -44,8 +46,9 @@ class PaidFallbackOptIn(PilotCase):
         self.run_picker(scenario, start="api_keys")
         acts = seen["acts"]
         i_paid = next(i for i, a in enumerate(acts) if "Paid providers" in a)
-        self.assertIn(ROW, acts[i_paid + 1], acts)
-        self.assertTrue(acts[i_paid + 1].rstrip().endswith("OFF"), acts[i_paid + 1])
+        self.assertIn(ROW, acts[i_paid - 1], acts)
+        self.assertTrue(acts[i_paid - 1].rstrip().endswith("OFF"), acts[i_paid - 1])
+        self.assertIn("Back", acts[i_paid + 1], acts)
 
     def test_turning_on_shows_consent_first(self):
         seen = {}

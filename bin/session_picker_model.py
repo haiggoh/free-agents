@@ -3934,17 +3934,19 @@ class APIKeysScreen(Screen):
         if any(getattr(p, "paid", False) for p in KEY_PROVIDERS):
             # user 2026-12-04: a top-level ON/OFF row beside Back, outside the harmonica —
             # no longer a harmonica group with a "Show paid providers" sub-entry.
-            on = getattr(self, "_show_paid_providers", False)
-            acts.append(setting("p", f"{ec.EMOJI_PAID_STR} Paid providers (need credits): {'ON' if on else 'OFF'}",
-                                (False, True), lambda: getattr(self, "_show_paid_providers", False),
-                                self._set_show_paid, section="nav", labels=("OFF", "ON")))
-            # Plan A Task 7: the paid-FALLBACK opt-in, a separate key from the display switch above
-            # (Review Focus 4). A plain Action, not setting(): setting() drops its setter's return
+            # Plan A Task 7: the paid-FALLBACK opt-in, a separate key from the display switch below
+            # (Review Focus 4). It sits directly ABOVE that
+            # switch so the 0.70.0 rule holds (user 2026-12-04: the display toggle sits right above
+            # Back) while both paid rows stay together. A plain Action, not setting(): setting() drops its setter's return
             # value, and turning ON must open the consent panel instead of saving.
             pf = paid_lane_policy.paid_fallback_enabled()
             acts.append(Action("f", f"{ec.EMOJI_PAID_STR} Allow paid models as fallback when free "
                                     f"lanes are blocked: {'ON' if pf else 'OFF'}", self._toggle_paid_fallback,
                                section="nav"))
+            on = getattr(self, "_show_paid_providers", False)
+            acts.append(setting("p", f"{ec.EMOJI_PAID_STR} Paid providers (need credits): {'ON' if on else 'OFF'}",
+                                (False, True), lambda: getattr(self, "_show_paid_providers", False),
+                                self._set_show_paid, section="nav", labels=("OFF", "ON")))
         if self.owner == HOME_OWNED:
             acts.append(Action("b", f"{ec.EMOJI_HOME_STR} Back to Home", lambda: Nav("home", HOME_OWNED), section="nav"))
         else:
