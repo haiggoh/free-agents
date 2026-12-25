@@ -113,6 +113,7 @@ REPO_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(REPO_ROOT / "config"))
 sys.path.insert(0, str(REPO_ROOT / "bin"))
 import fa_fallback_mark  # noqa: E402  (the session-scoped "free exhausted" mark)
+import paid_lane_policy  # noqa: E402  (Plan A Task 6: paid lanes only when named or opted in)
 
 # Role mapping from subagent_type to our internal roles
 ROLE_MAP = {
@@ -829,7 +830,11 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
             order = keep[:cut] + demoted + keep[cut:]
     except Exception:
         pass                                    # limiter stack unavailable: plain curated order
-    return order
+    # Plan A Task 6 (D6): paid entries run only when PINNED or after the paid-fallback opt-in, and
+    # always after every free entry. LAST, so no reordering above can lift a paid entry forward;
+    # every route that builds a plan (run, --background, the intercept) comes through here.
+    return paid_lane_policy.apply_paid_gate(order, lanes,
+                                            paid_lane_policy.paid_fallback_enabled(env))
 
 
 def announce_order(order, role=None):
@@ -1175,6 +1180,7 @@ def build_plan(order, env):
                          "max_tokens": e.get("max_tokens", 16384),
                          "reasoning_effort": e.get("reasoning_effort"),
                          "timeout": e.get("timeout"), "family": e.get("family"),
+                         "paid": e.get("paid"),  # an alternate of a paid model bills too
                          "alternate_of": e["id"]})
     return plan
 
@@ -1295,6 +1301,7 @@ def execute_plan(plan, full_prompt, env, policy, *, role=None, start_index=0,
         if on_event:
             on_event(rec)
         result = {"content": text, "model_used": entry["id"],
+                  "paid": paid_lane_policy.is_paid(entry),
                   "display": entry.get("display", entry["id"]), "route": route_of(entry),
                   "pool": entry.get("pool", "curated"),
                   "family": entry.get("family"), "alternate_of": entry.get("alternate_of"),
@@ -1733,6 +1740,16 @@ def run_background(input_data, env, run_dir, resume=False, extend=None):
                 done = [json.loads(ln) for ln in
                         events_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
             start_index = len(done)
+            # Plan A Task 6 (D6): --resume reloads plan.json and never calls candidates(), so the
+            # paid gate is re-applied here to the UNTRIED tail (the tried prefix must keep its
+            # indexes, which events.jsonl counts). A paid entry the caller did not pin is skipped
+            # unless the opt-in is ON now — a hand-edited plan.json cannot buy a paid request.
+            pins = set((input_data or {}).get("lanes") or [])
+            paid_ok = paid_lane_policy.paid_fallback_enabled(env)
+            plan = plan[:start_index] + [
+                e for e in plan[start_index:]
+                if not paid_lane_policy.is_paid(e) or paid_ok
+                or e.get("id") in pins or e.get("alternate_of") in pins]
             elapsed_base = max(0.0, time.time() - float(doc.get("created") or time.time()))
             wall_cap_s = policy["wall_clock_cap_s"] + (_parse_dur(extend) if extend else 0.0)
             prior = []
