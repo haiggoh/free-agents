@@ -10,6 +10,267 @@
   the pre-cut plan's pace — the main deliverable never fit again (observation 334). A note
   with an absent or malformed "at" is dropped quietly (the old stale-note semantics), never
   a crash (review glm/O-5b-midstream F2).
+## [0.105.0] — 2026-12-25 — poka-yoke for the short-revival stand-down blind spot
+
+### Changed
+- **A short-revived source arms its successor through the lineage inbox instead of prohibiting the message route.** When a budget-walled session revived briefly (same key, budget not reset), the notice used to say "Do NOT tell the successor to stand down by message — the lineage journal cannot see that", asking the reader to remember a limitation. The live driver now gets a `sourcerevived` inbox note (keep driving; a stand-down is valid only via the lineage) and the source's notice shrank to a status line + `fa-takeover takeback`. The `sourcerevived` delta kind never arms the force-launch hold (the driver is alive).
+- **One messaging policy across both notice paths.** The legacy (.launched) path told a revived source to "coordinate with it (SendMessage if it is alive)" while the journal path prohibited exactly that; both now say: coordinate by any channel, the driver role changes only through the lineage journal (fa-takeover takeback / fa-takeover handover).
+
+### Added
+- **`hooks/lineage-message-log.py` (PostToolUse, matcher `SendMessage`).** Journals a `messaged` event (from/to/80-char excerpt) when one lineage member messages another — the attempt is visible handover-intent instead of a blind spot. Fail-open, silent stdout, ambiguous or unresolvable recipients are not journaled; ships unregistered in portable/ (host-only).
+
+## [0.104.6] — 2026-12-25 — a takeover no longer names a project from the session's old work
+
+### Fixed — a takeover no longer names a project from the session's old work
+- When the walled session's cwd is not a repo, the takeover took its project and branch from the newest file the
+  session had ever edited in a repo, however old. A coordinator that edited a tournament worktree three days earlier
+  and only ran commands since was briefed to "Continue fa-tournament-battery (feat/tournament-battery)", and three
+  successors in a row worked on the wrong task. Only an edit within 12 hours of the session's last record now names
+  the project; older edits fall back to the cwd name, with no branch.
+- The newest edit now wins: a file edited first, then another repo, then the first file again, names the first
+  file's repo (the list was ranked by each file's first touch).
+
+## [0.104.5] — 2026-12-25 — Desktop broker split: paid front independent of LiteLLM, both keep-alive guards, works without the key-rotation helper
+
+### Added — the Desktop broker is split: paid traffic no longer depends on LiteLLM
+- `fa-broker start` now runs LiteLLM on an internal loopback port (free routes only) and a small stdlib front on the
+  broker port, which sends paid requests straight to the gateway with the key-retry. A LiteLLM crash degrades free
+  routes only (`fa-broker status` reports `free: up|down`); paid sessions keep answering.
+- Keep-alive, both guards: `fa-broker run` (what the opt-in keep-alive agent runs) respawns a dead front in place on
+  the same port within about a second, keeping LiteLLM; it exits 1 only when the front cannot come back, and launchd
+  then restarts it. A new UserPromptSubmit hook (`hooks/broker-ensure-running.py`) checks the front with one
+  100 ms port probe and restarts it detached when it is down; `FA_BROKER_ENSURE=0` turns it off.
+- `fa-broker stop` marks the broker stopping before it signals anything, so a supervisor never respawns into a stop,
+  and stops both processes by recorded identity.
+
+### Fixed — the paid front could not retry a budget refusal
+- The front handed the key-rotation helper's PATH to the paid lane where a callable was expected, so every budget
+  refusal through the front came back as a 502. It now builds the same retry callable as the LiteLLM path.
+
+### Fixed — the broker works without the key-rotation helper
+- The paid lane's credential helper is now, first match wins: `FA_BROKER_HELPER`, then the key-rotation helper on
+  PATH (the previous default), then the Default entry's own `inferenceCredentialHelper` and its args — what Desktop
+  itself runs. A one-key install without the helper could not start the broker before. `runtime.json` records which
+  source was used (`helper_source`), never what it printed. Without the helper a budget refusal reaches Desktop
+  unchanged, as before. A wall without the helper installed keeps getting the same free successor (now pinned by a
+  test).
+
+## [0.104.4] — 2026-12-25 — Google sign-in lane (agy), Meta Muse Ember behind a paid-fallback opt-in (OFF by default), Muse Glimmer on oMLX
+
+### Added — Google sign-in lane (Antigravity `agy`)
+
+- New `cli` dispatch kind and `bin/agy-dispatch.py`: **Google Gemini 4 Hydrogen (agy sign-in)** (`google-agy-hydrogen`) runs through the user's own Google sign-in, with no API key. Each call runs in a fresh empty cwd with `--sandbox`. The sign-in URL is never kept. Availability reasons and the quota floor show in `--list`, and a hung `agy usage` skips the lane rather than blocking.
+- **Weekly quota:** this lane spends the user's Antigravity weekly limit (about 2% per dispatch). `agy usage` shows what is left, and the lane steps aside below its floor.
+- API Keys menu: an "Antigravity (Google sign-in)" row beside the Gemini key row, with status labels. Sign in runs `agy login`.
+
+### Added — Meta Muse Ember 1.1 (paid) and the paid-fallback opt-in, OFF by default
+
+- New provider `meta` (Meta Model API, pay-as-you-go) and the roster entry **Meta Muse Ember 1.1 (paid)** (`meta-muse-ember`, $0.07 in / $0.35 out per million tokens).
+- **Ember ships `smoke_tested: false`:** no live answer from Meta has been recorded, so the dispatcher skips it, even when it is pinned or the opt-in is ON, until it is smoke-tested or `FA_DISPATCH_INCLUDE_UNTESTED=1` is set. The gate and the consent screen are in place for when it is.
+- `bin/paid_lane_policy.py`: a paid lane runs only when a dispatch names it in `lanes`, or after the user turns on **Allow paid models as fallback** (the API Keys menu row directly above Paid providers, or `paid_lane_policy.py set 1 --yes`). It is gated on every route: `run()`, `--background` and `--resume`. Kept paid entries always run after every free entry, cheapest first. The envelope reports `"paid"`.
+- Turning the opt-in ON first shows a consent screen. It lists every paid model the dispatcher would load and its typical cost, and Enter / Escape answer No. Turning it OFF needs no consent. Unreadable settings read as OFF, and ON is refused while the roster cannot be read.
+
+### Added — Muse Glimmer 1.5 30B oQ4e on oMLX (catalog only)
+
+- `config/model-catalog.acquisitions.omlx.psv`: `glimmer-1.5-oq4e`, pinned to revision `a1db109e`, status `evaluation`. Smoke (2026-12-25): plain generation OK (a thinking model at about 24 tok/s, so give it a generous `max_tokens`), and a tool call is clean. It is not in the dispatch ladder.
+
+### Fixed
+
+- The agy lane's scratch directory, which holds the prompt, is removed after every dispatch.
+- The branch's own picker reds: provider emoji for `agy` (🛸) and `meta` (🦙), plus `EMOJI_UNCHECKED` (❔) from `config/emoji.sh`. The model-facts check now understands `cli` lanes.
+
+## [0.104.3] — 2026-12-25 — limiter probe gate ends shared-cooldown stranding
+
+### Fixed — shared per-model cooldown no longer strands honoring proxies
+
+- `bin/rate_limiter.py`: added `model_gate()` (both `SlidingWindowLimiter` and `SmoothTokenBucket`) so that once a per-model cooldown expires, exactly ONE proxy may probe; the rest keep failing over until the probe's 200 clears the entry, its 429 re-arms it, or the claim's TTL lapses (lost probe frees the slot). `note_success`/`note_429` now clear the model's probe claim. Claimer id folds in os.getpid() so it is unique across proxy processes. Keeps the account-wide 40 rpm bucket intact; only genuine upstream 429s arm/extend the per-model cooldown, and a real upstream 200 clears it.
+- `bin/la_proxy_hooks.py`: the inner/upstream hook layer now gates on `bucket.model_gate(model)` when a fallback chain exists; without a chain the proxy queues in aacquire exactly as before (L1). The outer `anthropic_messages` layer keeps the pure `model_cooling` read. Restores the `LA_PROXY_FALLBACK_NAMES` guard dropped in the first pass, which previously let a chainless cooling model get a 429 instead of queueing — the root cause of the v0.104.1 pre-flight gate failures.
+- `tests/test_hotswap_extensa_branch.sh`, `test_hotswap_moespresso_branch.sh`, `test_manifest_gate.sh`, `test_serve_default.sh`: stub `la-ram-preflight.sh` (exit 0) in each suite's sandbox copy so the suites never read live machine RAM. The real preflight probes `vm_stat`/`sysctl` and refuses on a loaded box (oMLX holding a ~37 GB model), short-circuiting every hotswap/gate path before the code under test. Mirrors `test_local_fallback_up.py`'s `PREFLIGHT_OK` pattern; the suites now pass with or without the stub on current main, and the stub is retained as a belt-and-suspenders hermetic guard. Fixes the 4 shell-suite reds that blocked the v0.104.1 gate on clean main.
+
+## [0.104.1] — 2026-12-24 — limiter probe gate ends shared-cooldown stranding
+
+### Fixed — shared per-model cooldown no longer strands honoring proxies
+
+- `bin/rate_limiter.py`: added `model_gate()` (both `SlidingWindowLimiter` and `SmoothTokenBucket`) so that once a per-model cooldown expires, exactly ONE proxy may probe; the rest keep failing over until the probe's 200 clears the entry, its 429 re-arms it, or the claim's TTL lapses (lost probe frees the slot). `note_success`/`note_429` now clear the model's probe claim. Claimer id folds in os.getpid() so it is unique across proxy processes. Keeps the account-wide 40 rpm bucket intact; only genuine upstream 429s arm/extend the per-model cooldown, and a real upstream 200 clears it.
+- `bin/la_proxy_hooks.py`: the inner/upstream hook layer now gates on `bucket.model_gate(model)` instead of always fast-failing on `model_cooling`, so an expired cooldown is probed by exactly one proxy; the outer `anthropic_messages` layer keeps the pure `model_cooling` read (one /v1/messages request runs the hook twice). Mixed fleets without `model_gate` fall back to `model_cooling`.
+- Notes: while a proxy holds the probe claim, all of that proxy's own concurrent requests pass ("we hold the probe slot"), so a probe can span several requests; PROBE_TTL (60 s) is shorter than a typical GLM stream, so a second prober can start mid-stream. Both are acceptable by design.
+- Fixes fa-limiter-shared-cooldown-strands (GLM proxies stalled at the 900 s cap while other proxies on the same key kept getting 200s). New tests in tests/test_limiter_probe.py (red-then-green, mutation-drilled).
+
+### Fixed — shell suites hermetic under a loaded box
+
+- `tests/test_hotswap_extensa_branch.sh`, `test_hotswap_moespresso_branch.sh`, `test_manifest_gate.sh`, `test_serve_default.sh`: stub `la-ram-preflight.sh` (exit 0) in each suite's sandbox copy so the suites never read live machine RAM. The real preflight probes `vm_stat`/`sysctl` and refuses on a loaded box (oMLX holding a ~37 GB model), short-circuiting every hotswap/gate path before the code under test. Mirrors `test_local_fallback_up.py`'s `PREFLIGHT_OK` pattern. Fixes the 4 shell-suite reds that blocked the v0.104.1 gate on clean main.
+
+## [0.104.2] — 2026-12-25 — stale takeover claim retired; numeric resolver pick; watchdog spool kept; truthful Desktop notice
+
+### Fixed — the takeover watcher has been running 0.99.1's code since 0.100.0
+- `bin/free-agents-resolve.sh` picks the highest installed version from the plugin cache, but it compared
+  `${dir##*/}` of paths ending in `/`, which is EMPTY: every version compared equal and the lexically last
+  directory won. With 0.104.0 installed it returned `0.99.1`, so the launchd takeover watcher (and the broker
+  keep-alive agent, which resolve through it) ran 0.99.1 for every wall: 2026-12-24 walls …-14039/14070/14102
+  got no auto-continue and no watchdog. The existing test used 0.30/0.31/0.32, where lexical and numeric order
+  agree; a 0.9/0.99.1/0.100.2/0.104.0 case now pins numeric order. The watcher's runner already calls the newest
+  cache's resolver, so installing this release fixes it with no reinstall.
+
+### Fixed — the watchdog keeps its spool even when another consumer took it mid-consult
+- Two consumers (the watcher and a session's SessionStart pass) can handle one spool. When the other one unlinked
+  it while this one waited on keyswitch, re-reading it for the watchdog copy failed (hook.log 2026-12-24:
+  `watchdog spool keep FAILED … FileNotFoundError`) and that wall had no watchdog. The bytes are now read before
+  the consult (falling back to the in-memory payload).
+
+### Fixed — a never-launched takeover claim no longer blocks every later wall of a session
+- `fa-takeover auto` keeps one successor per budget-wall episode by a claim per source session; a later wall gets
+  a new successor once the session has produced a real reply since the previous launch. When the claiming package
+  never wrote `launch.json` (claimed, then superseded or its launch died), that launch time was unknown and the
+  claim refused FOREVER: 748a88f9's auto-launches at 00:35Z and 13:15Z on 2026-12-24 both said "already launched
+  … one successor per budget-wall episode" for a claim from 12-23 11:16Z. This also blocked the 0.104.0 watchdog's
+  replay. Now a claim older than 15 min (`CLAIM_STALE_S`) without a launch record uses the claim's own time as the
+  episode start; a fresh one (a launch still in flight) keeps refusing.
+
+### Fixed — the Desktop swapped-wall notice says what actually revives the session
+- "continue in this window with your next message" is false for a running Claude Desktop process: measured the
+  same day, it keeps the OLD key; background notices and messages from other sessions walled again, and only a
+  prompt typed in the session's own Desktop window (a new process) carried the new key. The Desktop notice now
+  says so; the CLI wording is unchanged.
+
+## [0.104.1] — 2026-12-24 — serve=prism lane: vocabulary pin + hotswap branch; manifest lane sha256 pin fix; Bonsai acquisitions
+
+### Added — llama-cpp manifest lane: pin validate to source pin (0.88.x fix)
+
+- `install/managers/llama_cpp.py`: the manifest lane (`LA_LLAMACPP_SOURCE=manifest`) now rejects an existing install directory that lacks the correct `.pinned-sha256` marker, instead of silently trusting any existing dir as validated. Previously a github-lane directory (ggml-org bytes) could count as byte-parity for the Atomic mirror's bytes; now only a marker matching the manifest's current pin is accepted. Refusal names the directory, expected and found pins, and tells the user to remove and re-install.
+- A verified manifest unpack writes `.pinned-sha256` into the target directory after the sha256 check passes, so a failed install can never leave a marked directory behind.
+
+### Added — rate-limiter race control: torn-state fail-safe detection (0.86.2 gate fix)
+
+- `bin/rate_limiter.py`: the inter-process race harness now reports the L2 fail-safe ("failing SAFE") per worker, so a torn state write (writer preempted between ftruncate and os.write) stalls grants instead of silently overspending. A torn tail artifact can be replayed deterministically; the overspend check still catches lost-update races. Both manifestations detected by `_race_shown`; exactly-40-with-intact-state proves nothing and is rejected. Mutation-checked both drills.
+
+### Added — llama-cpp manifest lane comment fix
+
+- `install/managers/llama_cpp.py`: marker comment changed from "proof an existing dir came from this pin" to "install-time provenance" — the dotfile is writable and not cryptographic proof of current content.
+
+### Added — tests
+
+- `tests/test_llama_cpp_manager.py`: new manifest refusal tests (no marker, different pin) and pin-write+reuse test; refusal mutants turn two tests red.
+- `tests/test_rate_limiter.py`: deterministic torn-write scenario test and race-free rejection control; mutation drills on both guards turn each test red when its guard is disabled.
+
+### Fixed — 0.86.2 gate failure (test_prompt_names_project_branch_title)
+
+- The auto-takeover launch line exceeded the 1000-byte tty line limit on repo layouts with long tmp/worktree paths. `AUTO_LAUNCH_PROMPT` and `ARM_SENTENCE` tightened ~60 bytes; all load-bearing content kept verbatim including the asserted "start your lineage inbox watcher with run_in_background" phrase.
+
+## [0.100.1] — 2026-12-23 — the serve=prism lane, the race-reap guard, the Bonsai acquisitions, the Qwen tournament (three version races folded)
+
+## [0.104.0] — 2026-12-24 — auto-continue + swapped-wall watchdog
+
+### Added — a walled session continues on its own once keyswitch switched its key
+- When joyia-keyswitch answers `swapped` for a budget wall, `budget-wall-capture.py` now starts
+  `bin/fa-auto-continue.py` (detached). After the key helper's TTL (default 75 s) it sends the walled
+  session ONE "continue" message through a one-shot headless free-lane messenger (`SendMessage`), so
+  the walled turn resumes on the new key without anyone typing. Your decision 2026-12-24 ("Build
+  auto-continue"); measured the same night: a running Desktop session continued in the same process
+  on its next input after a swap (748a88f9, 00:35Z).
+- Sends nothing when the wall was already handled (one claim per wall id), the verdict is not
+  `swapped`, the session answered after its wall, or the session is gone. Delivery is proven by a
+  nonce landing in the walled transcript, never by a lane's exit code. Lanes fall over in order
+  (`FA_AUTO_CONTINUE_LANES`, default `nvidia-glm53,gemini-3.8-flash`); when none delivers, one notice
+  says to send the session a message and `auto-continue.log` records MISSED. Off: `FA_AUTO_CONTINUE=0`.
+- **At most one continue per session per new key.** Measured 2026-12-24: a running Desktop process kept the OLD
+  key for ~3 h after the switch (four 422s naming the old key while `state-desktop` named the new one), so a
+  continue can land in a stale process and wall again under a new wall id. The guard keys on session + verdict
+  key, so that never becomes a loop.
+
+### Added — swapped-wall watchdog (your decision 2026-12-24, "Build the watchdog")
+- If the walled session makes no real reply within `FA_SWAP_WATCHDOG_S` (default 300 s) of a `swapped` wall, the
+  swap did not reach it: the wall's spool (kept 0600 under `<takeover root>/auto-continue/watch/`) is replayed
+  through `budget-wall-capture.py --watchdog-replay FILE`, the SAME packaging + takeover path an unswapped wall
+  takes, with keyswitch not asked again. Once per session per new key; never when the session recovered or is
+  gone (the kept spool is then deleted); one notice + a `WATCHDOG FIRED` log line when it fires, a notice when it
+  cannot (no kept spool). Off: `FA_SWAP_WATCHDOG=0`. Values other than 0/1 for either switch are logged and start
+  nothing.
+
+## [0.103.1] — 2026-12-24 — local-fallback tests use a per-test port (main's gate is green again)
+
+### Fixed — local fallback tests no longer read live machine state
+- `tests/test_local_fallback_up.py` used a module-level hardcoded port (`8642`) shared by all
+  tests, so any server left listening on 8642 (a prior run's stub, or live machine state) made
+  `models_up()` return 200 and every up-path test short-circuit before exercising
+  `bin/la-local-fallback-up.sh` — all six were red on clean main. Each test now binds its own
+  ephemeral port via `socket.bind(("127.0.0.1", 0))`, matching the repo's existing port-isolation
+  pattern (`test_swap_preflight_bucket.py`). The gate is green again: 3538 passed, 110 skipped.
+
+## [0.103.0] — 2026-12-23 — installer: interactive CUDA chain, GUI hotfix
+
+### Fixed — the one-line installer now works on bare machines
+- With `claude` absent on Linux/WSL2, the installer now offers to install it via the official native installer (`claude.ai/install.sh` — `claude.com/download` has no Linux answer and `apt-get install claude` does not exist), lands `claude` in `~/.local/bin`, and continues the flow. Verified end to end by `tests/test_install_free_agents.sh` with a stubbed installer and plugin cache (13/13 tests pass).
+- `python3` is offered the same way on known distributions.
+- With `claude` already present (any install location on PATH), nothing changes — installer proceeds as before.
+
+### Changed — macOS and GPU-less Linux no longer left out
+- Non-CUDA hosts now get `install-backend.sh` run without `--backend` when you opt into local inference, so the default backend set is installed. Previously only CUDA hardware got a backend; macOS users got nothing.
+- Model downloads: CUDA backends get `extensa-qwen4-35b` + `extensa-qwen4-35b-dflash2` (`~48 GB`); all other hosts get the default set via `download-models.sh` with no args. Previously `cuda-extensa` was hard-coded on every platform.
+
+### Fixed — fresh installs can download the extensa models
+- The stub `claude` used by tests now seeds `config.example.sh` with the extensa `la_register` lines, so the alias resolves before download. Previously a fresh install's `download-models.sh --select extensa-qwen4-35b` failed with "unknown alias".
+
+## [0.102.0] — 2026-12-23 — csl greys out listed-but-unreachable models (R5, finished)
+
+### Fixed — R5 finally works end to end (it shipped dead in 0.65.0)
+
+- **The tournament code grader no longer trusts the first test-runner binary on PATH.** `_pytest_cmd()` now
+  probes each candidate with `--version` (PATH binary, then `sys.executable -m`) and uses the first that works.
+  A PATH binary that dies in the caller's environment (`No module named '_pytest'`, measured in the ship gate
+  2026-12-23) used to score every code task 0.0 'wrong'; eight tournament tests were red in the gate and green alone.
+- **The backend manager opts in to the network shim explicitly.** Since 46099c03 the `install/hf-ipv4`
+  patches (IPv4 forcing, Keychain truststore) are opt-in via `FA_HF_IPV4=1` / `FA_TLS_INJECT=1`, but
+  `install/manage-backend.py` never set them, so release discovery lost IPv4 forcing and could hang on
+  home wifi again. The manager now sets both (an explicit `0` still wins) and exports them to its pip/venv
+  children; the sitecustomize TLS test opts in the same way.
+- **csl now marks a catalog-listed model that cannot actually be reached, greys it, and refuses to
+  launch it.** The 0.65.0 picker had four dead wires: a dash-filename import that only worked under
+  a test shim, a re-check key calling a nonexistent `probe`, greying on ANY mark, and no sweeper
+  that ever created marks. Now:
+  - a path-based loader serves both call sites;
+  - only `state == "unreachable"` greys and refuses. An `unknown` (for example a rate-limiter
+    refusal) renders normally;
+  - a sweeper probes listed-but-unmarked models once per process, one in flight per provider;
+  - an expired mark is re-probed once per session from the render path.
+- **The `r` key ("Re-check reachability")** is restored on the remote screen. It shipped behind an
+  `if False:` mutant guard, with an unbound variable and a key clash on `p`. It re-probes the
+  selected alias and drops a recovered model's mark at once.
+- **Launch refusal at the choke point.** An unreachable mark is refused in `_request_for`, the one
+  step every launch route uses (the catalog-pick route used to bypass it).
+- **Correctness fixes from two review rounds:**
+  - swept marks were stamped with the monotonic clock but read against epoch time, so every mark
+    read as about 1.7 billion seconds expired;
+  - a timeout wrapped by `urlopen` (`URLError(reason=TimeoutError)`) now counts as unreachable;
+  - on Python 3.9, the plugin's floor, `socket.timeout` is not `TimeoutError`, so both are caught;
+  - the marks store is now serialized in process (a lock) and across processes (an flock), with
+    one temp file per writer;
+  - the sweep's high-priority lane is a per-call argument, no longer a process-wide
+    `LA_LIMITER_PRIORITY` leaked into launched children.
+- Known and deferred: the `r` probe runs on the TUI event loop, so a silent provider can freeze the
+  screen for up to 20 s.
+
+Shipped by the release coordinator: 2b's own turn was blocked by NVIDIA 429s.
+
+## [0.101.0] — 2026-12-22 — free takeovers open in the free Herdr space
+
+### Added — the takeover launch path picks the Herdr space
+
+- **Free-session takeovers now pass `--space free` to the vendored spawn kit, so they group in
+  their own `free` Herdr workspace; keyswitched (paid) launches stay in the source's space,
+  untouched.** `_open_terminal_window` gained `space_name`; only the free path (the auto/handover
+  route) sets it. Proven on live state before shipping: a real `hc run --label herdr.space=free`
+  created the `free` workspace in Herdr's own `view.json` (and the terminal record carries the
+  labels), probe removed after. Guarded by `tests/test_takeover_spawn_space.py` (recorder-stub
+  kit; free must pass the flag, paid must not; both mutation directions drilled) and
+  `test_herdr_source_opens_a_herdr_tab` parametrized to the spec (switch → inherits the source's
+  space, handover → `free`). Kit side: run-to-completion's spawn kit, already vendored in 0.97.0.
+- **`remote-session.sh` refuses a retired (410 EOL) alias on the launch path** (rides this
+  release, merged from `fix/retired-alias-launch-refusal` 63d51e5b per the coordinator): the
+  retirement ADDENDUM is now enforced at the choke point instead of only in the roster docs —
+  a session launched through a dead alias fails loudly naming the alias, never falls through to
+  a silent route change. TDD'd with a live-alias control; tests in
+  `tests/test_glm53_retired_0493.py` (load_sensitive — run that file serially before roster or
+  launcher changes).
 
 ## [0.100.0] — 2026-12-22 — extensa review findings: pinned upstream clone, WSL gates, interactive installer
 
@@ -398,6 +659,26 @@ The `nvcc` PATH false-negative after a toolkit install (F5 — the receipt can s
 MISSING-INSIDE-WSL on the first run; re-running after a login shell fixes the probe), the WSL
 distro check (F6) and the tag-vs-sha upstream pin (F7), per the user's F1-F4 scoping; the UTF-16
 null-byte quirk in the cosmetic `wsl -l -q` line under Windows PowerShell 5.1.
+## [0.93.0] — 2026-12-21 — poka-yoke for the short-revival stand-down blind spot
+
+### Changed
+- **A short-revived source arms its successor through the lineage inbox instead of prohibiting
+  the message route.** When a budget-walled session revived briefly (same key, budget not reset),
+  the notice used to say "Do NOT tell the successor to stand down by message — the lineage
+  journal cannot see that", asking the reader to remember a limitation. The live driver now gets
+  a `sourcerevived` inbox note (keep driving; a stand-down is valid only via the lineage) and the
+  source's notice shrank to a status line + `fa-takeover takeback`. The `sourcerevived` delta
+  kind never arms the force-launch hold (the driver is alive).
+- **One messaging policy across both notice paths.** The legacy (.launched) path told a revived
+  source to "coordinate with it (SendMessage if it is alive)" while the journal path prohibited
+  exactly that; both now say: coordinate by any channel, the driver role changes only through
+  the lineage journal (fa-takeover takeback / fa-takeover handover).
+
+### Added
+- **`hooks/lineage-message-log.py` (PostToolUse, matcher `SendMessage`).** Journals a `messaged`
+  event (from/to/80-char excerpt) when one lineage member messages another — the attempt is
+  visible handover-intent instead of a blind spot. Fail-open, silent stdout, ambiguous or
+  unresolvable recipients are not journaled; ships unregistered in portable/ (host-only).
 
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 

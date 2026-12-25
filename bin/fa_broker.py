@@ -247,16 +247,28 @@ def _provider_env() -> dict:
     return env
 
 
-def _paid_helper_argv() -> list:
-    return [os.environ.get("FA_BROKER_HELPER", "joyia-keyswitch-helper"), "desktop"]
+def _paid_helper(entry: Mapping) -> tuple:
+    """(argv, source) of the paid lane's credential helper, first match wins: FA_BROKER_HELPER (explicit) >
+    the key-rotation helper `joyia-keyswitch-helper` on PATH > the Default entry's OWN inferenceCredentialHelper +
+    inferenceCredentialHelperArgs (exactly what Desktop runs, so a one-key install needs no extra tool)."""
+    explicit = _env_explicit("FA_BROKER_HELPER")
+    if explicit is not None:
+        return [explicit, "desktop"], "FA_BROKER_HELPER"
+    if shutil.which("joyia-keyswitch-helper"):
+        return ["joyia-keyswitch-helper", "desktop"], "key-rotation-helper"
+    own, args = entry.get("inferenceCredentialHelper"), entry.get("inferenceCredentialHelperArgs") or []
+    if isinstance(own, str) and own.strip() and isinstance(args, list) and all(isinstance(a, str) for a in args):
+        return [own, *args], "default-entry"
+    raise ConfigError("no credential helper for the paid lane: set FA_BROKER_HELPER, install the key-rotation helper, "
+                      "or give the Default entry an inferenceCredentialHelper")
 
 
-def _check_paid_helper() -> None:
-    """Fail BEFORE anything is prepared when the credential helper cannot answer (the value is dropped,
-    never printed). The paid lane asks it again per request (PaidKey, 60 s cache)."""
-    helper = _paid_helper_argv()[0]
+def _check_paid_helper(argv: list) -> None:
+    """Fail BEFORE anything is prepared when the credential helper cannot answer (its output is dropped, never
+    printed or logged). The paid lane asks it again per request (PaidKey, 60 s cache)."""
+    helper = argv[0]
     try:
-        proc = subprocess.run([helper, "desktop"], capture_output=True, text=True, timeout=60)
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError(f"credential helper {helper!r} could not run ({exc.__class__.__name__}); set FA_BROKER_HELPER") from exc
     if proc.returncode != 0 or not proc.stdout.strip():
@@ -465,6 +477,102 @@ def _abort_child(proc, state_file: Path) -> None:
         pass  # gone or unreadable: nothing of ours to remove
 
 
+FRONT = Path(__file__).resolve().parent / "fa_broker_front.py"
+FRONT_READY_S = 30.0
+
+
+def _abort_front(front, state_file: Path) -> None:
+    """A start that fails after its front came up takes the front along, and hands the record back to LiteLLM's pid
+    so _abort_child can tell the record is its own."""
+    if front is None:
+        return
+    if front.poll() is None:
+        front.kill()
+    front.wait()
+    try:
+        rec = read_state(state_file)
+        if rec.get("pid") == front.pid and isinstance(rec.get("litellm"), dict):
+            rec.update(pid=rec["litellm"]["pid"], proc_start=rec["litellm"].get("proc_start"))
+            write_state(state_file, rec)
+    except StateError:
+        pass
+
+
+def _alive_as(rec) -> bool:
+    """True when a recorded {pid, proc_start} is still that same process (pid 0 would mean our own group)."""
+    return isinstance(rec, dict) and bool(rec.get("pid")) and pid_alive(int(rec["pid"])) \
+        and proc_start(int(rec["pid"])) == rec.get("proc_start")
+
+
+def _spawn_front(state: Path, port: int):
+    """Start the stdlib PAID front on `port`: (proc, None) once it answers, else (None, why) with its child gone."""
+    log_fd = os.open(state / "front.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.fchmod(log_fd, 0o600)
+    try:
+        proc = subprocess.Popen([sys.executable, str(FRONT), "--port", str(port), "--state-dir", str(state)],
+                                stdin=subprocess.DEVNULL, stdout=log_fd, stderr=log_fd)
+    finally:
+        os.close(log_fd)
+    try:
+        why = wait_ready(proc, port, FRONT_READY_S)
+    except BaseException:  # interrupted while it boots: never leave it orphaned
+        proc.kill()
+        proc.wait()
+        raise
+    if why:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        return None, f"front: {why}"
+    return proc, None
+
+
+def _front_back(state_file: Path, rec: dict):
+    """Only the front died: bring it back on the SAME port (Desktop's entry points at it), LiteLLM untouched.
+    Updates `rec` and state.json on success; returns why it failed, else None."""
+    port = int(rec["port"])
+    # no port_in_use() probe here: its plain bind fails on the TIME_WAIT sockets the dead front's health checks left,
+    # while the front binds with SO_REUSEADDR; a port really taken by someone else makes the front exit, reported below
+    proc, why = _spawn_front(state_file.parent, port)
+    if why or proc is None:
+        return f"{why}; see {state_file.parent / 'front.log'}"
+    try:  # QC a3: a `stop` may have finished while the front booted; never write its record back
+        now = read_state(state_file)
+    except StateError:
+        now = None
+    if now is None or now.get("stopping"):
+        proc.kill()
+        proc.wait()
+        return "the broker was stopped while the front was starting"
+    rec.update(pid=proc.pid, proc_start=proc_start(proc.pid), ready=True)
+    write_state(state_file, rec)
+    return None
+
+
+def _reap(state_file: Path) -> None:
+    """`run` may be LiteLLM's parent (its first start spawned it): poll it so a killed LiteLLM is reaped, not left a
+    zombie that every other process still sees as alive."""
+    try:
+        lit = json.loads(state_file.read_text(encoding="utf-8")).get("litellm") or {}
+        if lit.get("pid"):
+            pid_alive(int(lit["pid"]))
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+
+
+def _stop_as(rec, grace: float) -> str:
+    """SIGTERM, then SIGKILL, a recorded process by identity: "gone" (nothing to stop), "stopped", "killed",
+    or "survived" (it outlived SIGKILL)."""
+    if not _alive_as(rec):
+        return "gone"
+    pid = int(rec["pid"])
+    os.kill(pid, signal.SIGTERM)
+    if _wait_dead(pid, grace):
+        return "stopped"
+    os.kill(pid, signal.SIGKILL)
+    return "killed" if _wait_dead(pid, 2) else "survived"
+
+
 def _catalog_path(flag) -> Path:
     if flag is not None:
         if not flag.strip():
@@ -500,6 +608,20 @@ def cmd_start(args: argparse.Namespace) -> int:
         if pid_alive(int(prev["pid"])) and proc_start(int(prev["pid"])) == prev.get("proc_start"):
             print(f"fa-broker: already running (pid {prev['pid']}, port {prev['port']}); run `fa-broker stop` first", file=sys.stderr)
             return 1
+        if prev.get("stopping"):  # QC a2: a front started now would be orphaned when that stop removes the record
+            print("fa-broker: a stop is in progress; start again once it has finished", file=sys.stderr)
+            return 1
+        lit = prev.get("litellm")
+        if _alive_as(lit) and (existing.parent / "runtime.json").exists():  # only the front died: LiteLLM keeps running
+            why = _front_back(existing, prev)
+            if why:
+                print(f"fa-broker: start failed ({why})", file=sys.stderr)
+                return 1
+            print(json.dumps({"status": "started", "pid": prev["pid"], "port": prev["port"], "reused_litellm": lit["pid"]}))
+            return 0
+        if _stop_as(lit, 5) == "survived":  # its runtime is gone: a full start would orphan it
+            print(f"fa-broker: the recorded LiteLLM (pid {lit['pid']}) survived SIGKILL; state kept", file=sys.stderr)
+            return 1
     port = pick_port(args.port)
     if FORBIDDEN_MIN <= port <= FORBIDDEN_MAX:
         print(f"fa-broker: refusing port {port}: inside the live-session band {FORBIDDEN_MIN}-{FORBIDDEN_MAX}", file=sys.stderr)
@@ -509,10 +631,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         return 1
     try:  # validate EVERYTHING before anything is prepared or written: no half-started broker, no leaked credential
         key_ttl = _key_ttl_s()
-        _check_paid_helper()
+        _, default_entry = load_default_entry(args.default)
+        helper_argv, helper_source = _paid_helper(default_entry)
+        _check_paid_helper(helper_argv)
         child_env = _provider_env()
         keyswitch_bin = _keyswitch_bin()
-        _, default_entry = load_default_entry(args.default)
         paid_base = paid_gateway_url(default_entry)
         catalog = _load_catalog(args.catalog)
         state = ensure_state_dir()
@@ -532,15 +655,19 @@ def cmd_start(args: argparse.Namespace) -> int:
         "ledger": str(state / "ledger.jsonl"),
         # the paid lane (fa_broker_paid.py): where paid requests go, how the key is fetched, who rotates it
         "paid_base_url": paid_base,
-        "helper": _paid_helper_argv(),
+        "helper": helper_argv,
+        "helper_source": helper_source,  # which source, never what it printed
         "key_ttl_s": key_ttl,
         "keyswitch_bin": keyswitch_bin,
+        # Q4 option 3: LiteLLM serves FREE routes only, on an internal loopback port behind the stdlib front
+        "internal_port": free_port_outside_band(),
     }
+    internal = runtime["internal_port"]
     fd = os.open(state / "runtime.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     os.write(fd, (json.dumps(runtime, indent=2) + "\n").encode())
     os.close(fd)
     litellm_cmd = os.environ.get("FA_BROKER_LITELLM_CMD", "litellm")
-    argv = [litellm_cmd, "--config", str(cfg), "--port", str(port), "--host", "127.0.0.1"]
+    argv = [litellm_cmd, "--config", str(cfg), "--port", str(internal), "--host", "127.0.0.1"]
     child_env["FA_BROKER_STATE_DIR"] = str(state)
     child_env["FA_BROKER_KEY"] = broker_key  # LiteLLM master_key: its own auth layer in front of the hook
     if port_in_use(port):  # again, right before the spawn: preparing local routes can take minutes
@@ -562,24 +689,37 @@ def cmd_start(args: argparse.Namespace) -> int:
         "strict_free": bool(args.strict_free),
         "warnings": warnings,
         "ready": False,  # `status` says "starting" until the proxy answers
+        # until the front is up, "pid" is LiteLLM's too, so a `stop` racing this start still finds it
+        "litellm": {"pid": proc.pid, "proc_start": proc_start(proc.pid), "port": internal},
     }
     write_state(state_file, record_)
+    front = front_why = None
     try:
-        why = wait_ready(proc, port, ready_s)
+        # the paid front FIRST (about a second): paid traffic must not wait out LiteLLM's boot, which can take minutes
+        front, front_why = _spawn_front(state, port)
+        if front is not None:
+            record_.update(pid=front.pid, proc_start=proc_start(front.pid))  # still ready=False: status says "starting"
+            write_state(state_file, record_)
+        why = front_why or wait_ready(proc, internal, ready_s)
     except KeyboardInterrupt:  # M-C F4: Ctrl-C is a clean abort, not a traceback
+        _abort_front(front, state_file)
         _abort_child(proc, state_file)
         print("fa-broker: interrupted while waiting for the proxy; the proxy this start spawned was stopped", file=sys.stderr)
         return 1
     except BaseException:
+        _abort_front(front, state_file)
         _abort_child(proc, state_file)
         raise
     if why:  # M-B finding 2 (verified with the real LiteLLM): never report a proxy that is dead or not serving as started
-        print(f"fa-broker: start failed ({why}); see {state / 'litellm.log'}", file=sys.stderr)
+        print(f"fa-broker: start failed ({why}); see {state / ('front.log' if front_why else 'litellm.log')}", file=sys.stderr)
+        _abort_front(front, state_file)
         _abort_child(proc, state_file)
         return 1
+    assert front is not None
     record_["ready"] = True
     write_state(state_file, record_)
-    print(json.dumps({"status": "started", "pid": proc.pid, "port": port, "strict_free": bool(args.strict_free)}))
+    print(json.dumps({"status": "started", "pid": front.pid, "port": port, "internal_port": internal,
+                      "strict_free": bool(args.strict_free)}))
     return 0
 
 
@@ -608,11 +748,19 @@ def cmd_stop(args: argparse.Namespace) -> int:
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 1
     pid = int(state["pid"])
+    lit = state.get("litellm")
     if not pid_alive(pid) or proc_start(pid) != state.get("proc_start"):
-        # stale state: signal NOTHING (pid may have been recycled)
+        # stale front: signal NOTHING by its pid (it may have been recycled); a LiteLLM still running by identity goes too
+        state["stopping"] = True
+        write_state(state_file, state)
+        if _stop_as(lit, grace) == "survived":
+            print(f"fa-broker: LiteLLM pid {lit['pid']} survived SIGKILL; state kept so `stop` can be retried", file=sys.stderr)
+            return 1
         state_file.unlink()
         print(json.dumps({"status": "stale", "pid": pid, "signalled": False}))
         return 0
+    state["stopping"] = True  # `run` reads this before respawning a front that just died
+    write_state(state_file, state)
     os.kill(pid, signal.SIGTERM)
     status = "stopped"
     if not _wait_dead(pid, grace):
@@ -622,6 +770,12 @@ def cmd_stop(args: argparse.Namespace) -> int:
         if not _wait_dead(pid, 2):
             print(f"fa-broker: pid {pid} survived SIGKILL; state kept so `stop` can be retried", file=sys.stderr)
             return 1
+    lit_end = _stop_as(lit, grace) if lit and lit.get("pid") != pid else "gone"
+    if lit_end == "survived":
+        print(f"fa-broker: LiteLLM pid {lit['pid']} survived SIGKILL; state kept so `stop` can be retried", file=sys.stderr)
+        return 1
+    if lit_end == "killed":  # report the worst of the two: a SIGTERM-deaf LiteLLM is news even when the front stopped cleanly
+        status = "killed"
     state_file.unlink()
     print(json.dumps({"status": status, "pid": pid, "signalled": True}))
     return 0
@@ -640,7 +794,10 @@ def cmd_status(args: argparse.Namespace) -> int:
         return 1
     pid = int(state["pid"])
     word = status_word(state, pid_alive(pid) and proc_start(pid) == state.get("proc_start"))
-    print(json.dumps({"status": word, "pid": pid, "port": state["port"]}))
+    out = {"status": word, "pid": pid, "port": state["port"]}
+    if "litellm" in state:  # free routes: a LiteLLM outage degrades them only, the paid front keeps serving
+        out["free"] = "up" if _alive_as(state["litellm"]) else "down"
+    print(json.dumps(out))
     return 0 if word == "running" else 1
 
 
@@ -709,7 +866,25 @@ def cmd_run(args: argparse.Namespace) -> int:
         return rc
     while not asked:
         if not (pid_alive(pid) and proc_start(pid) == stamp):
-            break
+            try:
+                rec = read_state(state_file)
+            except StateError:
+                break  # removed by `stop` (or unreadable): decided below
+            if rec.get("stopping") or "litellm" not in rec:
+                break  # an intentional stop, or a pre-split record: decided below
+            if _alive_as(rec):  # `start` (or the prompt hook) already brought a front back: adopt it
+                pid, stamp = int(rec["pid"]), rec["proc_start"]
+                continue
+            why = _front_back(state_file, rec)  # LiteLLM keeps running, dead or alive: paid traffic needs only the front
+            if why and not state_file.exists():
+                break  # a stop finished meanwhile: decided below (exit 0)
+            if why:
+                print(json.dumps({"status": "run-ended", "reason": "front-died", "why": why}), file=sys.stderr)
+                return 1
+            pid, stamp = int(rec["pid"]), rec["proc_start"]
+            print(json.dumps({"status": "front-respawned", "pid": pid}), flush=True)
+            continue
+        _reap(state_file)
         time.sleep(0.5)
     if asked:  # launchd (or Ctrl-C) wants us down: take our broker with us, by recorded identity
         rc = cmd_stop(argparse.Namespace())
@@ -717,8 +892,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         return rc
     # `fa-broker stop` kills the broker FIRST and removes the record a moment later (up to its SIGTERM grace
     # plus the SIGKILL wait): give it that long before reading "dead but record present" as a crash.
-    settle = time.time() + grace + 3
+    settle = time.time() + 2 * grace + 5  # QC a5: stop now takes down two processes, each up to grace + 2 s
     while time.time() < settle and state_file.exists():
+        _reap(state_file)
         time.sleep(0.2)
     if not state_file.exists():  # an intentional stop: exit 0 so launchd (SuccessfulExit false) leaves it stopped
         print(json.dumps({"status": "run-ended", "reason": "stopped"}))

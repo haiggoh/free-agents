@@ -36,7 +36,7 @@ class R5RegroupMarksTests(unittest.TestCase):
         # The R5 FEATURE, not just the crash: a probe mark on a pinned alias must add
         # the "not reachable" suffix (the infobox sentence explains why).
         real = m._unreachable_marks
-        m._unreachable_marks = lambda: {"nvidia-a": {"since": 0}}
+        m._unreachable_marks = lambda: {"nvidia-a": {"state": "unreachable", "since": 0, "ttl": 900.0}}
         try:
             screen = m.RemoteScreen(m.Settings(), [self._agent()], owner=m.HOME_OWNED)
         finally:
