@@ -1154,6 +1154,9 @@ def test_arm_command_survives_window_quoting(tmp_path, monkeypatch):
     monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
     monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
     monkeypatch.delenv("SPAWN_HC_BIN", raising=False)
+    # keep the command INLINE: over 700 bytes the kit moves it to a spawn-cmd trampoline file, and the
+    # length grows with tmp_path + checkout path (a long worktree name under xdist crossed it, 2026-12-25)
+    monkeypatch.setenv("SPAWN_LONG_CMD_BYTES", "100000")
     # this test is about the TERMINAL route's AppleScript quoting; rtc 1.19.0 prefers Herdr whenever it
     # answers, and the machine running the test may have it: model "installed but not answering"
     hcdir = tmp_path / "hcdown"
