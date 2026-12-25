@@ -57,8 +57,11 @@ class LoginRowPilot(PilotCase):
         async def s(app, pilot, h):
             with mock.patch.object(agy_client, "usage_cached", return_value=_status("not_eligible")):
                 await self._open_keys(h)
+            # ⚠️ is a narrow base + VS16 that draws TWO columns, so the picker's spacing rule
+            # (test_narrow_vs16_emoji_get_two_spaces) puts two spaces after it — with one, the
+            # terminal paints the gap over and the screen would read "⚠️Not eligible"
             self.assertIn(
-                f"Antigravity (Google sign-in): {EC.EMOJI_WARNING_STR} "
+                f"Antigravity (Google sign-in): {EC.EMOJI_WARNING_STR}  "
                 "Not eligible: verify your Google account in the browser",
                 self._rows(h))
         self.run_picker(s)
