@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import types
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1546,7 +1548,7 @@ class RecheckActionTests(unittest.TestCase):
     visibility predicate (only a marked, selected row offers the key) and the callback
     target (the SELECTED alias), so neither half can regress silently again."""
 
-    MARKS = {"nvidia-b": "unreachable"}
+    MARKS = {"nvidia-b": {"state": "unreachable", "since": 1000.0, "ttl": 900.0}}
 
     def _remote(self, selected):
         r = m.RemoteScreen(m.Settings(), remote_agents())
@@ -1577,5 +1579,229 @@ class RecheckActionTests(unittest.TestCase):
             rows[0].run()  # inside the patch: the real _trigger_recheck is still broken (R5 half-built)
         self.assertEqual(calls, ["nvidia-b"],
                          "the re-check action must re-probe the SELECTED model's alias")
+
+
+class R5ProbeWiringTests(unittest.TestCase):
+    """The deeper half (2026-12-11 decision): the picker must load the REAL probe module
+    BY PATH — the dash filename can never be import_module'd, and the test shim that
+    registered it under the underscore name masked the broken import for months."""
+
+    def test_the_picker_loads_the_real_probe_module_by_path(self):
+        csl = m._load_csl_probe()
+        for name in ("probe_alias", "probe_provider", "load_marks", "save_mark",
+                     "delete_mark", "sweep", "limiter_gate", "send_for_provider"):
+            self.assertTrue(callable(getattr(csl, name, None)), f"probe module missing {name}")
+
+    def test_unreachable_marks_works_without_any_test_shim(self):
+        saved = sys.modules.pop("csl_model_probe", None)
+        def _restore():
+            sys.modules.pop("csl_model_probe", None)
+            if saved is not None:
+                sys.modules["csl_model_probe"] = saved
+        self.addCleanup(_restore)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        marks_file = Path(tmp.name) / "csl-unreachable-marks.local.json"
+        marks_file.write_text(json.dumps(
+            {"some-alias": {"state": "unreachable", "since": time.time() - 10.0, "ttl": 900.0}}))
+        with mock.patch.dict(os.environ, {"FREE_AGENTS_CONFIG_DIR": tmp.name}):
+            marks = m._unreachable_marks()
+        self.assertIn("some-alias", marks,
+                      "the marks reader must work with NO shim and NO import_module")
+
+
+class R5RecheckWiringTests(unittest.TestCase):
+    MARK = {"state": "unreachable", "since": 1000.0, "ttl": 900.0}
+
+    def _remote_with_stub_probe(self, state):
+        calls = {}
+        stub = types.SimpleNamespace(
+            probe_alias=lambda alias, send=None, gate=None, deadline_s=20.0, clock=None:
+                calls.setdefault("probed", []).append(alias) or {"alias": alias, "state": state},
+            delete_mark=lambda cfg, alias: calls.setdefault("deleted", []).append(alias),
+            save_mark=lambda cfg, alias, s, ttl_s=None, now=None:
+                calls.setdefault("saved", []).append((alias, s)),
+            send_for_provider=lambda *a, **k: calls.setdefault("sent", []).append(a) or ("200", b""),
+            limiter_gate=lambda p: True)
+        return m.RemoteScreen(m.Settings(), remote_agents()), stub, calls
+
+    def test_recheck_drops_the_mark_when_reachable(self):
+        remote, stub, calls = self._remote_with_stub_probe("reachable")
+        with mock.patch.object(m, "_load_csl_probe", return_value=stub), \
+             mock.patch.object(m.sms, "config_dir", return_value=Path("/tmp/unused")):
+            st = remote._trigger_recheck("nvidia-b")
+        self.assertEqual(st, "reachable")
+        self.assertEqual(calls.get("deleted"), ["nvidia-b"], "a recovered model loses its mark at once")
+        self.assertNotIn("saved", calls)
+
+    def test_recheck_refreshes_the_mark_otherwise(self):
+        remote, stub, calls = self._remote_with_stub_probe("unreachable")
+        with mock.patch.object(m, "_load_csl_probe", return_value=stub), \
+             mock.patch.object(m.sms, "config_dir", return_value=Path("/tmp/unused")):
+            st = remote._trigger_recheck("nvidia-b")
+        self.assertEqual(st, "unreachable")
+        self.assertEqual(calls.get("saved"), [("nvidia-b", "unreachable")])
+        self.assertNotIn("deleted", calls)
+
+    def test_recheck_unknown_alias_is_a_noop(self):
+        remote, stub, calls = self._remote_with_stub_probe("reachable")
+        with mock.patch.object(m, "_load_csl_probe", return_value=stub):
+            self.assertIsNone(remote._trigger_recheck("not-an-agent"),
+                              "an alias that is not a row must not probe anything")
+        self.assertNotIn("probed", calls)
+
+
+class R5RenderStateTests(unittest.TestCase):
+    MARK = {"state": "unreachable", "since": 1000.0, "ttl": 900.0}
+
+    def _remote(self, mark):
+        r = m.RemoteScreen(m.Settings(), remote_agents())
+        with mock.patch.object(m, "_unreachable_marks",
+                               return_value={"nvidia-b": mark} if mark else {}):
+            r._regroup()
+        return r
+
+    def _row(self, r):
+        items = [i for g in r.accordion.groups for i in g.items if i.id == "nvidia-b"]
+        self.assertEqual(len(items), 1, "the pinned row must exist exactly once")
+        return items[0]
+
+    def test_unreachable_state_dims_and_hints(self):
+        item = self._row(self._remote(self.MARK))
+        self.assertIn("· not reachable", item.label)
+        self.assertEqual(item.style, "dim", "the row must render greyed")
+
+    def test_unknown_state_never_greys(self):
+        item = self._row(self._remote({**self.MARK, "state": "unknown"}))
+        self.assertNotIn("· not reachable", item.label,
+                         "'could not send' is unknown, never unreachable — no hint")
+        self.assertEqual(item.style, "")
+
+    def test_marked_row_launch_is_refused(self):
+        r = self._remote(self.MARK)
+        r.accordion.selected_id = "nvidia-b"
+        with mock.patch.object(m, "_unreachable_marks", return_value={"nvidia-b": self.MARK}):
+            self.assertIsNone(r.activate_selected(), "launching a marked model must refuse")
+
+    def test_sentence_names_the_r_key(self):
+        self.assertIn("re-check with R", m.unreachable_sentence(self.MARK))
+
+
+class R5SweeperTests(unittest.TestCase):
+    """Task 3 picker side: the startup sweep + the expiry re-probe trigger run the REAL
+    module's sweep through a stub, in the HIGH priority lane."""
+
+    def _stub(self):
+        calls = {}
+        return types.SimpleNamespace(
+            sweep=lambda agents, cfg=None, **k: calls.setdefault("swept", []).append(list(agents))
+                or calls.setdefault("sweep_kwargs", k) or {},
+            expired_aliases=lambda cfg, now=None: calls.setdefault("expired", ["nvidia-a"]),
+            probe_alias=lambda alias, **k: calls.setdefault("reprobed", []).append(alias) or {"alias": alias, "state": "unknown"},
+            send_for_provider=lambda *a, **k: ("200", b""),
+            limiter_gate=lambda p: True,
+            load_marks=lambda cfg, now=None: {},
+            save_mark=lambda *a, **k: None,
+            delete_mark=lambda *a, **k: None), calls
+
+    def test_startup_sweep_probes_listed_agents_in_the_high_lane(self):
+        stub, calls = self._stub()
+        agents = remote_agents()
+        listed = [(a.alias, a.provider, a.model_id) for a in agents]
+        m._R5_SWEEP_DONE = False
+        os.environ.pop("LA_LIMITER_PRIORITY", None)
+        with mock.patch.object(m, "_load_csl_probe", return_value=stub):
+            m.run_sweeper(listed, Path("/tmp/unused"))
+        self.assertEqual(calls["swept"], [listed], "the sweep must receive the listed agents")
+        self.assertIsNone(os.environ.get("LA_LIMITER_PRIORITY"),
+                          "the lane must NOT travel via the process environment (F6)")
+        self.assertEqual(calls["sweep_kwargs"].get("priority"), True,
+                         "the HIGH lane travels as a per-call sweep argument")
+
+    def test_expiry_triggers_one_reprobe_and_no_repeat(self):
+        stub, calls = self._stub()
+        r = m.RemoteScreen(m.Settings(), remote_agents())
+        class _ImmediateThread:
+            def __init__(self, target=None, args=(), daemon=None, name=None):
+                self.target, self.args = target, args
+            def start(self):
+                self.target(*self.args)      # run inline: no thread race in the test
+        with mock.patch.object(m, "_load_csl_probe", return_value=stub), \
+             mock.patch.object(m.sms, "config_dir", return_value=Path("/tmp/unused")), \
+             mock.patch.object(m.threading, "Thread", _ImmediateThread):
+            r.maybe_reprobe_expired()
+            r.maybe_reprobe_expired()
+        self.assertEqual(calls.get("reprobed"), ["nvidia-a"],
+                         "an expired mark re-probes once, not on every render")
+
+
+class Review2PickerTests(unittest.TestCase):
+    """The GLM 5.3 re-review's picker findings: F1 catalog route, F3 dead wiring,
+    F5 once-per-process sweep, F6 no process-wide env."""
+
+    def test_catalog_pick_refused_when_the_pinned_alias_is_marked(self):
+        # F1: the catalog route returned through _request_for before any mark check.
+        r = m.RemoteScreen(m.Settings(), remote_agents())
+        r.catalogs = {"nvidia": [m.CatalogModel("vendor/m1")]}
+        r.accordion.selected_id = "cat:nvidia:vendor/m1"
+        mark = {"state": "unreachable", "since": 0, "ttl": 900.0}
+        with mock.patch.object(m, "_unreachable_marks", return_value={"nvidia-a": mark}):
+            self.assertIsNone(r.activate_selected(),
+                              "a catalog pick through a marked alias must refuse too")
+
+    def test_expiry_reprobe_wired_into_the_render(self):
+        # F3: maybe_reprobe_expired had no caller — the TTL re-probe was dead in prod.
+        stub, calls = R5SweeperTests._stub(self)
+        r = m.RemoteScreen(m.Settings(), remote_agents())
+        class _ImmediateThread:
+            def __init__(self, target=None, args=(), daemon=None, name=None):
+                self.target, self.args = target, args
+            def start(self):
+                self.target(*self.args)
+        with mock.patch.object(m, "_load_csl_probe", return_value=stub), \
+             mock.patch.object(m.sms, "config_dir", return_value=Path("/tmp/unused")), \
+             mock.patch.object(m.threading, "Thread", _ImmediateThread):
+            r.actions()
+        self.assertEqual(calls.get("reprobed"), ["nvidia-a"],
+                         "the render path must trigger the expiry re-probe")
+
+    def test_sweep_starts_at_most_once_per_process(self):
+        # F5: every navigation into the remote screen started another sweeper thread.
+        stub, calls = R5SweeperTests._stub(self)
+        m._R5_SWEEP_DONE = False
+        listed = [(a.alias, a.provider, a.model_id) for a in remote_agents()]
+        with mock.patch.object(m, "_load_csl_probe", return_value=stub):
+            m.run_sweeper(listed)
+            m.run_sweeper(listed)
+        self.assertEqual(len(calls["swept"]), 1, "one sweep per process, not one per nav")
+
+    def test_sweeper_leaves_the_process_env_alone(self):
+        # F6: LA_LIMITER_PRIORITY=1 was set process-wide; launched children inherited it.
+        stub, calls = self._stub()
+        m._R5_SWEEP_DONE = False
+        os.environ.pop("LA_LIMITER_PRIORITY", None)
+        with mock.patch.object(m, "_load_csl_probe", return_value=stub):
+            m.run_sweeper([(a.alias, a.provider, a.model_id) for a in remote_agents()])
+        self.assertIsNone(os.environ.get("LA_LIMITER_PRIORITY"),
+                          "the sweep must not leak its lane into the process env")
+        self.assertEqual(calls["sweep_kwargs"].get("priority"), True,
+                         "the lane must travel as a per-call argument")
+
+    def _stub(self):
+        calls = {}
+        stub = types.SimpleNamespace(
+            sweep=lambda agents, cfg=None, **k: calls.setdefault("swept", []).append(list(agents))
+                or calls.setdefault("sweep_kwargs", k) or {},
+            expired_aliases=lambda cfg, now=None: calls.setdefault("expired", ["nvidia-a"]),
+            probe_alias=lambda alias, **k: calls.setdefault("reprobed", []).append(alias)
+                or {"alias": alias, "state": "unknown"},
+            send_for_provider=lambda *a, **k: ("200", b""),
+            limiter_gate=lambda p, **k: True,
+            load_marks=lambda cfg, now=None: {},
+            save_mark=lambda *a, **k: None,
+            delete_mark=lambda *a, **k: None)
+        return stub, calls
+
+
 
 
