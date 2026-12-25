@@ -225,3 +225,51 @@ def test_no_helper_source_at_all_aborts_naming_all_three(tmp_path, monkeypatch):
         else:
             raise AssertionError(f"no abort for {entry}")
         assert "FA_BROKER_HELPER" in msg and "key-rotation helper" in msg and "inferenceCredentialHelper" in msg
+
+
+def test_the_paid_front_answers_while_litellm_is_still_booting(tmp_path):
+    """A full start (e.g. launchd restarting a killed `run`, whose process group took the front along) must not keep
+    paid traffic down for LiteLLM's whole boot: the front comes up first."""
+    from tests.test_fa_broker_cli import BROKER, proxy_stub
+    env = base_env(tmp_path)
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "slow-ready"))  # serves only after 6 s
+    start = subprocess.Popen([str(BROKER), "start", "--port", "0"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        def front_up_before_start_returns():
+            try:
+                rec = _state(tmp_path)
+            except (OSError, ValueError):
+                return False
+            return start.poll() is None and rec["pid"] != rec["litellm"]["pid"] and _healthy(rec["port"])
+        assert _wait(front_up_before_start_returns, 5), "paid waited for LiteLLM's boot"
+        assert start.wait(timeout=30) == 0
+    finally:
+        if start.poll() is None:
+            start.kill()
+        run_cli(["stop"], env)
+
+
+def test_a_litellm_that_never_gets_ready_fails_start_and_takes_the_front_along(tmp_path):
+    from tests.test_fa_broker_cli import proxy_stub
+    env = base_env(tmp_path)
+    env.update(FA_BROKER_LITELLM_CMD=str(proxy_stub(tmp_path, "hangs")), FA_BROKER_READY_S="3")
+    seen = {}
+    def remember():
+        try:
+            rec = _state(tmp_path)
+            if rec["pid"] != rec["litellm"]["pid"]:
+                seen.update(rec)
+        except (OSError, ValueError, KeyError):
+            pass
+        return False
+    import threading
+    stop_watch = threading.Event()
+    w = threading.Thread(target=lambda: [remember() or time.sleep(0.05) for _ in iter(lambda: stop_watch.is_set(), True)], daemon=True)
+    w.start()
+    r = run_cli(["start", "--port", "0"], env)
+    stop_watch.set()
+    w.join(2)
+    assert r.returncode == 1, r.stderr[-300:]
+    assert seen, "the front never came up before LiteLLM's readiness wait"
+    assert not alive(seen["pid"]) and not _healthy(seen["port"]), "a failed start left the paid front running"
+    assert not (tmp_path / "state" / "state.json").exists()

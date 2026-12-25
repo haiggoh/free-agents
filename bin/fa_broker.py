@@ -481,6 +481,23 @@ FRONT = Path(__file__).resolve().parent / "fa_broker_front.py"
 FRONT_READY_S = 30.0
 
 
+def _abort_front(front, state_file: Path) -> None:
+    """A start that fails after its front came up takes the front along, and hands the record back to LiteLLM's pid
+    so _abort_child can tell the record is its own."""
+    if front is None:
+        return
+    if front.poll() is None:
+        front.kill()
+    front.wait()
+    try:
+        rec = read_state(state_file)
+        if rec.get("pid") == front.pid and isinstance(rec.get("litellm"), dict):
+            rec.update(pid=rec["litellm"]["pid"], proc_start=rec["litellm"].get("proc_start"))
+            write_state(state_file, rec)
+    except StateError:
+        pass
+
+
 def _alive_as(rec) -> bool:
     """True when a recorded {pid, proc_start} is still that same process (pid 0 would mean our own group)."""
     return isinstance(rec, dict) and bool(rec.get("pid")) and pid_alive(int(rec["pid"])) \
@@ -665,25 +682,30 @@ def cmd_start(args: argparse.Namespace) -> int:
         "litellm": {"pid": proc.pid, "proc_start": proc_start(proc.pid), "port": internal},
     }
     write_state(state_file, record_)
+    front = front_why = None
     try:
-        why = wait_ready(proc, internal, ready_s)
-        front, front_why = (None, None) if why else _spawn_front(state, port)
+        # the paid front FIRST (about a second): paid traffic must not wait out LiteLLM's boot, which can take minutes
+        front, front_why = _spawn_front(state, port)
+        if front is not None:
+            record_.update(pid=front.pid, proc_start=proc_start(front.pid))  # still ready=False: status says "starting"
+            write_state(state_file, record_)
+        why = front_why or wait_ready(proc, internal, ready_s)
     except KeyboardInterrupt:  # M-C F4: Ctrl-C is a clean abort, not a traceback
+        _abort_front(front, state_file)
         _abort_child(proc, state_file)
         print("fa-broker: interrupted while waiting for the proxy; the proxy this start spawned was stopped", file=sys.stderr)
         return 1
     except BaseException:
+        _abort_front(front, state_file)
         _abort_child(proc, state_file)
         raise
     if why:  # M-B finding 2 (verified with the real LiteLLM): never report a proxy that is dead or not serving as started
-        print(f"fa-broker: start failed ({why}); see {state / 'litellm.log'}", file=sys.stderr)
+        print(f"fa-broker: start failed ({why}); see {state / ('front.log' if front_why else 'litellm.log')}", file=sys.stderr)
+        _abort_front(front, state_file)
         _abort_child(proc, state_file)
         return 1
-    if front_why or front is None:
-        print(f"fa-broker: start failed ({front_why}); see {state / 'front.log'}", file=sys.stderr)
-        _abort_child(proc, state_file)
-        return 1
-    record_.update(pid=front.pid, proc_start=proc_start(front.pid), ready=True)
+    assert front is not None
+    record_["ready"] = True
     write_state(state_file, record_)
     print(json.dumps({"status": "started", "pid": front.pid, "port": port, "internal_port": internal,
                       "strict_free": bool(args.strict_free)}))
