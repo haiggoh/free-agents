@@ -1,6 +1,9 @@
 # Changelog
 
 
+- (release notes go here)
+
+
 ### Fixed
 - **The 2026-12-21 proxy-band outage class is now auditable and rescuable.** Every kill and
   record-clear site (exit-trap, orphan sweep, explicit stop, alloc reclaim) appends a dated
@@ -112,7 +115,6 @@
 
 ## [0.100.1] — 2026-12-23 — the serve=prism lane, the race-reap guard, the Bonsai acquisitions, the Qwen tournament (three version races folded)
 
-## [0.104.0] — 2026-12-24 — auto-continue + swapped-wall watchdog
 
 ### Added — a walled session continues on its own once keyswitch switched its key
 - When joyia-keyswitch answers `swapped` for a budget wall, `budget-wall-capture.py` now starts
@@ -140,7 +142,6 @@
   cannot (no kept spool). Off: `FA_SWAP_WATCHDOG=0`. Values other than 0/1 for either switch are logged and start
   nothing.
 
-## [0.103.1] — 2026-12-24 — local-fallback tests use a per-test port (main's gate is green again)
 
 ### Fixed — local fallback tests no longer read live machine state
 - `tests/test_local_fallback_up.py` used a module-level hardcoded port (`8642`) shared by all
