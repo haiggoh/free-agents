@@ -247,16 +247,28 @@ def _provider_env() -> dict:
     return env
 
 
-def _paid_helper_argv() -> list:
-    return [os.environ.get("FA_BROKER_HELPER", "joyia-keyswitch-helper"), "desktop"]
+def _paid_helper(entry: Mapping) -> tuple:
+    """(argv, source) of the paid lane's credential helper, first match wins: FA_BROKER_HELPER (explicit) >
+    the key-rotation helper `joyia-keyswitch-helper` on PATH > the Default entry's OWN inferenceCredentialHelper +
+    inferenceCredentialHelperArgs (exactly what Desktop runs, so a one-key install needs no extra tool)."""
+    explicit = _env_explicit("FA_BROKER_HELPER")
+    if explicit is not None:
+        return [explicit, "desktop"], "FA_BROKER_HELPER"
+    if shutil.which("joyia-keyswitch-helper"):
+        return ["joyia-keyswitch-helper", "desktop"], "key-rotation-helper"
+    own, args = entry.get("inferenceCredentialHelper"), entry.get("inferenceCredentialHelperArgs") or []
+    if isinstance(own, str) and own.strip() and isinstance(args, list) and all(isinstance(a, str) for a in args):
+        return [own, *args], "default-entry"
+    raise ConfigError("no credential helper for the paid lane: set FA_BROKER_HELPER, install the key-rotation helper, "
+                      "or give the Default entry an inferenceCredentialHelper")
 
 
-def _check_paid_helper() -> None:
-    """Fail BEFORE anything is prepared when the credential helper cannot answer (the value is dropped,
-    never printed). The paid lane asks it again per request (PaidKey, 60 s cache)."""
-    helper = _paid_helper_argv()[0]
+def _check_paid_helper(argv: list) -> None:
+    """Fail BEFORE anything is prepared when the credential helper cannot answer (its output is dropped, never
+    printed or logged). The paid lane asks it again per request (PaidKey, 60 s cache)."""
+    helper = argv[0]
     try:
-        proc = subprocess.run([helper, "desktop"], capture_output=True, text=True, timeout=60)
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError(f"credential helper {helper!r} could not run ({exc.__class__.__name__}); set FA_BROKER_HELPER") from exc
     if proc.returncode != 0 or not proc.stdout.strip():
@@ -591,10 +603,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         return 1
     try:  # validate EVERYTHING before anything is prepared or written: no half-started broker, no leaked credential
         key_ttl = _key_ttl_s()
-        _check_paid_helper()
+        _, default_entry = load_default_entry(args.default)
+        helper_argv, helper_source = _paid_helper(default_entry)
+        _check_paid_helper(helper_argv)
         child_env = _provider_env()
         keyswitch_bin = _keyswitch_bin()
-        _, default_entry = load_default_entry(args.default)
         paid_base = paid_gateway_url(default_entry)
         catalog = _load_catalog(args.catalog)
         state = ensure_state_dir()
@@ -614,7 +627,8 @@ def cmd_start(args: argparse.Namespace) -> int:
         "ledger": str(state / "ledger.jsonl"),
         # the paid lane (fa_broker_paid.py): where paid requests go, how the key is fetched, who rotates it
         "paid_base_url": paid_base,
-        "helper": _paid_helper_argv(),
+        "helper": helper_argv,
+        "helper_source": helper_source,  # which source, never what it printed
         "key_ttl_s": key_ttl,
         "keyswitch_bin": keyswitch_bin,
         # Q4 option 3: LiteLLM serves FREE routes only, on an internal loopback port behind the stdlib front

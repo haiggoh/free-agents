@@ -8,12 +8,17 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
+import sys
 import time
+import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 from tests.test_fa_broker_agent import alive, broker_pid, run_err, spawn_run
-from tests.test_fa_broker_cli import base_env, run_cli
+from tests.test_broker_e2e import FIX, free_port, rows, wait_port
+from tests.test_fa_broker_cli import REPO, base_env, run_cli, stub
 
 
 def _ok(args: list, env: dict) -> None:
@@ -129,3 +134,94 @@ def test_run_exits_1_when_the_front_cannot_come_back_so_launchd_restarts_it(tmp_
         if sup.poll() is None:
             sup.kill()
         run_cli(["stop"], env)
+
+
+def _paid_post(port: int, broker_key: str):
+    spec = json.loads((FIX / "desktop_shapes.json").read_text())["validation_paid"]
+    headers = {**spec["headers"], "content-type": "application/json", "anthropic-version": "2023-06-01",
+               "authorization": f"Bearer {broker_key}"}
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{spec['path']}", json.dumps(spec["body"]).encode(), headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, r.read().decode()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode()
+
+
+def test_without_keyswitch_the_broker_uses_the_default_entrys_own_helper_and_serves_paid(tmp_path):
+    """S1 (user 12-24: identical without the private key-rotation helper): no FA_BROKER_HELPER, no keyswitch(-helper)
+    on PATH or in ~/.local/bin. The broker takes the credential helper Desktop's own Default entry names (with its
+    args), serves paid traffic with that key, and hands a budget refusal back unchanged (nothing to rotate with)."""
+    gw_port, key = free_port(), f"ENTRY-KEY-{uuid.uuid4().hex[:8]}"
+    (tmp_path / "gw.key").write_text(key + "\n")
+    (tmp_path / "gw.refuse").write_text("")
+    gw = subprocess.Popen([sys.executable, str(FIX / "fake_anthropic_upstream.py"), str(gw_port), str(tmp_path / "gw.jsonl")],
+                          env=dict(os.environ, FAKE_FORBID=f"PLANTED-{uuid.uuid4()}", FAKE_EXPECT_KEY="",
+                                   FAKE_EXPECT_KEY_FILE=str(tmp_path / "gw.key"), FAKE_REFUSE_KEYS_FILE=str(tmp_path / "gw.refuse")))
+    env = base_env(tmp_path)
+    try:
+        wait_port(gw_port)
+        helper = stub(tmp_path, "entry-helper.sh", f'echo "$@" > "{tmp_path}/entry-helper.argv"\ncat "{tmp_path}/gw.key"\n')
+        entry = json.loads((REPO / "tests" / "fixtures" / "default_entry.sample.json").read_text())
+        entry.update(inferenceCredentialHelper=str(helper), inferenceCredentialHelperArgs=["--from-entry"],
+                     inferenceGatewayBaseUrl=f"http://127.0.0.1:{gw_port}")
+        (tmp_path / "default.json").write_text(json.dumps(entry))
+        env.pop("FA_BROKER_HELPER")
+        env.pop("FA_BROKER_KEYSWITCH", None)
+        (tmp_path / "home").mkdir()
+        env.update(HOME=str(tmp_path / "home"), PATH=f"{os.path.dirname(sys.executable)}:/usr/bin:/bin",
+                   FA_BROKER_DEFAULT_ENTRY=str(tmp_path / "default.json"))
+        _ok(["start", "--port", "0"], env)
+        runtime = json.loads((tmp_path / "state" / "runtime.json").read_text())
+        assert runtime["helper"] == [str(helper), "--from-entry"]
+        assert runtime["helper_source"] == "default-entry"
+        assert runtime["keyswitch_bin"] is None
+        st = _state(tmp_path)
+        broker_key = Path(st["key_file"]).read_text().strip()
+        status, text = _paid_post(st["port"], broker_key)
+        assert status == 200, text[:300]
+        assert rows(tmp_path / "gw.jsonl")[-1]["auth_is_expected"] is True, "the paid request did not carry the entry helper's key"
+        (tmp_path / "gw.refuse").write_text(key + "\n")  # the key hits its cap: no rotator, so the client sees the refusal
+        status, text = _paid_post(st["port"], broker_key)
+        assert status == 422 and "Budget has been exceeded" in text, text[:300]
+        paid = [r for r in rows(tmp_path / "state" / "ledger.jsonl") if r.get("kind") == "paid"]
+        assert paid[-1]["retry"] == "gave-up:no-rotator", paid[-1]
+    finally:
+        run_cli(["stop"], env)
+        gw.kill()
+
+
+def _fa_broker():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fa_broker_s1", REPO / "bin" / "fa_broker.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_helper_precedence_explicit_then_rotation_helper_then_the_default_entry(tmp_path, monkeypatch):
+    fb = _fa_broker()
+    entry = {"inferenceCredentialHelper": "/x/entry-helper", "inferenceCredentialHelperArgs": ["a"]}
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    monkeypatch.delenv("FA_BROKER_HELPER", raising=False)
+    monkeypatch.setenv("PATH", f"{bindir}:/usr/bin:/bin")
+    assert fb._paid_helper(entry) == (["/x/entry-helper", "a"], "default-entry")
+    stub(bindir, "joyia-keyswitch-helper", "echo K\n")
+    assert fb._paid_helper(entry) == (["joyia-keyswitch-helper", "desktop"], "key-rotation-helper")
+    monkeypatch.setenv("FA_BROKER_HELPER", "/x/explicit")
+    assert fb._paid_helper(entry) == (["/x/explicit", "desktop"], "FA_BROKER_HELPER")
+
+
+def test_no_helper_source_at_all_aborts_naming_all_three(tmp_path, monkeypatch):
+    fb = _fa_broker()
+    monkeypatch.delenv("FA_BROKER_HELPER", raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    for entry in ({}, {"inferenceCredentialHelper": ""}, {"inferenceCredentialHelper": "/h", "inferenceCredentialHelperArgs": [1]}):
+        try:
+            fb._paid_helper(entry)
+        except fb.ConfigError as exc:
+            msg = str(exc)
+        else:
+            raise AssertionError(f"no abort for {entry}")
+        assert "FA_BROKER_HELPER" in msg and "key-rotation helper" in msg and "inferenceCredentialHelper" in msg
