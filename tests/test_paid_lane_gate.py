@@ -345,3 +345,28 @@ def test_policy_cli_runs_by_its_own_path(cfg):
     r = subprocess.run([str(BIN / "paid_lane_policy.py"), "show"], capture_output=True, text=True,
                        env={**os.environ, sms.CONFIG_DIR_ENV: str(cfg)})
     assert r.returncode == 0 and "paid fallback: OFF" in r.stdout, r
+
+
+def test_shipped_ember_stays_out_until_smoke_tested(tmp_path, cfg):
+    """M4 F1: the SHIPPED roster carries Ember with smoke_tested false (Plan A Task 5, D4: no live
+    answer, no request to Meta ever). So even with the opt-in ON and a meta key it is not
+    dispatched; with FA_DISPATCH_INCLUDE_UNTESTED=1 it is reached, after every free entry."""
+    opt_in(cfg)
+    shipped = json.loads((ROOT / "config" / "dispatch-preferences.json").read_text())
+    ember = next(e for e in shipped["order"] if e["id"] == EMBER)
+    assert ember["paid"] is True and ember["smoke_tested"] is False
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    (keys / "meta").write_text("k")
+    free = next(e for e in shipped["order"] if e.get("kind") == "remote" and not e.get("paid")
+                and e.get("smoke_tested", True))
+    (keys / free["provider"]).write_text("k")
+    env = {"LA_API_KEYS_DIR": str(keys), sms.CONFIG_DIR_ENV: str(cfg),
+           "PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path),
+           "FA_STATE_DIR": str(tmp_path / "state"),   # never the real agy (D1): the suite stub
+           "AGY_BIN": str(ROOT / "tests" / "fixtures" / "agy-stub.sh")}
+    ids = [e["id"] for e in fat.candidates(shipped, env, local_ok=False)]
+    assert free["id"] in ids and EMBER not in ids, ids
+    ids = [e["id"] for e in fat.candidates(shipped, {**env, "FA_DISPATCH_INCLUDE_UNTESTED": "1"},
+                                           local_ok=False)]
+    assert free["id"] in ids and ids[-1] == EMBER, ids

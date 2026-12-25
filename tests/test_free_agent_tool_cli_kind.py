@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -90,6 +91,18 @@ class Dispatch(Base):
         self.assertIn("not eligible", msg)
         self.assertNotIn("accounts.google.com", msg)
         self.assertNotIn("SECRET123", msg)
+
+
+    def test_dispatch_entry_cli_leaves_no_scratch_dir(self):
+        """M4 F2: the cli branch's scratch dir holds the PROMPT text; it is removed after both a
+        success and a failure, never left behind in $TMPDIR."""
+        scratch = self.tmp / "scratch"
+        scratch.mkdir()
+        with mock.patch.object(tempfile, "tempdir", str(scratch)):
+            fat.dispatch_entry(ENTRY, "Say OK to the operator.", self.base_env)
+            with self.assertRaises(fat.DispatchFailed):
+                fat.dispatch_entry(ENTRY, "prompt", dict(self.base_env, AGY_STUB_USAGE="not_eligible"))
+        self.assertEqual(sorted(p.name for p in scratch.iterdir()), [])
 
 
 class Ladder(Base):
