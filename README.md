@@ -495,7 +495,7 @@ is (re)installed at the next session start on any machine — one visible notice
 ## Desktop broker (📡, opt-in)
 
 A second Desktop configLibrary entry routes Desktop's `claude-*` routes through a local
-LiteLLM **broker** instead of straight at JoyIA: strict-free admission decides per request
+LiteLLM **broker** instead of straight at the paid gateway: strict-free admission decides per request
 whether it may go to a free provider, `count_tokens` is answered locally (one Desktop request
 fires ~60 of them — observed in the U7 probe), and a per-request ledger records the real
 upstream outcome. The entry is additive: the Default entry is never modified, and rollback is
@@ -525,12 +525,12 @@ bin/fa-broker agent-status
   state and exiting 1 if the proxy survived.
 - Credentials: paid routes take their key only from `FA_BROKER_HELPER` (default
   `joyia-keyswitch-helper`); a missing or failing helper aborts `start` with exit 2 before
-  anything is written. The JoyIA key is **never in LiteLLM's environment or config** (0.90.0),
+  anything is written. The gateway key is **never in LiteLLM's environment or config** (0.90.0),
   and helper output (keys, prompt text) is never printed or logged. Free upstreams receive
   nothing client-supplied; the paid lane (below) forwards Default's wire but never a
   credential-bearing header of the client.
 - **The paid lane (0.90.0)** — `bin/fa_broker_paid.py`. Paid models do not go through LiteLLM
-  any more (measured: it dropped `x-claude-code-session-id`/`x-app`, fixed the JoyIA key at
+  any more (measured: it dropped `x-claude-code-session-id`/`x-app`, fixed the gateway key at
   start so the first keyswitch flip left every paid request on a dead key, and cannot retry).
   A `/v1/messages` front route carries them to the Default entry's gateway instead:
   - **The wire is Default's**, except host and credential: every client header is forwarded
@@ -548,7 +548,7 @@ bin/fa-broker agent-status
     never sees the wall. Concurrent refusals rotate once. Everything else (keyswitch cannot rotate:
     exit 3/4/1 or timeout, a second refusal, a non-budget 422) returns the **original answer
     byte-identical**, so the existing StopFailure → takeover chain still works.
-  - A paid `count_tokens` goes to JoyIA and degrades to the local estimate on any failure.
+  - A paid `count_tokens` goes to the paid gateway and degrades to the local estimate on any failure.
   - The ledger gains `retry` (`null` | `none` | `rotated` | `already-rotated` | `gave-up:<why>`)
     and records usage for paid requests (read from the stream by a byte-faithful tap).
 
@@ -557,7 +557,7 @@ bin/fa-broker agent-status
   | broker process down | connection refused on every request of the broker entry | `fa-broker start` (no Desktop restart), or nothing to do with the keep-alive agent installed (launchd restarts it within ~10 s); rollback = re-select Default in Desktop (restarts it) |
   | helper fails (and no key ≤ 10 min old) | 503 `paid key unavailable: credential helper failed (exit N)` | fix keyswitch; the Default entry is unaffected |
   | keyswitch cannot rotate | the original 422 | the takeover chain |
-  | JoyIA down / 5xx | passed through unchanged | — |
+  | the paid gateway down / 5xx | passed through unchanged | — |
 
   Opt-in: nothing changes for Desktop until you apply the broker entry yourself (it restarts
   Desktop once). Not yet exercised against the real gateway: that a budget refusal arrives as a
@@ -2141,3 +2141,4 @@ request reused 13,824. Measured latency fell from 75.8 seconds cold to 9.7 and
 The cache is persistent under
 `~/.cache/local-agents/omlx-auto` by default. Set
 `LA_AUTO_MODE_RUNTIME=rapid` to retain the existing Rapid path.
+

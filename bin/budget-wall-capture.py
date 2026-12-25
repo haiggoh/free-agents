@@ -53,7 +53,7 @@ USAGE = ("budget-wall-capture.py — budget-wall takeover capture (worker; runs 
          "  --watchdog-replay FILE  package a kept swapped-wall spool as a takeover without asking "
          "keyswitch again (fa-auto-continue.py's watchdog runs this)   "
          "Env: FA_TAKEOVER_DIR, FA_TAKEOVER_ROUTE, FA_TAKEOVER_ALLOW_LOOPBACK, ANTHROPIC_BASE_URL, "
-         "FA_KEYSWITCH_BIN (override joyia-keyswitch; set-but-missing aborts loudly: no package), "
+         "FA_KEYSWITCH_BIN (override the key-rotation helper; set-but-missing aborts loudly: no package), "
          "FA_KEYSWITCH_TIMEOUT_S (consult timeout, default 3, must be in [2, 5]; invalid aborts "
          "loudly: no package, payload parked in .failed/), "
          "FA_ENSURE_WATCHER (0/1, default 1; 0 = test fence: never install/uninstall the launchd "

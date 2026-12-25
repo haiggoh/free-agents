@@ -625,13 +625,13 @@ trial yet).
 
 The broker (0.86.0) existed but was never applied in Desktop; its paid path went through LiteLLM, which
 (measured by probe P-B1, 2026-12-20) dropped `x-claude-code-session-id`, `x-app` and two more headers of Default's
-wire, fixed the JoyIA key at process start (defect D8: after the first keyswitch flip every paid request used a
+wire, fixed the gateway key at process start (defect D8: after the first keyswitch flip every paid request used a
 dead key), and cannot retry. Paid models now go through the broker's own passthrough, `bin/fa_broker_paid.py`:
 
 - **Default's wire, byte-faithful.** Every client header is forwarded except credentials, host, `x-forwarded-*`
   and hop-by-hop; exactly ONE credential is added, in the scheme the request arrived with; the body and the
   streamed answer are untouched. `accept-encoding` is pinned to `identity` so the ledger can read token usage.
-- **The JoyIA key is fetched per request** (`FA_BROKER_KEY_TTL_S`, default 60, range 5-300, invalid aborts
+- **The gateway key is fetched per request** (`FA_BROKER_KEY_TTL_S`, default 60, range 5-300, invalid aborts
   `start`), so a keyswitch flip reaches RUNNING Desktop sessions within the TTL — no restart, no new session
   (fixes D8). Last good key serves up to 10 minutes if the helper fails, then 503. The key is no longer in
   LiteLLM's environment or config at all.
@@ -639,7 +639,7 @@ dead key), and cannot retry. Paid models now go through the broker's own passthr
   (keyswitch 0.6.1) under one lock and retries ONCE; Desktop never sees the wall. Concurrent refusals rotate once.
   When keyswitch cannot rotate (exit 3/4/1/timeout), on a second refusal, or on a non-budget 422, the ORIGINAL
   answer is returned byte-identical, so StopFailure -> takeover still works.
-- A paid `count_tokens` goes to JoyIA and degrades to the local estimate on any failure (Desktop asks ~60x/run).
+- A paid `count_tokens` goes to the paid gateway and degrades to the local estimate on any failure (Desktop asks ~60x/run).
 - Ledger: new validated `retry` field; paid rows now carry usage read from the stream by a byte-faithful tap;
   one row per request, written when the answer is out.
 
@@ -674,7 +674,7 @@ the ledger tap; the paid wire now pins `identity`.
   it now waits for a quiet ledger before taking its `before` mark.
 
 ### Not done / not verified
-- **Not exercised against the real JoyIA gateway or inside Desktop** (that is the attended step C6: it restarts
+- **Not exercised against the real paid gateway or inside Desktop** (that is the attended step C6: it restarts
   Desktop once). *Assumed* until then: a budget refusal arrives as HTTP 422 before the first byte and costs $0.
 - Ledger token usage is `null` if the gateway ever compresses despite `identity`; `served_by` for paid rows is
   still the route name (unchanged).
