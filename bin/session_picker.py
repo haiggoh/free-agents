@@ -3224,6 +3224,19 @@ class Picker(PointerShapeMixin, App):
             # Find provider name for the prompt
             self._open_prompt("prompt:keys:key")
             return
+        if target.startswith("tool:keys:login:"):
+            # Plan A Task 4: hand the real terminal to the sign-in command (agy opens the
+            # browser itself), then rebuild the screen so the status label re-reads.
+            slug = target.split(":", 3)[3]
+            prov = next((p for p in m.KEY_PROVIDERS if p.slug == slug), None)
+            self.run_child(tuple(prov.login_cmd) if prov else ("agy", "login"))
+            if isinstance(self.screen_model, m.APIKeysScreen):
+                fresh = m.APIKeysScreen(self.settings, self.screen_model.owner)
+                fresh.back_label = self.screen_model.back_label
+                fresh.accordion.open_group = slug
+                self.screen_model = fresh
+            self.render_model()
+            return
         if target.startswith("tool:keys:"):
             # API keys with specific provider (tool:keys:add:<slug>)
             slug = target.split(":", 3)[3] if target.count(":") >= 3 else target.split(":", 2)[2]
@@ -3242,7 +3255,7 @@ class Picker(PointerShapeMixin, App):
     # anything that deletes. Escape is always the safe answer.
     CONFIRMS = ("prompt:download-review", "prompt:rl-reset", "prompt:rt-remove",
                 "prompt:rt-remove-sure", "prompt:rt-launchd-install",
-                "prompt:rt-launchd-uninstall", "prompt:register")
+                "prompt:rt-launchd-uninstall", "prompt:register", "prompt:paid-fallback")
 
     def _confirm(self, kind):
         sm = self.screen_model
@@ -3265,6 +3278,13 @@ class Picker(PointerShapeMixin, App):
             v = sm.accordion.selected_id
             q, d = (f"Are you sure? {v} is deleted permanently.", "This cannot be undone from the picker.")
             choices = [("no", "Cancel (Esc)"), ("yes", f"Yes, delete {v}")]
+        elif kind == "prompt:paid-fallback":
+            # Plan A Task 7: the consent copy has ONE source (paid_lane_policy.consent_text): its
+            # first line is the question, its last line the answer row, the middle the detail.
+            import paid_lane_policy
+            lines = paid_lane_policy.consent_text().split("\n")
+            q, d = lines[0], "\n".join(lines[1:-1]).strip("\n")
+            choices = [("no", "No"), ("yes", "Yes, allow paid fallback")]   # Enter = No: it spends
         elif kind in ("prompt:rt-launchd-install", "prompt:rt-launchd-uninstall"):
             verb = "Install" if kind.endswith("-install") else "Remove"
             q, d = (f"{verb} the weekly LaunchAgent update check?",
@@ -3310,6 +3330,14 @@ class Picker(PointerShapeMixin, App):
                 self._confirm("prompt:rt-remove-sure")
             else:
                 self.run_tool(f"tool:rt-op:remove:{v}")
+        elif kind == "prompt:paid-fallback":
+            import paid_lane_policy
+            err = paid_lane_policy.set_enabled(True) if yes else None
+            if not yes:
+                self.state_warnings.append("paid fallback stays OFF — nothing was saved")
+            elif err:
+                self.state_warnings.append(f"paid fallback NOT saved: {err}")
+            self.render_model()
         elif kind in ("prompt:rt-launchd-install", "prompt:rt-launchd-uninstall"):
             if yes:
                 self.run_child(TOOLS["tool:" + kind.split(":", 1)[1]](self.settings.runtime_backend), pause=True)

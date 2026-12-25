@@ -127,6 +127,8 @@ LA_REMOTE_AGENTS=(
   "cerebras-qwen38|cerebras|qwen-3.8-27b|Alibaba Qwen 3.8 27B|trial|Catalog only. Use --include-trials; account billing not verified.|-"
   # Provider selections intentionally pin no speculative default model. General
   # account API endpoints; ZAI Coding Plan is a distinct endpoint, not this route.
+  "meta|meta|SELECT|Meta (choose model)|unknown|Provider-level pick-model row: Meta Model API ids vary by team access; no key here.|-"
+  "meta-muse-ember|meta|muse-ember-1.1|Meta Muse Ember 1.1|paid|PAID by design (Meta Model API, pay-as-you-go; user-approved 2026-12-21): reached only when a dispatch names it or the paid-fallback opt-in is on. Not probed — no key here.|1m"
   "mistral|mistral|SELECT|Mistral (choose model)|unknown|Select a catalog model; free experiment and paid plans differ. Tool session untested.|-"
   # Mistral: explicit working models (verified 2026-10-10)
   "mistral-codestral|mistral|codestral-2508|Mistral Codestral 2508|unknown|WORKING - coding specialist, 256K context, tools confirmed|256k"
@@ -147,7 +149,7 @@ LA_REMOTE_AGENTS=(
   "extensa|extensa|SELECT|Extensa (choose model)|unknown|Select the model your server was compiled for (upstream v0.7.0 builds one model: Qwen4-35B-A3B) via --remote-model, or use the lane alias extensa-qwen4-35b. Self-hosted CUDA box reachable at 127.0.0.1:8087 (SSH tunnel from a remote box). Tool session untested.|-"
   "extensa-qwen4-35b|extensa|extensa-qwen4|Qwen4 35B-A3B (your Extensa CUDA box)|unknown|Self-hosted: needs your own NVIDIA CUDA box running extensa v0.7.0 (Linux/WSL2) reachable at 127.0.0.1:8087, e.g. via ssh -L 8087:127.0.0.1:8087 HOST. Speed is per the upstream README (one RTX 5060 laptop), not measured here. Tool session untested.|-"
 )
-LA_PAID_PROVIDERS="cerebras huggingface llm7 mistral siliconflow vercel"
+LA_PAID_PROVIDERS="cerebras huggingface llm7 meta mistral siliconflow vercel"
 # <<< generated roster <<<
 
 # Which spoofed Claude ids the proxy should answer to. Claude Code asks for these
