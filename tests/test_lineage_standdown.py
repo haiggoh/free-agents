@@ -50,8 +50,12 @@ def test_short_revival_notice_forbids_message_standdown(tmp_path):
     jlaunch(root, SRC, "tk-1", SUCC)
     _session_file(tmp_path, os.getpid())
     text = notice(run_as(tmp_path, SRC))                        # same key: short revival
-    assert "Do NOT tell the successor to stand down by message" in text
+    # 0.93.0: the prohibition became a mechanism — the successor is ARMED via its inbox and the
+    # notice names the tracked verbs instead of prohibiting the message route
+    assert "armed against off-journal stand-down orders" in text
+    assert "Do NOT tell the successor" not in text
     assert f"fa-takeover takeback {SRC[:8]}" in text
+    assert _inbox(tmp_path)                                     # the arming note was delivered
 
 
 def test_takeback_delivers_inbox_standdown(tmp_path, monkeypatch):

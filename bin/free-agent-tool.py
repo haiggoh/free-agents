@@ -113,6 +113,7 @@ REPO_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(REPO_ROOT / "config"))
 sys.path.insert(0, str(REPO_ROOT / "bin"))
 import fa_fallback_mark  # noqa: E402  (the session-scoped "free exhausted" mark)
+import paid_lane_policy  # noqa: E402  (Plan A Task 6: paid lanes only when named or opted in)
 
 # Role mapping from subagent_type to our internal roles
 ROLE_MAP = {
@@ -712,6 +713,17 @@ def availability(entry, env, local_ok=None) -> str:
         return "" if _has_key(entry["provider"], env) else f"no key (~/.api_keys/{entry['provider']})"
     if entry.get("kind") == "local":
         return "" if (local_ok or local_on_disk)(entry["alias"]) else "weights not on disk"
+    if entry.get("kind") == "cli":
+        import agy_client
+        st = agy_client.usage_cached(env)
+        if st.state == "ready" and (st.remaining_pct or 0) >= 10:
+            return ""
+        if st.state == "ready":
+            return f"agy weekly quota below 10% ({st.remaining_pct}% left)"
+        return {"not_installed": "agy not installed (brew install --cask antigravity-cli)",
+                "not_signed_in": "agy not signed in (csl → API Keys → Antigravity)",
+                "not_eligible": "agy account not eligible (verify it in the browser)",
+                "unreachable": "agy unreachable"}[st.state]
     return f"unknown kind {entry.get('kind')!r}"
 
 
@@ -818,7 +830,11 @@ def candidates(prefs, env, local_ok=None, role=None, avoid_family=None, local_fa
             order = keep[:cut] + demoted + keep[cut:]
     except Exception:
         pass                                    # limiter stack unavailable: plain curated order
-    return order
+    # Plan A Task 6 (D6): paid entries run only when PINNED or after the paid-fallback opt-in, and
+    # always after every free entry. LAST, so no reordering above can lift a paid entry forward;
+    # every route that builds a plan (run, --background, the intercept) comes through here.
+    return paid_lane_policy.apply_paid_gate(order, lanes,
+                                            paid_lane_policy.paid_fallback_enabled(env))
 
 
 def announce_order(order, role=None):
@@ -847,6 +863,8 @@ def degraded_candidates(prefs, env, role=None, avoid_family=None, local_ok=None,
 def route_of(entry) -> str:
     if entry.get("kind") == "remote":
         return f"remote {entry['provider']} · stateless dispatch"
+    if entry.get("kind") == "cli":
+        return f"cli {entry.get('provider', '?')} · login lane (weekly meter)"
     return f"local {entry['alias']} · stateless dispatch"
 
 
@@ -898,6 +916,34 @@ def dispatch_entry(entry, prompt: str, env, thinking_effort=_UNRESOLVED,
             verdict = next((ln for ln in msg if "✖ REMOTE" in ln), msg[-1] if msg else "")
             raise DispatchFailed(verdict.strip()[:240] or f"exit {r.returncode}, no answer")
         return text
+    if entry.get("kind") == "cli":
+        import tempfile
+        # M4 F2: a context-managed scratch dir: it holds the PROMPT, so it goes on every exit path
+        with tempfile.TemporaryDirectory(prefix="fa-free-agent-") as outdir:
+            pfile = Path(outdir) / "prompt.txt"
+            pfile.write_text(prompt, encoding="utf-8")
+            limit = entry.get("timeout") or 1800
+            if timeout_s is not None:
+                limit = min(limit, timeout_s)
+            cmd = [sys.executable, str(REPO_ROOT / "bin" / "agy-dispatch.py"),
+                   "--model", entry["model"], "--prompt-file", str(pfile),
+                   "--outdir", outdir, "--timeout", str(int(limit))]
+            try:
+                # env passed EXPLICITLY: dispatch_entry's env argument is otherwise ignored
+                # (the remote branch inherits os.environ — the leak that spent two live agy
+                # calls from inside the tests before this fix, 2026-12-21).
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=limit + 5,
+                                   env=dict(env))
+            except subprocess.TimeoutExpired as err:
+                raise DispatchFailed(
+                    f"timed out after {err.timeout:.0f}s (this attempt's budget)") from err
+            out = Path(outdir) / "output.txt"
+            text = out.read_text() if out.exists() else ""
+            if r.returncode != 0 or not text.strip():
+                msg = (r.stderr or r.stdout or "").strip().splitlines()
+                verdict = next((ln for ln in msg if "✖ AGY" in ln), msg[-1] if msg else "")
+                raise DispatchFailed(verdict.strip()[:240] or f"exit {r.returncode}, no answer")
+            return text
     _serve, spoof, _subdir, _repo = get_model_endpoint(entry["alias"])
     try:
         text = execute_local_dispatch(entry["alias"], prompt, spoof, entry.get("max_tokens", 8192),
@@ -1135,6 +1181,7 @@ def build_plan(order, env):
                          "max_tokens": e.get("max_tokens", 16384),
                          "reasoning_effort": e.get("reasoning_effort"),
                          "timeout": e.get("timeout"), "family": e.get("family"),
+                         "paid": e.get("paid"),  # an alternate of a paid model bills too
                          "alternate_of": e["id"]})
     return plan
 
@@ -1255,6 +1302,7 @@ def execute_plan(plan, full_prompt, env, policy, *, role=None, start_index=0,
         if on_event:
             on_event(rec)
         result = {"content": text, "model_used": entry["id"],
+                  "paid": paid_lane_policy.is_paid(entry),
                   "display": entry.get("display", entry["id"]), "route": route_of(entry),
                   "pool": entry.get("pool", "curated"),
                   "family": entry.get("family"), "alternate_of": entry.get("alternate_of"),
@@ -1693,6 +1741,16 @@ def run_background(input_data, env, run_dir, resume=False, extend=None):
                 done = [json.loads(ln) for ln in
                         events_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
             start_index = len(done)
+            # Plan A Task 6 (D6): --resume reloads plan.json and never calls candidates(), so the
+            # paid gate is re-applied here to the UNTRIED tail (the tried prefix must keep its
+            # indexes, which events.jsonl counts). A paid entry the caller did not pin is skipped
+            # unless the opt-in is ON now — a hand-edited plan.json cannot buy a paid request.
+            pins = set((input_data or {}).get("lanes") or [])
+            paid_ok = paid_lane_policy.paid_fallback_enabled(env)
+            plan = plan[:start_index] + [
+                e for e in plan[start_index:]
+                if not paid_lane_policy.is_paid(e) or paid_ok
+                or e.get("id") in pins or e.get("alternate_of") in pins]
             elapsed_base = max(0.0, time.time() - float(doc.get("created") or time.time()))
             wall_cap_s = policy["wall_clock_cap_s"] + (_parse_dur(extend) if extend else 0.0)
             prior = []

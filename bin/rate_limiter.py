@@ -124,6 +124,12 @@ STRETCHED_WAIT_CAP = 1800.0
 # API marker (0.63.4): see quota_ledger.RECEIPTS_API — the launch-time mixed-version check.
 RECEIPTS_API = 1
 
+# How long a probe claim holds on an expired per-model cooldown before a lost probe
+# frees the slot for the next caller. A probe that never reports back (its proxy died
+# mid-flight) blocks the model for this long; then model_gate() hands the slot to the
+# next caller, which either gets the 200 that clears the cooldown or a 429 that re-arms it.
+PROBE_TTL = float(os.environ.get("LA_PROBE_TTL", "60.0"))
+
 # The saved picker key "cooldown" is the BASE cooldown (kept under its old name so saved
 # files from before the backoff stay valid).
 _ENV_FOR = {"rpm": "LA_NVIDIA_RPM", "mode": "LA_NVIDIA_MODE",
@@ -518,7 +524,7 @@ def _fail_safe_state(now: float, base_cooldown: float) -> dict:
     return {"tokens": 0.0, "last_refill": now, "stamps": [], "limit": 0,
             "cooldown_until": now + base_cooldown, "consecutive_429s": 0,
             "last_429_time": 0.0, "models": {}, "owners": {}, "waiters": {},
-            "deficit": {}, "grants": []}
+            "deficit": {}, "grants": [], "probe_claims": {}}
 
 
 def _cool_key(model) -> str:
@@ -590,6 +596,32 @@ def _cool_model(models: dict, model: str, now: float, retry_after: float | None,
 def _cooling(models: dict, now: float) -> dict:
     return {m: round(max(0.0, float(e.get("until", 0.0)) - now), 1)
             for m, e in models.items() if float(e.get("until", 0.0)) > now}
+
+
+def _model_gate(models: dict, probe_claims: dict, model: str, now: float,
+                claimer_id: object, ttl: float) -> float:
+    """Seconds to wait before `model` may be tried; 0.0 = probe now.
+
+    Once a per-model cooldown has expired, exactly ONE caller (the claimer) may probe.
+    Others keep failing over until the claimer's 200 clears the entry, its 429 re-arms
+    it, or the claim's TTL lapses (a lost probe frees the slot). `models` and
+    `probe_claims` must already be loaded from a consistent locked snapshot; this only
+    mutates `probe_claims` (claiming or releasing) and returns the wait.
+    """
+    model = _cool_key(model)
+    cooling = max(0.0, float(models.get(model, {}).get("until", 0.0)) - now)
+    if cooling > 0:
+        return cooling
+    entry = probe_claims.get(model)
+    if entry is not None:
+        elapsed = now - float(entry.get("at", 0.0))
+        if elapsed < ttl:
+            if entry.get("by") == claimer_id:
+                return 0.0          # we hold the probe slot
+            return ttl - elapsed    # another proxy holds it: fail over
+        # TTL lapsed: the probe never reported back, free the slot
+    probe_claims[model] = {"by": claimer_id, "at": now}
+    return 0.0                      # we claim the probe slot
 
 
 class _GrantLoopMixin:
@@ -687,6 +719,7 @@ class SmoothTokenBucket(_GrantLoopMixin):
         self._consecutive_429s = 0
         self._last_429_time = 0.0
         self._models: dict = {}           # per-model cooldowns, same shape as the window's
+        self._probe_claims: dict = {}     # per-model probe claims (model -> {by, at})
         self._owners: dict = {}           # 0.50.1: per-owner {priority, rpm_scale}, live-editable
         self._waiters: dict = {}          # fairness queue (same schema as the window's)
         self._deficit: dict = {}          # deficit policy residuals
@@ -723,6 +756,8 @@ class SmoothTokenBucket(_GrantLoopMixin):
                     self._deficit = deficit if isinstance(deficit, dict) else {}
                     grants = data.get('grants', [])
                     self._grants = [g for g in grants if isinstance(g, dict)] if isinstance(grants, list) else []
+                    claims = data.get('probe_claims', {})
+                    self._probe_claims = claims if isinstance(claims, dict) else {}
             except Exception:
                 self._tokens = float(self.capacity)
                 self._last_refill = self._clock()
@@ -733,6 +768,7 @@ class SmoothTokenBucket(_GrantLoopMixin):
                 self._waiters = {}
                 self._deficit = {}
                 self._grants = []
+                self._probe_claims = {}
 
     # E1 finding 8: the old unlocked _save() writer was deleted — zero callers
     # (grep 'self._save()' over bin/ and tests/ is empty); _save_state(fd) under the
@@ -928,6 +964,8 @@ class SmoothTokenBucket(_GrantLoopMixin):
             self._deficit = deficit if isinstance(deficit, dict) else {}
             grants = state.get('grants', [])
             self._grants = [g for g in grants if isinstance(g, dict)] if isinstance(grants, list) else []
+            claims = state.get('probe_claims', {})
+            self._probe_claims = claims if isinstance(claims, dict) else {}
         except Exception as exc:
             # L2 (0.62.0): a corrupt/torn file FAILS SAFE — no tokens, active cooldown —
             # written back and logged, never reset to permissive capacity.
@@ -937,6 +975,7 @@ class SmoothTokenBucket(_GrantLoopMixin):
             self._last_refill = float(state['last_refill'])
             self._cooldown_until = float(state['cooldown_until'])
             self._consecutive_429s = 0
+            self._probe_claims = {}
             self._last_429_time = 0.0
             self._models = {}
             self._owners = {}
@@ -965,7 +1004,8 @@ class SmoothTokenBucket(_GrantLoopMixin):
             # wholesale rewrites; new code re-writes them on every poll (self-heal)
             'waiters': self._waiters,
             'deficit': self._deficit,
-            'grants': self._grants
+            'grants': self._grants,
+            'probe_claims': self._probe_claims
         }).encode()
         os.lseek(fd, 0, os.SEEK_SET)
         os.ftruncate(fd, 0)
@@ -1010,6 +1050,7 @@ class SmoothTokenBucket(_GrantLoopMixin):
                 pause, backoff_cooldown, n = _cool_model(
                     self._models, model, now, retry_after,
                     self.base_cooldown, self.backoff_multiplier, self.max_cooldown)
+                self._probe_claims.pop(_cool_key(model), None)
                 self._save_state(fd)
                 return {"in_window": in_window, "limit": int(self.rate * 60), "pause": pause,
                         "consecutive_429s": n, "backoff_cooldown": backoff_cooldown,
@@ -1050,6 +1091,7 @@ class SmoothTokenBucket(_GrantLoopMixin):
             self._load_state(fd, now)
             if model:
                 self._models.pop(_cool_key(model), None)
+                self._probe_claims.pop(_cool_key(model), None)
             self._consecutive_429s = 0
             self._last_429_time = 0.0
             self._save_state(fd)
@@ -1073,6 +1115,27 @@ class SmoothTokenBucket(_GrantLoopMixin):
         """0.62.0 C2: a quota refusal marks the dimension exhausted until its reset."""
         if self.quota is not None:
             self.quota.mark_exhausted(dimension, reset_at)
+
+    def model_gate(self, model: str) -> float:
+        """Seconds to wait before this model may be tried; 0.0 = probe now.
+
+        Once a per-model cooldown expires, exactly one caller (this instance) claims
+        the probe slot; others keep failing over until the claimer's 200 clears the
+        entry, its 429 re-arms it, or the claim's TTL lapses (lost probe frees the
+        slot). Reads-models-writes the shared state file under one lock so concurrent
+        proxies never both claim.
+        """
+        fd = self._locked()
+        try:
+            now = self._clock()
+            self._load_state(fd, now)
+            wait = _model_gate(self._models, self._probe_claims, model, now,
+                               f"{os.getpid()}-{id(self)}", PROBE_TTL)
+            self._save_state(fd)
+            return wait
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
 
     def model_cooling(self, model: str) -> float:
         """Seconds left in that model's cooldown (0.0 = free to try). Read under the lock."""
@@ -1179,7 +1242,7 @@ class SlidingWindowLimiter(_GrantLoopMixin):
         fcntl.flock(fd, fcntl.LOCK_EX)
         return fd
 
-    def _read(self, fd: int, now: float) -> tuple[list, float, int, float, dict, dict]:
+    def _read(self, fd: int, now: float) -> tuple[list, float, int, float, dict, dict, dict]:
         os.lseek(fd, 0, os.SEEK_SET)
         raw = _read_all(fd)
         try:
@@ -1197,6 +1260,8 @@ class SlidingWindowLimiter(_GrantLoopMixin):
             self._waiters = waiters if isinstance(waiters, dict) else {}
             deficit = state.get("deficit", {})
             self._deficit = deficit if isinstance(deficit, dict) else {}
+            claims = state.get("probe_claims", {})
+            self._probe_claims = claims if isinstance(claims, dict) else {}
         except Exception as exc:
             # L2 (0.62.0): a corrupt/torn file FAILS SAFE — empty window, ACTIVE cooldown —
             # written back and logged, never reset to permissive.
@@ -1204,20 +1269,21 @@ class SlidingWindowLimiter(_GrantLoopMixin):
             self._waiters = {}
             self._deficit = {}
             self._owners = {}
+            self._probe_claims = {}
             cooldown_until = now + self.base_cooldown
             self._write(fd, [], cooldown_until, 0, 0.0, {})
-            return [], cooldown_until, 0, 0.0, {}, {}
+            return [], cooldown_until, 0, 0.0, {}, {}, {}
         # A stamp in the future (clock step) is treated as now, so a skewed clock can hold a
         # slot for at most one window, never forever.
         stamps = [s for s in stamps if _stamp_parts(s)[0] > now - WINDOW_SECONDS]
         stamps.sort(key=lambda s: _stamp_parts(s)[0])
-        return stamps, cooldown_until, consecutive_429s, last_429_time, models, self._waiters
+        return stamps, cooldown_until, consecutive_429s, last_429_time, models, self._waiters, self._probe_claims
 
     def _write(self, fd: int, stamps: list, cooldown_until: float,
                consecutive_429s: int = 0, last_429_time: float = 0.0,
                models: dict | None = None, owners: dict | None = None,
                waiters: dict | None = None, grants: list | None = None,
-               deficit: dict | None = None) -> None:
+               deficit: dict | None = None, probe_claims: dict | None = None) -> None:
         owner = _owner()
         payload = {"stamps": [s if isinstance(s, dict) else _stamp(s, owner) for s in stamps],
                    "cooldown_until": cooldown_until,
@@ -1233,6 +1299,10 @@ class SlidingWindowLimiter(_GrantLoopMixin):
                    "deficit": deficit if deficit is not None else getattr(self, "_deficit", {})}
         if grants is not None:
             payload["grants"] = grants
+        if probe_claims is not None:
+            payload["probe_claims"] = probe_claims
+        elif "probe_claims" not in payload and getattr(self, "_probe_claims", None):
+            payload["probe_claims"] = self._probe_claims
         data = json.dumps(payload).encode()
         os.lseek(fd, 0, os.SEEK_SET)
         os.ftruncate(fd, 0)
@@ -1281,9 +1351,10 @@ class SlidingWindowLimiter(_GrantLoopMixin):
         fd = self._locked()
         try:
             now = self._clock()
-            stamps, cooldown_until, consecutive_429s, last_429_time, models, waiters = self._read(fd, now)
+            stamps, cooldown_until, consecutive_429s, last_429_time, models, waiters, probe_claims = self._read(fd, now)
             self._consecutive_429s = consecutive_429s
             self._last_429_time = last_429_time
+            self._probe_claims = probe_claims
             _prune_waiters(waiters, now, cfg["waiter_ttl_seconds"])
 
             def need_seconds() -> float:
@@ -1434,7 +1505,8 @@ class SlidingWindowLimiter(_GrantLoopMixin):
         fd = self._locked()
         try:
             now = self._clock()
-            stamps, cooldown_until, consecutive_429s, last_429_time, models, waiters = self._read(fd, now)
+            stamps, cooldown_until, consecutive_429s, last_429_time, models, waiters, probe_claims = self._read(fd, now)
+            self._probe_claims = probe_claims
 
             # Book hidden attempts
             stamps.extend([now] * max(0, int(hidden_attempts)))
@@ -1444,7 +1516,9 @@ class SlidingWindowLimiter(_GrantLoopMixin):
                 pause, backoff_cooldown, n = _cool_model(
                     models, model, now, retry_after,
                     self.base_cooldown, self.backoff_multiplier, self.max_cooldown)
-                self._write(fd, stamps, cooldown_until, consecutive_429s, last_429_time, models)
+                probe_claims.pop(_cool_key(model), None)
+                self._write(fd, stamps, cooldown_until, consecutive_429s, last_429_time, models,
+                            probe_claims=probe_claims)
                 return {"in_window": len(stamps), "limit": self.limit, "pause": pause,
                         "consecutive_429s": n, "backoff_cooldown": backoff_cooldown,
                         "kind": "model_throttle", "model": model}
@@ -1483,10 +1557,12 @@ class SlidingWindowLimiter(_GrantLoopMixin):
         fd = self._locked()
         try:
             now = self._clock()
-            stamps, cooldown_until, consecutive_429s, last_429_time, models, waiters = self._read(fd, now)
-            if model and _cool_key(model) in models:
-                models.pop(_cool_key(model))
-            self._write(fd, stamps, cooldown_until, 0, 0.0, models)
+            stamps, cooldown_until, consecutive_429s, last_429_time, models, waiters, probe_claims = self._read(fd, now)
+            self._probe_claims = probe_claims
+            if model:
+                models.pop(_cool_key(model), None)
+                probe_claims.pop(_cool_key(model), None)
+            self._write(fd, stamps, cooldown_until, 0, 0.0, models, probe_claims=probe_claims)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
@@ -1508,12 +1584,36 @@ class SlidingWindowLimiter(_GrantLoopMixin):
         if self.quota is not None:
             self.quota.mark_exhausted(dimension, reset_at)
 
+    def model_gate(self, model: str) -> float:
+        """Seconds to wait before this model may be tried; 0.0 = probe now.
+
+        Once a per-model cooldown expires, exactly one caller (this instance) claims
+        the probe slot; others keep failing over until the claimer's 200 clears the
+        entry, its 429 re-arms it, or the claim's TTL lapses (lost probe frees the
+        slot). Reads-models-writes the shared state file under one lock so concurrent
+        proxies never both claim.
+        """
+        fd = self._locked()
+        try:
+            now = self._clock()
+            stamps, cooldown_until, consecutive_429s, last_429_time, models, waiters, probe_claims = self._read(fd, now)
+            self._consecutive_429s = consecutive_429s
+            self._last_429_time = last_429_time
+            self._probe_claims = probe_claims
+            wait = _model_gate(models, probe_claims, model, now, id(self), PROBE_TTL)
+            self._write(fd, stamps, cooldown_until, consecutive_429s, last_429_time, models,
+                        waiters=waiters, probe_claims=probe_claims)
+            return wait
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
     def model_cooling(self, model: str) -> float:
         """Seconds left in that model's cooldown (0.0 = free to try). Read under the lock."""
         fd = self._locked()
         try:
             now = self._clock()
-            _, _, _, _, models, _w = self._read(fd, now)
+            _, _, _, _, models, _, _pc = self._read(fd, now)
             entry = models.get(_cool_key(model))
             return max(0.0, float(entry.get("until", 0.0)) - now) if entry else 0.0
         finally:
@@ -1526,9 +1626,9 @@ class SlidingWindowLimiter(_GrantLoopMixin):
         fd = self._locked()
         try:
             now = self._clock()
-            stamps, cd, c429, l429, models, waiters = self._read(fd, now)
+            stamps, cd, c429, l429, models, waiters, probe_claims = self._read(fd, now)
             if waiters.pop(token, None) is not None:
-                self._write(fd, stamps, cd, c429, l429, models)
+                self._write(fd, stamps, cd, c429, l429, models, probe_claims=probe_claims)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
@@ -1558,7 +1658,7 @@ class SlidingWindowLimiter(_GrantLoopMixin):
         fd = self._locked()
         try:
             now = self._clock()
-            stamps, cooldown_until, consecutive_429s, last_429_time, models, waiters = self._read(fd, now)
+            stamps, cooldown_until, consecutive_429s, last_429_time, models, waiters, _pc = self._read(fd, now)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
@@ -1649,8 +1749,9 @@ def set_owner(limiter, owner: str, priority: bool | None, rpm_scale: float | Non
             owners.pop(owner, None)
         limiter._owners = owners
         if isinstance(limiter, SlidingWindowLimiter):
-            stamps, cd, c429, l429, models, _w = limiter._read(fd, now)
-            limiter._write(fd, stamps, cd, c429, l429, models, owners=owners)
+            stamps, cd, c429, l429, models, _w, probe_claims = limiter._read(fd, now)
+            limiter._write(fd, stamps, cd, c429, l429, models, owners=owners,
+                           probe_claims=probe_claims)
         else:
             limiter._save_state(fd)
     finally:
@@ -1665,7 +1766,7 @@ def _queue_position(limiter) -> int | None:
     try:
         now = limiter._clock()
         if isinstance(limiter, SlidingWindowLimiter):
-            _s, _cd, _c, _l, _m, waiters = limiter._read(fd, now)
+            _s, _cd, _c, _l, _m, waiters, _pc = limiter._read(fd, now)
         else:
             limiter._load_state(fd, now)
             waiters = limiter._waiters

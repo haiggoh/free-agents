@@ -476,6 +476,43 @@ def test_project_from_tool_file_path_when_cwd_is_home(tmp_path):
         "# Takeover of keep going (proj-repo, topic-branch) — from session sess-t"
 
 
+def _repo(tmp_path, name, branch):
+    repo = tmp_path / name
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", branch], cwd=repo, check=True, env=GIT_ENV)
+    f = repo / "src.py"
+    f.write_text("x")
+    return f
+
+
+def _edit(fp, ts, tid):
+    return {"type": "assistant", "sessionId": "sess-t", "timestamp": ts,
+            "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": tid, "name": "Edit", "input": {"file_path": str(fp)}}]}}
+
+
+def test_project_ignores_a_stale_file_edit(tmp_path):
+    """2026-12-25: a coordinator that edited a tournament worktree on 12-22, then only ran
+    commands from a non-repo cwd, was briefed "Continue fa-tournament-battery
+    (feat/tournament-battery)" — an edit days older than the wall is not the current work."""
+    f = _repo(tmp_path, "old-work", "feat/old-work")
+    recs = [_user(), _edit(f, "2026-11-17T03:00:00.000Z", "t1"), _wall()]  # 2 days before
+    src = _build(tmp_path, _tr(tmp_path, recs)).manifest["source"]
+    assert src["project"] == tmp_path.name  # the cwd basename, not the stale repo
+    assert src["branch"] is None
+
+
+def test_project_follows_the_last_touched_file(tmp_path):
+    """The newest EDIT wins, not the newest first-touch: A, B, then A again -> A."""
+    a = _repo(tmp_path, "repo-a", "br-a")
+    b = _repo(tmp_path, "repo-b", "br-b")
+    recs = [_user(), _edit(a, "2026-11-19T02:00:00.000Z", "t1"),
+            _edit(b, "2026-11-19T02:10:00.000Z", "t2"),
+            _edit(a, "2026-11-19T02:20:00.000Z", "t3"), _wall()]
+    src = _build(tmp_path, _tr(tmp_path, recs)).manifest["source"]
+    assert (src["project"], src["branch"]) == ("repo-a", "br-a")
+
+
 def test_package_name_keeps_tk_prefix_and_adds_slug(tmp_path):
     tr = _tr(tmp_path, [_user(),
                         {"type": "ai-title", "sessionId": "sess-t", "aiTitle": "Fix Parser Timeout! 2026"},
