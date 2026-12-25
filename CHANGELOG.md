@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.104.5] — 2026-12-25 — Desktop broker split: paid front independent of LiteLLM, both keep-alive guards, works without the key-rotation helper
+
 ### Added — the Desktop broker is split: paid traffic no longer depends on LiteLLM
 - `fa-broker start` now runs LiteLLM on an internal loopback port (free routes only) and a small stdlib front on the
   broker port, which sends paid requests straight to the gateway with the key-retry. A LiteLLM crash degrades free
