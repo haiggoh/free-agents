@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] — midstream recovery carries the clock: re-derive the remaining budget first
+## [0.105.1] — 2026-12-26 — midstream recovery carries the clock: re-derive the remaining budget first
 
 ### Fixed
 - midstream-nudge: the auto-resume reason now states when the stream died and what time it is
@@ -10,6 +10,7 @@
   the pre-cut plan's pace — the main deliverable never fit again (observation 334). A note
   with an absent or malformed "at" is dropped quietly (the old stale-note semantics), never
   a crash (review glm/O-5b-midstream F2).
+
 ## [0.105.0] — 2026-12-25 — poka-yoke for the short-revival stand-down blind spot
 
 ### Changed

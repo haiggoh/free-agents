@@ -76,7 +76,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "eed8cc46183078fe631b0989e26a57afe77c0148dc43061da381a539ed899df4",
+    ".claude-plugin/plugin.json": "adc98e88470e58a0dbb0af26afec0667e189edf5c15271495ad460406c9a27de",
     "door/fa-door": "7fc8a11dc110d035707b43531f0baa1204d5f02a32684592944b4df3c1c28dd0",
     "hooks/broker-ensure-running.py": "d5b98c955095c2dadba0133c3c50c557ef207b086f200690a1bc0a359ac4253b",
     "hooks/cloud-agent-intercept.py": "dcbbfdb15d840c5578b9cf7d7c386a895c1e5b4d2bfb8fac26ac7ce9c72c025f",
@@ -87,7 +87,7 @@
     "hooks/inbox-notice.py": "1aebf51e909345d2f074730005501213db613ca3e5eeb38bec3d4071361ce393",
     "hooks/knowledge-primer.py": "d0a787b447601144a781a663393fe7bc868163a84ae05e223da535bd00d06dec",
     "hooks/lineage-message-log.py": "e1afb899fc01e7f4e58dbc7dd1a79d76ff3b4bd456a4350082d1a49ef7e0e1d7",
-    "hooks/midstream-nudge.py": "33b040ed2347bd8a43e9172dcd1dbba767a6c011c6131def4f88d8400b90edf1",
+    "hooks/midstream-nudge.py": "6f4bbba6fa61c1bdb863f6a6ee7e4586e487479a661abe1cbc4bef51af0b7f6b",
     "hooks/offload-nudge.py": "5fa582082deb3fe71f0072600282975f0bb8763e054eeb984a9e64fb52203928",
     "hooks/plan-route-guard.py": "0daf12ef55acf11e23a89e415dc0598bfd71e8513d3ff29a7c3e64a52e07e4e7",
     "hooks/read-pages-guard.py": "b83026eba0f623c87ca2cd0ff844f159629f5be4424414c2ce66459861ddd267",
@@ -111,7 +111,7 @@
     "skills/verify-delegated-work/SKILL.md": "84a75f05b51f8979639232afc153108a210470d2b2f8f6fdd687e7b8c031970e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "fc56d76f842a8a871f59e09be8b69fcee21c03c1",
+  "source_commit": "faccb87ca033f866ce5f8dfb5a4da0dec23b48df",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "2"
 }
