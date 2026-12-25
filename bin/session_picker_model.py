@@ -40,6 +40,7 @@ except ImportError:
 
 import session_menu_state as sms
 import emoji_constants as ec
+import paid_lane_policy
 import cloud_session_env as cse
 
 
@@ -3935,6 +3936,13 @@ class APIKeysScreen(Screen):
             acts.append(setting("p", f"{ec.EMOJI_PAID_STR} Paid providers (need credits): {'ON' if on else 'OFF'}",
                                 (False, True), lambda: getattr(self, "_show_paid_providers", False),
                                 self._set_show_paid, section="nav", labels=("OFF", "ON")))
+            # Plan A Task 7: the paid-FALLBACK opt-in, a separate key from the display switch above
+            # (Review Focus 4). A plain Action, not setting(): setting() drops its setter's return
+            # value, and turning ON must open the consent panel instead of saving.
+            pf = paid_lane_policy.paid_fallback_enabled()
+            acts.append(Action("f", "💳 Allow paid models as fallback when free lanes are blocked: "
+                                    f"{'ON' if pf else 'OFF'}", self._toggle_paid_fallback,
+                               section="nav"))
         if self.owner == HOME_OWNED:
             acts.append(Action("b", f"{ec.EMOJI_HOME_STR} Back to Home", lambda: Nav("home", HOME_OWNED), section="nav"))
         else:
@@ -3945,6 +3953,14 @@ class APIKeysScreen(Screen):
     def _set_show_paid(self, value: bool) -> None:
         self._show_paid_providers = bool(value)
         self._rebuild_groups()
+
+    def _toggle_paid_fallback(self):
+        """Turning OFF saves at once; turning ON asks first (prompt:paid-fallback) and saves only
+        on Yes, so nothing is stored before the answer."""
+        if paid_lane_policy.paid_fallback_enabled():
+            paid_lane_policy.set_enabled(False)
+            return None
+        return Nav("prompt:paid-fallback", self.owner)
 
     def _rebuild_groups(self):
         """Rebuild accordion groups based on _show_all_providers flag."""

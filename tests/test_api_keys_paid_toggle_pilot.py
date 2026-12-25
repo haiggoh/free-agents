@@ -41,7 +41,9 @@ class PaidToggleOnScreen(PilotCase):
         self.assertIn("OFF", toggle[0])
         self.assertIn("○", toggle[0], "binary toggle knob drawn in its OFF position")
         i_t = seen["acts_before"].index(toggle[0])
-        self.assertIn("Back", seen["acts_before"][i_t + 1], "toggle sits right above Back")
+        # Plan A Task 7: the paid-fallback opt-in row sits directly below this toggle, then Back
+        self.assertIn("Allow paid models as fallback", seen["acts_before"][i_t + 1])
+        self.assertIn("Back", seen["acts_before"][i_t + 2], "Back follows the two paid rows")
         self.assertTrue(seen["pane_below_rows"], "nav pane (toggle + Back) is below the harmonica")
         self.assertFalse(any("Paid providers" in r for r in seen["rows_before"]),
                          "no harmonica entry for the toggle")
