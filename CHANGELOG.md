@@ -1,5 +1,30 @@
 # Changelog
 
+## [Unreleased]
+
+### Added — the Desktop broker is split: paid traffic no longer depends on LiteLLM
+- `fa-broker start` now runs LiteLLM on an internal loopback port (free routes only) and a small stdlib front on the
+  broker port, which sends paid requests straight to the gateway with the key-retry. A LiteLLM crash degrades free
+  routes only (`fa-broker status` reports `free: up|down`); paid sessions keep answering.
+- Keep-alive, both guards: `fa-broker run` (what the opt-in keep-alive agent runs) respawns a dead front in place on
+  the same port within about a second, keeping LiteLLM; it exits 1 only when the front cannot come back, and launchd
+  then restarts it. A new UserPromptSubmit hook (`hooks/broker-ensure-running.py`) checks the front with one
+  100 ms port probe and restarts it detached when it is down; `FA_BROKER_ENSURE=0` turns it off.
+- `fa-broker stop` marks the broker stopping before it signals anything, so a supervisor never respawns into a stop,
+  and stops both processes by recorded identity.
+
+### Fixed — the paid front could not retry a budget refusal
+- The front handed the key-rotation helper's PATH to the paid lane where a callable was expected, so every budget
+  refusal through the front came back as a 502. It now builds the same retry callable as the LiteLLM path.
+
+### Fixed — the broker works without the key-rotation helper
+- The paid lane's credential helper is now, first match wins: `FA_BROKER_HELPER`, then the key-rotation helper on
+  PATH (the previous default), then the Default entry's own `inferenceCredentialHelper` and its args — what Desktop
+  itself runs. A one-key install without the helper could not start the broker before. `runtime.json` records which
+  source was used (`helper_source`), never what it printed. Without the helper a budget refusal reaches Desktop
+  unchanged, as before. A wall without the helper installed keeps getting the same free successor (now pinned by a
+  test).
+
 ## [0.104.3] — 2026-12-25 — limiter probe gate ends shared-cooldown stranding
 
 ### Fixed — shared per-model cooldown no longer strands honoring proxies
