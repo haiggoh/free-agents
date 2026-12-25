@@ -319,8 +319,10 @@ _LEARNED_DROP: dict[str, set] = {}      # model -> request keys it rejected
 # 0.62.1: a text-only model refusing images. Real NIM text (proxy-4143.log, 2026-11-23): "Received
 # multimodal data but multimodal processing is not enabled". Claude Code resends the whole history
 # every turn, so ONE screenshot made every text-only fallback fail every turn, forever.
+# 2026-12-24: a VISION model that cannot decode the image wedges the session the same way
+# (proxy-4145.log: "image_url does not contain a decodable image", every turn for 14 h).
 _NO_IMAGES = re.compile(r"multimodal\s+(?:data|processing|input)|does\s+not\s+support\s+(?:image|vision)|"
-                        r"image\s+input\s+is\s+not\s+supported", re.I)
+                        r"image\s+input\s+is\s+not\s+supported|not\s+contain\s+a\s+decodable\s+image", re.I)
 _TEXT_ONLY_MODELS: set = set()
 IMAGE_PLACEHOLDER = "[image omitted: this fallback model cannot read images]"
 _NO_REASONING_MODELS: set = set()
