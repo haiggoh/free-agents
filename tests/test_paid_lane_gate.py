@@ -251,3 +251,97 @@ def test_background_and_resume_are_gated(monkeypatch, tmp_path, cfg):
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         fat.run_background({}, env, str(rd), resume=True)
     assert EMBER not in stub.calls, stub.calls
+
+
+# --- M3 QC review follow-ups (F2-F6) -------------------------------------------------------
+
+def test_non_numeric_price_never_breaks_the_free_lanes(monkeypatch, tmp_path, cfg):
+    """F3: a paid entry with price None / a string must not crash candidates() (that would kill
+    the FREE lanes too); an unpriced or badly priced entry sorts after every priced one."""
+    opt_in(cfg)
+    odd = [{"id": "nullp", "kind": "remote", "provider": "meta", "model": "x1", "paid": True,
+            "price_per_mtok": {"in": None}, "smoke_tested": True, "family": "meta",
+            "roles": ["operator"]},
+           {"id": "strp", "kind": "remote", "provider": "meta", "model": "x2", "paid": True,
+            "price_per_mtok": {"in": "cheap"}, "smoke_tested": True, "family": "meta",
+            "roles": ["operator"]}]
+    env = make_env(tmp_path, prefs(*odd), cfg)
+    Stub(monkeypatch, {("p1", "m1"): [("ok", "FREE")]})
+    rc, out, err = run_capture({"prompt": "x"}, env)
+    assert rc == 0 and "Traceback" not in err, err
+    plp = _load(BIN / "paid_lane_policy.py", "paid_lane_policy_f3")
+    got = [e["id"] for e in plp.apply_paid_gate(prefs(*odd)["order"], None, True)]
+    assert got[:3] == ["A", "B", EMBER] and set(got[3:]) == {"nullp", "strp"}, got
+    assert "Meta Muse Ember 1.1" in plp.consent_text(env)
+
+
+def test_consent_lists_the_roster_the_dispatcher_runs(monkeypatch, tmp_path, cfg):
+    """F2: the consent screen resolves the roster exactly like load_preferences():
+    FA_DISPATCH_PREFS, else the local overlay, else the shipped file."""
+    plp = _load(BIN / "paid_lane_policy.py", "paid_lane_policy_f2")
+    assert plp._ROSTER_LOCAL == fat.PREFS_LOCAL and plp._ROSTER == fat.PREFS_SHIPPED
+    overlay = tmp_path / "overlay.json"
+    overlay.write_text(json.dumps({"order": [{"id": "ov", "display": "Overlay Only (paid)",
+                                              "paid": True, "price_per_mtok": {"in": 1, "out": 2}}]}))
+    monkeypatch.setattr(plp, "_ROSTER_LOCAL", overlay)
+    text = plp.consent_text({sms.CONFIG_DIR_ENV: str(cfg)})
+    assert "Overlay Only" in text and "Muse Ember" not in text, text
+
+
+def test_unreadable_roster_refuses_to_turn_on(tmp_path, cfg):
+    """F2: consent to a roster nobody could read is no consent — Yes saves nothing."""
+    plp = _load(BIN / "paid_lane_policy.py", "paid_lane_policy_f2b")
+    for bad in ("{not json", None):
+        pf = tmp_path / "bad-prefs.json"
+        if bad is None:
+            pf.unlink(missing_ok=True)
+        else:
+            pf.write_text(bad)
+        env = {sms.CONFIG_DIR_ENV: str(cfg), "FA_DISPATCH_PREFS": str(pf)}
+        assert "could not be read" in plp.consent_text(env)
+        assert plp.set_enabled(True, env)  # an error message
+        assert plp.paid_fallback_enabled(env) is False
+        assert plp.set_enabled(False, env) is None  # turning OFF always works
+    r = subprocess.run([sys.executable, str(BIN / "paid_lane_policy.py"), "set", "1", "--yes"],
+                       capture_output=True, text=True,
+                       env={**os.environ, sms.CONFIG_DIR_ENV: str(cfg),
+                            "FA_DISPATCH_PREFS": str(tmp_path / "bad-prefs.json")})
+    assert r.returncode == 1 and plp.paid_fallback_enabled({sms.CONFIG_DIR_ENV: str(cfg)}) is False
+
+
+def test_resume_keeps_a_pinned_paid_lane_through_the_cli(monkeypatch, tmp_path, cfg):
+    """F4 + F5: the pins persist in plan.json, so --resume (through main()'s real parser and
+    seam) still runs a pinned paid lane with the opt-in OFF — and still skips an unpinned one."""
+    env = make_env(tmp_path, prefs(), cfg)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    stub = Stub(monkeypatch, {("meta", "muse-ember-1.1"): [("ok", "PAID")] * 2})
+    rd = tmp_path / "run"
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        fat.run_background({"prompt": "x", "lanes": [EMBER]}, env, str(rd))
+    assert stub.calls == [EMBER]
+    (rd / "events.jsonl").write_text("")  # resume starts over
+    (rd / "result.json").unlink(missing_ok=True)
+    stub.calls.clear()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        monkeypatch.setattr(sys, "argv", ["free-agent-tool.py", "--resume", str(rd)])
+        fat.main()
+    assert stub.calls == [EMBER], stub.calls
+    # the other direction: drop the pin from the saved input -> the same entry is skipped
+    doc = json.loads((rd / "plan.json").read_text())
+    doc["input"] = {k: v for k, v in (doc.get("input") or {}).items() if k != "lanes"}
+    (rd / "plan.json").write_text(json.dumps(doc))
+    (rd / "events.jsonl").write_text("")
+    (rd / "result.json").unlink(missing_ok=True)
+    stub.calls.clear()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        monkeypatch.setattr(sys, "argv", ["free-agent-tool.py", "--resume", str(rd)])
+        fat.main()
+    assert EMBER not in stub.calls, stub.calls
+
+
+def test_policy_cli_runs_by_its_own_path(cfg):
+    """F6: the documented CLI is executable and runs through its shebang."""
+    r = subprocess.run([str(BIN / "paid_lane_policy.py"), "show"], capture_output=True, text=True,
+                       env={**os.environ, sms.CONFIG_DIR_ENV: str(cfg)})
+    assert r.returncode == 0 and "paid fallback: OFF" in r.stdout, r

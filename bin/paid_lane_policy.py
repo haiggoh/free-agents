@@ -27,7 +27,10 @@ import session_menu_state as sms  # noqa: E402
 
 PAID_FALLBACK_KEY = "paid_fallback_models"
 USAGE = "usage: paid_lane_policy.py [--help] | show | set {0,1} [--yes]"
+# the dispatcher's own resolution order (free-agent-tool.py load_preferences): FA_DISPATCH_PREFS,
+# else the local overlay, else the shipped file — the consent must list what will actually run
 _ROSTER = Path(__file__).resolve().parent.parent / "config" / "dispatch-preferences.json"
+_ROSTER_LOCAL = _ROSTER.with_name("dispatch-preferences.local.json")
 
 
 def _config_dir(env=None) -> Path:
@@ -51,25 +54,34 @@ def is_paid(entry: dict) -> bool:
     return entry.get("paid") is True
 
 
+def _price_in(entry: dict) -> float:
+    """price_per_mtok.in as a sort key; missing or non-numeric sorts last (never raises: a bad
+    price on one paid entry must not take the free lanes down with candidates())."""
+    p = (entry.get("price_per_mtok") or {}).get("in")
+    return float(p) if isinstance(p, (int, float)) and not isinstance(p, bool) else float("inf")
+
+
 def apply_paid_gate(order: list[dict], pinned: list[str] | None, enabled: bool) -> list[dict]:
     """Drop paid entries unless pinned or enabled; kept paid entries go after every free entry,
     sorted by price_per_mtok.in (an entry without a price sorts last). Free order is unchanged."""
     pins = set(pinned or [])
     free = [e for e in order if not is_paid(e)]
     paid = [e for e in order if is_paid(e) and (enabled or e.get("id") in pins)]
-    paid.sort(key=lambda e: float((e.get("price_per_mtok") or {}).get("in", float("inf"))))
+    paid.sort(key=_price_in)
     return free + paid
 
 
-def _paid_entries(env=None) -> list[dict]:
+def _paid_entries(env=None) -> list[dict] | None:
+    """The paid entries of the roster the dispatcher would load, cheapest first; None when that
+    roster cannot be read (the dispatcher itself would abort on it)."""
     env = os.environ if env is None else env
-    path = Path(env.get("FA_DISPATCH_PREFS") or _ROSTER)
+    override = env.get("FA_DISPATCH_PREFS")
+    path = Path(override) if override else (_ROSTER_LOCAL if _ROSTER_LOCAL.is_file() else _ROSTER)
     try:
         order = json.loads(path.read_text(encoding="utf-8")).get("order", [])
-    except (OSError, ValueError):
-        return []
-    return sorted((e for e in order if is_paid(e)),
-                  key=lambda e: float((e.get("price_per_mtok") or {}).get("in", float("inf"))))
+        return sorted((e for e in order if isinstance(e, dict) and is_paid(e)), key=_price_in)
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def _money(x) -> str:
@@ -78,8 +90,11 @@ def _money(x) -> str:
 
 def consent_text(env=None) -> str:
     """The exact consent copy (Plan A Task 7), one bullet per paid roster entry."""
-    bullets = []
-    for e in _paid_entries(env):
+    entries = _paid_entries(env)
+    bullets = [] if entries else [
+        "  • (the dispatch roster could not be read — paid fallback cannot be turned on)"
+        if entries is None else "  • (no paid models are configured)"]
+    for e in entries or []:
         name = (e.get("display") or e["id"]).replace(" (paid)", "")
         p = e.get("price_per_mtok") or {}
         typical = ""
@@ -90,14 +105,17 @@ def consent_text(env=None) -> str:
                        f"per million tokens{typical}")
     return ("Allow paid models as fallback?\n\n"
             "When every free lane is blocked, free-agents may send the dispatch to:\n"
-            + "\n".join(bullets or ["  • (no paid models are configured)"]) + "\n\n"
+            + "\n".join(bullets) + "\n\n"
             "These requests bill YOUR own account with that provider (Meta Model API, pay-as-you-go).\n"
             "Free lanes are always tried first. Turn this off any time with the same row.\n\n"
             "Allow paid fallback?   [ No ]  [ Yes, allow paid fallback ]")
 
 
 def set_enabled(on: bool, env=None) -> str | None:
-    """Persist the opt-in; returns an error message or None."""
+    """Persist the opt-in; returns an error message or None. ON is refused while the roster the
+    consent lists cannot be read (consent to an unreadable list is no consent); OFF always works."""
+    if on and _paid_entries(env) is None:
+        return "the dispatch roster could not be read — paid fallback stays OFF"
     return sms.save_local_registry(_config_dir(env), {PAID_FALLBACK_KEY: bool(on)})
 
 
