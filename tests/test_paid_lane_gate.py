@@ -144,6 +144,21 @@ def test_pinned_runs_without_opt_in(monkeypatch, tmp_path, cfg):
     assert stub.calls == [EMBER] and json.loads(out)["paid"] is True
 
 
+def test_paid_alternate_still_reports_paid(monkeypatch, tmp_path, cfg):
+    """An alternate of a paid model (same model, another keyed provider) bills too: the envelope
+    must say paid even when the alternate, not the primary, answered."""
+    p = prefs()
+    ember = next(e for e in p["order"] if e["id"] == EMBER)
+    ember["alternates"] = [{"provider": "meta2", "model": "muse-ember-1.1", "smoke_tested": True}]
+    env = make_env(tmp_path, p, cfg, providers=("p1", "p4", "meta", "meta2"))
+    Stub(monkeypatch, {("meta", "muse-ember-1.1"): [("fail", "primary down")],
+                       ("meta2", "muse-ember-1.1"): [("ok", "PAID-ALT")]})
+    rc, out, _err = run_capture({"prompt": "x", "lanes": [EMBER]}, env)
+    assert rc == 0, out
+    got = json.loads(out)
+    assert got["model_used"] == f"{EMBER}@meta2" and got["paid"] is True, got
+
+
 def test_mixed_pin_tries_free_first(monkeypatch, tmp_path, cfg):
     env = make_env(tmp_path, prefs(), cfg)
     stub = Stub(monkeypatch, {("p1", "m1"): [("fail", "boom A")],
