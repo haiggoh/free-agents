@@ -198,17 +198,8 @@ def test_run_stays_up_while_the_broker_lives_and_exits_0_after_fa_broker_stop(tm
             sup.kill()
 
 
-def test_run_exits_1_when_the_broker_dies_on_its_own_so_launchd_restarts_it(tmp_path):
-    env = base_env(tmp_path)
-    sup = spawn_run(env, tmp_path)
-    try:
-        pid = broker_pid(tmp_path)
-        os.kill(pid, signal.SIGKILL)
-        assert sup.wait(timeout=15) == 1
-        assert "broker-died" in run_err(tmp_path)
-    finally:
-        if sup.poll() is None:
-            sup.kill()
+# The pre-split "a dead broker makes run exit 1" test is superseded (S1, Q4 option 3): run now respawns a dead
+# front in place — tests/test_fa_broker_front_wiring.py pins both the respawn and the exit-1 when it cannot.
 
 
 def test_run_on_sigterm_takes_its_broker_down_and_exits_0(tmp_path):

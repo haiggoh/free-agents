@@ -94,7 +94,10 @@ via-symlink / broken-install / bare-relative-link).
 
 ## Install
 
-Pick **one** of these. They are listed in order of preference.
+Pick **one** of these — by platform: **macOS** → A (marketplace) or B (Homebrew). **Linux and
+Windows via WSL2** → C (the one-line installer) or A inside Claude Code; B is macOS-only. On a
+fresh Windows box, set up WSL2 first (option C's companion script does it: see
+[Linux, WSL2 and CUDA](#linux-wsl2-and-cuda) below).
 
 ### A. Claude Code marketplace (recommended)
 
@@ -154,6 +157,27 @@ System Settings → Privacy & Security), so use the one-liner, or `bash install-
 
 Each release also ships `free-agents-<version>.tar.gz`, the same files as the plugin, for offline
 inspection.
+
+### Linux, WSL2 and CUDA
+
+free-agents runs inside WSL2 the same way it runs on macOS: the one-line installer (option C) works
+under `curl … | bash`, detects the distribution, and since 0.98.0 **offers to install Claude Code
+itself** when it is missing (via the official native installer, which lands it in `~/.local/bin` —
+`claude.com/download` has no Linux answer and no `apt-get install claude` exists). It offers
+`python3` the same way on the distributions it knows. Prompts are read from `/dev/tty`, so they work
+through the pipe; with `--yes` (or no terminal at all) the defaults are taken silently.
+
+For the CUDA engine path on WSL2 or Linux:
+
+```bash
+./install/install-backend.sh --backend cuda-extensa   # source build; prereqs checked before the clone
+```
+
+On a fresh Windows machine, `install/setup-wsl-cuda.ps1` (run in PowerShell) bootstraps the Windows
+side first: WSL2 itself, the NVIDIA driver check (it is never installed), the in-WSL CUDA toolkit
+and the build prerequisites — then hands off to the installer above. The full hardware-receipt
+procedure lives in [docs/measurements/extensa-task7-runbook.md](docs/measurements/extensa-task7-runbook.md).
+Speed figures remain "per upstream README" until that receipt exists.
 
 ### Dependencies: checked and installed at launch (0.68.0)
 
@@ -403,6 +427,25 @@ lineage — source plus every successor — explicit and keeps exactly ONE drive
   and force-launches S2. Delivery is proven by the successor's own `ack`, delivered to a busy
   successor by `hooks/inbox-notice.py` (PostToolUse) and to an idle one by the inbox watcher it
   arms at launch (`fa_lineage.py watch <sid>`).
+
+## Auto-continue after a key switch (0.104.0)
+
+When joyia-keyswitch heals a budget wall by switching the key (verdict `swapped`), the walled session
+still sits on the error until something sends it input. `bin/fa-auto-continue.py` closes that gap:
+the wall capture starts it detached; it waits out the key helper's TTL (`FA_AUTO_CONTINUE_DELAY_S`,
+default 75 s), re-checks the verdict, that the session is alive and has not answered since the wall,
+then a one-shot headless free-lane session sends it ONE "continue" message by `SendMessage` (addressed
+by the session's own messaging socket). One message per wall, at most one headless run per lane tried
+(`FA_AUTO_CONTINUE_LANES`). Delivery counts only when the message's nonce appears in the walled
+transcript. If no lane delivers you get one notice ("send it any message") and a MISSED line in
+`<takeover root>/auto-continue/auto-continue.log`. Turn it off with `FA_AUTO_CONTINUE=0`. At most one continue
+is sent per session per new key: a Desktop process can keep the OLD key for hours after a switch (measured
+2026-12-24), and a continue that lands there walls again.
+
+**Watchdog.** If the session still has not answered `FA_SWAP_WATCHDOG_S` (default 300 s) after a `swapped` wall,
+the wall is treated like an unswapped one: its kept spool is replayed through `budget-wall-capture.py
+--watchdog-replay` and the usual takeover successor is launched (once per session per new key, with a notice and
+a `WATCHDOG FIRED` log line). Turn it off with `FA_SWAP_WATCHDOG=0`.
 
 ## Automatic handover (📡)
 

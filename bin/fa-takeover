@@ -126,6 +126,9 @@ def source_sid_of(manifest: dict) -> str:
 # 0.75.0: a successor launched this recently has no registry file yet but IS the driver
 # (claude writes ~/.claude/sessions/<pid>.json only once it starts).
 STARTUP_GRACE_S = 300
+# A claim whose package wrote no launch.json this long after claiming is a dead launch (in-flight
+# launches write it within seconds); only then does the claim's mtime stand in for the launch time.
+CLAIM_STALE_S = 900
 
 
 def _lineage_of(root: Path, manifest: dict) -> str:
@@ -380,7 +383,7 @@ def _kit_detect(env) -> str:
 
 
 def _open_terminal_window(argv: list, window_title=None, cwd=None, herdr_space=None,
-                          hc_bin=None, unattended: bool = False) -> str:
+                          hc_bin=None, unattended: bool = False, space_name=None) -> str:
     """The ONE window-open path — the vendored spawn kit (K5a: `lib/spawn/spawn.sh open`).
     FA_NOTIFY_SINK is translated to the kit's SPAWN_SINK fence (the launchers' own fence, per
     CONTRACT §1) and the legacy {"kind":"window",...} record is still appended for existing
@@ -442,6 +445,8 @@ def _open_terminal_window(argv: list, window_title=None, cwd=None, herdr_space=N
     args = [str(SPAWN_SH), "open", "--surface", surface,
             "--cwd", cwd_r or os.path.realpath(os.getcwd()),
             "--title", window_title or "fa-takeover"]
+    if space_name:
+        args += ["--space", space_name]
     if unattended:
         args.append("--unattended")
     args += ["--", *argv]
@@ -506,12 +511,17 @@ def _ts(s):
         return None
 
 
-def _resumed_since(prev_pkg: Path, transcript_path) -> bool:
+def _resumed_since(prev_pkg: Path, transcript_path, claimed_at=None) -> bool:
     """A NEW wall episode = the source session produced a real model reply after the previous
     successor launched (it was resumed). Retrying into the wall adds only API-error records.
-    Unknown launch time or unreadable transcript -> False (keep refusing)."""
+    No launch time in the previous package (claimed but never launched, e.g. SUPERSEDED) -> the
+    claim's own time `claimed_at` is the episode start (2026-12-24: such a claim refused every
+    later wall of 748a88f9). No time at all, or an unreadable transcript -> False (keep refusing)."""
     try:
         since = _ts(json.loads((prev_pkg / "launch.json").read_text(encoding="utf-8"))["launched_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        since = claimed_at
+    try:
         records, _malformed = fa_transcript.load_records(transcript_path)
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -526,6 +536,19 @@ def _resumed_since(prev_pkg: Path, transcript_path) -> bool:
         if t is not None and t > since:
             return True
     return False
+
+
+def _claim_time(claim: Path):
+    """The claim's mtime as an aware UTC datetime — only for a STALE claim (older than
+    CLAIM_STALE_S): a fresh claim without launch.json may be a launch still in flight, which
+    must keep refusing (test_concurrent_new_episode_launches_once)."""
+    try:
+        mtime = claim.stat().st_mtime
+    except OSError:
+        return None
+    if time.time() - mtime < CLAIM_STALE_S:
+        return None
+    return datetime.fromtimestamp(mtime, timezone.utc)
 
 
 def _source_recovered_after_wall(transcript_path) -> bool:
@@ -661,7 +684,8 @@ def cmd_auto(args) -> int:
             except FileExistsError:
                 prev = _claim_holder(claim)
                 if attempt == 1 and prev and prev != args.takeover_id and \
-                        _resumed_since(root / prev, manifest["source"].get("transcript_path")):
+                        _resumed_since(root / prev, manifest["source"].get("transcript_path"),
+                                       claimed_at=_claim_time(claim)):
                     if _claim_holder(claim) != prev:
                         continue  # M2 F2: the claim changed under us — re-evaluate, never steal
                     try:  # retire the old episode's claim (under the lock: no racer in between)
@@ -745,7 +769,8 @@ def cmd_auto(args) -> int:
         space, hc = _herdr_of(manifest)
         _open_terminal_window(argv, window_title=window_title,  # no --permission-mode plan on the AUTO path (D6)
                               cwd=(manifest.get("source") or {}).get("cwd") or None,
-                              herdr_space=space, hc_bin=hc, unattended=True)  # K5a: kit route, automatic takeover
+                              herdr_space=space, hc_bin=hc, unattended=True,  # K5a: kit route, automatic takeover
+                              space_name="free")  # route 1 phase 2 (user 2026-12-21): free takeovers open in the `free` space; paid stays inherited
     except SystemExit:
         raise
     except Exception as e:

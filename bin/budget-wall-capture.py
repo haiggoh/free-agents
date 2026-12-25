@@ -50,12 +50,15 @@ USAGE = ("budget-wall-capture.py — budget-wall takeover capture (worker; runs 
          "Usage: python3 budget-wall-capture.py [--help] [--pending] [--from-watcher]   "
          "  --from-watcher  with --pending: notices go to fa_notify + hook.log, not a systemMessage "
          "(the launchd WatchPaths agent, takeover_watch.py, runs this)   "
+         "  --watchdog-replay FILE  package a kept swapped-wall spool as a takeover without asking "
+         "keyswitch again (fa-auto-continue.py's watchdog runs this)   "
          "Env: FA_TAKEOVER_DIR, FA_TAKEOVER_ROUTE, FA_TAKEOVER_ALLOW_LOOPBACK, ANTHROPIC_BASE_URL, "
          "FA_KEYSWITCH_BIN (override joyia-keyswitch; set-but-missing aborts loudly: no package), "
          "FA_KEYSWITCH_TIMEOUT_S (consult timeout, default 3, must be in [2, 5]; invalid aborts "
          "loudly: no package, payload parked in .failed/), "
          "FA_ENSURE_WATCHER (0/1, default 1; 0 = test fence: never install/uninstall the launchd "
-         "agent from the SessionStart hook).")
+         "agent from the SessionStart hook), FA_AUTO_CONTINUE / FA_SWAP_WATCHDOG (0/1, default 1: "
+         "start fa-auto-continue.py on a swapped wall; any other value is logged and starts nothing).")
 
 _FROM_WATCHER = False  # set by main() when --from-watcher is passed
 
@@ -113,6 +116,12 @@ def _resolve_keyswitch_bin():
         return found
     local = os.path.join(os.path.expanduser("~"), ".local", "bin", "joyia-keyswitch")
     return local if os.path.isfile(local) and os.access(local, os.X_OK) else None
+
+
+def _spawn_detached(argv: list) -> None:
+    """Start argv in its own session, no stdin, output to /dev/null (the child logs itself)."""
+    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
 
 
 def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
@@ -349,6 +358,14 @@ def main(argv=None) -> int:
     if any(a in ("-h", "--help") for a in argv):
         print(USAGE)
         return 0
+    if "--watchdog-replay" in argv:
+        i = argv.index("--watchdog-replay")
+        target = argv[i + 1] if i + 1 < len(argv) else None
+        if not target or not Path(target).is_file() or len(argv) != 2:
+            print(f"budget-wall-capture.py: --watchdog-replay needs one existing spool file", file=sys.stderr)
+            print(USAGE, file=sys.stderr)
+            return 2
+        return _watchdog_replay(Path(target))
     unknown = [a for a in argv if a not in ("--pending", "--from-watcher")]
     if unknown:
         print(f"budget-wall-capture.py: unknown argument: {unknown[0]}", file=sys.stderr)
@@ -466,6 +483,29 @@ def main(argv=None) -> int:
     return 0
 
 
+def _watchdog_replay(f: Path) -> int:
+    """fa-auto-continue's watchdog: a swapped wall whose session never answered gets the takeover
+    an unswapped wall would have got — the same _capture_from path, keyswitch not asked again."""
+    parsed = _try_parse_spool(f)
+    if parsed is None:
+        print(f"budget-wall-capture.py: {f} is not a readable spool", file=sys.stderr)
+        return 1
+    endpoint, raw = parsed
+    hdrs = getattr(parsed, "headers", {})
+    status = _capture_from(raw, endpoint, spool_path=f, no_takeover=hdrs.get("no_takeover"),
+                           walled_tmpdir=hdrs.get("tmpdir"),
+                           launch={"profile": hdrs.get("launch_profile"), "via": hdrs.get("launch_via"),
+                                   "hc_terminal": hdrs.get("hc_terminal"), "hc_ppid": hdrs.get("hc_ppid")},
+                           skip_consult=True)
+    if status != "error":
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    _flush()
+    return 1 if status == "error" else 0
+
+
 def _journal_wall(root, pkg, session_id, err_line, wall_text, records) -> None:
     """0.75.0: one `wall` event per packaged wall (after the .seen claim, so a re-spooled wall
     appends nothing). Never breaks the capture: a journal failure is logged only."""
@@ -520,7 +560,7 @@ def _release_overdue(root, *, run=None, now=None) -> None:
 
 
 def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
-                  walled_tmpdir=None, launch=None) -> str:
+                  walled_tmpdir=None, launch=None, skip_consult=False) -> str:
     """Returns "skip" (not a wall / not applicable), "done" (packaged, refused or already
     claimed) or "error" (an exception: the caller keeps the payload)."""
     try:
@@ -595,6 +635,12 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
     wall_id = f"{session_id}-{err_line if err_line is not None else 'stop'}"
     tmp_spool = None
     spool = Path(spool_path) if spool_path is not None else None
+    # The watchdog's copy is taken from bytes read NOW: a concurrent consumer may unlink the spool
+    # while this one waits on keyswitch (2026-12-24, hook.log L4926: FileNotFoundError, no watchdog).
+    try:
+        spool_bytes = spool.read_bytes() if spool is not None else None
+    except OSError:
+        spool_bytes = None
     if spool is None:  # stdin mode: keyswitch reads a file, so hand it a temp copy
         fd, tmp_name = tempfile.mkstemp(suffix=".json", prefix=".ks-")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -603,22 +649,63 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
         spool = tmp_spool
     try:
         try:
-            verdict, ks_info = consult_keyswitch(spool, _keyswitch_timeout_s(),
-                                            log=lambda m: _log(root, m))
+            if skip_consult:  # watchdog replay: the swap already happened and did not revive
+                verdict, ks_info = "proceed", {}
+                _log(root, f"watchdog replay for wall {wall_id}: keyswitch consult skipped")
+            else:
+                verdict, ks_info = consult_keyswitch(spool, _keyswitch_timeout_s(),
+                                                log=lambda m: _log(root, m))
         except ValueError as e:
             _log(root, f"budget-wall-capture: keyswitch consult refused: {e}")
             _emit(root, _notice(session_id, "keyswitch consult refused", "config",
                                 f"Nothing was launched ({e}). See hook.log."))
             return "error"
+        auto = os.environ.get("FA_AUTO_CONTINUE") or "1"
+        watch = os.environ.get("FA_SWAP_WATCHDOG") or "1"
+        bad = [f"{n}={v!r}" for n, v in (("FA_AUTO_CONTINUE", auto), ("FA_SWAP_WATCHDOG", watch))
+               if v not in ("0", "1")]
+        if verdict == "swapped" and bad:
+            _log(root, f"{', '.join(bad)} is invalid (0 or 1) — auto-continue/watchdog NOT started "
+                       f"for wall {wall_id}")
+        if verdict == "swapped" and not bad and watch == "1":
+            # user 2026-12-24 "Build the watchdog": keep this wall's spool so a takeover can be
+            # replayed through this same path if the swap does not revive the session
+            try:
+                wdir = root / "auto-continue" / "watch"
+                wdir.mkdir(parents=True, exist_ok=True)
+                os.chmod(wdir, 0o700)
+                kept = wdir / f"{wall_id}.json"
+                body = spool_bytes or f"#fa-endpoint {endpoint}\n{raw}\n".encode()
+                fd = os.open(kept, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(body)
+            except OSError as e:
+                _log(root, f"watchdog spool keep FAILED for wall {wall_id}: {e!r}")
+        if verdict == "swapped" and not bad and "1" in (auto, watch):
+            # user 2026-12-24 "Build auto-continue": wake the walled turn once the helper serves
+            # the new key (fa-auto-continue re-checks everything before it sends)
+            try:
+                _spawn_detached([sys.executable, str(Path(__file__).resolve().parent / "fa-auto-continue.py"),
+                                 "run", "--session", str(session_id), "--wall-id", wall_id,
+                                 "--transcript", str(transcript_path)])
+                _log(root, f"auto-continue spawned for wall {wall_id}")
+            except OSError as e:
+                _log(root, f"auto-continue spawn FAILED for wall {wall_id}: {e!r}")
         if verdict == "swapped" and ks_info.get("key"):
             # D7: the lean helper already serves the new key — this window continues as is
             left = ks_info.get("headroom_usd")
             _log(root, f"keyswitch verdict swapped for wall {wall_id} — key "
                        f"{ks_info['key']}, no package")
+            # Measured 2026-12-24 (748a88f9): a running Desktop process keeps the OLD key; only a
+            # prompt typed in its window (a new process) carried the new one.
+            then = (" — type a message in this session's Desktop window to continue (messages from "
+                    "other sessions do not pick up the new key)."
+                    if ks_info.get("route") == "desktop"
+                    else " — continue in this window with your next message.")
             _emit(root, _notice(session_id, "no takeover (keyswitch switched key)", wall_id,
                                 f"Now on key {ks_info['key']}"
                                 + (f" (${left:.2f} left)" if isinstance(left, (int, float)) else "")
-                                + " — continue in this window with your next message."))
+                                + then))
             return "done"
         if verdict in ("swapped", "stop"):
             _log(root, f"keyswitch verdict {verdict} for wall {wall_id} — no package")

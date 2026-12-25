@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -793,6 +793,18 @@ def _repo_of(path):
         return None
 
 
+FILE_EVIDENCE_MAX_AGE = timedelta(hours=12)
+
+
+def _record_time(rec):
+    """A record's timestamp as an aware datetime, or None when absent or unparsable."""
+    ts = rec.get("timestamp")
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")) if isinstance(ts, str) else None
+    except ValueError:
+        return None
+
+
 def session_project_branch(records, cwd):
     """(project, branch, cwd_used). project: git toplevel name of the last cwd inside a
     repo; else the repo of the most recent tool-input file_path inside a repo (sessions
@@ -808,8 +820,19 @@ def session_project_branch(records, cwd):
         r = _repo_of(use_cwd)
         if r:
             return r[0], r[1] or branch_hint, use_cwd
-    # cwd not a repo (often ~): the repo of the most recent tool-input file_path
-    for fp in reversed(fa_transcript.files_touched(records)):
+    # cwd not a repo (often ~): the repo of the most recently EDITED file — only within
+    # FILE_EVIDENCE_MAX_AGE of the session's last record, or an edit from earlier work in the
+    # same session names the takeover's project (2026-12-25: a coordinator briefed with a
+    # 3-day-old tournament worktree). An edit without a timestamp counts as recent.
+    stamp = {ln: _record_time(rec) for ln, rec in records}
+    newest = max((t for t in stamp.values() if t), default=None)
+    for tu in reversed(fa_transcript._tool_uses(records)):
+        fp = tu.file_path
+        if tu.name not in fa_transcript.FILE_TOOLS or not fp:
+            continue
+        when = stamp.get(tu.line)
+        if newest and when and newest - when > FILE_EVIDENCE_MAX_AGE:
+            break  # every earlier edit is older still
         if not os.path.isabs(fp):
             continue  # M3 F5: a relative path would resolve against the invoker's cwd
         r = _repo_of(fp)

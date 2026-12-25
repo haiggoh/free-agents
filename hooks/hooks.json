@@ -63,6 +63,15 @@
         "hooks": [
           {
             "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/broker-ensure-running.py\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
             "command": "[ -z \"${LA_MEMGUARD_SESSION_ID:-}\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/bin/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/bin/la-memguard-registry.py\" hook",
             "timeout": 5
           }

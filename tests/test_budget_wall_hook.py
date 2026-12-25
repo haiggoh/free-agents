@@ -54,7 +54,9 @@ def base_env(tmp_path):
             "FA_AUTO_TAKEOVER": "0",
             # 0.71.0 Task 4 fence: never reach the real launchctl from hook tests (tmp HOME
             # would look like a fresh install)
-            "FA_ENSURE_WATCHER": "0"}
+            "FA_ENSURE_WATCHER": "0",
+            # 2026-12-24 fence: a `swapped` verdict must not start a real auto-continue messenger
+            "FA_AUTO_CONTINUE": "0", "FA_SWAP_WATCHDOG": "0"}
 
 
 def packages(tmp_path):
@@ -355,6 +357,130 @@ def test_consult_swapped_skips_capture(tmp_path, monkeypatch):
     assert not list((tmp_path / "takeovers" / ".pending").glob("*.json"))  # spool consumed
     assert not list((tmp_path / "takeovers" / ".seen").glob("*"))          # no claim
     assert "swapped" in json.loads(out)["systemMessage"]
+
+
+def test_consult_swapped_spawns_auto_continue_with_an_argv_its_parser_accepts(tmp_path, monkeypatch):
+    """User 2026-12-24 "Build auto-continue": every swapped wall gets ONE detached fa-auto-continue.
+    Spawn seam: the argv the hook builds is fed to the real script."""
+    import subprocess
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    seen = []
+    monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: seen.append(argv))
+    env = _ks_env(tmp_path)
+    env.pop("FA_AUTO_CONTINUE")
+    env.pop("FA_SWAP_WATCHDOG")
+    _run_pending(tmp_path, monkeypatch, env)
+    assert len(seen) == 1, seen
+    argv = seen[0]
+    ks = tmp_path / "ks-empty"
+    ks.mkdir()
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=30,
+                       env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "FA_AUTO_CONTINUE_DELAY_S": "0",
+                            "KEYSWITCH_CONFIG_DIR": str(ks), "FA_TAKEOVER_DIR": str(tmp_path / "takeovers")})
+    assert r.returncode == 0, r.stderr      # parsed; no verdict file -> nothing sent
+    log = (tmp_path / "takeovers" / "auto-continue" / "auto-continue.log").read_text()
+    assert "is not 'swapped'" in log
+
+
+def test_consult_swapped_with_auto_continue_off_spawns_nothing(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    seen = []
+    monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: seen.append(argv))
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert seen == []
+
+
+def test_an_invalid_auto_continue_switch_is_logged_and_spawns_nothing(tmp_path, monkeypatch):
+    """QC D7: a set-but-invalid FA_AUTO_CONTINUE never silently means on (or off)."""
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    seen = []
+    monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: seen.append(argv))
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path, FA_AUTO_CONTINUE="yes", FA_SWAP_WATCHDOG="1"))
+    assert seen == []
+    log = (tmp_path / "takeovers" / "hook.log").read_text()
+    assert "FA_AUTO_CONTINUE='yes'" in log, log
+
+
+def test_swapped_wall_keeps_its_spool_for_the_watchdog(tmp_path, monkeypatch):
+    """User 2026-12-24 "Build the watchdog": the swapped wall's own spool is kept (0600) so a
+    takeover can be launched later through the SAME capture path if the swap did not revive."""
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: None)
+    env = _ks_env(tmp_path)
+    env["FA_SWAP_WATCHDOG"] = "1"
+    _run_pending(tmp_path, monkeypatch, env)
+    kept = list((tmp_path / "takeovers" / "auto-continue" / "watch").glob("*.json"))
+    assert len(kept) == 1 and (kept[0].stat().st_mode & 0o777) == 0o600, kept
+    assert packages(tmp_path) == []
+
+
+def test_watchdog_replay_packages_without_consulting_keyswitch(tmp_path, monkeypatch):
+    marker = tmp_path / "ks-called"
+    _stub_keyswitch(tmp_path, monkeypatch, f"touch {marker}; exit 0")   # would answer swapped
+    pend = _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    kept = tmp_path / "kept.json"
+    (pend / "1.json").rename(kept)
+    for k, v in _ks_env(tmp_path).items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr("sys.stdout", io.StringIO())
+    assert bwc.main(["--watchdog-replay", str(kept)]) == 0
+    assert len(packages(tmp_path)) == 1          # the unswapped-wall path ran
+    assert not marker.exists()                   # keyswitch was NOT asked again
+    assert not kept.exists()                     # the kept spool is consumed
+
+
+def test_watchdog_replay_needs_an_existing_file(tmp_path, monkeypatch):
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    assert bwc.main(["--watchdog-replay"]) == 2
+    assert bwc.main(["--watchdog-replay", str(tmp_path / "missing.json")]) == 2
+
+
+def _swapped_route(route):
+    return ("echo '{\"verdict\": \"swapped\", \"wall\": \"real\", \"key\": \"Joyia-CodeB\", "
+            f"\"route\": \"{route}\", \"headroom_usd\": 12.5}}'; exit 0")
+
+
+def test_desktop_swap_notice_asks_for_a_prompt_typed_in_the_window(tmp_path, monkeypatch):
+    """Measured 2026-12-24 (748a88f9): a running Desktop process keeps the OLD key; background
+    notices and messages from other sessions walled again; only a prompt TYPED in the session's
+    Desktop window (a new process, startedAt 12:45:28Z) carried the new key."""
+    _stub_keyswitch(tmp_path, monkeypatch, _swapped_route("desktop"))
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    msg = json.loads(_run_pending(tmp_path, monkeypatch, _ks_env(tmp_path)))["systemMessage"]
+    assert "Joyia-CodeB" in msg and "type a message in this session's Desktop window" in msg, msg
+    assert "messages from other sessions" in msg and "next message" not in msg, msg
+
+
+def test_cli_swap_notice_keeps_continue_in_this_window(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, _swapped_route("lean"))
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    msg = json.loads(_run_pending(tmp_path, monkeypatch, _ks_env(tmp_path)))["systemMessage"]
+    assert "continue in this window with your next message" in msg and "Desktop window" not in msg, msg
+
+
+def test_watchdog_spool_is_kept_even_when_another_consumer_took_the_spool_mid_consult(tmp_path, monkeypatch):
+    """2026-12-24 hook.log L4926: two consumers handled wall …-14134; the other one unlinked the
+    spool while this one waited on keyswitch, and re-reading it for the watchdog copy failed with
+    FileNotFoundError, so that wall had no watchdog. The bytes are captured before the consult."""
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    spool = tmp_path / "takeovers" / ".pending" / "1.json"
+    original = spool.read_bytes()
+
+    def consult(path, *_a, **_k):
+        spool.unlink()                       # the concurrent consumer finished first
+        return "swapped", {}
+    monkeypatch.setattr(bwc, "consult_keyswitch", consult)
+    monkeypatch.setattr(bwc, "_spawn_detached", lambda argv: None)
+    env = _ks_env(tmp_path)
+    env["FA_SWAP_WATCHDOG"] = "1"
+    _run_pending(tmp_path, monkeypatch, env)
+    kept = list((tmp_path / "takeovers" / "auto-continue" / "watch").glob("*.json"))
+    assert len(kept) == 1 and kept[0].read_bytes() == original, kept
+    assert "spool keep FAILED" not in (tmp_path / "takeovers" / "hook.log").read_text()
 
 
 def test_consult_stop_skips_capture(tmp_path, monkeypatch):

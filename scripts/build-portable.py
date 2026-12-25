@@ -81,6 +81,7 @@ COPY_FILES = [
     "hooks/superseded-notice.py",
     "hooks/inbox-notice.py",
     "hooks/lineage-message-log.py",
+    "hooks/broker-ensure-running.py",
     "hooks/ensure-path-wrappers.sh",
     "hooks/reap-holders.sh",
     # the floor door + the vendored door kit (lib/door) ship with the portable package so
@@ -96,7 +97,8 @@ HOST_TO_PORTABLE = {"door/fa-door": "bin/fa-door"}
 
 
 HOST_ONLY_HOOK_MARKERS = ("budget-wall", "superseded-notice", "inbox-notice",
-                          "lineage-message-log")  # takeover feature
+                          "lineage-message-log",
+                          "broker-ensure-running")  # takeover feature; Desktop broker lives in bin/ (host-only)
 
 
 def _drop_host_bin_hooks(hooks_doc):

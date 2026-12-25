@@ -81,6 +81,17 @@ CLAUDE_PLUGIN_ROOT="$TMP2" bash "$RESOLVER" > "$TMP/out" 2>/dev/null
 is "single-version resolves to 0.25.0" "$(cat "$TMP/out")" "$TMP2/haiggoh/free-agents/0.25.0"
 rm -rf "$TMP2"
 
+# --- plugin cache: NUMERIC, not lexical, order (2026-12-24) --------------------
+# The 0.30/0.31/0.32 case above sorts the same lexically and numerically, so it passed while the
+# comparison saw an EMPTY version for every "<dir>/" path and the lexically LAST dir won: with
+# 0.104.0 installed the launchd takeover watcher kept running 0.99.1 (no auto-continue, no
+# watchdog). The order here differs between the two sorts.
+TMP3="$(mktemp -d)"
+for v in 0.104.0 0.99.1 0.9.0 0.100.2; do _make_plugin "$TMP3/haiggoh/free-agents/$v"; done
+CLAUDE_PLUGIN_ROOT="$TMP3" bash "$RESOLVER" > "$TMP/out" 2>/dev/null
+is "0.104.0 beats 0.99.1 and 0.100.2 (numeric order)" "$(cat "$TMP/out")" "$TMP3/haiggoh/free-agents/0.104.0"
+rm -rf "$TMP3"
+
 # --- plugin cache empty: falls through to source checkout --------------------
 CLAUDE_PLUGIN_ROOT="$TMP/empty_cache" bash "$RESOLVER" > "$TMP/out" 2>"$TMP/err"
 is "empty cache falls through to source" "$(cat "$TMP/out")" "$PLUGIN"
