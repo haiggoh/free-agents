@@ -369,7 +369,8 @@ class PaidFront:
         self.paid_base = str(runtime["paid_base_url"]).rstrip("/")
         helper = runtime["helper"]
         self.key = PaidKey(helper, float(runtime["key_ttl_s"]))
-        self.rotate = runtime.get("keyswitch_bin")
+        ks = runtime.get("keyswitch_bin")  # a PATH; forward_paid awaits a rotator coroutine, exactly as fa_broker's hook builds it
+        self.rotate = (lambda text: fbp.rotate_via_keyswitch(ks, text)) if ks else None
         self.lock = asyncio.Lock()
         self.internal_port = int(runtime["internal_port"])
         routes = runtime.get("routes") or []
