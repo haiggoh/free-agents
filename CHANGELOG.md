@@ -1,6 +1,13 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.0] — 2026-12-25 — poka-yoke for the short-revival stand-down blind spot
+
+### Changed
+- **A short-revived source arms its successor through the lineage inbox instead of prohibiting the message route.** When a budget-walled session revived briefly (same key, budget not reset), the notice used to say "Do NOT tell the successor to stand down by message — the lineage journal cannot see that", asking the reader to remember a limitation. The live driver now gets a `sourcerevived` inbox note (keep driving; a stand-down is valid only via the lineage) and the source's notice shrank to a status line + `fa-takeover takeback`. The `sourcerevived` delta kind never arms the force-launch hold (the driver is alive).
+- **One messaging policy across both notice paths.** The legacy (.launched) path told a revived source to "coordinate with it (SendMessage if it is alive)" while the journal path prohibited exactly that; both now say: coordinate by any channel, the driver role changes only through the lineage journal (fa-takeover takeback / fa-takeover handover).
+
+### Added
+- **`hooks/lineage-message-log.py` (PostToolUse, matcher `SendMessage`).** Journals a `messaged` event (from/to/80-char excerpt) when one lineage member messages another — the attempt is visible handover-intent instead of a blind spot. Fail-open, silent stdout, ambiguous or unresolvable recipients are not journaled; ships unregistered in portable/ (host-only).
 
 ## [0.104.6] — 2026-12-25 — a takeover no longer names a project from the session's old work
 
