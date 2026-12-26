@@ -582,6 +582,18 @@ def _cool_model(models: dict, model: str, now: float, retry_after: float | None,
     their per-model behaviour cannot drift. Returns (pause, backoff_cooldown, n)."""
     model = _cool_key(model)
     entry = models.get(model, {"until": 0.0, "n": 0, "last": 0.0})
+    # 33b1b53b post-ship review (2026-12-25): requests already in flight when a cooldown
+    # arms come back 429 while now < until; each bumped n and extended the pause, so one
+    # throttle event cost 2-3 backoff steps (measured n12->13 within 0 s). A 429 that
+    # lands while the model is ALREADY cooling neither increments n nor extends the
+    # cooldown -- it refreshes last and reports the remaining wait. A 429 at/after
+    # expiry (now >= until) is a fresh failure of a real attempt and still increments.
+    if now < float(entry.get("until", 0.0)):
+        remaining = float(entry["until"]) - now
+        entry["last"] = now
+        models[model] = entry
+        n = int(entry.get("n", 1))
+        return remaining, min(base * (mult ** (n - 1)), cap), n
     entry["n"] = int(entry.get("n", 0)) + 1
     if now - float(entry.get("last", 0.0)) > cap:
         entry["n"] = 1                    # quiet period: a new situation, not a run
