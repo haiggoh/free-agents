@@ -399,8 +399,13 @@ def revival_delta(transcript_path, src_sid: str, after_line: int, prompt: str = 
 def truncate_delta(md: str, max_tokens: int) -> str:
     """A delta cut to max_tokens (floor 2000): its header + role paragraphs kept, then the
     NEWEST records that fit, with a pointer line for the rest. Never empty for a non-empty md."""
-    parts = md.split("\n\n")
-    head, recs = parts[:2], [p for p in parts[2:] if p.strip()]
+    if not (md or "").strip():
+        return ""
+    # split on RECORD markers, never on blank lines inside a message (QC M1 finding 4)
+    parts = re.split(r"\n\n(?=\((?:user|assistant|arriving|peer [^)\n]*), line )", md)
+    head_blocks = parts[0].split("\n\n", 2)
+    head = head_blocks[:2]
+    recs = ([head_blocks[2]] if len(head_blocks) > 2 else []) + [p for p in parts[1:] if p.strip()]
     budget = max(int(max_tokens or 0), 2000) * 4 - sum(len(p) + 2 for p in head)
     kept = []
     for p in reversed(recs):

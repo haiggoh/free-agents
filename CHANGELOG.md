@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed — a live successor now gets the messages that reach its walled source
+- When a peer messaged a budget-walled session, its live successor got only a "keep driving" note, with nothing
+  of what arrived. A coordinator successor sat idle for 4.5 hours while three peers' release receipts waited in
+  its source's transcript. The short-revival note now carries the records after the wall plus the message arriving
+  now, headed "Incoming messages reached the walled source — handle them."
+- Deltas now include cross-session peer messages. Their records are flagged as harness-written, so the transcript
+  renderer dropped every one of them, and even a delivered delta could never carry a peer's report.
+- The fit test now measures what the successor's model holds: message content after its last compaction. It used
+  to count the raw transcript file (3.2 MB read as 800k tokens), so every re-wall delta "did not fit".
+- A too-big delta that falls through to a launch which is then refused (one successor per wall, a hold, a busy
+  lock, a failed window) is delivered truncated to the live driver instead of nowhere. `superseded` is journalled
+  only together with an actual launch.
+
 ## [0.105.0] — 2026-12-25 — poka-yoke for the short-revival stand-down blind spot
 
 ### Changed

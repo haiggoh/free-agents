@@ -620,6 +620,8 @@ def cmd_auto(args) -> int:
         if stranded:
             s_drv, s_md, s_room = stranded
             md = fa_lineage.truncate_delta(s_md, s_room)
+            if not md:
+                return
             did = fa_lineage.deliver(root, lineage, s_drv, "delta", md)
             print(f"fa-takeover: delta {did[:8]} delivered truncated to live driver "
                   f"{s_drv[:8]} (launch refused)")
@@ -716,10 +718,6 @@ def cmd_auto(args) -> int:
     finally:
         if lock_fd is not None:
             os.close(lock_fd)  # closing the descriptor releases the flock, before any window opens
-    if stranded:   # the claim is won: the driver really is being replaced
-        fa_lineage.append(root, lineage, {"kind": "superseded", "sid": stranded[0],
-                                          "by": "pending"})
-        fa_lineage.ack_pending_deltas(root, lineage, stranded[0])
     # 0.71.0 Task 2: the source replied after its own wall -> it recovered; skip the launch
     # and release the claim so a LATER wall can launch.
     if _source_recovered_after_wall(manifest["source"].get("transcript_path")):
@@ -800,7 +798,12 @@ def cmd_auto(args) -> int:
         except OSError:
             pass
         print(f"fa-takeover: window open failed: {e}", file=sys.stderr)
+        _strand_guard()
         return EXIT_REFUSED
+    if stranded:   # 0.105.x: journalled WITH the launch, never on a path that launches nobody
+        fa_lineage.append(root, lineage, {"kind": "superseded", "sid": stranded[0],
+                                          "by": "pending"})
+        fa_lineage.ack_pending_deltas(root, lineage, stranded[0])
     launch = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
               "route": route, "requested_route": route, "effort": effort, "window": "terminal",
               "verify": "pending", "successor_session_id": None, "actual_model": "unverified"}

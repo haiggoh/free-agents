@@ -120,7 +120,20 @@ def test_refused_launch_after_a_fit_failure_still_delivers_the_delta(tmp_path, m
     tli.ft.main(["auto", pkg.takeover_id])
     files = list((root / "inbox" / SUCC).glob("*.md"))
     assert files, "refused launch stranded the delta: nothing delivered"
-    assert "Delta from source" in files[0].read_text()
+    text = files[0].read_text()
+    assert "Delta from source" in text and "You are the driver of this lineage" in text
     kinds = [e["kind"] for e in fl.read(root, lineage)]
-    if "superseded" in kinds:
-        assert "launch" in kinds[kinds.index("superseded"):], kinds
+    assert "superseded" not in kinds, kinds          # nobody was launched: nothing superseded
+
+
+def test_truncate_delta_keeps_whole_records_and_the_head():
+    head = "## Delta from source abcd1234 (records after line 1)\n\nYou are the driver of this lineage: x."
+    pad = "z" * 400                                  # 39 x ~830 chars >> the 8000-char floor
+    recs = [f"(peer p, line {i})\npara-one-{i} {pad}\n\npara-two-{i} {pad}" for i in range(1, 40)]
+    md = head + "\n\n" + "\n\n".join(recs) + "\n"
+    out = fl.truncate_delta(md, 2000)
+    assert out.startswith("## Delta from source") and "You are the driver" in out
+    assert "para-two-39" in out and "older records omitted" in out
+    for i in range(1, 40):                           # a kept record is never cut in half
+        assert (f"para-one-{i}" in out) == (f"para-two-{i}" in out), i
+    assert fl.truncate_delta("", 2000) == ""
