@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.8] — 2026-12-26 — proxy kills are auditable, a blind ps read never clears a live proxy
 
 - **The 2026-12-21 proxy-band outage class is now auditable and rescuable.** Every kill and record-clear site (exit-trap, orphan sweep, explicit stop, alloc reclaim) appends a dated tombstone line to `$RUNDIR/stops.log` — stop output used to die with the session, leaving 15 dead band proxies and 9 stranded ECONNREFUSED sessions with no trace anywhere.
 - **A failed `ps` read is a blind spot, never an absence.** `_port_attached` and `_owner_alive` treat an unreadable `ps` (load, sandbox) as "assume attached / alive": the allocator's reclaim must never act on a blind read, and `_is_our_proxy`'s rc 2 (pid runs, ps unreadable) no longer clears a live proxy's pid record — the blind read that manufactured the pidless corpses of that outage.
