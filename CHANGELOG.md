@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.11] — 2026-12-26 — neutral classifier opt-in name, and the vendor guard runs in the gate
 
 ### Changed
 
