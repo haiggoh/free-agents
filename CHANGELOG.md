@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.5] — 2026-12-26 — rate_limiter.py 429s: who drew the recent upstream 429s
 
 ### Added
 - **`rate_limiter.py 429s [-n N] [--json]`: who drew the recent upstream 429s, and on which code.** Reads `<state>.429.jsonl` and prints each event's backoff step n, pause and gap to the previous event. A `BURST` flag marks 429s within 2 s of the one before: requests that were already in flight when the cooldown armed. Each event also names the proxy that drew it: the owner pid mapped to its listening port in `LA_REMOTE_RUNDIR` (default `$TMPDIR/local-agents-remote`) and the plugin version in that port's log head (`gone` when the process no longer listens). This replaces a hand-run forensics recipe. It shows at a glance whether a cooldown escalates on pre-fix proxies (a mixed fleet, which needs a relaunch) or on in-flight bursts. Read-only; `lsof` is optional (without it every owner reads `gone`).
