@@ -1,7 +1,7 @@
 # NVIDIA free-session ladder qualification tournament — 2026-12-18/19
 
 Driver lineage: source session `a9288f3e` (hit 4 real 422 budget walls 2026-12-18/19 across three
-Joyia keys, plus one false-positive takeover at 2026-12-18 10:44Z — quoted transcript text, waypoint
+paid gateway keys, plus one false-positive takeover at 2026-12-18 10:44Z — quoted transcript text, waypoint
 `free-agents-false-positive`) → successor `4b9535fb`.
 Receipts root: `~/.claude/logs/tournament-nvidia-2026-12/` (`harness/`, `stageB/`, `probes/`, `sessions/`).
 
