@@ -29,6 +29,14 @@ SCRUBBED_ENV = sorted(k for k in os.environ
 for _k in SCRUBBED_ENV:
     del os.environ[_k]
 
+# Same class of leak for the launcher's CSL_* resume vars (0.10x): a resumed free-agents
+# session exports CSL_RESUME_INFO/CSL_RESUME_BANNER, the picker then pushes a resume-offer
+# modal at startup, and that modal swallows the first hotkey — measured 2026-12-23: the
+# repo's OWN test_reachable_from_home_* failed inside a resumed session while passing from
+# a plain shell. Tests that exercise the resume path set them themselves.
+for _k in ("CSL_RESUME_INFO", "CSL_RESUME_BANNER"):
+    os.environ.pop(_k, None)
+
 os.environ.setdefault("LA_URL_OPENER", "true")
 
 # Quota-ledger sandbox (0.50.3): remote-agent-dispatch appends to the quota ledger after every
@@ -75,6 +83,23 @@ os.environ["FA_LIMITER_DIR"] = str(
 # capped BELOW pytest's 900 s per-test timeout. FORCED like the fences above (an inherited
 # override could set 0 = hard fail or 43200 = hang the gate).
 os.environ["LA_PORT_QUEUE_WAIT_S"] = "600"
+# Plan A Task 4 (2026-12-21): the picker's APIKeysScreen and free-agent-tool's cli
+# availability probe agy_client.usage_cached, which (a) writes $FA_STATE_DIR/agy-usage.json
+# and (b) runs the `agy` binary — the real one would answer with the USER's live weekly
+# quota and slow every screen build by a CLI call. FORCED like the fences above: a tmp
+# per-worker state dir plus a suite-wide stub binary that answers `usage` instantly.
+# Tests wanting other states patch agy_client (or set AGY_BIN themselves) — a set-but-
+# missing AGY_BIN raises ValueError by design, so the stub must EXIST.
+_agy_dir = Path(_tempfile.mkdtemp(prefix="fa-agy-test-"))
+os.environ["FA_STATE_DIR"] = str(_agy_dir / f"state{_worker}")
+_agy_stub = _agy_dir / f"agy-stub{_worker}.sh"
+_agy_stub.write_text(
+    "#!/bin/sh\n# conftest suite stub: never the real agy (Plan A Task 4)\n"
+    'case "$1" in\n'
+    "  usage) printf 'Gemini Models\\tWeekly Limit Remaining\\t98%%\\t2026-12-28T00:01:03Z\\n'; exit 0 ;;\n"
+    "esac\nexit 0\n")
+_agy_stub.chmod(0o755)
+os.environ["AGY_BIN"] = str(_agy_stub)
 
 # F1 (2026-11-25 followups): fence the two remaining live-state writers. bin/last-effort.py
 # defaults its state file to <repo>/config/remote-last-effort.local.json when

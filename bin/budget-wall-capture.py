@@ -635,6 +635,12 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
     wall_id = f"{session_id}-{err_line if err_line is not None else 'stop'}"
     tmp_spool = None
     spool = Path(spool_path) if spool_path is not None else None
+    # The watchdog's copy is taken from bytes read NOW: a concurrent consumer may unlink the spool
+    # while this one waits on keyswitch (2026-12-24, hook.log L4926: FileNotFoundError, no watchdog).
+    try:
+        spool_bytes = spool.read_bytes() if spool is not None else None
+    except OSError:
+        spool_bytes = None
     if spool is None:  # stdin mode: keyswitch reads a file, so hand it a temp copy
         fd, tmp_name = tempfile.mkstemp(suffix=".json", prefix=".ks-")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -669,8 +675,7 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
                 wdir.mkdir(parents=True, exist_ok=True)
                 os.chmod(wdir, 0o700)
                 kept = wdir / f"{wall_id}.json"
-                body = (Path(spool_path).read_bytes() if spool_path is not None
-                        else f"#fa-endpoint {endpoint}\n{raw}\n".encode())
+                body = spool_bytes or f"#fa-endpoint {endpoint}\n{raw}\n".encode()
                 fd = os.open(kept, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(body)
@@ -691,10 +696,16 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
             left = ks_info.get("headroom_usd")
             _log(root, f"keyswitch verdict swapped for wall {wall_id} — key "
                        f"{ks_info['key']}, no package")
+            # Measured 2026-12-24 (748a88f9): a running Desktop process keeps the OLD key; only a
+            # prompt typed in its window (a new process) carried the new one.
+            then = (" — type a message in this session's Desktop window to continue (messages from "
+                    "other sessions do not pick up the new key)."
+                    if ks_info.get("route") == "desktop"
+                    else " — continue in this window with your next message.")
             _emit(root, _notice(session_id, "no takeover (keyswitch switched key)", wall_id,
                                 f"Now on key {ks_info['key']}"
                                 + (f" (${left:.2f} left)" if isinstance(left, (int, float)) else "")
-                                + " — continue in this window with your next message."))
+                                + then))
             return "done"
         if verdict in ("swapped", "stop"):
             _log(root, f"keyswitch verdict {verdict} for wall {wall_id} — no package")
