@@ -14,6 +14,8 @@ import os
 import sys
 import termios
 import unittest
+import json
+import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -940,3 +942,29 @@ class NavPanePosition(PilotCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class R5GreyedRow(PilotCase):
+    """R5 Task 2, visible geometry: a marked alias renders the inline hint in the REAL
+    picker list (the mark is pre-placed on disk; the sweep seam keeps providers alone)."""
+
+    def test_marked_row_shows_the_hint_in_the_visible_list(self):
+        (self.cfg / "csl-unreachable-marks.local.json").write_text(json.dumps(
+            {"nvidia-a": {"state": "unreachable",
+                          "since": time.time() - 60.0, "ttl": 900.0}}))
+
+        async def s(app, pilot, h):
+            if h.screen() != "RemoteScreen":
+                await h.press("r")
+            await h.wait_screen("RemoteScreen")
+            await h.press("c")                     # the model list is hidden by default
+            await h.wait_text("· not reachable")   # the row itself, not a handler log
+            self.assertIn("NVIDIA A", h.text())
+            info = app.query_one("#info")          # harness convention: widget state, not scraping
+            rows = app.query_one("#rows")
+            rows.focus()
+            rows.highlighted = next(i for i, r in enumerate(app.row_ids)
+                                    if r and "nvidia-a" in str(r))
+            await pilot.pause(0.2)
+            self.assertIn("temporarily not reachable", str(info.render()))
+        self.run_picker(s)

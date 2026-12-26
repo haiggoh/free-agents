@@ -12,8 +12,8 @@
 #   _litellm_route <provider> <model>
 # NOTE: The sourcing script must provide $KEYS and _cloudflare_base.
 
-_PROVIDER_IDS='cerebras cloudflare gemini github groq kilo llm7 mistral modelscope nvidia openrouter sambanova siliconflow streamlake huggingface vercel zai extensa'
-_CLEAR_PROVIDER_ENV_VARS='AI_GATEWAY_API_KEY CEREBRAS_API_KEY CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN EXTENSA_API_KEY GEMINI_API_KEY GITHUB_MODELS_TOKEN GROQ_API_KEY HF_TOKEN KILO_API_KEY LLM7_API_KEY MISTRAL_API_KEY MODELSCOPE_API_KEY NVIDIA_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY SAMBANOVA_API_KEY SILICONFLOW_API_KEY STREAMLAKE_API_KEY ZAI_API_KEY'
+_PROVIDER_IDS='cerebras cloudflare gemini github groq kilo llm7 meta mistral modelscope nvidia openrouter sambanova siliconflow streamlake huggingface vercel zai extensa'
+_CLEAR_PROVIDER_ENV_VARS='AI_GATEWAY_API_KEY CEREBRAS_API_KEY CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN EXTENSA_API_KEY GEMINI_API_KEY GITHUB_MODELS_TOKEN GROQ_API_KEY HF_TOKEN KILO_API_KEY LLM7_API_KEY META_MODEL_API_KEY MISTRAL_API_KEY MODELSCOPE_API_KEY NVIDIA_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY SAMBANOVA_API_KEY SILICONFLOW_API_KEY STREAMLAKE_API_KEY ZAI_API_KEY'
 
 _available() {
     case "$1" in
@@ -28,6 +28,7 @@ _openai_base() {
     case "$1" in
         kilo) echo 'https://api.kilo.ai/api/gateway' ;;
         llm7) echo 'https://api.llm7.io/v1' ;;
+        meta) echo 'https://api.meta.ai/v1' ;;
         mistral) echo 'https://api.mistral.ai/v1' ;;
         modelscope) echo 'https://api-inference.modelscope.cn/v1' ;;
         sambanova) echo 'https://api.sambanova.ai/v1' ;;
@@ -59,6 +60,7 @@ _catalog_request() {
         groq) base='https://api.groq.com/openai/v1/models' ;;
         kilo) base='https://api.kilo.ai/api/gateway/models' ;;
         llm7) base='https://api.llm7.io/v1/models' ;;
+        meta) base='https://api.meta.ai/v1/models' ;;
         mistral) base='https://api.mistral.ai/v1/models' ;;
         modelscope) echo 'remote-session: no documented ModelScope catalog route; use --remote-model ID from the API-Inference model page: https://modelscope.cn/docs/model-service/API-Inference/intro' >&2; return 2 ;;
         nvidia) base='https://integrate.api.nvidia.com/v1/models' ;;
@@ -93,6 +95,7 @@ _litellm_route() { # _litellm_route <provider> <model> -> "litellm_model|api_bas
         groq) echo "groq/$model|" ;;
         kilo) echo "openai/$model|"'https://api.kilo.ai/api/gateway' ;;
         llm7) echo "openai/$model|"'https://api.llm7.io/v1' ;;
+        meta) echo "openai/$model|"'https://api.meta.ai/v1' ;;
         mistral) echo "mistral/$model|" ;;
         modelscope) echo "openai/$model|"'https://api-inference.modelscope.cn/v1' ;;
         nvidia) echo "nvidia_nim/$model|" ;;
@@ -132,7 +135,7 @@ Source this script in bash to use its routing and catalog functions:
   _litellm_route <provider> <model>
   _anthropic_base <provider>
 
-Configured provider IDs: cerebras cloudflare gemini github groq kilo llm7 mistral modelscope nvidia openrouter sambanova siliconflow streamlake huggingface vercel zai extensa
+Configured provider IDs: cerebras cloudflare gemini github groq kilo llm7 meta mistral modelscope nvidia openrouter sambanova siliconflow streamlake huggingface vercel zai extensa
 EOF
             exit 0
             ;;

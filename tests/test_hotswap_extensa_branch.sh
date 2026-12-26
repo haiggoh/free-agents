@@ -70,6 +70,12 @@ mk_model qwen4-nodraft qwen4_moe
 mk_model llama-wrong llama drafter
 
 SCRATCH="$WORK/repo"; mkdir -p "$SCRATCH"
+# Hermeticity: stub the RAM preflight so this suite never reads live machine RAM.
+# The real preflight probes vm_stat/sysctl and refuses on a loaded box, so every hotswap
+# path (not just the happy one) short-circuits with "Not launching ... RAM preflight".
+printf '#!/bin/sh\nexit 0
+' > "$SCRATCH/bin/la-ram-preflight.sh"
+chmod +x "$SCRATCH/bin/la-ram-preflight.sh"
 cp -RL "$REPO/bin" "$REPO/config" "$SCRATCH/" 2>/dev/null
 rm -f "$SCRATCH/config/config.local.sh"
 cat > "$SCRATCH/config/config.local.sh" <<CFG

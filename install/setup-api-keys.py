@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import subprocess
 import sys
 import termios
 import warnings
@@ -26,6 +27,8 @@ class Provider:
     optional: bool = False
     paid: bool = False   # 0.69.0: = registry tier paid (refused free use when re-probed 2026-12-02)
     legacy_files: tuple = ()   # harmonica T1: pre-PAT credential files a provider outgrew (Kilo)
+    auth: str = "key"    # Plan A Task 4: "key" (paste files) | "login" (run login_cmd; no files)
+    login_cmd: tuple = ()
 
 
 def _paid_emoji() -> str:
@@ -47,6 +50,11 @@ PROVIDERS = (
     Provider("gemini", "Google Gemini", "https://aistudio.google.com/apikey",
              "Sign in, choose Create API key, and select a project with free-tier access.",
              ("gemini",), "session available"),
+    Provider("agy", "Antigravity (Google sign-in)", "https://antigravity.google/product/antigravity-cli",
+             "Install with: brew install --cask antigravity-cli. Then choose Sign in: agy opens your "
+             "browser for your Google account. A new account may first need verifying in the browser. "
+             "This is separate from the Gemini API key above and has its own weekly quota.",
+             (), "dispatch only; its own weekly quota", auth="login", login_cmd=("agy", "login")),
     # T4 (infobox only — no in-repo OAuth mechanism): Google AI Studio free tier. Its infobox
     # text lives in PROVIDER_INFOS["google"]; the limits renderer honestly reports "unknown" for
     # providers without a provider-limits.json entry rather than inventing a quota.
@@ -108,6 +116,10 @@ PROVIDERS = (
              "Create a fine-grained token with \"Make calls to Inference Providers\". Free accounts get "
              "no monthly credits (PRO: $2/month); calls fail with 402 once credits run out.",
              ("huggingface",), "paid credits; choose model", True, paid=True),
+    Provider("meta", "Meta Model API (Muse)", "https://dev.meta.ai",
+             "Sign in at dev.meta.ai with a Meta account, open the Model API dashboard, add a "
+             "payment method (pay-as-you-go), then Create API key; keys start with LLM_.",
+             ("meta",), "dispatch only; pay-as-you-go, billed per token", paid=True),
 )
 
 
@@ -482,7 +494,8 @@ def show(store):
         if provider.optional and not PROVIDERS[i - 2].optional:
             print("\nOptional accounts (select individually):")
         note = f"{PAID_LABEL}; {provider.note}" if provider.paid else provider.note
-        print(f" {i:2}) {provider.name:23} {store.status(provider):21} {note}")
+        status = "sign-in row" if provider.auth == "login" else store.status(provider)
+        print(f" {i:2}) {provider.name:23} {status:21} {note}")
 
 
 def wizard(store, providers, terminal=None):
@@ -490,8 +503,27 @@ def wizard(store, providers, terminal=None):
     ask = terminal.read if terminal else input
     try:
         for i, provider in enumerate(providers, 1):
-            missing = [n for n in provider.files if store.state(n) == "missing"]
             print(f"\n[{i}/{len(providers)}] {provider.name}")
+            if provider.auth == "login":
+                # Plan A Task 4: a sign-in provider has no key files — run its login command
+                # interactively (agy opens the browser itself); nothing is stored here.
+                print(provider.url)
+                print(provider.steps)
+                argv = list(provider.login_cmd)
+                # M2 review: the same agy the status checks — AGY_BIN when set (a set but
+                # missing one is refused, never PATH's agy), else the bare name from PATH.
+                override = os.environ.get("AGY_BIN") if provider.slug == "agy" else None
+                if override:
+                    if not os.path.isfile(os.path.expanduser(override)):
+                        print(f"Not signing in: AGY_BIN={override!r} is not a file.")
+                        continue
+                    argv[0] = os.path.expanduser(override)
+                try:
+                    subprocess.run(argv, check=False)
+                except OSError as exc:
+                    print(f"Could not run {' '.join(argv)}: {exc}")
+                continue
+            missing = [n for n in provider.files if store.state(n) == "missing"]
             if not missing:
                 print("Existing files kept; nothing to add.")
                 continue

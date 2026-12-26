@@ -1,5 +1,396 @@
 # Changelog
 
+## [0.105.11] — 2026-12-26 — neutral classifier opt-in name, and the vendor guard runs in the gate
+
+### Changed
+
+- **The local auto-mode classifier opt-in is now `FA_LOCAL_AUTO_CLASSIFIER=1`.** The older
+  vendor-prefixed name still works as an alias, so existing setups keep working. README and the
+  classifier runbook use the new name.
+
+### Fixed
+
+- **The vendor-neutral docs guard now actually runs in the test gate.** `tests/test_vendor_neutral_docs.py`
+  had no pytest test function, so pytest collected nothing from it and the guard shipped in 0.105.1
+  never ran in the gate. It now has one, and its allowlist entry for the old opt-in name is gone.
+
+## [0.105.10] — 2026-12-26 — midstream recovery carries the clock: re-derive the remaining budget first
+
+### Fixed
+- midstream-nudge: the auto-resume reason now states when the stream died and what time it is
+  now, and instructs the model to re-derive the remaining budget against any deadline before
+  building at the old plan's scale. Measured 2026-12-21 (arm A, 2 h box): the 1200 s cut
+  silently consumed ~50 min and the recovery prompt's "continue from where it stopped" read as
+  the pre-cut plan's pace — the main deliverable never fit again (observation 334). A note
+  with an absent or malformed "at" is dropped quietly (the old stale-note semantics), never
+  a crash (review glm/O-5b-midstream F2).
+
+## [0.105.9] — 2026-12-26 — the rate-limiter cooldown no longer escalates on in-flight 429s
+
+### Fixed — rate-limiter cooldown no longer escalates on in-flight 429s
+
+- `bin/rate_limiter.py`: `_cool_model` no longer increments n or extends the pause when a 429 lands while the model is ALREADY cooling (now < until) — in-flight requests bouncing off an armed cooldown no longer each cost a backoff step; one throttle event no longer escalates to multiple 900 s pauses. A probe 429 at/after expiry (now >= until) still increments n, exactly once.
+
+### Notes
+
+- Mixed fleet: pre-fix proxies (0.98/0.99.x, identified in port-mapped live measurement) keep stampeding until relaunched; only 0.104.3+ probes once per expiry. Not a code defect — old proxies must restart onto the fixed code.
+
+## [0.105.8] — 2026-12-26 — proxy kills are auditable, a blind ps read never clears a live proxy
+
+- **The 2026-12-21 proxy-band outage class is now auditable and rescuable.** Every kill and record-clear site (exit-trap, orphan sweep, explicit stop, alloc reclaim) appends a dated tombstone line to `$RUNDIR/stops.log` — stop output used to die with the session, leaving 15 dead band proxies and 9 stranded ECONNREFUSED sessions with no trace anywhere.
+- **A failed `ps` read is a blind spot, never an absence.** `_port_attached` and `_owner_alive` treat an unreadable `ps` (load, sandbox) as "assume attached / alive": the allocator's reclaim must never act on a blind read, and `_is_our_proxy`'s rc 2 (pid runs, ps unreadable) no longer clears a live proxy's pid record — the blind read that manufactured the pidless corpses of that outage.
+- **`--stop <port>` reaches a listening proxy whose pidfile a prior kill removed** (kept without `--force`, stopped with it after a cmdline identity check) — the state that left orphan 4155 unstoppable for hours. The pidless rescue takes the pid whose command line is ours from `lsof -sTCP:LISTEN`, not `head -1` of a list that also holds client sockets.
+- **The test function extractors fail loudly** when an extracted body calls an in-script helper that was not extracted — the harness defect that made the zombie/pid-reuse guard compare empty == empty since 0.88.2 (production was unaffected by that part); the check immediately found three more silently missing helpers in the queue-wait tests.
+
+- **Test isolation:** `test_zero_content_rescue.py` set `LA_BROKEN_MODELS_FILE` at import, so it leaked into every later test on the same parallel worker, and two `test_remote_session.py` tests then failed in the full gate only. The variable is now set for that module alone.
+
+## [0.105.7] — 2026-12-26 — Plan A M1/M2 review fixes: agy sign-in resolves one binary, status read live
+
+### Fixed — Plan A M1/M2 milestone review, run after the v0.104.4 release
+
+- **Sign in to Antigravity runs the agy the status row checks.** The picker and the setup wizard used to run a bare `agy` from PATH while the status row honoured `AGY_BIN`. Both now resolve the same binary (`agy_client.login_argv`), and a set-but-missing `AGY_BIN` is refused instead of falling back to PATH.
+- **The status after a sign-in is read live.** The rebuilt API Keys screen used to re-read the cached usage answer that the pre-login render wrote, so the label stayed stale for up to 10 minutes. Signing in now drops that cache (`agy_client.forget_cached`).
+- A successful agy answer is now redacted too, so no Google sign-in URL is kept anywhere.
+- The agy availability check no longer raises `KeyError` on a usage state it does not know. It reports `agy unavailable (<state>)`.
+- The Meta Model API key row no longer says "its own weekly quota" (copied from agy). It is pay-as-you-go.
+- New tests pin the 10% weekly-quota floor, every availability reason string, and the `--model` argv handed to agy.
+
+## [0.105.6] — 2026-12-26 — a vision fallback that cannot decode a screenshot no longer wedges the session
+
+### Fixed
+- **A vision fallback that cannot decode a screenshot is now taught to go without images.** nemotron-3.5-super-vl answered `400 image_url does not contain a decodable image` on every turn of a session whose history held a screenshot. The proxy's image-refusal learner (0.62.1) did not know that wording, so it never stripped the image. While GLM's shared cooldown was active, such a session fell past fallback-1 to a step-5 that hangs about 15 minutes and then 504s, and Claude Code retried forever. Two GLM sessions (a5, 55) wedged for 14+ hours this way, while text-only sessions on the same proxies were quietly served by fallback-1. That wording now counts as an image refusal: the model's BadRequest retry and every later turn go out with images replaced by a note. A running proxy loaded its hooks at start, so restart it to pick this up.
+
+## [0.105.5] — 2026-12-26 — rate_limiter.py 429s: who drew the recent upstream 429s
+
+### Added
+- **`rate_limiter.py 429s [-n N] [--json]`: who drew the recent upstream 429s, and on which code.** Reads `<state>.429.jsonl` and prints each event's backoff step n, pause and gap to the previous event. A `BURST` flag marks 429s within 2 s of the one before: requests that were already in flight when the cooldown armed. Each event also names the proxy that drew it: the owner pid mapped to its listening port in `LA_REMOTE_RUNDIR` (default `$TMPDIR/local-agents-remote`) and the plugin version in that port's log head (`gone` when the process no longer listens). This replaces a hand-run forensics recipe. It shows at a glance whether a cooldown escalates on pre-fix proxies (a mixed fleet, which needs a relaunch) or on in-flight bursts. Read-only; `lsof` is optional (without it every owner reads `gone`).
+
+## [0.105.4] — 2026-12-26 — a revival delta is capped even when a peer title has parentheses
+
+### Fixed
+
+- A delta for a walled source is now capped even when a peer's session title contains
+  parentheses. The title broke the record-boundary split, so truncation found no boundaries and
+  delivered the whole delta. Parentheses in peer names are now shown as square brackets.
+
+## [0.105.3] — 2026-12-26 — a live successor gets the messages that reach its walled source
+
+### Fixed — a live successor now gets the messages that reach its walled source
+- When a peer messaged a budget-walled session, its live successor got only a "keep driving" note, with nothing
+  of what arrived. A coordinator successor sat idle for 4.5 hours while three peers' release receipts waited in
+  its source's transcript. The short-revival note now carries the records after the wall plus the message arriving
+  now, headed "Incoming messages reached the walled source — handle them."
+- Deltas now include cross-session peer messages. Their records are flagged as harness-written, so the transcript
+  renderer dropped every one of them, and even a delivered delta could never carry a peer's report.
+- The fit test now measures what the successor's model holds: message content after its last compaction. It used
+  to count the raw transcript file (3.2 MB read as 800k tokens), so every re-wall delta "did not fit".
+- A too-big delta that falls through to a launch which is then refused (one successor per wall, a hold, a busy
+  lock, a failed window) is delivered truncated to the live driver instead of nowhere. `superseded` is journalled
+  only together with an actual launch.
+
+### Added — released CHANGELOG sections are immutable in the test gate
+- `tests/test_changelog_released_immutable.py` compares every released `## [x.y.z]` section of the newest tag's
+  CHANGELOG with the working copy and fails on a missing or altered one. Twice in one night a clean-looking merge
+  silently deleted or moved shipped sections; one branch would have dropped three releases from the notes. A
+  deliberate edit of old notes names its versions in `FA_CHANGELOG_ALLOW_RELEASED_EDIT`; an unreleased name aborts.
+
+## [0.105.2] — 2026-12-26 — the lineage journal is authoritative both ways
+
+### Fixed
+- **verify-source no longer calls a running source SOURCE-WALLED.** It decided from the
+  transcript tail alone, but a source resumed mid-turn has no finished reply yet — while its
+  recovery is journalled at once (2026-12-19, d4cd2655: two hooks gave opposite driver verdicts
+  in one turn). A trailing wall is now cross-checked against the lineage journal: a `recovered`
+  event for the source's FULL id (from the resolved transcript, so a prefix twin cannot vouch),
+  in or after the wall's second, reads SOURCE-ACTIVE.
+- **Ghost successors no longer drive.** `fa-takeover auto` journals the launch before the
+  detached verify checks that the successor started; verify's NOT_STARTED reached only
+  `launch.json`, so a session that never existed stayed the lineage's driver and received deltas
+  (2026-12-17, fb1c6b01 / d57c9c70). NOT_STARTED now appends `launch_failed`, and
+  `fa_lineage.driver()` unwinds past every proven-failed launch to the last real driver (a stack,
+  so relaunch orders cannot resurrect a ghost). A late start re-asserts its launch — unless a
+  newer launch already took over. Idempotent across repeated verify runs.
+- **`fa_lineage.py show` no longer prints an empty lineage for a prefix or a successor.** It read
+  `lineage/<ARG>.jsonl` by literal name, so the 8-char ids that notices carry — and every
+  successor's own id — printed an empty table with exit 0, and live double driving looked absent
+  (2026-12-24: `show bcb8b177` → 0 rows, the full id → 7, two of them live successors; one session
+  then told three others "no driver recorded"). `show` now resolves a root, a successor, a session
+  named only by wall/recovered (a fork) or a unique prefix to its lineage, says on stderr what it
+  resolved to, and fails loudly — exit 1 when no journal names the id, 2 on an ambiguous prefix or
+  an unsafe id (was a traceback).
+- **A takeover finds the project from `~/` file paths too.** Sessions write paths as `~/…`, and the
+  guard against relative paths counted those as relative, so every recent edit was skipped and only
+  old absolute-path edits could name the project. 55's completion session, which walled on 12-25,
+  was labelled with a worktree from its inherited context instead of the one it had edited hours
+  before. Paths are now expanded before the check.
+- Remaining (not in this change): the paid takeover route journals its launch with no verify at
+  all (`verify: not_applicable`), so a paid ghost is still possible.
+
+## [0.105.1] — 2026-12-26 — vendor-neutral public docs + whole-repo vendor guard
+
+### Changed — public prose names no vendor
+- The employer gateway's name — in any case — and its host no longer appear in public
+  prose (README.md, CHANGELOG.md, docs/**, skills/**): the paid upstream is "the paid
+  gateway"/"the gateway key", and the private key-rotation tool is "keyswitch (the optional
+  key-rotation helper)" — supported, but never presented as required. Exact names survive
+  only as code identifiers in `bin/` and `tests/` and as quoted defaults of configurable
+  options (a credential-helper command, a launcher command, two env-var names).
+- The gateway host in the endpoint-guard SELF_TESTS and the two test fixtures that pin its
+  allow-behaviour is now `https://gateway.example.com`; the real host appears nowhere in
+  the repo. No behaviour changed — `guard-own-endpoint.py --self-test` passes 40/40
+  before and after.
+
+### Added — `tests/test_vendor_neutral_docs.py`, the guard that keeps it neutral
+- Fails when the vendor's name — matched case-insensitively — appears in README.md, docs/**,
+  CHANGELOG.md or skills/** prose, or when the gateway host appears ANYWHERE in the repo —
+  tests included. An explicit file:pattern allowlist admits compatibility identifiers only where
+  they are code (`bin/`, `tests/`) or quoted defaults/commands in prose; each entry names
+  which configurable default it covers.
+- Verified RED on the pre-scrub tree (32 offenses, including both test-file hosts),
+  GREEN after the scrub, and RED again with a planted README line and a planted host in a
+  test file — both caught, GREEN after removal.
+
+## [0.105.0] — 2026-12-25 — poka-yoke for the short-revival stand-down blind spot
+
+### Changed
+- **A short-revived source arms its successor through the lineage inbox instead of prohibiting the message route.** When a budget-walled session revived briefly (same key, budget not reset), the notice used to say "Do NOT tell the successor to stand down by message — the lineage journal cannot see that", asking the reader to remember a limitation. The live driver now gets a `sourcerevived` inbox note (keep driving; a stand-down is valid only via the lineage) and the source's notice shrank to a status line + `fa-takeover takeback`. The `sourcerevived` delta kind never arms the force-launch hold (the driver is alive).
+- **One messaging policy across both notice paths.** The legacy (.launched) path told a revived source to "coordinate with it (SendMessage if it is alive)" while the journal path prohibited exactly that; both now say: coordinate by any channel, the driver role changes only through the lineage journal (fa-takeover takeback / fa-takeover handover).
+
+### Added
+- **`hooks/lineage-message-log.py` (PostToolUse, matcher `SendMessage`).** Journals a `messaged` event (from/to/80-char excerpt) when one lineage member messages another — the attempt is visible handover-intent instead of a blind spot. Fail-open, silent stdout, ambiguous or unresolvable recipients are not journaled; ships unregistered in portable/ (host-only).
+
+## [0.104.6] — 2026-12-25 — a takeover no longer names a project from the session's old work
+
+### Fixed — a takeover no longer names a project from the session's old work
+- When the walled session's cwd is not a repo, the takeover took its project and branch from the newest file the
+  session had ever edited in a repo, however old. A coordinator that edited a tournament worktree three days earlier
+  and only ran commands since was briefed to "Continue fa-tournament-battery (feat/tournament-battery)", and three
+  successors in a row worked on the wrong task. Only an edit within 12 hours of the session's last record now names
+  the project; older edits fall back to the cwd name, with no branch.
+- The newest edit now wins: a file edited first, then another repo, then the first file again, names the first
+  file's repo (the list was ranked by each file's first touch).
+
+## [0.104.5] — 2026-12-25 — Desktop broker split: paid front independent of LiteLLM, both keep-alive guards, works without the key-rotation helper
+
+### Added — the Desktop broker is split: paid traffic no longer depends on LiteLLM
+- `fa-broker start` now runs LiteLLM on an internal loopback port (free routes only) and a small stdlib front on the
+  broker port, which sends paid requests straight to the gateway with the key-retry. A LiteLLM crash degrades free
+  routes only (`fa-broker status` reports `free: up|down`); paid sessions keep answering.
+- Keep-alive, both guards: `fa-broker run` (what the opt-in keep-alive agent runs) respawns a dead front in place on
+  the same port within about a second, keeping LiteLLM; it exits 1 only when the front cannot come back, and launchd
+  then restarts it. A new UserPromptSubmit hook (`hooks/broker-ensure-running.py`) checks the front with one
+  100 ms port probe and restarts it detached when it is down; `FA_BROKER_ENSURE=0` turns it off.
+- `fa-broker stop` marks the broker stopping before it signals anything, so a supervisor never respawns into a stop,
+  and stops both processes by recorded identity.
+
+### Fixed — the paid front could not retry a budget refusal
+- The front handed the key-rotation helper's PATH to the paid lane where a callable was expected, so every budget
+  refusal through the front came back as a 502. It now builds the same retry callable as the LiteLLM path.
+
+### Fixed — the broker works without the key-rotation helper
+- The paid lane's credential helper is now, first match wins: `FA_BROKER_HELPER`, then the key-rotation helper on
+  PATH (the previous default), then the Default entry's own `inferenceCredentialHelper` and its args — what Desktop
+  itself runs. A one-key install without the helper could not start the broker before. `runtime.json` records which
+  source was used (`helper_source`), never what it printed. Without the helper a budget refusal reaches Desktop
+  unchanged, as before. A wall without the helper installed keeps getting the same free successor (now pinned by a
+  test).
+
+## [0.104.4] — 2026-12-25 — Google sign-in lane (agy), Meta Muse Ember behind a paid-fallback opt-in (OFF by default), Muse Glimmer on oMLX
+
+### Added — Google sign-in lane (Antigravity `agy`)
+
+- New `cli` dispatch kind and `bin/agy-dispatch.py`: **Google Gemini 4 Hydrogen (agy sign-in)** (`google-agy-hydrogen`) runs through the user's own Google sign-in, with no API key. Each call runs in a fresh empty cwd with `--sandbox`. The sign-in URL is never kept. Availability reasons and the quota floor show in `--list`, and a hung `agy usage` skips the lane rather than blocking.
+- **Weekly quota:** this lane spends the user's Antigravity weekly limit (about 2% per dispatch). `agy usage` shows what is left, and the lane steps aside below its floor.
+- API Keys menu: an "Antigravity (Google sign-in)" row beside the Gemini key row, with status labels. Sign in runs `agy login`.
+
+### Added — Meta Muse Ember 1.1 (paid) and the paid-fallback opt-in, OFF by default
+
+- New provider `meta` (Meta Model API, pay-as-you-go) and the roster entry **Meta Muse Ember 1.1 (paid)** (`meta-muse-ember`, $0.07 in / $0.35 out per million tokens).
+- **Ember ships `smoke_tested: false`:** no live answer from Meta has been recorded, so the dispatcher skips it, even when it is pinned or the opt-in is ON, until it is smoke-tested or `FA_DISPATCH_INCLUDE_UNTESTED=1` is set. The gate and the consent screen are in place for when it is.
+- `bin/paid_lane_policy.py`: a paid lane runs only when a dispatch names it in `lanes`, or after the user turns on **Allow paid models as fallback** (the API Keys menu row directly above Paid providers, or `paid_lane_policy.py set 1 --yes`). It is gated on every route: `run()`, `--background` and `--resume`. Kept paid entries always run after every free entry, cheapest first. The envelope reports `"paid"`.
+- Turning the opt-in ON first shows a consent screen. It lists every paid model the dispatcher would load and its typical cost, and Enter / Escape answer No. Turning it OFF needs no consent. Unreadable settings read as OFF, and ON is refused while the roster cannot be read.
+
+### Added — Muse Glimmer 1.5 30B oQ4e on oMLX (catalog only)
+
+- `config/model-catalog.acquisitions.omlx.psv`: `glimmer-1.5-oq4e`, pinned to revision `a1db109e`, status `evaluation`. Smoke (2026-12-25): plain generation OK (a thinking model at about 24 tok/s, so give it a generous `max_tokens`), and a tool call is clean. It is not in the dispatch ladder.
+
+### Fixed
+
+- The agy lane's scratch directory, which holds the prompt, is removed after every dispatch.
+- The branch's own picker reds: provider emoji for `agy` (🛸) and `meta` (🦙), plus `EMOJI_UNCHECKED` (❔) from `config/emoji.sh`. The model-facts check now understands `cli` lanes.
+
+## [0.104.3] — 2026-12-25 — limiter probe gate ends shared-cooldown stranding
+
+### Fixed — shared per-model cooldown no longer strands honoring proxies
+
+- `bin/rate_limiter.py`: added `model_gate()` (both `SlidingWindowLimiter` and `SmoothTokenBucket`) so that once a per-model cooldown expires, exactly ONE proxy may probe; the rest keep failing over until the probe's 200 clears the entry, its 429 re-arms it, or the claim's TTL lapses (lost probe frees the slot). `note_success`/`note_429` now clear the model's probe claim. Claimer id folds in os.getpid() so it is unique across proxy processes. Keeps the account-wide 40 rpm bucket intact; only genuine upstream 429s arm/extend the per-model cooldown, and a real upstream 200 clears it.
+- `bin/la_proxy_hooks.py`: the inner/upstream hook layer now gates on `bucket.model_gate(model)` when a fallback chain exists; without a chain the proxy queues in aacquire exactly as before (L1). The outer `anthropic_messages` layer keeps the pure `model_cooling` read. Restores the `LA_PROXY_FALLBACK_NAMES` guard dropped in the first pass, which previously let a chainless cooling model get a 429 instead of queueing — the root cause of the v0.104.1 pre-flight gate failures.
+- `tests/test_hotswap_extensa_branch.sh`, `test_hotswap_moespresso_branch.sh`, `test_manifest_gate.sh`, `test_serve_default.sh`: stub `la-ram-preflight.sh` (exit 0) in each suite's sandbox copy so the suites never read live machine RAM. The real preflight probes `vm_stat`/`sysctl` and refuses on a loaded box (oMLX holding a ~37 GB model), short-circuiting every hotswap/gate path before the code under test. Mirrors `test_local_fallback_up.py`'s `PREFLIGHT_OK` pattern; the suites now pass with or without the stub on current main, and the stub is retained as a belt-and-suspenders hermetic guard. Fixes the 4 shell-suite reds that blocked the v0.104.1 gate on clean main.
+
+## [0.104.1] — 2026-12-24 — limiter probe gate ends shared-cooldown stranding
+
+### Fixed — shared per-model cooldown no longer strands honoring proxies
+
+- `bin/rate_limiter.py`: added `model_gate()` (both `SlidingWindowLimiter` and `SmoothTokenBucket`) so that once a per-model cooldown expires, exactly ONE proxy may probe; the rest keep failing over until the probe's 200 clears the entry, its 429 re-arms it, or the claim's TTL lapses (lost probe frees the slot). `note_success`/`note_429` now clear the model's probe claim. Claimer id folds in os.getpid() so it is unique across proxy processes. Keeps the account-wide 40 rpm bucket intact; only genuine upstream 429s arm/extend the per-model cooldown, and a real upstream 200 clears it.
+- `bin/la_proxy_hooks.py`: the inner/upstream hook layer now gates on `bucket.model_gate(model)` instead of always fast-failing on `model_cooling`, so an expired cooldown is probed by exactly one proxy; the outer `anthropic_messages` layer keeps the pure `model_cooling` read (one /v1/messages request runs the hook twice). Mixed fleets without `model_gate` fall back to `model_cooling`.
+- Notes: while a proxy holds the probe claim, all of that proxy's own concurrent requests pass ("we hold the probe slot"), so a probe can span several requests; PROBE_TTL (60 s) is shorter than a typical GLM stream, so a second prober can start mid-stream. Both are acceptable by design.
+- Fixes fa-limiter-shared-cooldown-strands (GLM proxies stalled at the 900 s cap while other proxies on the same key kept getting 200s). New tests in tests/test_limiter_probe.py (red-then-green, mutation-drilled).
+
+### Fixed — shell suites hermetic under a loaded box
+
+- `tests/test_hotswap_extensa_branch.sh`, `test_hotswap_moespresso_branch.sh`, `test_manifest_gate.sh`, `test_serve_default.sh`: stub `la-ram-preflight.sh` (exit 0) in each suite's sandbox copy so the suites never read live machine RAM. The real preflight probes `vm_stat`/`sysctl` and refuses on a loaded box (oMLX holding a ~37 GB model), short-circuiting every hotswap/gate path before the code under test. Mirrors `test_local_fallback_up.py`'s `PREFLIGHT_OK` pattern. Fixes the 4 shell-suite reds that blocked the v0.104.1 gate on clean main.
+
+## [0.104.2] — 2026-12-25 — stale takeover claim retired; numeric resolver pick; watchdog spool kept; truthful Desktop notice
+
+### Fixed — the takeover watcher has been running 0.99.1's code since 0.100.0
+- `bin/free-agents-resolve.sh` picks the highest installed version from the plugin cache, but it compared
+  `${dir##*/}` of paths ending in `/`, which is EMPTY: every version compared equal and the lexically last
+  directory won. With 0.104.0 installed it returned `0.99.1`, so the launchd takeover watcher (and the broker
+  keep-alive agent, which resolve through it) ran 0.99.1 for every wall: 2026-12-24 walls …-14039/14070/14102
+  got no auto-continue and no watchdog. The existing test used 0.30/0.31/0.32, where lexical and numeric order
+  agree; a 0.9/0.99.1/0.100.2/0.104.0 case now pins numeric order. The watcher's runner already calls the newest
+  cache's resolver, so installing this release fixes it with no reinstall.
+
+### Fixed — the watchdog keeps its spool even when another consumer took it mid-consult
+- Two consumers (the watcher and a session's SessionStart pass) can handle one spool. When the other one unlinked
+  it while this one waited on keyswitch, re-reading it for the watchdog copy failed (hook.log 2026-12-24:
+  `watchdog spool keep FAILED … FileNotFoundError`) and that wall had no watchdog. The bytes are now read before
+  the consult (falling back to the in-memory payload).
+
+### Fixed — a never-launched takeover claim no longer blocks every later wall of a session
+- `fa-takeover auto` keeps one successor per budget-wall episode by a claim per source session; a later wall gets
+  a new successor once the session has produced a real reply since the previous launch. When the claiming package
+  never wrote `launch.json` (claimed, then superseded or its launch died), that launch time was unknown and the
+  claim refused FOREVER: 748a88f9's auto-launches at 00:35Z and 13:15Z on 2026-12-24 both said "already launched
+  … one successor per budget-wall episode" for a claim from 12-23 11:16Z. This also blocked the 0.104.0 watchdog's
+  replay. Now a claim older than 15 min (`CLAIM_STALE_S`) without a launch record uses the claim's own time as the
+  episode start; a fresh one (a launch still in flight) keeps refusing.
+
+### Fixed — the Desktop swapped-wall notice says what actually revives the session
+- "continue in this window with your next message" is false for a running Claude Desktop process: measured the
+  same day, it keeps the OLD key; background notices and messages from other sessions walled again, and only a
+  prompt typed in the session's own Desktop window (a new process) carried the new key. The Desktop notice now
+  says so; the CLI wording is unchanged.
+
+## [0.104.1] — 2026-12-24 — serve=prism lane: vocabulary pin + hotswap branch; manifest lane sha256 pin fix; Bonsai acquisitions
+
+### Added — llama-cpp manifest lane: pin validate to source pin (0.88.x fix)
+
+- `install/managers/llama_cpp.py`: the manifest lane (`LA_LLAMACPP_SOURCE=manifest`) now rejects an existing install directory that lacks the correct `.pinned-sha256` marker, instead of silently trusting any existing dir as validated. Previously a github-lane directory (ggml-org bytes) could count as byte-parity for the Atomic mirror's bytes; now only a marker matching the manifest's current pin is accepted. Refusal names the directory, expected and found pins, and tells the user to remove and re-install.
+- A verified manifest unpack writes `.pinned-sha256` into the target directory after the sha256 check passes, so a failed install can never leave a marked directory behind.
+
+### Added — rate-limiter race control: torn-state fail-safe detection (0.86.2 gate fix)
+
+- `bin/rate_limiter.py`: the inter-process race harness now reports the L2 fail-safe ("failing SAFE") per worker, so a torn state write (writer preempted between ftruncate and os.write) stalls grants instead of silently overspending. A torn tail artifact can be replayed deterministically; the overspend check still catches lost-update races. Both manifestations detected by `_race_shown`; exactly-40-with-intact-state proves nothing and is rejected. Mutation-checked both drills.
+
+### Added — llama-cpp manifest lane comment fix
+
+- `install/managers/llama_cpp.py`: marker comment changed from "proof an existing dir came from this pin" to "install-time provenance" — the dotfile is writable and not cryptographic proof of current content.
+
+### Added — tests
+
+- `tests/test_llama_cpp_manager.py`: new manifest refusal tests (no marker, different pin) and pin-write+reuse test; refusal mutants turn two tests red.
+- `tests/test_rate_limiter.py`: deterministic torn-write scenario test and race-free rejection control; mutation drills on both guards turn each test red when its guard is disabled.
+
+### Fixed — 0.86.2 gate failure (test_prompt_names_project_branch_title)
+
+- The auto-takeover launch line exceeded the 1000-byte tty line limit on repo layouts with long tmp/worktree paths. `AUTO_LAUNCH_PROMPT` and `ARM_SENTENCE` tightened ~60 bytes; all load-bearing content kept verbatim including the asserted "start your lineage inbox watcher with run_in_background" phrase.
+
+## [0.100.1] — 2026-12-23 — the serve=prism lane, the race-reap guard, the Bonsai acquisitions, the Qwen tournament (three version races folded)
+
+## [0.104.0] — 2026-12-24 — auto-continue + swapped-wall watchdog
+
+### Added — a walled session continues on its own once keyswitch switched its key
+- When keyswitch answers `swapped` for a budget wall, `budget-wall-capture.py` now starts
+  `bin/fa-auto-continue.py` (detached). After the key helper's TTL (default 75 s) it sends the walled
+  session ONE "continue" message through a one-shot headless free-lane messenger (`SendMessage`), so
+  the walled turn resumes on the new key without anyone typing. Your decision 2026-12-24 ("Build
+  auto-continue"); measured the same night: a running Desktop session continued in the same process
+  on its next input after a swap (748a88f9, 00:35Z).
+- Sends nothing when the wall was already handled (one claim per wall id), the verdict is not
+  `swapped`, the session answered after its wall, or the session is gone. Delivery is proven by a
+  nonce landing in the walled transcript, never by a lane's exit code. Lanes fall over in order
+  (`FA_AUTO_CONTINUE_LANES`, default `nvidia-glm53,gemini-3.8-flash`); when none delivers, one notice
+  says to send the session a message and `auto-continue.log` records MISSED. Off: `FA_AUTO_CONTINUE=0`.
+- **At most one continue per session per new key.** Measured 2026-12-24: a running Desktop process kept the OLD
+  key for ~3 h after the switch (four 422s naming the old key while `state-desktop` named the new one), so a
+  continue can land in a stale process and wall again under a new wall id. The guard keys on session + verdict
+  key, so that never becomes a loop.
+
+### Added — swapped-wall watchdog (your decision 2026-12-24, "Build the watchdog")
+- If the walled session makes no real reply within `FA_SWAP_WATCHDOG_S` (default 300 s) of a `swapped` wall, the
+  swap did not reach it: the wall's spool (kept 0600 under `<takeover root>/auto-continue/watch/`) is replayed
+  through `budget-wall-capture.py --watchdog-replay FILE`, the SAME packaging + takeover path an unswapped wall
+  takes, with keyswitch not asked again. Once per session per new key; never when the session recovered or is
+  gone (the kept spool is then deleted); one notice + a `WATCHDOG FIRED` log line when it fires, a notice when it
+  cannot (no kept spool). Off: `FA_SWAP_WATCHDOG=0`. Values other than 0/1 for either switch are logged and start
+  nothing.
+
+## [0.103.1] — 2026-12-24 — local-fallback tests use a per-test port (main's gate is green again)
+
+### Fixed — local fallback tests no longer read live machine state
+- `tests/test_local_fallback_up.py` used a module-level hardcoded port (`8642`) shared by all
+  tests, so any server left listening on 8642 (a prior run's stub, or live machine state) made
+  `models_up()` return 200 and every up-path test short-circuit before exercising
+  `bin/la-local-fallback-up.sh` — all six were red on clean main. Each test now binds its own
+  ephemeral port via `socket.bind(("127.0.0.1", 0))`, matching the repo's existing port-isolation
+  pattern (`test_swap_preflight_bucket.py`). The gate is green again: 3538 passed, 110 skipped.
+
+## [0.103.0] — 2026-12-23 — installer: interactive CUDA chain, GUI hotfix
+
+### Fixed — the one-line installer now works on bare machines
+- With `claude` absent on Linux/WSL2, the installer now offers to install it via the official native installer (`claude.ai/install.sh` — `claude.com/download` has no Linux answer and `apt-get install claude` does not exist), lands `claude` in `~/.local/bin`, and continues the flow. Verified end to end by `tests/test_install_free_agents.sh` with a stubbed installer and plugin cache (13/13 tests pass).
+- `python3` is offered the same way on known distributions.
+- With `claude` already present (any install location on PATH), nothing changes — installer proceeds as before.
+
+### Changed — macOS and GPU-less Linux no longer left out
+- Non-CUDA hosts now get `install-backend.sh` run without `--backend` when you opt into local inference, so the default backend set is installed. Previously only CUDA hardware got a backend; macOS users got nothing.
+- Model downloads: CUDA backends get `extensa-qwen4-35b` + `extensa-qwen4-35b-dflash2` (`~48 GB`); all other hosts get the default set via `download-models.sh` with no args. Previously `cuda-extensa` was hard-coded on every platform.
+
+### Fixed — fresh installs can download the extensa models
+- The stub `claude` used by tests now seeds `config.example.sh` with the extensa `la_register` lines, so the alias resolves before download. Previously a fresh install's `download-models.sh --select extensa-qwen4-35b` failed with "unknown alias".
+
+## [0.102.0] — 2026-12-23 — csl greys out listed-but-unreachable models (R5, finished)
+
+### Fixed — R5 finally works end to end (it shipped dead in 0.65.0)
+
+- **The tournament code grader no longer trusts the first test-runner binary on PATH.** `_pytest_cmd()` now
+  probes each candidate with `--version` (PATH binary, then `sys.executable -m`) and uses the first that works.
+  A PATH binary that dies in the caller's environment (`No module named '_pytest'`, measured in the ship gate
+  2026-12-23) used to score every code task 0.0 'wrong'; eight tournament tests were red in the gate and green alone.
+- **The backend manager opts in to the network shim explicitly.** Since 46099c03 the `install/hf-ipv4`
+  patches (IPv4 forcing, Keychain truststore) are opt-in via `FA_HF_IPV4=1` / `FA_TLS_INJECT=1`, but
+  `install/manage-backend.py` never set them, so release discovery lost IPv4 forcing and could hang on
+  home wifi again. The manager now sets both (an explicit `0` still wins) and exports them to its pip/venv
+  children; the sitecustomize TLS test opts in the same way.
+- **csl now marks a catalog-listed model that cannot actually be reached, greys it, and refuses to
+  launch it.** The 0.65.0 picker had four dead wires: a dash-filename import that only worked under
+  a test shim, a re-check key calling a nonexistent `probe`, greying on ANY mark, and no sweeper
+  that ever created marks. Now:
+  - a path-based loader serves both call sites;
+  - only `state == "unreachable"` greys and refuses. An `unknown` (for example a rate-limiter
+    refusal) renders normally;
+  - a sweeper probes listed-but-unmarked models once per process, one in flight per provider;
+  - an expired mark is re-probed once per session from the render path.
+- **The `r` key ("Re-check reachability")** is restored on the remote screen. It shipped behind an
+  `if False:` mutant guard, with an unbound variable and a key clash on `p`. It re-probes the
+  selected alias and drops a recovered model's mark at once.
+- **Launch refusal at the choke point.** An unreachable mark is refused in `_request_for`, the one
+  step every launch route uses (the catalog-pick route used to bypass it).
+- **Correctness fixes from two review rounds:**
+  - swept marks were stamped with the monotonic clock but read against epoch time, so every mark
+    read as about 1.7 billion seconds expired;
+  - a timeout wrapped by `urlopen` (`URLError(reason=TimeoutError)`) now counts as unreachable;
+  - on Python 3.9, the plugin's floor, `socket.timeout` is not `TimeoutError`, so both are caught;
+  - the marks store is now serialized in process (a lock) and across processes (an flock), with
+    one temp file per writer;
+  - the sweep's high-priority lane is a per-call argument, no longer a process-wide
+    `LA_LIMITER_PRIORITY` leaked into launched children.
+- Known and deferred: the `r` probe runs on the TUI event loop, so a silent provider can freeze the
+  screen for up to 20 s.
+
+Shipped by the release coordinator: 2b's own turn was blocked by NVIDIA 429s.
+
 ## [0.101.0] — 2026-12-22 — free takeovers open in the free Herdr space
 
 ### Added — the takeover launch path picks the Herdr space
@@ -57,8 +448,6 @@
   "Free more RAM / EMERGENCY — stop 1 server" at all. The escalation row now appears
   once the sweep has run, or immediately when the orphan count reads 0; the
   harmless-first ladder is unchanged (found by free-agents-38 during its 0.98.1 ship).
-
-## [Unreleased]
 
 ## [0.99.1] — 2026-12-22 — Task 7 in one script + the evict-escalation hotfix (Linux/WSL2)
 
@@ -410,6 +799,26 @@ The `nvcc` PATH false-negative after a toolkit install (F5 — the receipt can s
 MISSING-INSIDE-WSL on the first run; re-running after a login shell fixes the probe), the WSL
 distro check (F6) and the tag-vs-sha upstream pin (F7), per the user's F1-F4 scoping; the UTF-16
 null-byte quirk in the cosmetic `wsl -l -q` line under Windows PowerShell 5.1.
+## [0.93.0] — 2026-12-21 — poka-yoke for the short-revival stand-down blind spot
+
+### Changed
+- **A short-revived source arms its successor through the lineage inbox instead of prohibiting
+  the message route.** When a budget-walled session revived briefly (same key, budget not reset),
+  the notice used to say "Do NOT tell the successor to stand down by message — the lineage
+  journal cannot see that", asking the reader to remember a limitation. The live driver now gets
+  a `sourcerevived` inbox note (keep driving; a stand-down is valid only via the lineage) and the
+  source's notice shrank to a status line + `fa-takeover takeback`. The `sourcerevived` delta
+  kind never arms the force-launch hold (the driver is alive).
+- **One messaging policy across both notice paths.** The legacy (.launched) path told a revived
+  source to "coordinate with it (SendMessage if it is alive)" while the journal path prohibited
+  exactly that; both now say: coordinate by any channel, the driver role changes only through
+  the lineage journal (fa-takeover takeback / fa-takeover handover).
+
+### Added
+- **`hooks/lineage-message-log.py` (PostToolUse, matcher `SendMessage`).** Journals a `messaged`
+  event (from/to/80-char excerpt) when one lineage member messages another — the attempt is
+  visible handover-intent instead of a blind spot. Fail-open, silent stdout, ambiguous or
+  unresolvable recipients are not journaled; ships unregistered in portable/ (host-only).
 
 ## [0.92.0] — 2026-12-20 — forensics and relabel for swapped sessions
 
@@ -506,21 +915,21 @@ trial yet).
 
 The broker (0.86.0) existed but was never applied in Desktop; its paid path went through LiteLLM, which
 (measured by probe P-B1, 2026-12-20) dropped `x-claude-code-session-id`, `x-app` and two more headers of Default's
-wire, fixed the JoyIA key at process start (defect D8: after the first keyswitch flip every paid request used a
+wire, fixed the gateway key at process start (defect D8: after the first keyswitch flip every paid request used a
 dead key), and cannot retry. Paid models now go through the broker's own passthrough, `bin/fa_broker_paid.py`:
 
 - **Default's wire, byte-faithful.** Every client header is forwarded except credentials, host, `x-forwarded-*`
   and hop-by-hop; exactly ONE credential is added, in the scheme the request arrived with; the body and the
   streamed answer are untouched. `accept-encoding` is pinned to `identity` so the ledger can read token usage.
-- **The JoyIA key is fetched per request** (`FA_BROKER_KEY_TTL_S`, default 60, range 5-300, invalid aborts
+- **The gateway key is fetched per request** (`FA_BROKER_KEY_TTL_S`, default 60, range 5-300, invalid aborts
   `start`), so a keyswitch flip reaches RUNNING Desktop sessions within the TTL — no restart, no new session
   (fixes D8). Last good key serves up to 10 minutes if the helper fails, then 503. The key is no longer in
   LiteLLM's environment or config at all.
-- **Rotate and retry**: a 422 "Budget has been exceeded" runs `joyia-keyswitch refused --app desktop`
+- **Rotate and retry**: a 422 "Budget has been exceeded" runs `keyswitch refused --app desktop`
   (keyswitch 0.6.1) under one lock and retries ONCE; Desktop never sees the wall. Concurrent refusals rotate once.
   When keyswitch cannot rotate (exit 3/4/1/timeout), on a second refusal, or on a non-budget 422, the ORIGINAL
   answer is returned byte-identical, so StopFailure -> takeover still works.
-- A paid `count_tokens` goes to JoyIA and degrades to the local estimate on any failure (Desktop asks ~60x/run).
+- A paid `count_tokens` goes to the paid gateway and degrades to the local estimate on any failure (Desktop asks ~60x/run).
 - Ledger: new validated `retry` field; paid rows now carry usage read from the stream by a byte-faithful tap;
   one row per request, written when the answer is out.
 
@@ -555,7 +964,7 @@ the ledger tap; the paid wire now pins `identity`.
   it now waits for a quiet ledger before taking its `before` mark.
 
 ### Not done / not verified
-- **Not exercised against the real JoyIA gateway or inside Desktop** (that is the attended step C6: it restarts
+- **Not exercised against the real paid gateway or inside Desktop** (that is the attended step C6: it restarts
   Desktop once). *Assumed* until then: a budget refusal arrives as HTTP 422 before the first byte and costs $0.
 - Ledger token usage is `null` if the gateway ever compresses despite `identity`; `served_by` for paid rows is
   still the route name (unchanged).
@@ -994,7 +1403,7 @@ the ledger tap; the paid wire now pins `identity`.
   request fires ~60 — U7 probe), and the local front fails closed (install failure aborts the
   proxy boot).
 - Credential hygiene: paid routes take their key only from `FA_BROKER_HELPER`
-  (`joyia-keyswitch-helper` by default); a missing or failing helper aborts start before
+  (`keyswitch-helper` (the helper's `…-helper` command) by default); a missing or failing helper aborts start before
   anything is written; inbound `Authorization` and client headers are never forwarded upstream;
   helper output (keys, prompt text) is never printed or logged.
 - Per-request ledger rows written AFTER the upstream answered — real status + usage tokens;
@@ -1520,7 +1929,7 @@ Replaying all 95 real denials from past transcripts through the 0.83.0 guard sho
 - obs 0162: an UNPINNED dispatch's default lane list is now the roster owner's order ∩ the requested role ∩ live availability (keys/weights), and the resolved order is printed to stderr before the first attempt (`announce_order`). Entries whose `roles` omit the role are excluded; role-less entries stay; an explicit `"lanes"` pin is never role-filtered; a role nothing matches falls back with `role_matched: false`. Pinned by `test_obs0162_*` in tests/test_dispatch_order.py.
 - obs 0199: plan-route-guard counts only `### Task`-level headings when the plan has any — `## Phase` group headings are containers, not tasks (plan-airtight's mandatory Phase 0 no longer trips the guard), and an untagged `### Task` is still refused and named. Pinned in tests/test_plan_route_guard.py.
 - obs 0226: `remote-session.sh --result-file F` writes ONLY the result envelope JSON (atomically) while stdout keeps the human output; `bin/la-result-envelope.py` marks a provider stream-closed mid-response (the `[free-agents] The provider closed this response` marker in the result text) as `is_error: true`, `subtype: "provider_stream_closed"`, exit 1 — no more success envelope on a rate-limit stub. Pinned by tests/test_result_envelope.py.
-- obs 0218/0229/0234/0242 (skill text): handover operational-notes gains §Peer splits (verify the writer on disk first: ListAgents + `git worktree list` + branch log + plan file) and §New key (`--select-key` before joyia's `--`; NOT_STARTED verdicts say "key picker"; "Do NOT invoke any Skill" default brief line for Mistral/GLM sessions); brief-the-delegate gains extract-never-retype with a heading-count check before launch; verify-delegated-work names the QC-policy-first lane rule (latency only sizes timeouts, cap defaults to the machine tier); offload lists the four roles, documents the role-filtered default lanes, and marks Gemini 3.8 Flash dispatch-only for sessions. Pinned by tests/test_skill_lane_rules_0162_0218_0229_0234_0242.sh.
+- obs 0218/0229/0234/0242 (skill text): handover operational-notes gains §Peer splits (verify the writer on disk first: ListAgents + `git worktree list` + branch log + plan file) and §New key (`--select-key` before keyswitch's `--`; NOT_STARTED verdicts say "key picker"; "Do NOT invoke any Skill" default brief line for Mistral/GLM sessions); brief-the-delegate gains extract-never-retype with a heading-count check before launch; verify-delegated-work names the QC-policy-first lane rule (latency only sizes timeouts, cap defaults to the machine tier); offload lists the four roles, documents the role-filtered default lanes, and marks Gemini 3.8 Flash dispatch-only for sessions. Pinned by tests/test_skill_lane_rules_0162_0218_0229_0234_0242.sh.
 - obs 0195: already present since 0.19.7 — the tool-owned-state guard allows reads of the registry/cache (hooks/guard-tool-owned-state.py); no code change. obs 0234's runner-cap half lives in ~/.cache/memcls tools (outside this repo) — carried as a new observation.
 
 
@@ -1539,28 +1948,28 @@ Replaying all 95 real denials from past transcripts through the 0.83.0 guard sho
   (old wording restored) verified red. Budgets hold: routing block 1382 B ≤ 1500, whole nudge
   3931 B ≤ 4000.
 
-## [0.79.2] — 2026-12-11 — tests can no longer touch real joyia-keyswitch state or joyia keys
+## [0.79.2] — 2026-12-11 — tests can no longer touch real keyswitch state or gateway keys
 
 ### Fixed
-- **Tests repointed real joyia keys.** Budget-wall tests that did not stub keyswitch spawned
-  the real `~/.local/bin/joyia-keyswitch`, which wrote verdicts (`sess-a-2`, `sess-rel-cwd-2`, …)
-  into the user's `~/.config/joyia-keyswitch` — and a `switch` verdict lands only after
-  `joyia keys default|link` succeeded. An autouse fixture in `tests/conftest.py` now points
+- **Tests repointed real gateway keys.** Budget-wall tests that did not stub keyswitch spawned
+  the real `keyswitch` binary, which wrote verdicts (`sess-a-2`, `sess-rel-cwd-2`, …)
+  into the user's keyswitch config dir — and a `switch` verdict lands only after
+  `keyswitch default|link` succeeded. An autouse fixture in `tests/conftest.py` now points
   `KEYSWITCH_CONFIG_DIR` at a temp dir and `JOYIA_BIN` at a refusing stub for every test; a
   test that needs its own still sets them. Tests only — no installed behaviour changes.
-  Pairs with joyia-keyswitch 0.3.1, which finds joyia outside PATH (so consults from the
+  Pairs with keyswitch 0.3.1, which finds keyswitch outside PATH (so consults from the
   SessionStart hook can switch at all).
 - **A gate test that depended on machine load.** `test_consult_timeout_proceeds` failed at
   6.9 s against `< 4` on a gate at load average 33 — the stub now sleeps 30 s and the bound is
   `< 15`, still failing if the 2 s timeout never fires.
 
-## [0.79.1] — 2026-12-11 — fa-takeover: fresh paid successor launches via joyia-keyswitch
+## [0.79.1] — 2026-12-11 — fa-takeover: fresh paid successor launches via keyswitch
 
 - **Fixed: a paid takeover of a large session never started.** When the source context was too
   big to resume as a fork, `fa-takeover` opened `joyia agent claude '<first prompt>' --session-id …`.
-  joyia (0.37.0) reads a positional argument as an unknown command and printed its help, and its
+  keyswitch (0.37.0) reads a positional argument as an unknown command and printed its help, and its
   `-p` would make the session headless, so it has no way to pass an interactive first prompt.
-  That path now runs `joyia-keyswitch launch -- '<first prompt>' --session-id …`, which sets up
+  That path now runs `keyswitch launch -- '<first prompt>' --session-id …`, which sets up
   the same gateway env and starts `claude` with the prompt. The resume/fork path is unchanged.
 - New `FA_TAKEOVER_KEYSWITCH` overrides the keyswitch path; set but not executable aborts loudly.
   With no keyswitch found, the takeover is refused and its claim released, instead of opening a

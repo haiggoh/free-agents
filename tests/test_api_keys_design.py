@@ -51,11 +51,17 @@ class APIKeysDesignTests(unittest.TestCase):
         self.assertEqual(api_keys.accordion.open_group, "nvidia")
 
     def test_group_items_are_open_add_and_hide_toggle(self):
-        """Each group has 3-4 items: 'open:<slug>', 'add:<slug>', optional delete, hide/show toggle."""
+        """Key groups have 3-4 items: 'open:<slug>', 'add:<slug>', optional delete, hide/show toggle.
+        Login groups (Plan A Task 4) instead carry 'login:<slug>' (+ install while missing)."""
         api_keys = m.APIKeysScreen(self.settings)
+        login_slugs = {p.slug for p in m.KEY_PROVIDERS if getattr(p, "auth", "key") == "login"}
         for group in api_keys.groups():
             # Skip structural rows (separator, blanks, back row)
             if group.id.startswith("__"):
+                continue
+            if group.id in login_slugs:
+                self.assertTrue(group.items[0].id.startswith("login:"))
+                self.assertFalse(any(i.id.startswith(("open:", "add:")) for i in group.items))
                 continue
             self.assertGreaterEqual(len(group.items), 3)
             self.assertLessEqual(len(group.items), 4)

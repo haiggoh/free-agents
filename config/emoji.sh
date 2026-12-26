@@ -54,6 +54,7 @@ EMOJI_TOOLBOX="🛠️"         # Advanced settings group header (distinct from 
 EMOJI_OK="✅"
 EMOJI_MISSING="❌"
 EMOJI_WARNING="⚠️"
+EMOJI_UNCHECKED="❔"        # a status that could not be read (e.g. `agy usage` failed) — not "missing"
 EMOJI_LOADING="⏳"          # loading animation frame 1 (sand flowing)
 EMOJI_LOADING_DONE="⌛️"    # loading animation frame 2
 
@@ -61,6 +62,8 @@ EMOJI_LOADING_DONE="⌛️"    # loading animation frame 2
 EMOJI_PROVIDER_GEMINI="🔍"
 # T4: Google AI Studio key provider emoji.
 EMOJI_PROVIDER_GOOGLE="✨"
+EMOJI_PROVIDER_AGY="🛸"     # Antigravity (Google sign-in) lane — the agy CLI, beside Gemini
+EMOJI_PROVIDER_META="🦙"    # Meta Model API (paid; Muse Ember). Wide single codepoint, not ♾️ (narrow + VS16)
 EMOJI_PROVIDER_GROQ="⚡"
 EMOJI_PROVIDER_OPENROUTER="🔀"
 EMOJI_PROVIDER_CLOUDFLARE="☁️"

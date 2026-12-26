@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -39,6 +40,7 @@ except ImportError:
 
 import session_menu_state as sms
 import emoji_constants as ec
+import paid_lane_policy
 import cloud_session_env as cse
 
 
@@ -810,20 +812,38 @@ def tier_label(tier: str, provider: str) -> str:
 
 
 # --- R5: catalog-listed-but-unreachable models (probe results, expiring marks) --------------
+_CSL_PROBE = None
+
+
+def _load_csl_probe():
+    """Load bin/csl-model-probe.py BY PATH. The dash filename can never be
+    import_module'd, and the picker shipped `import_module("csl_model_probe")` for months
+    — masked in tests only by the shim in test_csl_model_probe.py, dead in production
+    (waypoint free-agents-left-in-mutant, 2026-12-11 note). Cached."""
+    global _CSL_PROBE
+    if _CSL_PROBE is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "csl_model_probe", Path(__file__).resolve().parent / "csl-model-probe.py")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["csl_model_probe"] = mod
+        spec.loader.exec_module(mod)
+        _CSL_PROBE = mod
+    return _CSL_PROBE
+
+
 def _unreachable_marks() -> dict:
     """The ONE marks reader for the picker (R5): probe results under the R1-A config dir,
     TTL-expired entries already dropped by the probe module. Never reads the env directly."""
     try:
-        import importlib
-        import session_menu_state as sms
-        probe = importlib.import_module("csl_model_probe")
+        probe = _load_csl_probe()
         cfg = sms.config_dir()
         return probe.load_marks(cfg)
     except Exception:
         return {}
 
 
-def unreachable_sentence(mark, key: str = "P") -> str:
+def unreachable_sentence(mark, key: str = "R") -> str:
     """The infobox sentence for a marked model (no-hidden-changes: say WHY it is greyed)."""
     if not isinstance(mark, dict):
         return ""
@@ -1023,8 +1043,8 @@ def _registry_provider_note(slug: str) -> str:
 
 
 def _key_provider_order():
-    """NVIDIA, Gemini, Groq first (the proven and most-used), then the rest alphabetically."""
-    first = ("nvidia", "gemini", "groq")
+    """NVIDIA, Gemini, agy, Groq first (the proven and most-used), then the rest alphabetically."""
+    first = ("nvidia", "gemini", "agy", "groq")   # agy: the sign-in lane sits beside Gemini (Task 4)
     return sorted(KEY_PROVIDERS, key=lambda p: (first.index(p.slug) if p.slug in first else len(first),
                                                 p.name.lower()))
 PROVIDER_SIGNUP_URLS = {p.slug: p.url for p in KEY_PROVIDERS}
@@ -1100,6 +1120,29 @@ class Group:
     label: str
     items: list
     style: str = ""     # a Rich style for the header; a styled empty group is an ACTION row
+
+
+_R5_SWEEP_DONE = False
+
+
+def run_sweeper(listed, cfg=None):
+    """R5 Task 3: the startup sweep, in a worker thread — AT MOST ONE per process (the
+    nav handler fires on every entry into the remote screen; overlapping sweeps would
+    double-probe the same providers, review N-2b F5). Probes the listed-but-unmarked
+    models through the real probe module in the HIGH limiter-priority lane, which travels
+    as a per-call argument — the process environment is never touched (F6: launched
+    children must not inherit the probe lane). Writes marks to disk; never touches the
+    UI (the next render reads the marks file).
+    Test seam: FA_CSL_SWEEP_OFF=1 disables the sweep (the PTY harness drives the real
+    picker and must touch no provider)."""
+    global _R5_SWEEP_DONE
+    if os.environ.get("FA_CSL_SWEEP_OFF"):
+        return
+    if _R5_SWEEP_DONE:
+        return
+    _R5_SWEEP_DONE = True
+    csl = _load_csl_probe()
+    csl.sweep(listed, cfg=cfg or sms.config_dir(), priority=True)
 
 
 class Accordion:
@@ -2188,6 +2231,10 @@ class RemoteScreen(Screen):
         self._catalog_stale: set = set()
         self.catalog_refresh_error: dict = {}
         self.search = ""                     # the live model filter; "" = show every provider
+        # R5 Task 3: the expiry re-probe trigger (maybe_reprobe_expired) is once-per-alias
+        # per session, and one re-probe batch in flight at a time.
+        self._reprobed_expired: set = set()
+        self._reprobing_expired = False
         if agents is not None:
             self.agents = agents
             self._regroup()
@@ -2235,9 +2282,15 @@ class RemoteScreen(Screen):
             # The rebuild iterates the AGENTS (pinned) — never the built Item list,
             # which has no .alias (2026-11-28: R5 regression, 44 picker tests red on main).
             marks = _unreachable_marks()
-            items = [Item(a.alias, self._pin_row_label(prov, a) + "  · not reachable"
-                         if marks.get(a.alias) else self._pin_row_label(prov, a))
-                     for a in pinned]
+            # Only a probe that SAW the target and found silence greys the row: an
+            # "unknown" mark (limiter refused / 429) is not evidence of unreachability.
+            def _greyed(a):
+                mark = marks.get(a.alias)
+                if mark is not None and mark.get("state") == "unreachable":
+                    return Item(a.alias, self._pin_row_label(prov, a) + "  · not reachable",
+                                style="dim")
+                return Item(a.alias, self._pin_row_label(prov, a))
+            items = [_greyed(a) for a in pinned]
             items += self._catalog_items(prov, pinned)
             # 0.51.0 (user): when local-capable rows ARE shown, they sit at the very BOTTOM
             # of their provider group (by default they are filtered out entirely by
@@ -2546,6 +2599,7 @@ class RemoteScreen(Screen):
         return "Choose model…" if not self._choose_model_visible else "Choose model (shown)"
 
     def actions(self):
+        self.maybe_reprobe_expired()         # R5 Task 3: the once-per-alias expiry trigger
         s = self.settings
         acts = [
             *model_settings_rows(s, effort_get=lambda: s.remote_effort, effort_set=self._set_effort,
@@ -2602,19 +2656,54 @@ class RemoteScreen(Screen):
     def _cycle_effort(self):
         self._set_effort(_next(effort_choices("remote_api_session"), self.settings.remote_effort))
 
+    def maybe_reprobe_expired(self):
+        """R5 Task 3: an expired mark re-probes ONCE per session (no periodic sweep) —
+        cheap expiry check on the render path, re-probe in a worker thread."""
+        if getattr(self, "_reprobing_expired", False):
+            return
+        try:
+            csl = _load_csl_probe()
+            gone = [a for a in csl.expired_aliases(sms.config_dir())
+                    if a not in self._reprobed_expired]
+        except Exception:
+            return
+        if not gone:
+            return
+        self._reprobed_expired.update(gone)
+        self._reprobing_expired = True
+        def _work():
+            try:
+                for alias in gone:
+                    self._probe_and_mark(alias)
+            finally:
+                self._reprobing_expired = False
+        threading.Thread(target=_work, daemon=True).start()
+
     def _trigger_recheck(self, model: str):
         """Re-probe a single model on demand (the re-check key). Runs the probe, updates the
         mark (or drops it if reachable), and refreshes the screen."""
-        import probe
-        st = probe.probe_provider(model, gate_provider=None, deadline_s=20.0)
-        if st["state"] == "reachable":
-            # drop the mark
-            probe.delete_mark(config_dir=None, alias=model)
-        else:
-            # update the mark with the fresh state (and TTL)
-            import csl_model_probe as probe_mod
-            probe_mod.save_mark(None, model, st["state"], ttl_s=900.0, now=time.time())
+        st = self._probe_and_mark(model)
         self._regroup()
+        return st
+
+    def _probe_and_mark(self, model):
+        """One re-probe through the real probe module (the re-check key AND the TTL-expiry
+        re-probe share this). Reachable drops the mark at once; anything else refreshes it.
+        Returns the state, or None when the alias is not a known row."""
+        csl = _load_csl_probe()
+        agent = next((a for a in self.agents if a.alias == model), None)
+        if agent is None:
+            return None
+        st = csl.probe_alias(
+            model,
+            send=lambda: csl.send_for_provider(agent.provider, agent.model_id, deadline_s=20.0),
+            gate=lambda: csl.limiter_gate(agent.provider), deadline_s=20.0)
+        cfg = sms.config_dir()
+        if st["state"] == "reachable":
+            csl.delete_mark(cfg, model)          # recovered: the hint must go at once
+        else:
+            csl.save_mark(cfg, model, st["state"], ttl_s=900.0, now=time.time())
+        return st["state"]
 
     def _set_effort(self, value):
         s = self.settings
@@ -2647,6 +2736,9 @@ class RemoteScreen(Screen):
         return self._request_for(agent.alias, agent.tier)
 
     def _request_for(self, alias: str, tier: str, remote_model: str = ""):
+        mark = _unreachable_marks().get(alias)
+        if mark is not None and mark.get("state") == "unreachable":
+            return None                      # greyed alias: EVERY launch route refuses here
         s = self.settings
         # A catalog pick is remembered as "<alias>@<model>" so Go launch repeats the same model.
         remembered = f"{alias}@{remote_model}" if remote_model else alias
@@ -3789,6 +3881,9 @@ class APIKeysScreen(Screen):
 
     def _get_provider_status(self, slug: str, key_files: tuple) -> str:
         """Get status of a provider by checking actual key files in ~/.api_keys"""
+        prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+        if prov is not None and getattr(prov, "auth", "key") == "login":
+            return self._login_status()
         status = f"{ec.EMOJI_OK_STR} Saved" if provider_has_key(slug) else f"{ec.EMOJI_MISSING_STR} Missing"
         # T5: a provider whose only credentials are legacy (pre-PAT) files is in a keyless-boot
         # state — mark it with "!" and it offers no Delete row (provider_deletable_files
@@ -3804,6 +3899,30 @@ class APIKeysScreen(Screen):
         # 0.56.5 (user): the keys list must NOT change when a provider is hidden from the
         # model list — the Hide/Show item inside the provider's group states the toggle.
         return status
+
+    def _login_status(self) -> str:
+        """Status label for an auth="login" provider (Plan A Task 4) — from the CLI's own
+        subcommand, never from key files. agy_client.usage_cached caches on disk (600 s),
+        so one screen build costs at most one live probe no matter how often it renders."""
+        import os
+        import agy_client
+        # every glyph from config/emoji.sh (the picker's single emoji source); ⚠️ is a narrow
+        # base + VS16 that draws 2 columns, so it takes two spaces (test_narrow_vs16_*)
+        if agy_client.agy_bin(dict(os.environ)) is None:
+            return f"{ec.EMOJI_INSTALL_STR} Not installed"
+        try:
+            st = agy_client.usage_cached(dict(os.environ))
+        except Exception:
+            return f"{ec.EMOJI_UNCHECKED_STR} Could not check"
+        if st.state == "ready" and st.remaining_pct is not None:
+            return f"{ec.EMOJI_OK_STR} Ready ({st.remaining_pct}% of the weekly quota left)"
+        if st.state == "not_signed_in":
+            return f"{ec.EMOJI_KEY_STR} Not signed in"
+        if st.state == "not_eligible":
+            return f"{ec.EMOJI_WARNING_STR}  Not eligible: verify your Google account in the browser"
+        if st.state == "not_installed":
+            return f"{ec.EMOJI_INSTALL_STR} Not installed"
+        return f"{ec.EMOJI_UNCHECKED_STR} Could not check"
 
     def _hide_item(self, slug: str) -> tuple:
         """(item_id, label) for the hide/show toggle — the id flips with the state so
@@ -3843,6 +3962,15 @@ class APIKeysScreen(Screen):
         if any(getattr(p, "paid", False) for p in KEY_PROVIDERS):
             # user 2026-12-04: a top-level ON/OFF row beside Back, outside the harmonica —
             # no longer a harmonica group with a "Show paid providers" sub-entry.
+            # Plan A Task 7: the paid-FALLBACK opt-in, a separate key from the display switch below
+            # (Review Focus 4). It sits directly ABOVE that
+            # switch so the 0.70.0 rule holds (user 2026-12-04: the display toggle sits right above
+            # Back) while both paid rows stay together. A plain Action, not setting(): setting() drops its setter's return
+            # value, and turning ON must open the consent panel instead of saving.
+            pf = paid_lane_policy.paid_fallback_enabled()
+            acts.append(Action("f", f"{ec.EMOJI_PAID_STR} Allow paid models as fallback when free "
+                                    f"lanes are blocked: {'ON' if pf else 'OFF'}", self._toggle_paid_fallback,
+                               section="nav"))
             on = getattr(self, "_show_paid_providers", False)
             acts.append(setting("p", f"{ec.EMOJI_PAID_STR} Paid providers (need credits): {'ON' if on else 'OFF'}",
                                 (False, True), lambda: getattr(self, "_show_paid_providers", False),
@@ -3857,6 +3985,14 @@ class APIKeysScreen(Screen):
     def _set_show_paid(self, value: bool) -> None:
         self._show_paid_providers = bool(value)
         self._rebuild_groups()
+
+    def _toggle_paid_fallback(self):
+        """Turning OFF saves at once; turning ON asks first (prompt:paid-fallback) and saves only
+        on Yes, so nothing is stored before the answer."""
+        if paid_lane_policy.paid_fallback_enabled():
+            paid_lane_policy.set_enabled(False)
+            return None
+        return Nav("prompt:paid-fallback", self.owner)
 
     def _rebuild_groups(self):
         """Rebuild accordion groups based on _show_all_providers flag."""
@@ -3878,6 +4014,19 @@ class APIKeysScreen(Screen):
                 groups.append(Group("__sep__", "", []))
             # Each provider group has three items: Open page, Add key, Hide/Show
             # (0.50.0 api-keys-provider-hide-toggle).
+            prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+            if prov is not None and getattr(prov, "auth", "key") == "login":
+                # Plan A Task 4: a sign-in provider signs in instead of saving keys. The
+                # Install item appears only while the binary is missing and runs nothing —
+                # its info box shows the brew command (the steps text carries it too).
+                import os
+                import agy_client
+                items = [Item(f"login:{slug}", f"Sign in with Google ({prov.login_cmd[0]} login)")]
+                if agy_client.agy_bin(dict(os.environ)) is None:
+                    items.append(Item(f"install:{slug}",
+                                      "Install Antigravity CLI (brew install --cask antigravity-cli)"))
+                groups.append(Group(slug, label, items))
+                continue
             groups.append(Group(
                 slug,
                 label,
@@ -3924,6 +4073,12 @@ class APIKeysScreen(Screen):
         elif sel.startswith("delete:"):
             # T3: the app opens the double-confirmed delete question for this provider
             return Nav(f"tool:keys:delete:{sel[7:]}", self.owner)
+        elif sel.startswith("login:"):
+            # Plan A Task 4: hand the terminal to the sign-in command via the app (D1: the
+            # app's run_child is the one suspend path; tests stub it, never the real login)
+            return Nav(f"tool:keys:login:{sel[6:]}", self.owner)
+        elif sel.startswith("install:"):
+            return None   # info-box only: the steps carry the brew command; runs nothing
         elif sel.startswith("more:"):
             # Toggle more providers visibility
             self._show_all_providers = not getattr(self, '_show_all_providers', False)

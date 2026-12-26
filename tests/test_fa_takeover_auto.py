@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -234,6 +235,47 @@ def test_resumed_session_gets_a_new_successor_on_a_new_wall(tmp_path, monkeypatc
     assert ft.main(["auto", second.takeover_id]) == 3  # the new episode is claimed once
 
 
+def test_a_claim_whose_package_never_recorded_a_launch_is_retired_once_the_session_resumed(tmp_path, monkeypatch):
+    """2026-12-24 (waypoint fa-takeover-stale-episode-claim): 748a88f9's claim was held by a package
+    that was claimed but never wrote launch.json (SUPERSEDED). _resumed_since had no launch time and
+    refused for ever, so every later wall's auto-launch said "already launched … one successor per
+    budget-wall episode" (hook.log 00:35Z and 13:15Z). The claim's own mtime is the episode start."""
+    first, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    monkeypatch.setattr(ft, "STARTUP_GRACE_S", 0)
+    assert ft.main(["auto", first.takeover_id]) == 0
+    (root / first.takeover_id / "launch.json").unlink()          # the planted stale claim
+    (root / first.takeover_id / "SUPERSEDED").write_text("")
+    old = time.time() - 3600                                       # claimed an hour ago, never launched
+    os.utime(root / ".launched" / "sess-bw", (old, old))
+    second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
+    assert ft.main(["auto", second.takeover_id]) == 0
+    assert (root / ".launched" / "sess-bw").read_text().strip() == second.takeover_id
+
+
+def test_a_never_launched_claim_still_refuses_while_the_session_only_retried(tmp_path, monkeypatch):
+    first, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    monkeypatch.setattr(ft, "STARTUP_GRACE_S", 0)
+    assert ft.main(["auto", first.takeover_id]) == 0
+    (root / first.takeover_id / "launch.json").unlink()
+    second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=False))
+    assert ft.main(["auto", second.takeover_id]) == 3          # same episode: still one successor
+
+
+def test_a_fresh_claim_without_launch_record_is_an_inflight_launch_and_still_refuses(tmp_path, monkeypatch):
+    first, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    monkeypatch.setattr(ft, "STARTUP_GRACE_S", 0)
+    assert ft.main(["auto", first.takeover_id]) == 0
+    (root / first.takeover_id / "launch.json").unlink()            # claimed seconds ago, no record yet
+    second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
+    assert ft.main(["auto", second.takeover_id]) == 3
+
+
 def test_retry_into_the_wall_is_not_a_new_episode(tmp_path, monkeypatch):
     first, _root = make_package(tmp_path)
     sink = tmp_path / "sink.jsonl"
@@ -353,6 +395,42 @@ def test_auto_notice_line_through_hook(tmp_path, monkeypatch):
     # not be told to WAIT by its own handoff)
     handoff = (pkg_dir / "handoff.md").read_text()
     assert "continue autonomously" in handoff and "then wait" not in handoff
+
+
+def test_a_wall_without_keyswitch_installed_gets_the_same_free_successor(tmp_path, monkeypatch):
+    """S1 (user 12-24: free-agents must work the same WITHOUT the private key-rotation helper): no FA_KEYSWITCH_BIN,
+    no keyswitch on PATH or in ~/.local/bin. The wall still launches the free successor with the same notice, and
+    nothing it launches names keyswitch."""
+    bwc = _load("budget_wall_capture", REPO / "bin" / "budget-wall-capture.py")
+    import io
+    import shutil as _sh
+    sink = tmp_path / "sink.jsonl"
+    pl = {"hook_event_name": "StopFailure", "session_id": "sess-nk",
+          "transcript_path": str(FIX / "budget_wall.jsonl"),
+          "last_assistant_message": "API Error: 422 Budget has been exceeded! Key=Test-Key",
+          "cwd": "/tmp"}
+    env = _hook_env(tmp_path, sink)
+    del env["FA_KEYSWITCH_BIN"]
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("FA_TAKEOVER_KEYSWITCH", raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert _sh.which("joyia-keyswitch") is None and not (tmp_path / ".local" / "bin" / "joyia-keyswitch").exists()
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(pl)))
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    assert bwc.main([]) == 0
+    (line,) = json.loads(out.getvalue())["systemMessage"].splitlines()
+    (pkg_dir,) = list((tmp_path / "takeovers").glob("tk-*"))
+    route = fa_capture.resolve_takeover_route(None).alias
+    assert line == (bwc.NOTICE_PREFIX
+                    + f"successor launched ({route}) for session sess-nk. "
+                      f"Verify: fa-takeover verify {pkg_dir.name}")
+    windows = [r for r in window_records(sink) if r.get("kind") == "window"]
+    assert len(windows) == 1
+    blob = json.dumps(windows).replace(str(tmp_path), "<tmp>")  # the tmp dir is named after this test
+    at = blob.find("keyswitch")
+    assert at < 0, blob[max(0, at - 120):at + 60]
 
 
 # --- D9: the first prompt leads with the source topic ------------------------------
@@ -762,6 +840,67 @@ def test_late_successor_upgrades_not_started_record(tmp_path, monkeypatch):
     lj = json.loads((root / pkg.takeover_id / "launch.json").read_text())
     assert lj["verify"] == "DELIVERED+READ"
     assert lj["outcome"] != "NOT_STARTED"
+    events = _journal(root, pkg)
+    assert ft.fa_lineage.driver(events) == _launched_succ(events, pkg)  # driver again
+
+
+def _journal(root, pkg):
+    manifest = json.loads((root / pkg.takeover_id / "manifest.json").read_text())
+    return ft.fa_lineage.read(root, ft._lineage_of(root, manifest))
+
+
+def _launched_succ(events, pkg):
+    return next(e["successor"] for e in events
+                if e.get("kind") == "launch" and e.get("tk") == pkg.takeover_id)
+
+
+def test_not_started_launch_is_retracted_in_the_journal(tmp_path, monkeypatch):
+    """Ghost successors (2026-12-17, fb1c6b01/d57c9c70): verify proved NOT_STARTED, but the journal
+    still named the never-started session as driver, so later hooks superseded it and delivered
+    deltas into a dead inbox. NOT_STARTED must reach the journal."""
+    pkg, root = make_package(tmp_path)
+    sink = tmp_path / "sink.jsonl"
+    auto_env(tmp_path, monkeypatch, sink)
+    manifest = json.loads((root / pkg.takeover_id / "manifest.json").read_text())
+    source = ft.source_sid_of(manifest)  # production: budget-wall-capture journals the wall first
+    ft.fa_lineage.append(root, ft._lineage_of(root, manifest), {"kind": "wall", "sid": source})
+    assert ft.main(["auto", pkg.takeover_id]) == 0
+    ghost = _launched_succ(_journal(root, pkg), pkg)
+    assert ft.fa_lineage.driver(_journal(root, pkg)) == ghost
+    assert ft.main(["verify", pkg.takeover_id, "--timeout", "2"]) == 5
+    assert ft.main(["verify", pkg.takeover_id, "--timeout", "2"]) == 5  # re-run: idempotent
+    events = _journal(root, pkg)
+    failed = [e for e in events if e.get("kind") == "launch_failed"]
+    assert [(e["successor"], e["tk"]) for e in failed] == [(ghost, pkg.takeover_id)]
+    assert ft.fa_lineage.driver(events) == source  # back to the walled source, not None
+
+
+def _synthetic(tmp_path, *events):
+    root = tmp_path / "takeovers"
+    for ev in events:
+        ft.fa_lineage.append(root, "A", ev)
+    return root, {"lineage_root": "A"}
+
+
+def test_late_start_reasserts_its_launch(tmp_path):
+    root, manifest = _synthetic(tmp_path, {"kind": "wall", "sid": "A"},
+                                {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+                                {"kind": "launch_failed", "tk": "tk-1", "successor": "S1"})
+    ft._journal_launch_outcome(root, manifest, "tk-1", started=True)
+    assert ft.fa_lineage.driver(ft.fa_lineage.read(root, "A")) == "S1"
+
+
+def test_late_start_never_reasserts_over_a_newer_launch(tmp_path):
+    """GLM review F2: tk-1 failed, auto launched S2 (tk-2); S1 turning up late must not steal the
+    driver from S2 — that would be split-brain with the OLDER session driving."""
+    root, manifest = _synthetic(tmp_path, {"kind": "wall", "sid": "A"},
+                                {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+                                {"kind": "launch_failed", "tk": "tk-1", "successor": "S1"},
+                                {"kind": "launch", "tk": "tk-2", "successor": "S2"})
+    ft._journal_launch_outcome(root, manifest, "tk-1", started=True)
+    events = ft.fa_lineage.read(root, "A")
+    assert len(events) == 4  # nothing appended
+    assert ft.fa_lineage.driver(events) == "S2"
 
 
 def test_successful_start_keeps_claim(tmp_path, monkeypatch):
@@ -869,7 +1008,7 @@ def _race_new_episode(tmp_path, monkeypatch, n=4):
     monkeypatch.setattr(ft, "STARTUP_GRACE_S", 0)
     assert ft.main(["auto", first.takeover_id]) == 0          # the old episode holds the claim
     second, _ = make_package(tmp_path, transcript=_rewalled_transcript(tmp_path, resumed=True))
-    monkeypatch.setattr(ft, "_resumed_since", lambda *_a: True)
+    monkeypatch.setattr(ft, "_resumed_since", lambda *_a, **_k: True)
     real_holder = ft._claim_holder
     local, order = threading.local(), itertools.count()
 
@@ -1076,6 +1215,9 @@ def test_arm_command_survives_window_quoting(tmp_path, monkeypatch):
     monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
     monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
     monkeypatch.delenv("SPAWN_HC_BIN", raising=False)
+    # keep the command INLINE: over 700 bytes the kit moves it to a spawn-cmd trampoline file, and the
+    # length grows with tmp_path + checkout path (a long worktree name under xdist crossed it, 2026-12-25)
+    monkeypatch.setenv("SPAWN_LONG_CMD_BYTES", "100000")
     # this test is about the TERMINAL route's AppleScript quoting; rtc 1.19.0 prefers Herdr whenever it
     # answers, and the machine running the test may have it: model "installed but not answering"
     hcdir = tmp_path / "hcdown"

@@ -50,8 +50,12 @@ def test_short_revival_notice_forbids_message_standdown(tmp_path):
     jlaunch(root, SRC, "tk-1", SUCC)
     _session_file(tmp_path, os.getpid())
     text = notice(run_as(tmp_path, SRC))                        # same key: short revival
-    assert "Do NOT tell the successor to stand down by message" in text
+    # 0.93.0: the prohibition became a mechanism — the successor is ARMED via its inbox and the
+    # notice names the tracked verbs instead of prohibiting the message route
+    assert "armed against off-journal stand-down orders" in text
+    assert "Do NOT tell the successor" not in text
     assert f"fa-takeover takeback {SRC[:8]}" in text
+    assert _inbox(tmp_path)                                     # the arming note was delivered
 
 
 def test_takeback_delivers_inbox_standdown(tmp_path, monkeypatch):
@@ -119,6 +123,58 @@ def test_verify_source_recovered_after_wall_is_active(tmp_path, monkeypatch):
                                     "content": [{"type": "text", "text": "back at it"}]}}) + "\n"
     _project_transcript(tmp_path, "budget_wall.jsonl").write_text(
         (FIX / "budget_wall.jsonl").read_text() + reply)
+    assert fl.verify_source(SRC).startswith("SOURCE-ACTIVE")
+
+
+def _journal_recovered(tmp_path, monkeypatch, ts, sid=SRC):
+    root = tmp_path / "takeovers"
+    monkeypatch.setenv("FA_TAKEOVER_DIR", str(root))
+    fl.append(root, SRC, {"kind": "wall", "sid": SRC, "ts": "2026-11-19T03:00:01Z"})
+    fl.append(root, SRC, {"kind": "recovered", "sid": sid, "why": "reset", "ts": ts})
+
+
+# AGAIN (2026-12-19, d4cd2655): the journal held recovered{why: reset} AFTER the wall while the
+# source was mid-turn with no finished reply yet — verify-source read only the transcript tail and
+# printed SOURCE-WALLED, so two hooks gave opposite driver verdicts in one turn.
+def test_verify_source_journal_recovery_after_wall_is_active(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _project_transcript(tmp_path, "budget_wall.jsonl")  # wall at 03:00:01, no reply after it
+    _journal_recovered(tmp_path, monkeypatch, "2026-11-19T03:10:00Z")
+    out = fl.verify_source(SRC[:8])  # the notice carries only the 8-char prefix
+    assert out.startswith("SOURCE-ACTIVE"), out
+    assert "journal" in out
+
+
+def test_verify_source_journal_recovery_before_wall_stays_walled(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _project_transcript(tmp_path, "budget_wall.jsonl")
+    _journal_recovered(tmp_path, monkeypatch, "2026-11-19T02:50:00Z")  # an OLDER episode
+    assert fl.verify_source(SRC).startswith("SOURCE-WALLED")
+
+
+def test_verify_source_journal_recovery_of_another_sid_stays_walled(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _project_transcript(tmp_path, "budget_wall.jsonl")
+    _journal_recovered(tmp_path, monkeypatch, "2026-11-19T03:10:00Z", sid=SUCC)
+    assert fl.verify_source(SRC).startswith("SOURCE-WALLED")
+
+
+def test_verify_source_journal_prefix_twin_does_not_vouch(tmp_path, monkeypatch):
+    """GLM review F4: a DIFFERENT session sharing the 8-char prefix recovering must not make the
+    walled source look active — the journal is matched on the full id."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _project_transcript(tmp_path, "budget_wall.jsonl")
+    twin = SRC[:8] + "-0000-4000-8000-000000000000"
+    assert twin != SRC
+    _journal_recovered(tmp_path, monkeypatch, "2026-11-19T03:10:00Z", sid=twin)
+    assert fl.verify_source(SRC[:8]).startswith("SOURCE-WALLED")
+
+
+def test_verify_source_journal_same_second_recovery_is_active(tmp_path, monkeypatch):
+    """GLM review F5: journal ts has 1 s resolution; a recovery in the wall's own second counts."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _project_transcript(tmp_path, "budget_wall.jsonl")  # wall at 03:00:01.000Z
+    _journal_recovered(tmp_path, monkeypatch, "2026-11-19T03:00:01Z")
     assert fl.verify_source(SRC).startswith("SOURCE-ACTIVE")
 
 
