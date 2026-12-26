@@ -5,6 +5,19 @@
 ### Fixed
 - **A vision fallback that cannot decode a screenshot is now taught to go without images.** nemotron-3.5-super-vl answered `400 image_url does not contain a decodable image` on every turn of a session whose history held a screenshot. The proxy's image-refusal learner (0.62.1) did not know that wording, so it never stripped the image. While GLM's shared cooldown was active, such a session fell past fallback-1 to a step-5 that hangs about 15 minutes and then 504s, and Claude Code retried forever. Two GLM sessions (a5, 55) wedged for 14+ hours this way, while text-only sessions on the same proxies were quietly served by fallback-1. That wording now counts as an image refusal: the model's BadRequest retry and every later turn go out with images replaced by a note. A running proxy loaded its hooks at start, so restart it to pick this up.
 
+## [0.105.5] — 2026-12-26 — rate_limiter.py 429s: who drew the recent upstream 429s
+
+### Added
+- **`rate_limiter.py 429s [-n N] [--json]`: who drew the recent upstream 429s, and on which code.** Reads `<state>.429.jsonl` and prints each event's backoff step n, pause and gap to the previous event. A `BURST` flag marks 429s within 2 s of the one before: requests that were already in flight when the cooldown armed. Each event also names the proxy that drew it: the owner pid mapped to its listening port in `LA_REMOTE_RUNDIR` (default `$TMPDIR/local-agents-remote`) and the plugin version in that port's log head (`gone` when the process no longer listens). This replaces a hand-run forensics recipe. It shows at a glance whether a cooldown escalates on pre-fix proxies (a mixed fleet, which needs a relaunch) or on in-flight bursts. Read-only; `lsof` is optional (without it every owner reads `gone`).
+
+## [0.105.4] — 2026-12-26 — a revival delta is capped even when a peer title has parentheses
+
+### Fixed
+
+- A delta for a walled source is now capped even when a peer's session title contains
+  parentheses. The title broke the record-boundary split, so truncation found no boundaries and
+  delivered the whole delta. Parentheses in peer names are now shown as square brackets.
+
 ## [0.105.3] — 2026-12-26 — a live successor gets the messages that reach its walled source
 
 ### Fixed — a live successor now gets the messages that reach its walled source

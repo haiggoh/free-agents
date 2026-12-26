@@ -421,7 +421,9 @@ def delta_entries(tail) -> list:
         if rec.get("type") == "user" and isinstance(origin, dict) and origin.get("kind") == "peer":
             text = origin.get("body") or fa_transcript.message_text(rec)
             if isinstance(text, str) and text.strip():
-                out.append((ln, f"peer {origin.get('name') or origin.get('from') or '?'}", text))
+                # parens in a session title would break truncate_delta's "(peer <name>, line N)" split
+                name = str(origin.get("name") or origin.get("from") or "?")
+                out.append((ln, "peer " + name.replace("(", "[").replace(")", "]"), text))
     return sorted(out, key=lambda e: e[0])
 
 

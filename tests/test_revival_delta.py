@@ -137,3 +137,21 @@ def test_truncate_delta_keeps_whole_records_and_the_head():
     for i in range(1, 40):                           # a kept record is never cut in half
         assert (f"para-one-{i}" in out) == (f"para-two-{i}" in out), i
     assert fl.truncate_delta("", 2000) == ""
+
+
+def test_truncation_still_works_when_a_peer_name_has_parentheses(tmp_path):
+    """A live peer name like "Finish 55's plan (Tasks 6–9)" put a ')' inside the record marker,
+    so truncate_delta found no record boundaries and delivered the whole delta untruncated."""
+    tr = tmp_path / "src.jsonl"
+    recs = [_wall(_iso(DT_SHORT))]
+    for i in range(30):
+        r = _user(_xmsg(f"MSG-{i} " + "y" * 3000))
+        r["origin"]["name"] = "Finish 55's plan (Tasks 6–9)"
+        recs.append(r)
+    tr.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    md, _t = fl.build_delta({"source": {"session_id": SRC, "transcript_path": str(tr),
+                                        "line_count": 1}})
+    out = fl.truncate_delta(md, 2000)
+    assert "older records omitted" in out
+    assert "MSG-29" in out and "MSG-0 " not in out          # newest kept, oldest dropped
+    assert len(out) < len(md) // 3
