@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.10] — 2026-12-26 — midstream recovery carries the clock: re-derive the remaining budget first
 
 ### Fixed
 - midstream-nudge: the auto-resume reason now states when the stream died and what time it is
