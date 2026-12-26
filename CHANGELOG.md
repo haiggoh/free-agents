@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+### Added — API keys: overwrite, keep an additional key, or delete, for every provider
+
+- **Adding a key when one is already saved now asks what to do** instead of refusing with
+  "key already saved". Choose to overwrite the saved key, to keep it and save the new one as an
+  additional key, or to cancel. Overwrite asks a second time and warns that it is not
+  reversible. This deliberately relaxes the old refusal: a stale key can now be replaced.
+- **Each provider with a saved key gets a "Delete saved key" row.** Deleting asks twice in the
+  dimmed confirm dialog. When additional keys exist, each file is a checkbox, and unticking
+  every file deletes nothing. On both final confirms, Enter answers Cancel.
+- **Only files the wizard owns can be listed or deleted.** A file the wizard did not create
+  (for example `kilo-legacy-api-key`) is never offered for deletion, and a protected file
+  offers only Cancel.
+- **The Gemini row's infobox now says you can use the API key, the Google sign-in on the
+  Antigravity row, or both**, since each has its own separate quota.
+- **Kilo: a `!` on the row when only a legacy (pre-PAT) key is saved.** Kilo now needs a PAT,
+  so a legacy-only setup is flagged instead of looking ready.
+
 ## [0.105.11] — 2026-12-26 — neutral classifier opt-in name, and the vendor guard runs in the gate
 
 ### Changed
