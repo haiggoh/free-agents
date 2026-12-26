@@ -109,10 +109,41 @@ class LoginRowPilot(PilotCase):
                     await h.goto_row("item", "login:agy")
                     await h.press("enter")
                     await pilot.pause(0.4)
-            child.assert_called_once_with(("agy", "login"))
+            # the agy the status row resolved (conftest's AGY_BIN stub), never a bare PATH agy
+            import os
+            child.assert_called_once_with((os.environ["AGY_BIN"], "login"))
             # the status was re-read after the sign-in child returned
             self.assertIn(f"{EC.EMOJI_OK_STR} Ready (93% of the weekly quota left)",
                           self._rows(h))
+        self.run_picker(s)
+
+    def test_sign_in_runs_the_resolved_agy_and_rereads_the_live_status(self):
+        """M2 review F1 + F2: Sign in runs the agy that AGY_BIN resolves (not a bare PATH
+        `agy`), and the status after it is read LIVE, not from the 120/600 s cache that the
+        pre-login render wrote. Real usage_cached + the fixture stub; only run_child is mocked."""
+        import os
+        import tempfile
+        stub = str(ROOT / "tests" / "fixtures" / "agy-stub.sh")
+        td = tempfile.mkdtemp(prefix="fa-m2-")
+        env = {"AGY_BIN": stub, "AGY_STUB_LOG": os.path.join(td, "log"),
+               "FA_STATE_DIR": os.path.join(td, "state"), "AGY_STUB_USAGE": "not_eligible"}
+
+        async def s(app, pilot, h):
+            with mock.patch.dict(os.environ, env):
+                await self._open_keys(h)
+                await h.open_group("agy")
+                self.assertIn("Not eligible", self._rows(h))
+
+                def login(argv, *a, **k):
+                    os.environ["AGY_STUB_USAGE"] = "ready"   # the sign-in fixed the account
+                with mock.patch.object(app, "run_child", side_effect=login) as child:
+                    await h.goto_row("item", "login:agy")
+                    await h.press("enter")
+                    await pilot.pause(0.4)
+                child.assert_called_once()
+                self.assertEqual(tuple(child.call_args.args[0]), (stub, "login"))
+                self.assertIn(f"{EC.EMOJI_OK_STR} Ready (98% of the weekly quota left)",
+                              self._rows(h))
         self.run_picker(s)
 
     def test_login_row_has_no_add_key_item(self):

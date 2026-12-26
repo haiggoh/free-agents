@@ -109,5 +109,17 @@ class ParseEnvelope(unittest.TestCase):
             ac.parse_envelope("boom https://accounts.google.com/y?plt=S3")
 
 
+
+class SuccessRedaction(unittest.TestCase):
+    def test_success_response_never_keeps_a_signin_url(self):
+        """M1 review R1 (Global Constraint: strip it from EVERY message we keep): a SUCCESS
+        answer that carries a sign-in URL (a verify prompt, an echo) is redacted too."""
+        env = json.dumps({"status": "SUCCESS",
+                          "response": "verify: https://accounts.google.com/v3/signin?plt=SECRET9 ok"})
+        out = ac.parse_envelope(env)
+        self.assertNotIn("accounts.google.com", out)
+        self.assertNotIn("SECRET9", out)
+        self.assertIn("ok", out)
+
 if __name__ == "__main__":
     unittest.main()
