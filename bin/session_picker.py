@@ -3732,7 +3732,7 @@ class Picker(PointerShapeMixin, App):
                 f"{name}: overwrite {target}?",
                 f"This is NOT reversible: the current {target} content is replaced by the "
                 "newly pasted key. The wizard path (save_new) never replaces.",
-                [("confirm", "Overwrite now"), ("cancel", "Cancel")])
+                [("cancel", "Cancel (Esc)"), ("confirm", "Overwrite now")])  # Enter = safe
             self.push_screen(second,
                              lambda a2, s=slug, t=target, k=key, n=name:
                              self._on_overwrite_confirm(s, t, k, n, a2))
@@ -3816,11 +3816,11 @@ class Picker(PointerShapeMixin, App):
             f"Delete the saved key for {prov.name}? This is not reversible.",
             detail, [("delete", "Delete"), ("cancel", "Cancel")],
             items=items, ticked=primaries)
-        self.push_screen(panel, lambda ans, s=slug, n=prov.name:
-                         self._on_delete_choice(s, n, ans))
+        self.push_screen(panel, lambda ans, s=slug, n=prov.name, single=not items:
+                         self._on_delete_choice(s, n, ans, single))
         return
 
-    def _on_delete_choice(self, slug, name, ans):
+    def _on_delete_choice(self, slug, name, ans, single=False):
         """First confirm: Delete pushes the SECOND confirm (same idiom as T2); Escape/cancel
         changes nothing."""
         self.query_one("#rows", OptionList).focus()
@@ -3828,13 +3828,13 @@ class Picker(PointerShapeMixin, App):
             self.state_warnings.append(f"{name}: kept the saved key")
             self.render_model()
             return
-        selected = ans[1] or []
-        # A no-items panel (single primary) dismissed without ticks: delete the primary.
         api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
         try:
             with self._keys_module().Store(api_keys_dir) as store:
                 prov = next(p for p in self._keys_module().PROVIDERS if p.slug == slug)
-                selected = [n for n in (ans[1] or prov.files)
+                # Only a no-checkbox panel (one primary) means "the primary"; with checkboxes,
+                # an empty tick list means nothing.
+                selected = [n for n in (prov.files if single else (ans[1] or []))
                             if store.state(n) in ("saved", "empty (kept)")]
         except Exception as exc:
             self.state_warnings.append(f"Could not inspect {slug} keys: {exc}")
@@ -3848,7 +3848,7 @@ class Picker(PointerShapeMixin, App):
             f"Delete {', '.join(selected)}? This is NOT reversible.",
             "The file is removed from the credential directory. The wizard can create a "
             "new key later, but the deleted value is gone.",
-            [("confirm", "Delete now"), ("cancel", "Cancel")])
+            [("cancel", "Cancel (Esc)"), ("confirm", "Delete now")])  # Enter = safe
         self.push_screen(panel, lambda a2, s=slug, n=name, sel=selected:
                          self._on_delete_confirm(s, n, sel, a2))
 

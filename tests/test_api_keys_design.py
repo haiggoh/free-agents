@@ -167,7 +167,7 @@ class APIKeysDesignTests(unittest.TestCase):
         api_keys = m.APIKeysScreen(self.settings)
         kilo = next(g for g in api_keys.groups() if g.id == "kilo")
         self.assertIn("!", kilo.label, "legacy-only kilo must carry the keyless-boot ! flag")
-        self.assertNotIn("🗑 Delete saved key", "\n".join(i.id for i in kilo.items),
+        self.assertNotIn("Delete saved key", "\n".join(i.id for i in kilo.items),
                          "keyless-boot provider offers no delete row")
 
 
@@ -649,6 +649,7 @@ class TestAddKeyFlow(PilotCase):
             await h.wait_panel("key already saved")
             await h.press("enter")
             await h.wait_panel("reversible")
+            await h.press("down")                        # Cancel is first (Enter = safe)
             await h.press("enter")                       # Overwrite now
             await h.wait_for(lambda: "Replaced kilo" in h.status(), "replaced warning")
             h.case.assertEqual((self.keys / "kilo").read_text().strip(), "new-pat")
@@ -843,11 +844,11 @@ class TestDeleteKeyFlow(PilotCase):
         """Expand the provider group, then activate its Delete saved key row."""
         await expand_group(app, h, name)              # expand if collapsed (no-op if open)
         await h.wait_for(
-            lambda: any("🗑 Delete saved key" in r for r in h.labels("rows")),
+            lambda: any("Delete saved key" in r for r in h.labels("rows")),
             "delete row appears",
             secs=15,
         )
-        await self._hl_enter(app, h, "🗑 Delete saved key")
+        await self._hl_enter(app, h, "Delete saved key")
 
     def test_delete_row_only_for_providers_with_a_saved_key(self):
         (self.keys / "kilo").write_text("pat\n")
@@ -859,9 +860,9 @@ class TestDeleteKeyFlow(PilotCase):
             # substring over the JOINED labels: rendered child rows carry a 4-space indent,
             # and `in` on a LIST is equality, not substring (the assertIn on the raw list
             # failed while the row was visibly present — measured 2026-12-23).
-            h.case.assertIn("🗑 Delete saved key", "\n".join(h.labels("rows")))
+            h.case.assertIn("Delete saved key", "\n".join(h.labels("rows")))
             await expand_group(app, h, "Groq")          # expand groq (no delete row)
-            h.case.assertNotIn("🗑 Delete saved key", "\n".join(h.labels("rows")))
+            h.case.assertNotIn("Delete saved key", "\n".join(h.labels("rows")))
 
         self.run_picker(scenario, start="api_keys")
 
@@ -889,9 +890,49 @@ class TestDeleteKeyFlow(PilotCase):
             await h.wait_panel("reversible")
             await h.press("enter")
             await h.wait_panel("reversible")
+            await h.press("down")                        # Cancel is first (Enter = safe)
             await h.press("enter")                       # Delete now (second confirm)
             await h.wait_for(lambda: "kilo" not in self._snapshot(), "primary deleted")
-            h.case.assertNotIn("🗑 Delete saved key", "\n".join(h.labels("rows")))  # row gone on re-render
+            h.case.assertNotIn("Delete saved key", "\n".join(h.labels("rows")))  # row gone on re-render
+
+        self.run_picker(scenario, start="api_keys")
+
+    def test_double_enter_by_reflex_deletes_nothing(self):
+        # The irreversible second confirm answers Enter with its SAFE choice (house rule at
+        # bin/session_picker.py "The FIRST choice is what Enter answers"), so Enter twice by
+        # reflex never deletes.
+        (self.keys / "kilo").write_text("pat\n")
+        (self.keys / "kilo").chmod(0o600)
+        before = self._snapshot()
+
+        async def scenario(app, pilot, h):
+            await self._settle_kilo_row(app, h)
+            await self._activate_delete(app, pilot, h, "kilo", "Kilo")
+            await h.wait_panel("reversible")
+            await h.press("enter")                        # Delete (first panel)
+            await h.wait_panel("NOT reversible")          # second confirm
+            await h.press("enter")                        # reflex Enter: must be Cancel
+            await h.wait_for(lambda: "kept the saved key" in h.status(), "kept warning")
+            h.case.assertEqual(self._snapshot(), before)
+
+        self.run_picker(scenario, start="api_keys")
+
+    def test_unticking_every_file_deletes_nothing(self):
+        (self.keys / "kilo").write_text("pat\n")
+        (self.keys / "kilo").chmod(0o600)
+        self._managed_secondary("kilo", "work")
+        before = self._snapshot()
+
+        async def scenario(app, pilot, h):
+            await self._settle_kilo_row(app, h)
+            await self._activate_delete(app, pilot, h, "kilo", "Kilo")
+            await h.wait_panel("reversible")
+            await h.press("tab")                          # to the tick list (kilo ticked first)
+            await h.press("space")                        # untick kilo: nothing is ticked now
+            await h.press("tab")                          # back to the choices
+            await h.press("enter")                        # Delete
+            await h.wait_for(lambda: "nothing ticked" in h.status(), "nothing-ticked warning")
+            h.case.assertEqual(self._snapshot(), before)
 
         self.run_picker(scenario, start="api_keys")
 
@@ -907,6 +948,7 @@ class TestDeleteKeyFlow(PilotCase):
             h.case.assertIn("kilo-work", h.panel_text())  # listed as a checkbox item
             await h.press("enter")                        # Delete (primary ticked, secondary not)
             await h.wait_panel("reversible")
+            await h.press("down")                         # Cancel is first (Enter = safe)
             await h.press("enter")                        # confirm
             await h.wait_for(lambda: "kilo" not in self._snapshot(), "primary gone")
             h.case.assertIn("kilo-work", self._snapshot())  # the unticked secondary survived
@@ -925,6 +967,7 @@ class TestDeleteKeyFlow(PilotCase):
             await h.press("tab")                          # back to the choice list
             await h.press("enter")                        # Delete
             await h.wait_panel("reversible")
+            await h.press("down")                         # Cancel is first (Enter = safe)
             await h.press("enter")                        # confirm
             await h.wait_for(lambda: "kilo-work" not in self._snapshot(), "secondary gone")
 
@@ -937,7 +980,7 @@ class TestDeleteKeyFlow(PilotCase):
         async def scenario(app, pilot, h):
             await self._settle_kilo_row(app, h)
             await expand_group(app, h, "Kilo")          # expand kilo (no delete row for protected)
-            h.case.assertNotIn("🗑 Delete saved key", "\n".join(h.labels("rows")))
+            h.case.assertNotIn("Delete saved key", "\n".join(h.labels("rows")))
 
         self.run_picker(scenario, start="api_keys")
 

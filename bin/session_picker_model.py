@@ -4035,7 +4035,7 @@ class APIKeysScreen(Screen):
                 [
                     Item(f"open:{slug}", f"Open {name} signup page"),
                     Item(f"add:{slug}", f"Add {name} key"),
-                    *([Item(f"delete:{slug}", "🗑 Delete saved key")]
+                    *([Item(f"delete:{slug}", f"{ec.gap(ec.EMOJI_REMOVE_STR)}Delete saved key")]
                       if provider_deletable_files(slug) else []),
                     Item(*self._hide_item(slug)),
                 ]
