@@ -52,17 +52,21 @@ def _window(entry: Mapping[str, Any]) -> Optional[int]:
     return None
 
 
-def load_routes(catalog: Mapping[str, Any]) -> list[Route]:
+def load_routes(catalog: Mapping[str, Any], limits: Optional[Mapping[str, Any]] = None) -> list[Route]:
     """Build the route table from a dispatch-preferences-shaped mapping.
 
     Paid routes (the Default entry's claude-* names) are always present; their windows
-    come from catalog["paid_windows"] when given, else None.
+    come from catalog["paid_windows"] when given, else None. A free route's window comes from
+    its catalog entry, else from `limits` (provider-limits.json "models", keyed
+    "<provider>:<model>", field "context"); still unknown = None, and admission fails closed.
+    Catalog entries marked "paid" are never free routes.
     """
+    limits = limits or {}
     excluded = {e.get("id") for e in catalog.get("exclusions", []) if isinstance(e, Mapping)}
     routes: list[Route] = []
     seen: dict[str, str] = {}
     for entry in catalog.get("order", []):
-        if not isinstance(entry, Mapping) or entry.get("kind") != "remote":
+        if not isinstance(entry, Mapping) or entry.get("kind") != "remote" or entry.get("paid"):
             continue
         alias = str(entry.get("id") or entry.get("model") or "")
         if not alias or alias in excluded:
@@ -85,7 +89,7 @@ def load_routes(catalog: Mapping[str, Any]) -> list[Route]:
                 label=str(entry.get("display") or alias),
                 kind="free",
                 upstream=upstream,
-                window=_window(entry),
+                window=_window(entry) or _window({"window": (limits.get(f"{provider}:{model}") or {}).get("context")}),
             )
         )
     paid_windows = catalog.get("paid_windows") or {}

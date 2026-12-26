@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed — the broker's free routes now get through its own admission check
+
+- **Every free request through the broker was refused with "no known context window".** The broker
+  only looked for a window in the dispatch catalog, which has none, so it failed closed on every free
+  route. It now also takes the window from `config/provider-limits.json` (the same model facts the
+  rest of free-agents uses). A route whose window is still unknown keeps failing closed, as before.
+- **A catalog entry marked paid is no longer offered as a free route.** One paid model appeared in
+  the broker's free list with "(paid)" in its label.
+
 ## [0.105.13] — 2026-12-26 — Broker Desktop entry: route names Desktop accepts
 
 ### Fixed — the broker's Desktop entry no longer gets rejected as "not an Anthropic model"

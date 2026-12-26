@@ -128,3 +128,30 @@ def test_unknown_window_is_none_not_zero():
     # excluded ids and non-remote entries are not free routes
     assert fa_broker_routes.route_name("nvidia-nemotron-3-ultra") not in by_name
     assert fa_broker_routes.route_name("qwen38") not in by_name
+
+def test_window_falls_back_to_provider_limits_by_provider_and_model():
+    catalog = {"order": [{"id": "groq-x", "kind": "remote", "provider": "groq", "model": "openai/gpt-oss-120b"}]}
+    limits = {"groq:openai/gpt-oss-120b": {"context": 131072}}
+    by_name = {r.name: r for r in fa_broker_routes.load_routes(catalog, limits)}
+    assert by_name[fa_broker_routes.route_name("groq-x")].window == 131072
+    # the catalog's own window still wins, and an unknown model stays None (admission fails closed)
+    catalog["order"].append({"id": "own", "kind": "remote", "provider": "groq", "model": "openai/gpt-oss-120b", "context_window": 8000})
+    catalog["order"].append({"id": "unknown", "kind": "remote", "provider": "groq", "model": "nope"})
+    by_name = {r.name: r for r in fa_broker_routes.load_routes(catalog, limits)}
+    assert by_name[fa_broker_routes.route_name("own")].window == 8000
+    assert by_name[fa_broker_routes.route_name("unknown")].window is None
+
+
+def test_a_paid_catalog_entry_is_never_a_free_route():
+    catalog = {"order": [{"id": "meta-x", "kind": "remote", "provider": "meta", "model": "m", "paid": True}]}
+    assert fa_broker_routes.route_name("meta-x") not in {r.name for r in fa_broker_routes.load_routes(catalog)}
+
+
+def test_the_live_start_path_gives_real_routes_a_window():
+    import json
+
+    root = MODULE_PATH.parent.parent
+    catalog = json.loads((root / "config" / "dispatch-preferences.json").read_text())
+    limits = json.loads((root / "config" / "provider-limits.json").read_text())["models"]
+    free = [r for r in fa_broker_routes.load_routes(catalog, limits) if r.kind == "free"]
+    assert sum(1 for r in free if r.window) >= 3, [(r.label, r.window) for r in free]

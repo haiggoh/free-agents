@@ -590,6 +590,17 @@ def _load_catalog(flag) -> dict:
         raise ConfigError(f"catalog {path}: cannot read it as JSON ({exc.__class__.__name__})") from exc
 
 
+def _provider_limits() -> Mapping:
+    """models table of config/provider-limits.json: the free routes' context windows ({} = none known, admission fails closed)."""
+    path = BIN.parent / "config" / "provider-limits.json"
+    try:
+        models = json.loads(path.read_text(encoding="utf-8")).get("models", {})
+    except (OSError, ValueError, AttributeError) as exc:
+        print(f"fa_broker: {path.name} unreadable ({exc.__class__.__name__}); free routes get no window", file=sys.stderr)
+        return {}
+    return models if isinstance(models, Mapping) else {}
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     try:  # an explicit override that is set but invalid aborts loudly, before anything is touched
         ready_s = float(os.environ.get("FA_BROKER_READY_S", "180"))
@@ -643,7 +654,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     except RuntimeError as exc:  # includes ConfigError
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
-    routes = load_routes(catalog)
+    routes = load_routes(catalog, _provider_limits())
     warnings = _prepare_local_routes(catalog, routes)
     cfg = _write_config(state, routes)
     free_routes = [r for r in routes if r.kind == "free"]
