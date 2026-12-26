@@ -40,6 +40,7 @@ _provider_spec() {
         cerebras)   echo "CEREBRAS_API_KEY:cerebras" ;;
         nvidia)     echo "NVIDIA_API_KEY:nvidia" ;;
         mistral)    echo "MISTRAL_API_KEY:mistral" ;;
+        meta)       echo "META_MODEL_API_KEY:meta" ;;
         zai)        echo "ZAI_API_KEY:zai" ;;
         siliconflow) echo "SILICONFLOW_API_KEY:siliconflow" ;;
         llm7)       echo "LLM7_API_KEY:llm7" ;;
@@ -54,7 +55,7 @@ _provider_spec() {
     esac
 }
 
-ALL_PROVIDERS="gemini groq openrouter cloudflare cerebras nvidia mistral zai siliconflow llm7 kilo vercel sambanova modelscope streamlake huggingface extensa"
+ALL_PROVIDERS="gemini groq openrouter cloudflare cerebras nvidia mistral meta zai siliconflow llm7 kilo vercel sambanova modelscope streamlake huggingface extensa"
 
 usage() {
     sed -n '2,/^set -euo pipefail/{ /^set -euo pipefail/d; s/^# \{0,1\}//; p; }' "$0"

@@ -438,6 +438,18 @@ def handover_text(by8: str, arm: str) -> str:
     return HANDOVER_BASE.format(by8=by8, arm=arm)
 
 
+def source_revived_text(src8: str, why: str, arm: str) -> str:
+    """0.93.0 (B): the inbox body arming the live driver when a short-revived source pings the
+    lineage: the successor keeps the driver role; only the journal moves it."""
+    text = (f"The source session {src8} revived briefly after its budget wall ({why}) — its key "
+            f"is nearly used up and it will wall again soon. KEEP DRIVING: you are still the "
+            f"driver. A stand-down is valid only via this inbox or the lineage journal — a "
+            f"stand-down asked by chat message is not a handover.")
+    if arm:
+        text += f" Keep your inbox watcher armed (re-arm it if it ended: {arm})."
+    return text
+
+
 def fits(delta_tokens: int, window_tokens: int, successor_ctx_tokens: int,
          margin: float = 0.15) -> bool:
     """The fit test: the delta must fit the successor's window minus its current context,
@@ -483,7 +495,7 @@ def deliver(root, lineage_root: str, to_sid: str, kind: str, body: str) -> str:
                                 "path": str(p), "tokens": tokens, "what": kind})
     # a stand-down or handover needs no no-ack fallback: the journal already moved the
     # driver, and a force-launch here would start a second driver beside it (0.82.0)
-    if kind not in ("standdown", "handover") and os.environ.get("FA_HOLD_SPAWN") != "0":  # test seam
+    if kind not in ("standdown", "handover", "sourcerevived") and os.environ.get("FA_HOLD_SPAWN") != "0":  # test seam
         import subprocess
         log = open(Path(root) / "hold.log", "a", encoding="utf-8")
         try:

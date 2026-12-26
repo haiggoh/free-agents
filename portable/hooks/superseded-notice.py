@@ -114,8 +114,9 @@ def notice_for(payload, root: Path, sessions_dir: Path, now: datetime):
             f"takeover {tk} launched a successor {_age(lj.get('launched_at'), now)} "
             f"({_successor_status(succ, sessions_dir)}). Before acting, check what the successor "
             f"already did — {root / tk / 'handoff.md'} and the repo's git log — and coordinate "
-            f"with it (SendMessage if it is alive) so the two sessions do not drive the same work. "
-            f"Shown once per successor.")
+            f"with it by any channel; the driver role changes only through the lineage journal "
+            f"(fa-takeover takeback / fa-takeover handover) — a stand-down asked by chat "
+            f"message is not a handover. Shown once per successor.")
     return text, tk
 
 
@@ -318,11 +319,17 @@ def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime,
         parts = []
         drv = fa_lineage.driver(events)
         if drv and drv != sid and fa_lineage.live_name(drv, sessions_dir):
+            # 0.93.0 poka-yoke (B): arm the driver through the tracked inbox instead of
+            # prohibiting the untracked message route.
+            try:
+                fa_lineage.deliver(root, lineage, drv, "sourcerevived",
+                                   fa_lineage.source_revived_text(
+                                       sid[:8], "short_revival", fa_lineage.arm_command(drv)))
+            except Exception:
+                pass  # fail-open: the journal already classified; the prose still fires
             parts.append(f"⚠️ free-agents: this session ({sid[:8]}) hit a budget wall and was "
-                         f"SUPERSEDED — its successor {drv[:8]} is alive and driving. Do NOT tell "
-                         f"the successor to stand down by message — the lineage journal cannot "
-                         f"see that, and a later wall can leave nobody driving. Check what it "
-                         f"already did; to take the work back, run: "
+                         f"SUPERSEDED — its successor {drv[:8]} is driving; it has been armed "
+                         f"against off-journal stand-down orders. To take the work back, run: "
                          f"fa-takeover takeback {sid[:8]}")
         if _open_holds(events):
             parts.append(NEARLY_USED_UP)
