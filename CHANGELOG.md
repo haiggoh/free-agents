@@ -6,10 +6,17 @@
 
 - **Every free request through the broker was refused with "no known context window".** The broker
   only looked for a window in the dispatch catalog, which has none, so it failed closed on every free
-  route. It now also takes the window from `config/provider-limits.json` (the same model facts the
-  rest of free-agents uses). A route whose window is still unknown keeps failing closed, as before.
-- **A catalog entry marked paid is no longer offered as a free route.** One paid model appeared in
-  the broker's free list with "(paid)" in its label.
+  route. It now also takes the window from the shared model facts (`config/provider-limits.json`,
+  via `bin/provider_limits.py`), so 6 of the 8 free routes work.
+- **A free route whose window is still unknown is no longer offered in the Desktop entry.** It would
+  refuse every request, so showing it in the picker was a trap. Today that is Gemini 3.8 Flash and
+  the Extensa Qwen4 box. A request that names one directly still fails closed with
+  "route … has no known context window; refusing to admit". They come back on their own once their
+  model facts gain a window.
+- **A paid catalog entry is no longer offered as a free route.** Meta Muse Ember was listed among the
+  broker's free models with "(paid)" in its label; it is gone from the broker's free list.
+- `fa-broker start` and `render-entry` now honour `FA_PROVIDER_LIMITS`. Set but invalid, it aborts
+  with exit 2 and names the variable, like the rest of free-agents.
 
 ## [0.105.13] — 2026-12-26 — Broker Desktop entry: route names Desktop accepts
 

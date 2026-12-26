@@ -21,7 +21,7 @@ from typing import Any, Mapping
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fa_broker_routes import DEFAULT_PAID_NAMES, Route, load_routes  # noqa: E402
+from fa_broker_routes import DEFAULT_PAID_NAMES, Route, load_routes, provider_limits  # noqa: E402
 
 # Non-credential, non-URL keys carried over from Default verbatim. Anything else
 # (authentication, inferenceCredentialHelper*, inferenceCredentialKind,
@@ -59,7 +59,8 @@ def render_entry(
     entry["inferenceCredentialKind"] = cred_kind
     entry["inferenceGatewayApiKey"] = broker_key
     paid = [dict(m) for m in default_entry.get("inferenceModels", []) if m.get("name") in DEFAULT_PAID_NAMES]
-    free = [{"name": r.name, "labelOverride": r.label} for r in routes if r.kind == "free"]
+    # a free route with no known window refuses every request (admission fails closed): never offer it
+    free = [{"name": r.name, "labelOverride": r.label} for r in routes if r.kind == "free" and r.window]
     entry["inferenceModels"] = paid + free
     return entry
 
@@ -88,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
         if key_path.stat().st_mode & 0o077:
             raise ValueError(f"key file {key_path} must be mode 600")
         broker_key = key_path.read_text(encoding="utf-8").strip()
-        entry = render_entry(default_entry, load_routes(catalog), args.base_url, broker_key, args.cred_kind)
+        entry = render_entry(default_entry, load_routes(catalog, provider_limits()), args.base_url, broker_key, args.cred_kind)
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"fa_broker_entry: {exc}", file=sys.stderr)
         return 2

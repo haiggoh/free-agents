@@ -13,6 +13,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
+import sys
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Optional
 
@@ -96,6 +98,21 @@ def load_routes(catalog: Mapping[str, Any], limits: Optional[Mapping[str, Any]] 
     for name in DEFAULT_PAID_NAMES:
         routes.append(Route(name=name, label=name, kind="paid", upstream=name, window=paid_windows.get(name)))
     return routes
+
+
+def provider_limits() -> Mapping[str, Any]:
+    """{"<provider>:<model>": {"context": int|None}} from bin/provider_limits.py (FA_PROVIDER_LIMITS honoured:
+    set-but-invalid raises its LimitsError, a ValueError). Unknown models are absent: admission fails closed."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import provider_limits as pl  # noqa: E402
+
+    lim = pl.load()
+    out: dict[str, Any] = {}
+    for key in lim.models:
+        pid, _, mid = key.partition(":")
+        facts = lim.model(pid, mid)
+        out[key] = {"context": facts.context if facts else None}
+    return out
 
 
 def main() -> int:

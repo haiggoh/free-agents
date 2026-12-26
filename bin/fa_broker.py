@@ -81,7 +81,7 @@ from fa_broker_binding import Binder  # noqa: E402
 import fa_broker_paid as fbp  # noqa: E402
 import fa_tls  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
-from fa_broker_routes import Route, load_routes, route_name  # noqa: E402
+from fa_broker_routes import Route, load_routes, provider_limits, route_name  # noqa: E402
 from fa_broker_security import check_inbound  # noqa: E402
 
 FORBIDDEN_MIN = int(os.environ.get("FA_BROKER_PORT_MIN", "4141"))
@@ -590,17 +590,6 @@ def _load_catalog(flag) -> dict:
         raise ConfigError(f"catalog {path}: cannot read it as JSON ({exc.__class__.__name__})") from exc
 
 
-def _provider_limits() -> Mapping:
-    """models table of config/provider-limits.json: the free routes' context windows ({} = none known, admission fails closed)."""
-    path = BIN.parent / "config" / "provider-limits.json"
-    try:
-        models = json.loads(path.read_text(encoding="utf-8")).get("models", {})
-    except (OSError, ValueError, AttributeError) as exc:
-        print(f"fa_broker: {path.name} unreadable ({exc.__class__.__name__}); free routes get no window", file=sys.stderr)
-        return {}
-    return models if isinstance(models, Mapping) else {}
-
-
 def cmd_start(args: argparse.Namespace) -> int:
     try:  # an explicit override that is set but invalid aborts loudly, before anything is touched
         ready_s = float(os.environ.get("FA_BROKER_READY_S", "180"))
@@ -649,12 +638,13 @@ def cmd_start(args: argparse.Namespace) -> int:
         keyswitch_bin = _keyswitch_bin()
         paid_base = paid_gateway_url(default_entry)
         catalog = _load_catalog(args.catalog)
+        limits = provider_limits()
         state = ensure_state_dir()
         key_file, broker_key = load_or_create_key(state)
-    except RuntimeError as exc:  # includes ConfigError
+    except (RuntimeError, ValueError) as exc:  # ConfigError; LimitsError (a set-but-invalid FA_PROVIDER_LIMITS)
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
-    routes = load_routes(catalog, _provider_limits())
+    routes = load_routes(catalog, limits)
     warnings = _prepare_local_routes(catalog, routes)
     cfg = _write_config(state, routes)
     free_routes = [r for r in routes if r.kind == "free"]
