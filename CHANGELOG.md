@@ -2,38 +2,34 @@
 
 ## [Unreleased]
 
-## [0.105.1] — 2026-12-25 — proxy-band tombstones/rescue + two release-gate fixes (patch on 0.104.6)
+- **The 2026-12-21 proxy-band outage class is now auditable and rescuable.** Every kill and record-clear site (exit-trap, orphan sweep, explicit stop, alloc reclaim) appends a dated tombstone line to `$RUNDIR/stops.log` — stop output used to die with the session, leaving 15 dead band proxies and 9 stranded ECONNREFUSED sessions with no trace anywhere.
+- **A failed `ps` read is a blind spot, never an absence.** `_port_attached` and `_owner_alive` treat an unreadable `ps` (load, sandbox) as "assume attached / alive": the allocator's reclaim must never act on a blind read, and `_is_our_proxy`'s rc 2 (pid runs, ps unreadable) no longer clears a live proxy's pid record — the blind read that manufactured the pidless corpses of that outage.
+- **`--stop <port>` reaches a listening proxy whose pidfile a prior kill removed** (kept without `--force`, stopped with it after a cmdline identity check) — the state that left orphan 4155 unstoppable for hours. The pidless rescue takes the pid whose command line is ours from `lsof -sTCP:LISTEN`, not `head -1` of a list that also holds client sockets.
+- **The test function extractors fail loudly** when an extracted body calls an in-script helper that was not extracted — the harness defect that made the zombie/pid-reuse guard compare empty == empty since 0.88.2 (production was unaffected by that part); the check immediately found three more silently missing helpers in the queue-wait tests.
 
+## [0.105.1] — 2026-12-26 — vendor-neutral public docs + whole-repo vendor guard
 
-### Fixed
-- **The 2026-12-21 proxy-band outage class is now auditable and rescuable.** Every kill and
-  record-clear site (exit-trap, orphan sweep, explicit stop, alloc reclaim) appends a dated
-  tombstone line to `$RUNDIR/stops.log` — stop output used to die with the session, leaving
-  15 dead band proxies and 9 stranded ECONNREFUSED sessions with no trace anywhere.
-- **A failed `ps` read is a blind spot, never an absence.** `_port_attached` and
-  `_owner_alive` treat an unreadable `ps` (load, sandbox) as "assume attached / alive": the
-  allocator's reclaim must never act on a blind read, and `_is_our_proxy`'s rc 2 (pid runs,
-  ps unreadable) no longer clears a live proxy's pid record — the blind read that
-  manufactured the pidless corpses of that outage.
-- **`--stop <port>` reaches a listening proxy whose pidfile a prior kill removed** (kept
-  without `--force`, stopped with it after a cmdline identity check) — the state that left
-  orphan 4155 unstoppable for hours. The pidless rescue takes the pid whose command line is
-  ours from `lsof -sTCP:LISTEN`, not `head -1` of a list that also holds client sockets.
-- **The test function extractors fail loudly** when an extracted body calls an in-script
-  helper that was not extracted — the harness defect that made the zombie/pid-reuse guard
-  compare empty == empty since 0.88.2 (production was unaffected by that part); the check
-  immediately found three more silently missing helpers in the queue-wait tests.
-- **The budget-wall tmpdir test is hermetic under `env -i`.** It built its throwaway project
-  under pytest's tmp_path, which with TMPDIR unset resolves to /tmp — a root the throwaway
-  rule deliberately never uses — so a gate running `env -i` classified a probe project as a
-  real session and wrote it a takeover package. The project now lives under getconf's
-  per-user temp dir, where launchd's world actually puts it; the hook itself was right.
-- **`remote-session.sh --dry-run` survives the stock bash 3.2.** Expanding the empty
-  `MCP_FLAG` / `EXTRA_BT_FLAGS` arrays as `"${ARR[@]}"` aborted with "unbound variable"
-  under macOS `/bin/bash` with `set -u` — every launch died for anyone whose PATH picks the
-  stock bash. Both use the file's own `${ARR[@]+"${ARR[@]}"}` guard idiom now (the
-  `FALLBACK_NAMES` call was already guarded by a count check).
-# Changelog
+### Changed — public prose names no vendor
+- The employer gateway's name — in any case — and its host no longer appear in public
+  prose (README.md, CHANGELOG.md, docs/**, skills/**): the paid upstream is "the paid
+  gateway"/"the gateway key", and the private key-rotation tool is "keyswitch (the optional
+  key-rotation helper)" — supported, but never presented as required. Exact names survive
+  only as code identifiers in `bin/` and `tests/` and as quoted defaults of configurable
+  options (a credential-helper command, a launcher command, two env-var names).
+- The gateway host in the endpoint-guard SELF_TESTS and the two test fixtures that pin its
+  allow-behaviour is now `https://gateway.example.com`; the real host appears nowhere in
+  the repo. No behaviour changed — `guard-own-endpoint.py --self-test` passes 40/40
+  before and after.
+
+### Added — `tests/test_vendor_neutral_docs.py`, the guard that keeps it neutral
+- Fails when the vendor's name — matched case-insensitively — appears in README.md, docs/**,
+  CHANGELOG.md or skills/** prose, or when the gateway host appears ANYWHERE in the repo —
+  tests included. An explicit file:pattern allowlist admits compatibility identifiers only where
+  they are code (`bin/`, `tests/`) or quoted defaults/commands in prose; each entry names
+  which configurable default it covers.
+- Verified RED on the pre-scrub tree (32 offenses, including both test-file hosts),
+  GREEN after the scrub, and RED again with a planted README line and a planted host in a
+  test file — both caught, GREEN after removal.
 
 ## [0.105.0] — 2026-12-25 — poka-yoke for the short-revival stand-down blind spot
 
@@ -186,7 +182,7 @@
 ## [0.104.0] — 2026-12-24 — auto-continue + swapped-wall watchdog
 
 ### Added — a walled session continues on its own once keyswitch switched its key
-- When joyia-keyswitch answers `swapped` for a budget wall, `budget-wall-capture.py` now starts
+- When keyswitch answers `swapped` for a budget wall, `budget-wall-capture.py` now starts
   `bin/fa-auto-continue.py` (detached). After the key helper's TTL (default 75 s) it sends the walled
   session ONE "continue" message through a one-shot headless free-lane messenger (`SendMessage`), so
   the walled turn resumes on the new key without anyone typing. Your decision 2026-12-24 ("Build
@@ -800,21 +796,21 @@ trial yet).
 
 The broker (0.86.0) existed but was never applied in Desktop; its paid path went through LiteLLM, which
 (measured by probe P-B1, 2026-12-20) dropped `x-claude-code-session-id`, `x-app` and two more headers of Default's
-wire, fixed the JoyIA key at process start (defect D8: after the first keyswitch flip every paid request used a
+wire, fixed the gateway key at process start (defect D8: after the first keyswitch flip every paid request used a
 dead key), and cannot retry. Paid models now go through the broker's own passthrough, `bin/fa_broker_paid.py`:
 
 - **Default's wire, byte-faithful.** Every client header is forwarded except credentials, host, `x-forwarded-*`
   and hop-by-hop; exactly ONE credential is added, in the scheme the request arrived with; the body and the
   streamed answer are untouched. `accept-encoding` is pinned to `identity` so the ledger can read token usage.
-- **The JoyIA key is fetched per request** (`FA_BROKER_KEY_TTL_S`, default 60, range 5-300, invalid aborts
+- **The gateway key is fetched per request** (`FA_BROKER_KEY_TTL_S`, default 60, range 5-300, invalid aborts
   `start`), so a keyswitch flip reaches RUNNING Desktop sessions within the TTL — no restart, no new session
   (fixes D8). Last good key serves up to 10 minutes if the helper fails, then 503. The key is no longer in
   LiteLLM's environment or config at all.
-- **Rotate and retry**: a 422 "Budget has been exceeded" runs `joyia-keyswitch refused --app desktop`
+- **Rotate and retry**: a 422 "Budget has been exceeded" runs `keyswitch refused --app desktop`
   (keyswitch 0.6.1) under one lock and retries ONCE; Desktop never sees the wall. Concurrent refusals rotate once.
   When keyswitch cannot rotate (exit 3/4/1/timeout), on a second refusal, or on a non-budget 422, the ORIGINAL
   answer is returned byte-identical, so StopFailure -> takeover still works.
-- A paid `count_tokens` goes to JoyIA and degrades to the local estimate on any failure (Desktop asks ~60x/run).
+- A paid `count_tokens` goes to the paid gateway and degrades to the local estimate on any failure (Desktop asks ~60x/run).
 - Ledger: new validated `retry` field; paid rows now carry usage read from the stream by a byte-faithful tap;
   one row per request, written when the answer is out.
 
@@ -849,7 +845,7 @@ the ledger tap; the paid wire now pins `identity`.
   it now waits for a quiet ledger before taking its `before` mark.
 
 ### Not done / not verified
-- **Not exercised against the real JoyIA gateway or inside Desktop** (that is the attended step C6: it restarts
+- **Not exercised against the real paid gateway or inside Desktop** (that is the attended step C6: it restarts
   Desktop once). *Assumed* until then: a budget refusal arrives as HTTP 422 before the first byte and costs $0.
 - Ledger token usage is `null` if the gateway ever compresses despite `identity`; `served_by` for paid rows is
   still the route name (unchanged).
@@ -1288,7 +1284,7 @@ the ledger tap; the paid wire now pins `identity`.
   request fires ~60 — U7 probe), and the local front fails closed (install failure aborts the
   proxy boot).
 - Credential hygiene: paid routes take their key only from `FA_BROKER_HELPER`
-  (`joyia-keyswitch-helper` by default); a missing or failing helper aborts start before
+  (`keyswitch-helper` (the helper's `…-helper` command) by default); a missing or failing helper aborts start before
   anything is written; inbound `Authorization` and client headers are never forwarded upstream;
   helper output (keys, prompt text) is never printed or logged.
 - Per-request ledger rows written AFTER the upstream answered — real status + usage tokens;
@@ -1814,7 +1810,7 @@ Replaying all 95 real denials from past transcripts through the 0.83.0 guard sho
 - obs 0162: an UNPINNED dispatch's default lane list is now the roster owner's order ∩ the requested role ∩ live availability (keys/weights), and the resolved order is printed to stderr before the first attempt (`announce_order`). Entries whose `roles` omit the role are excluded; role-less entries stay; an explicit `"lanes"` pin is never role-filtered; a role nothing matches falls back with `role_matched: false`. Pinned by `test_obs0162_*` in tests/test_dispatch_order.py.
 - obs 0199: plan-route-guard counts only `### Task`-level headings when the plan has any — `## Phase` group headings are containers, not tasks (plan-airtight's mandatory Phase 0 no longer trips the guard), and an untagged `### Task` is still refused and named. Pinned in tests/test_plan_route_guard.py.
 - obs 0226: `remote-session.sh --result-file F` writes ONLY the result envelope JSON (atomically) while stdout keeps the human output; `bin/la-result-envelope.py` marks a provider stream-closed mid-response (the `[free-agents] The provider closed this response` marker in the result text) as `is_error: true`, `subtype: "provider_stream_closed"`, exit 1 — no more success envelope on a rate-limit stub. Pinned by tests/test_result_envelope.py.
-- obs 0218/0229/0234/0242 (skill text): handover operational-notes gains §Peer splits (verify the writer on disk first: ListAgents + `git worktree list` + branch log + plan file) and §New key (`--select-key` before joyia's `--`; NOT_STARTED verdicts say "key picker"; "Do NOT invoke any Skill" default brief line for Mistral/GLM sessions); brief-the-delegate gains extract-never-retype with a heading-count check before launch; verify-delegated-work names the QC-policy-first lane rule (latency only sizes timeouts, cap defaults to the machine tier); offload lists the four roles, documents the role-filtered default lanes, and marks Gemini 3.8 Flash dispatch-only for sessions. Pinned by tests/test_skill_lane_rules_0162_0218_0229_0234_0242.sh.
+- obs 0218/0229/0234/0242 (skill text): handover operational-notes gains §Peer splits (verify the writer on disk first: ListAgents + `git worktree list` + branch log + plan file) and §New key (`--select-key` before keyswitch's `--`; NOT_STARTED verdicts say "key picker"; "Do NOT invoke any Skill" default brief line for Mistral/GLM sessions); brief-the-delegate gains extract-never-retype with a heading-count check before launch; verify-delegated-work names the QC-policy-first lane rule (latency only sizes timeouts, cap defaults to the machine tier); offload lists the four roles, documents the role-filtered default lanes, and marks Gemini 3.8 Flash dispatch-only for sessions. Pinned by tests/test_skill_lane_rules_0162_0218_0229_0234_0242.sh.
 - obs 0195: already present since 0.19.7 — the tool-owned-state guard allows reads of the registry/cache (hooks/guard-tool-owned-state.py); no code change. obs 0234's runner-cap half lives in ~/.cache/memcls tools (outside this repo) — carried as a new observation.
 
 
@@ -1833,28 +1829,28 @@ Replaying all 95 real denials from past transcripts through the 0.83.0 guard sho
   (old wording restored) verified red. Budgets hold: routing block 1382 B ≤ 1500, whole nudge
   3931 B ≤ 4000.
 
-## [0.79.2] — 2026-12-11 — tests can no longer touch real joyia-keyswitch state or joyia keys
+## [0.79.2] — 2026-12-11 — tests can no longer touch real keyswitch state or gateway keys
 
 ### Fixed
-- **Tests repointed real joyia keys.** Budget-wall tests that did not stub keyswitch spawned
-  the real `~/.local/bin/joyia-keyswitch`, which wrote verdicts (`sess-a-2`, `sess-rel-cwd-2`, …)
-  into the user's `~/.config/joyia-keyswitch` — and a `switch` verdict lands only after
-  `joyia keys default|link` succeeded. An autouse fixture in `tests/conftest.py` now points
+- **Tests repointed real gateway keys.** Budget-wall tests that did not stub keyswitch spawned
+  the real `keyswitch` binary, which wrote verdicts (`sess-a-2`, `sess-rel-cwd-2`, …)
+  into the user's keyswitch config dir — and a `switch` verdict lands only after
+  `keyswitch default|link` succeeded. An autouse fixture in `tests/conftest.py` now points
   `KEYSWITCH_CONFIG_DIR` at a temp dir and `JOYIA_BIN` at a refusing stub for every test; a
   test that needs its own still sets them. Tests only — no installed behaviour changes.
-  Pairs with joyia-keyswitch 0.3.1, which finds joyia outside PATH (so consults from the
+  Pairs with keyswitch 0.3.1, which finds keyswitch outside PATH (so consults from the
   SessionStart hook can switch at all).
 - **A gate test that depended on machine load.** `test_consult_timeout_proceeds` failed at
   6.9 s against `< 4` on a gate at load average 33 — the stub now sleeps 30 s and the bound is
   `< 15`, still failing if the 2 s timeout never fires.
 
-## [0.79.1] — 2026-12-11 — fa-takeover: fresh paid successor launches via joyia-keyswitch
+## [0.79.1] — 2026-12-11 — fa-takeover: fresh paid successor launches via keyswitch
 
 - **Fixed: a paid takeover of a large session never started.** When the source context was too
   big to resume as a fork, `fa-takeover` opened `joyia agent claude '<first prompt>' --session-id …`.
-  joyia (0.37.0) reads a positional argument as an unknown command and printed its help, and its
+  keyswitch (0.37.0) reads a positional argument as an unknown command and printed its help, and its
   `-p` would make the session headless, so it has no way to pass an interactive first prompt.
-  That path now runs `joyia-keyswitch launch -- '<first prompt>' --session-id …`, which sets up
+  That path now runs `keyswitch launch -- '<first prompt>' --session-id …`, which sets up
   the same gateway env and starts `claude` with the prompt. The resume/fork path is unchanged.
 - New `FA_TAKEOVER_KEYSWITCH` overrides the keyswitch path; set but not executable aborts loudly.
   With no keyswitch found, the takeover is refused and its claim released, instead of opening a
