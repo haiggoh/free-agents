@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.12] — 2026-12-26 — API keys: overwrite, keep an additional key, or delete
 
 ### Added — API keys: overwrite, keep an additional key, or delete, for every provider
 
