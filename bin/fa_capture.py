@@ -827,7 +827,7 @@ def session_project_branch(records, cwd):
     stamp = {ln: _record_time(rec) for ln, rec in records}
     newest = max((t for t in stamp.values() if t), default=None)
     for tu in reversed(fa_transcript._tool_uses(records)):
-        fp = tu.file_path
+        fp = os.path.expanduser(tu.file_path or "")  # sessions write ~/ paths (house rule)
         if tu.name not in fa_transcript.FILE_TOOLS or not fp:
             continue
         when = stamp.get(tu.line)
