@@ -513,6 +513,16 @@ def test_project_follows_the_last_touched_file(tmp_path):
     assert (src["project"], src["branch"]) == ("repo-a", "br-a")
 
 
+def test_project_from_a_tilde_file_path(tmp_path, monkeypatch):
+    """2026-12-26: sessions write ~/ paths (house rule), and os.path.isabs('~/x') is False, so
+    the relative-path guard skipped every recent edit and only old absolute paths could win."""
+    _repo(tmp_path, "tilde-repo", "br-t")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    recs = [_user(), _edit("~/tilde-repo/src.py", "2026-11-19T02:00:00.000Z", "t1"), _wall()]
+    src = _build(tmp_path, _tr(tmp_path, recs)).manifest["source"]
+    assert (src["project"], src["branch"]) == ("tilde-repo", "br-t")
+
+
 def test_package_name_keeps_tk_prefix_and_adds_slug(tmp_path):
     tr = _tr(tmp_path, [_user(),
                         {"type": "ai-title", "sessionId": "sess-t", "aiTitle": "Fix Parser Timeout! 2026"},

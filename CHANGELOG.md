@@ -27,6 +27,11 @@
   named only by wall/recovered (a fork) or a unique prefix to its lineage, says on stderr what it
   resolved to, and fails loudly — exit 1 when no journal names the id, 2 on an ambiguous prefix or
   an unsafe id (was a traceback).
+- **A takeover finds the project from `~/` file paths too.** Sessions write paths as `~/…`, and the
+  guard against relative paths counted those as relative, so every recent edit was skipped and only
+  old absolute-path edits could name the project. 55's completion session, which walled on 12-25,
+  was labelled with a worktree from its inherited context instead of the one it had edited hours
+  before. Paths are now expanded before the check.
 - Remaining (not in this change): the paid takeover route journals its launch with no verify at
   all (`verify: not_applicable`), so a paid ghost is still possible.
 
