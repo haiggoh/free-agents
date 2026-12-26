@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.105.1] — 2026-12-26 — vendor-neutral public docs + whole-repo vendor guard
+
+### Changed — public prose names no vendor
+- The employer gateway's name — in any case — and its host no longer appear in public
+  prose (README.md, CHANGELOG.md, docs/**, skills/**): the paid upstream is "the paid
+  gateway"/"the gateway key", and the private key-rotation tool is "keyswitch (the optional
+  key-rotation helper)" — supported, but never presented as required. Exact names survive
+  only as code identifiers in `bin/` and `tests/` and as quoted defaults of configurable
+  options (a credential-helper command, a launcher command, two env-var names).
+- The gateway host in the endpoint-guard SELF_TESTS and the two test fixtures that pin its
+  allow-behaviour is now `https://gateway.example.com`; the real host appears nowhere in
+  the repo. No behaviour changed — `guard-own-endpoint.py --self-test` passes 40/40
+  before and after.
+
+### Added — `tests/test_vendor_neutral_docs.py`, the guard that keeps it neutral
+- Fails when the vendor's name — matched case-insensitively — appears in README.md, docs/**,
+  CHANGELOG.md or skills/** prose, or when the gateway host appears ANYWHERE in the repo —
+  tests included. An explicit file:pattern allowlist admits compatibility identifiers only where
+  they are code (`bin/`, `tests/`) or quoted defaults/commands in prose; each entry names
+  which configurable default it covers.
+- Verified RED on the pre-scrub tree (32 offenses, including both test-file hosts),
+  GREEN after the scrub, and RED again with a planted README line and a planted host in a
+  test file — both caught, GREEN after removal.
+
 ## [0.105.0] — 2026-12-25 — poka-yoke for the short-revival stand-down blind spot
 
 ### Changed
