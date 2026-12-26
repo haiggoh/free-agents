@@ -523,6 +523,15 @@ def test_project_from_a_tilde_file_path(tmp_path, monkeypatch):
     assert (src["project"], src["branch"]) == ("tilde-repo", "br-t")
 
 
+def test_relative_file_path_never_names_the_project(tmp_path, monkeypatch):
+    """M3 F5: a relative path would resolve against the INVOKER's cwd, not the session's."""
+    _repo(tmp_path, "rel-repo", "br-r")
+    monkeypatch.chdir(tmp_path)  # the relative path WOULD resolve here
+    recs = [_user(), _edit("rel-repo/src.py", "2026-11-19T02:00:00.000Z", "t1"), _wall()]
+    src = _build(tmp_path, _tr(tmp_path, recs)).manifest["source"]
+    assert (src["project"], src["branch"]) == (tmp_path.name, None)
+
+
 def test_package_name_keeps_tk_prefix_and_adds_slug(tmp_path):
     tr = _tr(tmp_path, [_user(),
                         {"type": "ai-title", "sessionId": "sess-t", "aiTitle": "Fix Parser Timeout! 2026"},
