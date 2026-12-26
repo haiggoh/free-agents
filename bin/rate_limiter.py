@@ -1966,6 +1966,65 @@ def provider_headroom(provider: str, clock=time.time) -> float:
         return 1.0
 
 
+def _listen_pids(port: str) -> list[str]:
+    """PIDs listening on a local TCP port (lsof); [] when lsof is missing or finds none."""
+    import subprocess
+    try:
+        out = subprocess.run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
+                             capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return out.split()
+
+
+def recent_429s(log: Path | str, n: int, rundir: Path | str, listen=_listen_pids) -> list[dict]:
+    """The last `n` booked upstream 429s from <state>.429.jsonl, oldest first. Each row
+    carries the gap to the event before it, a burst flag (gap < 2 s: requests that were
+    already in flight when the cooldown armed), and the proxy that drew it: the owner pid
+    mapped to its listening port in `rundir` (proxy-<port>.yaml) and the plugin version
+    named in that port's log head ("gone" when the process no longer listens).
+    shortcut: reads the live log only, not the rotated .1; pass a bigger n before rotation."""
+    import re
+    try:
+        lines = Path(log).read_text(errors="replace").splitlines()
+    except OSError:
+        return []
+    events = []
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and "ts" in e:
+            events.append(e)
+    rundir = Path(rundir)
+    ports: dict[str, str] = {}
+    for y in sorted(rundir.glob("proxy-*.yaml")):
+        port = y.stem.split("-", 1)[1]
+        for pid in listen(port):
+            ports[str(pid)] = port
+    versions: dict[str, str] = {}
+    rows = []
+    start = max(0, len(events) - max(0, int(n)))
+    for i in range(start, len(events)):
+        e = events[i]
+        gap = round(float(e["ts"]) - float(events[i - 1]["ts"]), 3) if i else None
+        port = ports.get(str(e.get("owner", "")).removeprefix("pid-"), "gone")
+        if port != "gone" and port not in versions:
+            try:
+                head = (rundir / f"proxy-{port}.log").open(errors="replace").read(3000)
+            except OSError:
+                head = ""
+            m = re.search(r"free-agents/([0-9][0-9.]*[0-9])/", head)
+            versions[port] = m.group(1) if m else "?"
+        rows.append({"ts": e["ts"], "kind": e.get("kind", ""), "model": e.get("model", ""),
+                     "n": e.get("consecutive_429s"), "pause": e.get("pause"),
+                     "in_window": e.get("in_window"), "owner": e.get("owner", ""),
+                     "gap": gap, "burst": gap is not None and gap < 2.0,
+                     "port": port, "version": versions.get(port, "")})
+    return rows
+
+
 def _open_menu() -> int:
     """The interactive menu is the session picker's rate limiter screen (one UI, persisted)."""
     picker = Path(__file__).resolve().parent / "session-picker"
@@ -2012,6 +2071,10 @@ def main(argv: list[str]) -> int:
     lt.add_argument("--user-approved", action="store_true",
                     help="record that the user approved the flip (required in ask mode outside a TTY)")
     sub.add_parser("menu", help="open the session picker's rate limiter screen")
+    t4 = sub.add_parser("429s", help="recent upstream 429s: backoff step n, pause, gap, burst "
+                                     "flag, and which proxy (port + plugin version) drew each")
+    t4.add_argument("-n", type=int, default=30, help="how many recent events (default 30)")
+    t4.add_argument("--json", action="store_true", help="print JSON rows instead of a table")
     args = parser.parse_args(argv)
 
     if args.cmd == "menu" or (not argv and sys.stdin.isatty()):
@@ -2028,6 +2091,20 @@ def main(argv: list[str]) -> int:
         print("rate_limiter: no limiter configured for this connection — unthrottled",
               file=sys.stderr)
         return 1
+    if args.cmd == "429s":
+        rundir = os.environ.get("LA_REMOTE_RUNDIR") or os.path.join(
+            os.environ.get("TMPDIR") or "/tmp", "local-agents-remote")
+        rows = recent_429s(str(limiter.path) + ".429.jsonl", args.n, rundir)
+        if args.json:
+            print(json.dumps(rows))
+            return 0
+        for r in rows:
+            gap = "" if r["gap"] is None else f"+{r['gap']:.0f}s"
+            print(f"{time.strftime('%m-%d %H:%M:%S', time.localtime(r['ts']))} {gap:>7} "
+                  f"{r['kind'][:14]:<14} n={r['n']!s:<3} pause={float(r['pause'] or 0):5.0f}s "
+                  f"{'BURST ' if r['burst'] else ''}{r['model']} {r['owner']} "
+                  f"port={r['port']} {r['version']}".rstrip())
+        return 0
     if args.cmd == "status":
         print(json.dumps(limiter.status()))
         return 0
