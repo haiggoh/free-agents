@@ -944,3 +944,19 @@ class TestDeleteKeyFlow(PilotCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class GoogleKeyAndSignInTests(unittest.TestCase):
+    """Spec (2026-12-21): Google has browser sign-in now, not just an API key — an extra action
+    row, and the infobox says either or both can be used (separate quotas)."""
+
+    def test_no_second_row_asks_for_the_gemini_key(self):
+        # The AI Studio key is the gemini row's file; a second provider with the same key URL
+        # would store a duplicate key that nothing reads.
+        urls = [p.url for p in m.KEY_PROVIDERS if "aistudio.google.com" in p.url]
+        self.assertEqual(len(urls), 1, [p.slug for p in m.KEY_PROVIDERS if "aistudio" in p.url])
+
+    def test_gemini_infobox_offers_sign_in_or_key_or_both(self):
+        info = m.PROVIDER_INFOS["gemini"].lower()
+        self.assertIn("antigravity", info)
+        self.assertIn("both", info)
+        self.assertIn("quota", info)

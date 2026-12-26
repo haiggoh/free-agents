@@ -720,7 +720,9 @@ PROVIDER_INFOS = {
     "nvidia": NVIDIA_GROUP_NOTE,
     "gemini": ("Gemini's free tier is recommended for offload dispatch only: its free daily "
                "quota is too small to carry a full session — a session's first prompt alone "
-               "eats much of it. Every Gemini model's info box says the same."),
+               "eats much of it. Every Gemini model's info box says the same. You can also "
+               "sign in with your Google account on the Antigravity row below: use the API key, "
+               "the sign-in, or both, since each has its own separate quota."),
     "google": ("Google AI Studio free tier: recommended for offload dispatch only — the free "
                "daily quota is too small for full sessions."),
 }

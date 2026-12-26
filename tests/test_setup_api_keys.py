@@ -135,9 +135,7 @@ class SetupTests(unittest.TestCase):
     def test_selection_deduplicates_and_missing_excludes_optional_accounts(self):
         with setup.Store(self.keys) as store:
             store.save_new("groq", "fixture-value")
-            # index 7 is mistral after agy (Plan A) and Google (T4) were inserted at 2 and 3;
-            # dedup: number+name refer to the same provider -> one entry; index 9 is siliconflow.
-            self.assertEqual([p.slug for p in setup.select("7,mistral 9", store)], ["mistral", "siliconflow"])
+            self.assertEqual([p.slug for p in setup.select("6,mistral 8", store)], ["mistral", "siliconflow"])
             missing = [p.slug for p in setup.select("missing", store)]
             self.assertNotIn("groq", missing)
             self.assertNotIn("github", missing)

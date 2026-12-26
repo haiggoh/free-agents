@@ -60,8 +60,6 @@ EMOJI_LOADING_DONE="⌛️"    # loading animation frame 2
 
 # API-key provider emojis (picker API keys screen; slug-keyed, upper-cased)
 EMOJI_PROVIDER_GEMINI="🔍"
-# T4: Google AI Studio key provider emoji.
-EMOJI_PROVIDER_GOOGLE="✨"
 EMOJI_PROVIDER_AGY="🛸"     # Antigravity (Google sign-in) lane — the agy CLI, beside Gemini
 EMOJI_PROVIDER_META="🦙"    # Meta Model API (paid; Muse Ember). Wide single codepoint, not ♾️ (narrow + VS16)
 EMOJI_PROVIDER_GROQ="⚡"
