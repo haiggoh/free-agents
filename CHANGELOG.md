@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.3] — 2026-12-26 — a live successor gets the messages that reach its walled source
 
 ### Fixed — a live successor now gets the messages that reach its walled source
 - When a peer messaged a budget-walled session, its live successor got only a "keep driving" note, with nothing
