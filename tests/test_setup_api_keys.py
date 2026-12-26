@@ -448,13 +448,33 @@ class AgyLoginRowTests(unittest.TestCase):
         agy = next(p for p in setup.PROVIDERS if p.slug == "agy")
         with tempfile.TemporaryDirectory() as d:
             store = setup.Store(Path(d))
-            with patch("subprocess.run") as run, \
+            env = {k: v for k, v in os.environ.items() if k != "AGY_BIN"}   # the PATH default
+            with patch.dict(os.environ, env, clear=True), patch("subprocess.run") as run, \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 setup.wizard(store, [agy])
             run.assert_called_once()
             self.assertEqual(tuple(run.call_args.args[0]), ("agy", "login"))
             self.assertEqual(list(Path(d).iterdir()), [], "the login row saves no key files")
             self.assertIn("brew install --cask antigravity-cli", out.getvalue())
+
+
+    def test_wizard_login_uses_agy_bin_and_refuses_a_bad_one(self):
+        """M2 review F1: the wizard's sign-in runs the agy AGY_BIN names; a SET but missing
+        AGY_BIN is refused loudly (explicit overrides fail loudly), never PATH's agy."""
+        agy = next(p for p in setup.PROVIDERS if p.slug == "agy")
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / "my-agy"
+            fake.write_text("#!/bin/sh\nexit 0\n")
+            store = setup.Store(Path(d) / "keys")
+            with patch.dict(os.environ, {"AGY_BIN": str(fake)}), patch("subprocess.run") as run, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                setup.wizard(store, [agy])
+            self.assertEqual(tuple(run.call_args.args[0]), (str(fake), "login"))
+            with patch.dict(os.environ, {"AGY_BIN": str(Path(d) / "missing")}), \
+                    patch("subprocess.run") as run, contextlib.redirect_stdout(io.StringIO()) as out:
+                setup.wizard(store, [agy])
+            run.assert_not_called()
+            self.assertIn("AGY_BIN", out.getvalue())
 
 
 if __name__ == "__main__":

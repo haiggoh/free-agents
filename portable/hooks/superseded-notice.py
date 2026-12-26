@@ -296,7 +296,7 @@ def _own_key_hint(session_id=None, sessions_dir=None) -> str:
 
 
 def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime,
-                  transcript_path=None):
+                  transcript_path=None, prompt: str = ""):
     """0.75.0 Task 4 source side: classify THIS session's revival once per wall; return the
     notice text or None. Appends revived/recovered/cancelled to the journal, writes the
     .revival-classified marker."""
@@ -322,9 +322,14 @@ def classify_turn(root: Path, sid: str, sessions_dir: Path, now: datetime,
             # 0.93.0 poka-yoke (B): arm the driver through the tracked inbox instead of
             # prohibiting the untracked message route.
             try:
+                body = fa_lineage.source_revived_text(
+                    sid[:8], "short_revival", fa_lineage.arm_command(drv))
+                # 0.105.x: what revived the source (usually a peer message) travels WITH the
+                # note — a content-free "keep driving" left a successor idle for 4.5 h (12-26)
+                extra = fa_lineage.revival_delta(transcript_path, sid, wall.get("line") or 0,
+                                                 prompt)
                 fa_lineage.deliver(root, lineage, drv, "sourcerevived",
-                                   fa_lineage.source_revived_text(
-                                       sid[:8], "short_revival", fa_lineage.arm_command(drv)))
+                                   body + ("\n\n" + extra if extra else ""))
             except Exception:
                 pass  # fail-open: the journal already classified; the prose still fires
             parts.append(f"⚠️ free-agents: this session ({sid[:8]}) hit a budget wall and was "
@@ -449,7 +454,8 @@ def main(argv) -> int:
                 _emit("\n\n---\n\n".join(t for _d, t in drained))
                 return 0
             # 0.75.0 Task 4: the journal path wins for lineage members
-            text = classify_turn(root, sid, sessions, now, tp)
+            pr = payload.get("prompt") if isinstance(payload, dict) else ""
+            text = classify_turn(root, sid, sessions, now, tp, pr if isinstance(pr, str) else "")
             if text is None:
                 text = journal_standdown(root, sid, now, tp)
             if text is not None:

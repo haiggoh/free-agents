@@ -10,6 +10,97 @@
 
 - Mixed fleet: pre-fix proxies (0.98/0.99.x, identified in port-mapped live measurement) keep stampeding until relaunched; only 0.104.3+ probes once per expiry. Not a code defect — old proxies must restart onto the fixed code.
 
+## [0.105.8] — 2026-12-26 — proxy kills are auditable, a blind ps read never clears a live proxy
+
+- **The 2026-12-21 proxy-band outage class is now auditable and rescuable.** Every kill and record-clear site (exit-trap, orphan sweep, explicit stop, alloc reclaim) appends a dated tombstone line to `$RUNDIR/stops.log` — stop output used to die with the session, leaving 15 dead band proxies and 9 stranded ECONNREFUSED sessions with no trace anywhere.
+- **A failed `ps` read is a blind spot, never an absence.** `_port_attached` and `_owner_alive` treat an unreadable `ps` (load, sandbox) as "assume attached / alive": the allocator's reclaim must never act on a blind read, and `_is_our_proxy`'s rc 2 (pid runs, ps unreadable) no longer clears a live proxy's pid record — the blind read that manufactured the pidless corpses of that outage.
+- **`--stop <port>` reaches a listening proxy whose pidfile a prior kill removed** (kept without `--force`, stopped with it after a cmdline identity check) — the state that left orphan 4155 unstoppable for hours. The pidless rescue takes the pid whose command line is ours from `lsof -sTCP:LISTEN`, not `head -1` of a list that also holds client sockets.
+- **The test function extractors fail loudly** when an extracted body calls an in-script helper that was not extracted — the harness defect that made the zombie/pid-reuse guard compare empty == empty since 0.88.2 (production was unaffected by that part); the check immediately found three more silently missing helpers in the queue-wait tests.
+
+- **Test isolation:** `test_zero_content_rescue.py` set `LA_BROKEN_MODELS_FILE` at import, so it leaked into every later test on the same parallel worker, and two `test_remote_session.py` tests then failed in the full gate only. The variable is now set for that module alone.
+
+## [0.105.7] — 2026-12-26 — Plan A M1/M2 review fixes: agy sign-in resolves one binary, status read live
+
+### Fixed — Plan A M1/M2 milestone review, run after the v0.104.4 release
+
+- **Sign in to Antigravity runs the agy the status row checks.** The picker and the setup wizard used to run a bare `agy` from PATH while the status row honoured `AGY_BIN`. Both now resolve the same binary (`agy_client.login_argv`), and a set-but-missing `AGY_BIN` is refused instead of falling back to PATH.
+- **The status after a sign-in is read live.** The rebuilt API Keys screen used to re-read the cached usage answer that the pre-login render wrote, so the label stayed stale for up to 10 minutes. Signing in now drops that cache (`agy_client.forget_cached`).
+- A successful agy answer is now redacted too, so no Google sign-in URL is kept anywhere.
+- The agy availability check no longer raises `KeyError` on a usage state it does not know. It reports `agy unavailable (<state>)`.
+- The Meta Model API key row no longer says "its own weekly quota" (copied from agy). It is pay-as-you-go.
+- New tests pin the 10% weekly-quota floor, every availability reason string, and the `--model` argv handed to agy.
+
+## [0.105.6] — 2026-12-26 — a vision fallback that cannot decode a screenshot no longer wedges the session
+
+### Fixed
+- **A vision fallback that cannot decode a screenshot is now taught to go without images.** nemotron-3.5-super-vl answered `400 image_url does not contain a decodable image` on every turn of a session whose history held a screenshot. The proxy's image-refusal learner (0.62.1) did not know that wording, so it never stripped the image. While GLM's shared cooldown was active, such a session fell past fallback-1 to a step-5 that hangs about 15 minutes and then 504s, and Claude Code retried forever. Two GLM sessions (a5, 55) wedged for 14+ hours this way, while text-only sessions on the same proxies were quietly served by fallback-1. That wording now counts as an image refusal: the model's BadRequest retry and every later turn go out with images replaced by a note. A running proxy loaded its hooks at start, so restart it to pick this up.
+
+## [0.105.5] — 2026-12-26 — rate_limiter.py 429s: who drew the recent upstream 429s
+
+### Added
+- **`rate_limiter.py 429s [-n N] [--json]`: who drew the recent upstream 429s, and on which code.** Reads `<state>.429.jsonl` and prints each event's backoff step n, pause and gap to the previous event. A `BURST` flag marks 429s within 2 s of the one before: requests that were already in flight when the cooldown armed. Each event also names the proxy that drew it: the owner pid mapped to its listening port in `LA_REMOTE_RUNDIR` (default `$TMPDIR/local-agents-remote`) and the plugin version in that port's log head (`gone` when the process no longer listens). This replaces a hand-run forensics recipe. It shows at a glance whether a cooldown escalates on pre-fix proxies (a mixed fleet, which needs a relaunch) or on in-flight bursts. Read-only; `lsof` is optional (without it every owner reads `gone`).
+
+## [0.105.4] — 2026-12-26 — a revival delta is capped even when a peer title has parentheses
+
+### Fixed
+
+- A delta for a walled source is now capped even when a peer's session title contains
+  parentheses. The title broke the record-boundary split, so truncation found no boundaries and
+  delivered the whole delta. Parentheses in peer names are now shown as square brackets.
+
+## [0.105.3] — 2026-12-26 — a live successor gets the messages that reach its walled source
+
+### Fixed — a live successor now gets the messages that reach its walled source
+- When a peer messaged a budget-walled session, its live successor got only a "keep driving" note, with nothing
+  of what arrived. A coordinator successor sat idle for 4.5 hours while three peers' release receipts waited in
+  its source's transcript. The short-revival note now carries the records after the wall plus the message arriving
+  now, headed "Incoming messages reached the walled source — handle them."
+- Deltas now include cross-session peer messages. Their records are flagged as harness-written, so the transcript
+  renderer dropped every one of them, and even a delivered delta could never carry a peer's report.
+- The fit test now measures what the successor's model holds: message content after its last compaction. It used
+  to count the raw transcript file (3.2 MB read as 800k tokens), so every re-wall delta "did not fit".
+- A too-big delta that falls through to a launch which is then refused (one successor per wall, a hold, a busy
+  lock, a failed window) is delivered truncated to the live driver instead of nowhere. `superseded` is journalled
+  only together with an actual launch.
+
+### Added — released CHANGELOG sections are immutable in the test gate
+- `tests/test_changelog_released_immutable.py` compares every released `## [x.y.z]` section of the newest tag's
+  CHANGELOG with the working copy and fails on a missing or altered one. Twice in one night a clean-looking merge
+  silently deleted or moved shipped sections; one branch would have dropped three releases from the notes. A
+  deliberate edit of old notes names its versions in `FA_CHANGELOG_ALLOW_RELEASED_EDIT`; an unreleased name aborts.
+
+## [0.105.2] — 2026-12-26 — the lineage journal is authoritative both ways
+
+### Fixed
+- **verify-source no longer calls a running source SOURCE-WALLED.** It decided from the
+  transcript tail alone, but a source resumed mid-turn has no finished reply yet — while its
+  recovery is journalled at once (2026-12-19, d4cd2655: two hooks gave opposite driver verdicts
+  in one turn). A trailing wall is now cross-checked against the lineage journal: a `recovered`
+  event for the source's FULL id (from the resolved transcript, so a prefix twin cannot vouch),
+  in or after the wall's second, reads SOURCE-ACTIVE.
+- **Ghost successors no longer drive.** `fa-takeover auto` journals the launch before the
+  detached verify checks that the successor started; verify's NOT_STARTED reached only
+  `launch.json`, so a session that never existed stayed the lineage's driver and received deltas
+  (2026-12-17, fb1c6b01 / d57c9c70). NOT_STARTED now appends `launch_failed`, and
+  `fa_lineage.driver()` unwinds past every proven-failed launch to the last real driver (a stack,
+  so relaunch orders cannot resurrect a ghost). A late start re-asserts its launch — unless a
+  newer launch already took over. Idempotent across repeated verify runs.
+- **`fa_lineage.py show` no longer prints an empty lineage for a prefix or a successor.** It read
+  `lineage/<ARG>.jsonl` by literal name, so the 8-char ids that notices carry — and every
+  successor's own id — printed an empty table with exit 0, and live double driving looked absent
+  (2026-12-24: `show bcb8b177` → 0 rows, the full id → 7, two of them live successors; one session
+  then told three others "no driver recorded"). `show` now resolves a root, a successor, a session
+  named only by wall/recovered (a fork) or a unique prefix to its lineage, says on stderr what it
+  resolved to, and fails loudly — exit 1 when no journal names the id, 2 on an ambiguous prefix or
+  an unsafe id (was a traceback).
+- **A takeover finds the project from `~/` file paths too.** Sessions write paths as `~/…`, and the
+  guard against relative paths counted those as relative, so every recent edit was skipped and only
+  old absolute-path edits could name the project. 55's completion session, which walled on 12-25,
+  was labelled with a worktree from its inherited context instead of the one it had edited hours
+  before. Paths are now expanded before the check.
+- Remaining (not in this change): the paid takeover route journals its launch with no verify at
+  all (`verify: not_applicable`), so a paid ghost is still possible.
+
 ## [0.105.1] — 2026-12-26 — vendor-neutral public docs + whole-repo vendor guard
 
 ### Changed — public prose names no vendor

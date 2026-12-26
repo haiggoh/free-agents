@@ -3228,8 +3228,17 @@ class Picker(PointerShapeMixin, App):
             # Plan A Task 4: hand the real terminal to the sign-in command (agy opens the
             # browser itself), then rebuild the screen so the status label re-reads.
             slug = target.split(":", 3)[3]
-            prov = next((p for p in m.KEY_PROVIDERS if p.slug == slug), None)
-            self.run_child(tuple(prov.login_cmd) if prov else ("agy", "login"))
+            # M2 review: run the agy the status row checked (AGY_BIN, else PATH), then drop the
+            # cached usage answer — the pre-login render cached it, and a rebuild alone re-read it.
+            import agy_client
+            try:
+                argv = agy_client.login_argv(dict(os.environ))
+            except ValueError as exc:
+                self.state_warnings.append(f"cannot sign in: {exc}")
+                self.render_model()
+                return
+            self.run_child(argv)
+            agy_client.forget_cached(dict(os.environ))
             if isinstance(self.screen_model, m.APIKeysScreen):
                 fresh = m.APIKeysScreen(self.settings, self.screen_model.owner)
                 fresh.back_label = self.screen_model.back_label

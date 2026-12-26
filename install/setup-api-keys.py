@@ -111,7 +111,7 @@ PROVIDERS = (
     Provider("meta", "Meta Model API (Muse)", "https://dev.meta.ai",
              "Sign in at dev.meta.ai with a Meta account, open the Model API dashboard, add a "
              "payment method (pay-as-you-go), then Create API key; keys start with LLM_.",
-             ("meta",), "dispatch only; its own weekly quota", paid=True),
+             ("meta",), "dispatch only; pay-as-you-go, billed per token", paid=True),
 )
 
 
@@ -362,10 +362,19 @@ def wizard(store, providers, terminal=None):
                 # interactively (agy opens the browser itself); nothing is stored here.
                 print(provider.url)
                 print(provider.steps)
+                argv = list(provider.login_cmd)
+                # M2 review: the same agy the status checks — AGY_BIN when set (a set but
+                # missing one is refused, never PATH's agy), else the bare name from PATH.
+                override = os.environ.get("AGY_BIN") if provider.slug == "agy" else None
+                if override:
+                    if not os.path.isfile(os.path.expanduser(override)):
+                        print(f"Not signing in: AGY_BIN={override!r} is not a file.")
+                        continue
+                    argv[0] = os.path.expanduser(override)
                 try:
-                    subprocess.run(list(provider.login_cmd), check=False)
+                    subprocess.run(argv, check=False)
                 except OSError as exc:
-                    print(f"Could not run {' '.join(provider.login_cmd)}: {exc}")
+                    print(f"Could not run {' '.join(argv)}: {exc}")
                 continue
             missing = [n for n in provider.files if store.state(n) == "missing"]
             if not missing:

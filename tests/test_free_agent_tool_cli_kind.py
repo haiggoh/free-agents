@@ -114,5 +114,39 @@ class Ladder(Base):
                          ids.index("gemini-3.8-flash") + 1)
 
 
+
+class ReviewM1(Base):
+    """M1 review (run after release, 2026-12-26): the floor boundary, every reason string,
+    an unknown state, and the --model argv the dispatcher hands agy-dispatch."""
+
+    def test_ten_percent_is_still_available(self):
+        env = dict(self.base_env, AGY_STUB_PCT="10")
+        self.assertEqual(fat.availability(ENTRY, env), "")
+
+    def test_every_reason_string_is_exact(self):
+        import agy_client
+        want = {"not_installed": "agy not installed (brew install --cask antigravity-cli)",
+                "not_signed_in": "agy not signed in (csl → API Keys → Antigravity)",
+                "not_eligible": "agy account not eligible (verify it in the browser)",
+                "unreachable": "agy unreachable"}
+        for state, reason in want.items():
+            with self.subTest(state=state), mock.patch.object(
+                    agy_client, "usage_cached",
+                    return_value=agy_client.UsageStatus(state, None, None, "")):
+                self.assertEqual(fat.availability(ENTRY, self.base_env), reason)
+
+    def test_unknown_state_skips_without_crashing(self):
+        import agy_client
+        with mock.patch.object(agy_client, "usage_cached",
+                               return_value=agy_client.UsageStatus("rate_limited", None, None, "")):
+            reason = fat.availability(ENTRY, self.base_env)
+        self.assertTrue(reason and "agy" in reason, reason)
+
+    def test_dispatch_passes_the_entry_model_to_agy(self):
+        entry = dict(ENTRY, model="gemini-4-hydrogen-zz")
+        fat.dispatch_entry(entry, "Say OK.", self.base_env)
+        args = [ln[4:] for ln in self.log.read_text().splitlines() if ln.startswith("arg:")]
+        self.assertIn("gemini-4-hydrogen-zz", args, args)
+
 if __name__ == "__main__":
     unittest.main()

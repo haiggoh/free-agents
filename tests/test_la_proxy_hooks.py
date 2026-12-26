@@ -583,6 +583,17 @@ class TextOnlyFallbackTests(unittest.TestCase):
         out = asyncio.run(self.hooks.async_pre_call_deployment_hook(kwargs, None)) or kwargs
         self.assertFalse(self._has_image(out["messages"]))
 
+    def test_undecodable_image_refusal_strips_images_too(self):
+        # Incident 2026-12-24 (proxy-4145.log, 44x): a VISION fallback that cannot decode the
+        # history's screenshot answers this 400 every turn. Unlearned, fallback-1 never served
+        # the session, which fell to a hanging step-5 and wedged for 14 h (sessions a5 and 55).
+        nim = ("OpenAIException - image_url does not contain a decodable image. "
+               "LiteLLM Retried: 1 times, LiteLLM Max Retries: 1")
+        model = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+        self.assertIsNotNone(self._fail(nim, model, provider="nvidia_nim"))
+        out = self._pre(model, provider="nvidia_nim", messages=self._messages())
+        self.assertFalse(self._has_image(out["messages"]))
+
 
 @unittest.skipUnless(HAVE_LITELLM, "run under the LiteLLM pipx interpreter")
 class RetiredModelTests(unittest.TestCase):
