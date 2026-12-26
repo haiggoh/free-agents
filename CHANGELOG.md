@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed — Plan A M1/M2 milestone review, run after the v0.104.4 release
+
+- **Sign in to Antigravity runs the agy the status row checks.** The picker and the setup wizard used to run a bare `agy` from PATH while the status row honoured `AGY_BIN`. Both now resolve the same binary (`agy_client.login_argv`), and a set-but-missing `AGY_BIN` is refused instead of falling back to PATH.
+- **The status after a sign-in is read live.** The rebuilt API Keys screen used to re-read the cached usage answer that the pre-login render wrote, so the label stayed stale for up to 10 minutes. Signing in now drops that cache (`agy_client.forget_cached`).
+- A successful agy answer is now redacted too, so no Google sign-in URL is kept anywhere.
+- The agy availability check no longer raises `KeyError` on a usage state it does not know. It reports `agy unavailable (<state>)`.
+- The Meta Model API key row no longer says "its own weekly quota" (copied from agy). It is pay-as-you-go.
+- New tests pin the 10% weekly-quota floor, every availability reason string, and the `--model` argv handed to agy.
+
 ## [0.105.0] — 2026-12-25 — poka-yoke for the short-revival stand-down blind spot
 
 ### Changed
