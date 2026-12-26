@@ -44,9 +44,6 @@ ALLOWLIST = [
     ("skills/**/*.md", re.compile(r"joyia agent claude")),
     ("CHANGELOG.md", re.compile(r"joyia agent claude")),  # quoted command, 0.79.1 notes
     ("CHANGELOG.md", re.compile(r"JOYIA_BIN")),           # compat env name, 0.79.2 notes
-    # Compat env-var name, backticked (README "Opt-in (`JOYIA_LOCAL_AUTO_CLASSIFIER=1`)",
-    # docs/CLASSIFIER_QUALIFICATION_RUNBOOK.md). User-approved 2026-12-25.
-    ("*.md", re.compile(r"JOYIA_LOCAL_AUTO_CLASSIFIER")),
 ]
 
 
@@ -102,6 +99,12 @@ def main() -> int:
         return 1
     print("vendor-neutral docs OK — no vendor brand in public prose, no gateway host in the repo")
     return 0
+
+
+def test_no_vendor_brand_in_public_prose_and_no_gateway_host_in_repo():
+    # Without this function pytest collected nothing here, so the guard never ran in the gate.
+    offenses = scan()
+    assert offenses == [], "vendor brand/host found:\n" + "\n".join(offenses)
 
 
 if __name__ == "__main__":

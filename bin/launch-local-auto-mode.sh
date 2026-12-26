@@ -43,7 +43,7 @@
 #     classifier env at CLS_PORT; strategy A still uses MAIN_PORT (there is only one server).
 #
 # USAGE:
-#   JOYIA_LOCAL_AUTO_CLASSIFIER=1 \
+#   FA_LOCAL_AUTO_CLASSIFIER=1 \
 #     launch-local-auto-mode.sh <main-alias> [strategy: a|b] [effort-override]
 #
 #   <main-alias>   the model the interactive session runs on (e.g. qwen-3.6-operator, ornith-1.5-35b).
@@ -52,7 +52,8 @@
 #   The launcher: (1) warms the chosen server(s) on free port(s), (2) exports the local-session env,
 #   (3) launches `claude --permission-mode auto` (NOT acceptEdits) pointed at them.
 #
-# It is OFF by default; flip JOYIA_LOCAL_AUTO_CLASSIFIER=1 to use it. See:
+# It is OFF by default; flip FA_LOCAL_AUTO_CLASSIFIER=1 to use it (the older
+# JOYIA_LOCAL_AUTO_CLASSIFIER=1 still works as an alias). See:
 #   ~/.claude/scripts/local-inference/launch-local-auto-mode.sh (live copy; edit the plugin repo).
 set -uo pipefail
 
@@ -82,12 +83,13 @@ la_load_config || exit 1
 # --- opt-in gate -------------------------------------------------------------
 # Default OFF. Changing where the auto-mode classifier points is exactly the lever the plan keeps
 # conservative, so only run it when the caller explicitly flips the switch.
-if [ "${JOYIA_LOCAL_AUTO_CLASSIFIER:-0}" != "1" ]; then
+FA_LOCAL_AUTO_CLASSIFIER="${FA_LOCAL_AUTO_CLASSIFIER:-${JOYIA_LOCAL_AUTO_CLASSIFIER:-0}}"  # legacy name = alias
+if [ "$FA_LOCAL_AUTO_CLASSIFIER" != "1" ]; then
     echo "❌ launch-local-auto-mode.sh is OFF by design."
     echo "   It routes the auto-mode SAFETY-CLASSIFIER to a local backend (Plan Phase 8)."
     echo "   Flip the opt-in to use it:"
     echo
-    echo "     JOYIA_LOCAL_AUTO_CLASSIFIER=1 $0 <main-alias> [a|b]"
+    echo "     FA_LOCAL_AUTO_CLASSIFIER=1 $0 <main-alias> [a|b]"
     echo
     echo "   Strategy a (default): raise --max-num-seqs to 2 on the main server (reuse its weights)."
     echo "   Strategy b: keep a small classifier model warm on a separate free port."
@@ -225,7 +227,7 @@ else
     echo "   classifier: $CLS_ALIAS  presenting as $CLS_SPOOF  →  http://localhost:$CLS_PORT (separate small model)"
 fi
 echo "   permission: auto"
-echo "   opt-in    : JOYIA_LOCAL_AUTO_CLASSIFIER=${JOYIA_LOCAL_AUTO_CLASSIFIER}"
+echo "   opt-in    : FA_LOCAL_AUTO_CLASSIFIER=${FA_LOCAL_AUTO_CLASSIFIER}"
 echo
 
 # --- OOM guard -------------------------------------------------------------

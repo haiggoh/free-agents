@@ -82,7 +82,7 @@ python3 bin/classifier-qualify.py \
 
 ```bash
 # Run a real Claude Code Auto Mode session
-JOYIA_LOCAL_AUTO_CLASSIFIER=1 \
+FA_LOCAL_AUTO_CLASSIFIER=1 \
 bash bin/launch-local-auto-mode.sh qwen-3.8-operator a high
 
 # In the session, execute a consequential Bash command

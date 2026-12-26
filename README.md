@@ -936,7 +936,7 @@ in [`docs/ROADMAP.md`](docs/ROADMAP.md).
   [Auto Mode with a local classifier](#auto-mode-with-a-local-classifier-triple-toggle): it warms a server that has
   a free slot for the classifier, launches straight into `--permission-mode auto`, and hands the
   session a first action deliberately chosen to exercise the classifier, so a run either proves local
-  routing or fails closed. Opt-in (`JOYIA_LOCAL_AUTO_CLASSIFIER=1`) because it is a probe; for
+  routing or fails closed. Opt-in (`FA_LOCAL_AUTO_CLASSIFIER=1`) because it is a probe; for
   everyday use the `csl` toggle covers the same ground.
 - **`bin/local-llm-hotswap.sh`** — land a registered model on the first free port; safe (never kills
   a healthy model on another port); bounded readiness with diagnostics.

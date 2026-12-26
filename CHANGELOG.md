@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **The local auto-mode classifier opt-in is now `FA_LOCAL_AUTO_CLASSIFIER=1`.** The older
+  vendor-prefixed name still works as an alias, so existing setups keep working. README and the
+  classifier runbook use the new name.
+
+### Fixed
+
+- **The vendor-neutral docs guard now actually runs in the test gate.** `tests/test_vendor_neutral_docs.py`
+  had no pytest test function, so pytest collected nothing from it and the guard shipped in 0.105.1
+  never ran in the gate. It now has one, and its allowlist entry for the old opt-in name is gone.
+
 ## [0.105.10] — 2026-12-26 — midstream recovery carries the clock: re-derive the remaining budget first
 
 ### Fixed

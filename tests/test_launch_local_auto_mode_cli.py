@@ -117,6 +117,21 @@ class AutoModeCliTests(unittest.TestCase):
         self.assertIn('unknown main-alias', r.stdout + r.stderr)
         self.assertFalse(self.launched())
 
+    def test_neutral_opt_in_name_launches(self):
+        # FA_LOCAL_AUTO_CLASSIFIER is the documented opt-in; the vendor-prefixed name is only
+        # a compatibility alias, so the neutral name alone must pass the gate.
+        self.env.pop('JOYIA_LOCAL_AUTO_CLASSIFIER', None)
+        self.env['FA_LOCAL_AUTO_CLASSIFIER'] = '1'
+        r = self.run_cli('testmodel', 'a')
+        self.assertNotIn('OFF by design', r.stdout)
+        self.assertTrue(self.launched(), r.stdout[-1500:] + r.stderr[-1500:])
+
+    def test_legacy_opt_in_name_still_launches(self):
+        self.env.pop('FA_LOCAL_AUTO_CLASSIFIER', None)
+        r = self.run_cli('testmodel', 'a')          # setUp sets only the legacy name
+        self.assertNotIn('OFF by design', r.stdout)
+        self.assertTrue(self.launched(), r.stdout[-1500:] + r.stderr[-1500:])
+
     def test_no_args_without_opt_in_still_off(self):
         r = self.run_cli(opt_in=False)
         self.assertEqual(r.returncode, 0)
