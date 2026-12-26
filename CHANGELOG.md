@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed — rate-limiter cooldown no longer escalates on in-flight 429s
+
+- `bin/rate_limiter.py`: `_cool_model` no longer increments n or extends the pause when a 429 lands while the model is ALREADY cooling (now < until) — in-flight requests bouncing off an armed cooldown no longer each cost a backoff step; one throttle event no longer escalates to multiple 900 s pauses. A probe 429 at/after expiry (now >= until) still increments n, exactly once.
+
+### Notes
+
+- Mixed fleet: pre-fix proxies (0.98/0.99.x, identified in port-mapped live measurement) keep stampeding until relaunched; only 0.104.3+ probes once per expiry. Not a code defect — old proxies must restart onto the fixed code.
+
 ## [0.105.0] — 2026-12-25 — poka-yoke for the short-revival stand-down blind spot
 
 ### Changed
