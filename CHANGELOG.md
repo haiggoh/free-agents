@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- A delta for a walled source is now capped even when a peer's session title contains
+  parentheses. The title broke the record-boundary split, so truncation found no boundaries and
+  delivered the whole delta. Parentheses in peer names are now shown as square brackets.
+
 ## [0.105.3] — 2026-12-26 — a live successor gets the messages that reach its walled source
 
 ### Fixed — a live successor now gets the messages that reach its walled source
