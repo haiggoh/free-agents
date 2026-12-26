@@ -159,7 +159,7 @@ def _delivered(transcript: str, nonce: str) -> bool:
 
 
 def _brief(to: str, key: str, nonce: str) -> str:
-    text = (f"Your budget wall is healed: joyia-keyswitch switched the key to {key}. Continue the task "
+    text = (f"Your budget wall is healed: the key-rotation helper switched the key to {key}. Continue the task "
             f"you were doing when the wall hit, from where it stopped. [auto-continue {nonce}]")
     return ("You are a one-shot messenger. Do exactly this and nothing else:\n"
             f'1. Call the SendMessage tool once with to = "{to}" and message = "{text}"\n'
