@@ -1,5 +1,35 @@
 # Changelog
 
+## [Unreleased]
+
+<!-- release title for the shipping turn: "the lineage journal is authoritative both ways"; move these entries
+     into the new versioned section and leave [Unreleased] EMPTY (the door refuses a populated one) -->
+
+### Fixed
+- **verify-source no longer calls a running source SOURCE-WALLED.** It decided from the
+  transcript tail alone, but a source resumed mid-turn has no finished reply yet — while its
+  recovery is journalled at once (2026-12-19, d4cd2655: two hooks gave opposite driver verdicts
+  in one turn). A trailing wall is now cross-checked against the lineage journal: a `recovered`
+  event for the source's FULL id (from the resolved transcript, so a prefix twin cannot vouch),
+  in or after the wall's second, reads SOURCE-ACTIVE.
+- **Ghost successors no longer drive.** `fa-takeover auto` journals the launch before the
+  detached verify checks that the successor started; verify's NOT_STARTED reached only
+  `launch.json`, so a session that never existed stayed the lineage's driver and received deltas
+  (2026-12-17, fb1c6b01 / d57c9c70). NOT_STARTED now appends `launch_failed`, and
+  `fa_lineage.driver()` unwinds past every proven-failed launch to the last real driver (a stack,
+  so relaunch orders cannot resurrect a ghost). A late start re-asserts its launch — unless a
+  newer launch already took over. Idempotent across repeated verify runs.
+- **`fa_lineage.py show` no longer prints an empty lineage for a prefix or a successor.** It read
+  `lineage/<ARG>.jsonl` by literal name, so the 8-char ids that notices carry — and every
+  successor's own id — printed an empty table with exit 0, and live double driving looked absent
+  (2026-12-24: `show bcb8b177` → 0 rows, the full id → 7, two of them live successors; one session
+  then told three others "no driver recorded"). `show` now resolves a root, a successor, a session
+  named only by wall/recovered (a fork) or a unique prefix to its lineage, says on stderr what it
+  resolved to, and fails loudly — exit 1 when no journal names the id, 2 on an ambiguous prefix or
+  an unsafe id (was a traceback).
+- Remaining (not in this change): the paid takeover route journals its launch with no verify at
+  all (`verify: not_applicable`), so a paid ghost is still possible.
+
 ## [0.105.0] — 2026-12-25 — poka-yoke for the short-revival stand-down blind spot
 
 ### Changed
@@ -175,34 +205,6 @@
   gone (the kept spool is then deleted); one notice + a `WATCHDOG FIRED` log line when it fires, a notice when it
   cannot (no kept spool). Off: `FA_SWAP_WATCHDOG=0`. Values other than 0/1 for either switch are logged and start
   nothing.
-
-<!-- release title for the shipping turn: "the lineage journal is authoritative both ways"; move these entries
-     into the new versioned section and leave [Unreleased] EMPTY (the door refuses a populated one) -->
-
-### Fixed
-- **verify-source no longer calls a running source SOURCE-WALLED.** It decided from the
-  transcript tail alone, but a source resumed mid-turn has no finished reply yet — while its
-  recovery is journalled at once (2026-12-19, d4cd2655: two hooks gave opposite driver verdicts
-  in one turn). A trailing wall is now cross-checked against the lineage journal: a `recovered`
-  event for the source's FULL id (from the resolved transcript, so a prefix twin cannot vouch),
-  in or after the wall's second, reads SOURCE-ACTIVE.
-- **Ghost successors no longer drive.** `fa-takeover auto` journals the launch before the
-  detached verify checks that the successor started; verify's NOT_STARTED reached only
-  `launch.json`, so a session that never existed stayed the lineage's driver and received deltas
-  (2026-12-17, fb1c6b01 / d57c9c70). NOT_STARTED now appends `launch_failed`, and
-  `fa_lineage.driver()` unwinds past every proven-failed launch to the last real driver (a stack,
-  so relaunch orders cannot resurrect a ghost). A late start re-asserts its launch — unless a
-  newer launch already took over. Idempotent across repeated verify runs.
-- **`fa_lineage.py show` no longer prints an empty lineage for a prefix or a successor.** It read
-  `lineage/<ARG>.jsonl` by literal name, so the 8-char ids that notices carry — and every
-  successor's own id — printed an empty table with exit 0, and live double driving looked absent
-  (2026-12-24: `show bcb8b177` → 0 rows, the full id → 7, two of them live successors; one session
-  then told three others "no driver recorded"). `show` now resolves a root, a successor, a session
-  named only by wall/recovered (a fork) or a unique prefix to its lineage, says on stderr what it
-  resolved to, and fails loudly — exit 1 when no journal names the id, 2 on an ambiguous prefix or
-  an unsafe id (was a traceback).
-- Remaining (not in this change): the paid takeover route journals its launch with no verify at
-  all (`verify: not_applicable`), so a paid ghost is still possible.
 
 ## [0.103.1] — 2026-12-24 — local-fallback tests use a per-test port (main's gate is green again)
 
