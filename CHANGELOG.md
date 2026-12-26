@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.7] — 2026-12-26 — Plan A M1/M2 review fixes: agy sign-in resolves one binary, status read live
 
 ### Fixed — Plan A M1/M2 milestone review, run after the v0.104.4 release
 
