@@ -15,6 +15,12 @@
   lock, a failed window) is delivered truncated to the live driver instead of nowhere. `superseded` is journalled
   only together with an actual launch.
 
+### Added — released CHANGELOG sections are immutable in the test gate
+- `tests/test_changelog_released_immutable.py` compares every released `## [x.y.z]` section of the newest tag's
+  CHANGELOG with the working copy and fails on a missing or altered one. Twice in one night a clean-looking merge
+  silently deleted or moved shipped sections; one branch would have dropped three releases from the notes. A
+  deliberate edit of old notes names its versions in `FA_CHANGELOG_ALLOW_RELEASED_EDIT`; an unreleased name aborts.
+
 ## [0.105.0] — 2026-12-25 — poka-yoke for the short-revival stand-down blind spot
 
 ### Changed
