@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.4] — 2026-12-26 — a revival delta is capped even when a peer title has parentheses
 
 ### Fixed
 
