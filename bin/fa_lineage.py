@@ -7,7 +7,9 @@ which folds this journal with driver(). Every line is written with ONE os.write 
 O_APPEND fd (< PIPE_BUF), so concurrent writers never interleave; a truncated or garbage
 line is skipped on read and never blocks a launch.
 
-Usage: fa_lineage.py [--help] | show ROOT_SID   (prints the ## Lineage section, read-only)
+Usage: fa_lineage.py [--help] | show SID   (prints the ## Lineage section, read-only; SID may be a
+                                  root, a successor or an 8-char prefix — resolved to its lineage;
+                                  exit 1 when no journal names it, 2 when a prefix is ambiguous)
        fa_lineage.py watch SID   (inbox watcher a successor runs with run_in_background: exits 0
                                   on mail in <root>/inbox/SID/, 1 after 12 h)
 Env:   FA_TAKEOVER_DIR (takeover root override; invalid aborts loudly), XDG_STATE_HOME, HOME
@@ -78,17 +80,30 @@ def read(root, lineage_root: str) -> list:
 
 def driver(events):
     """Fold: launch -> successor; recovered -> sid; the first wall sets the walled sid when
-    nothing earlier did. Nothing else moves it."""
-    d = None
+    nothing earlier did; launch_failed (verify proved NOT_STARTED) of the CURRENT driver reverts
+    to whoever drove before that launch, skipping predecessors whose own launch also failed — a
+    session that never started must never drive. A later launch/recovered of a sid clears its
+    failure. Nothing else moves it."""
+    # A stack of drivers, not a predecessor map: a relaunch must never overwrite who drove
+    # before it (review F1: S1, S2, S1 relaunched, then failures must still unwind to the root).
+    stack = []
+    failed = set()  # sids whose newest launch verify proved NOT_STARTED
     for ev in events:
         k = ev.get("kind")
-        if k == "launch" and ev.get("successor"):
-            d = ev["successor"]
-        elif k == "recovered" and ev.get("sid"):
-            d = ev["sid"]
-        elif k == "wall" and d is None and ev.get("sid"):
-            d = ev["sid"]
-    return d
+        sid = ev.get("successor") if k in ("launch", "launch_failed") else ev.get("sid")
+        if not sid:
+            continue
+        if k in ("launch", "recovered"):
+            failed.discard(sid)
+            if not stack or stack[-1] != sid:
+                stack.append(sid)
+        elif k == "launch_failed":
+            failed.add(sid)
+            while stack and stack[-1] in failed:
+                stack.pop()
+        elif k == "wall" and not stack:
+            stack.append(sid)
+    return stack[-1] if stack else None
 
 
 def gate(events, walled_sid: str, is_alive):
@@ -138,6 +153,53 @@ def lineage_root_for(root, source_sid: str) -> str:
             if ev.get("kind") == "launch" and ev.get("successor") == source_sid:
                 return f.stem
     return source_sid
+
+
+def resolve_lineage(root, arg: str) -> str:
+    """The lineage root whose journal `show` must read for ARG — a full id, an 8-char prefix (what
+    notices carry), a root, a successor, or a session named only by wall/recovered (a forked one).
+    Reading lineage/<ARG>.jsonl by literal name printed an EMPTY table with exit 0 for every prefix
+    and every non-root sid, so live double driving looked absent (2026-12-24, bcb8b177). Raises
+    LookupError naming the problem when nothing matches or a prefix is ambiguous — never an empty
+    lineage. An unsafe ARG raises ValueError from journal_path's own _safe_sid."""
+    journal_path(root, arg)  # validates ARG (unsafe -> ValueError) before any scan
+    try:
+        files = sorted((Path(root) / "lineage").glob("*.jsonl"))
+    except OSError:
+        files = []
+    found = {}  # full sid -> {journal stem: ts of the newest event in it naming that sid}
+    for f in files:
+        try:
+            events = read(root, f.stem)
+        except ValueError:  # a stray file whose name is no safe sid
+            continue
+        if not events:  # empty or unreadable journal names nobody (review F2: never an empty table)
+            continue
+        named = {f.stem: max((e.get("ts") or "" for e in events), default="")}
+        for e in events:
+            k = e.get("kind")
+            s = e.get("successor") if k == "launch" else e.get("sid") if k in ("wall", "recovered") else None
+            if isinstance(s, str) and s:
+                named[s] = max(named.get(s, ""), e.get("ts") or "")
+        for s, t in named.items():
+            if s.startswith(arg):
+                found.setdefault(s, {})[f.stem] = t
+    if arg in found:  # an exact id beats every longer id it prefixes (review F6)
+        found = {arg: found[arg]}
+    if not found:
+        raise LookupError(f"no lineage journal names {arg!r} under {Path(root) / 'lineage'}")
+    if len(found) > 1:
+        raise LookupError(f"ambiguous session id {arg!r}: matches "
+                          + ", ".join(sorted(s[:13] for s in found)) + " — pass more characters")
+    sid, stems = next(iter(found.items()))
+    launched_in = lineage_root_for(root, sid)
+    if launched_in != sid:  # a launch decides membership, even over the sid's own file (review F1)
+        return launched_in
+    if sid in stems:  # it is a lineage root itself
+        return sid
+    # named only by wall/recovered (a fork): the journal that named it LAST, stem as a deterministic
+    # tie-break (review F4/F5: file mtime tracks any event, not this sid's membership)
+    return max(stems, key=lambda s: (stems[s], s))
 
 
 def key_hint(token: str) -> str:
@@ -334,8 +396,7 @@ def build_delta(manifest) -> tuple:
             return "", 0
         records, _malformed = fa_transcript.load_records(str(tp))
         tail = [r for r in records if isinstance(r[0], int) and r[0] > lc]
-        entries = fa_capture._recent_entries(tail)
-        body = "\n\n".join(f"({role}, line {ln})\n{t}" for ln, role, t in entries)
+        body = "\n\n".join(f"({role}, line {ln})\n{t}" for ln, role, t in delta_entries(tail))
         src8 = str(src.get('session_id') or '')[:8]
         # 0.76.0 part A: the role travels with every delta, also an empty one — a successor
         # told to stand down by an unjournalled message must still learn that it drives
@@ -344,6 +405,83 @@ def build_delta(manifest) -> tuple:
         return md, fa_capture.estimate_tokens(md)
     except Exception:
         return "", 0
+
+
+def delta_entries(tail) -> list:
+    """(line, role, text) for a delta: fa_capture's assistant/user entries PLUS cross-session
+    peer messages. A live peer record is harness-flagged (isMeta, origin.kind "peer",
+    promptSource "system"), so the capture renderer drops it as an injection — right for
+    instructions, wrong for a delta: peer receipts are exactly what a successor must see
+    (12-26: 4.5 h of receipts never reached one)."""
+    import fa_capture
+    import fa_transcript
+    out = list(fa_capture._recent_entries(tail))
+    for ln, rec in tail:
+        origin = rec.get("origin") if isinstance(rec, dict) else None
+        if rec.get("type") == "user" and isinstance(origin, dict) and origin.get("kind") == "peer":
+            text = origin.get("body") or fa_transcript.message_text(rec)
+            if isinstance(text, str) and text.strip():
+                out.append((ln, f"peer {origin.get('name') or origin.get('from') or '?'}", text))
+    return sorted(out, key=lambda e: e[0])
+
+
+def revival_delta(transcript_path, src_sid: str, after_line: int, prompt: str = "") -> str:
+    """0.105.x: the records a SHORT revival brought to the walled source — every entry after
+    its latest wall line, plus the prompt arriving now (it may not be written yet). "" when
+    nothing new. Capped at REVIVAL_DELTA_MAX_TOKENS, newest kept. Never raises."""
+    try:
+        import fa_capture
+        import fa_transcript
+        entries = []
+        if transcript_path and os.path.isfile(str(transcript_path)):
+            records, _m = fa_transcript.load_records(str(transcript_path))
+            tail = [r for r in records if isinstance(r[0], int) and r[0] > (after_line or 0)]
+            entries = delta_entries(tail)
+        if isinstance(prompt, str) and prompt.strip() and \
+                not any(prompt.strip() in t or t.strip() in prompt for _l, _r, t in entries):
+            entries.append(("now", "arriving", prompt))
+        if not entries:
+            return ""
+        blocks = [f"({role}, line {ln})\n{t}" for ln, role, t in entries]
+        kept, total = [], 0
+        for b in reversed(blocks):                       # newest first until the cap
+            total += fa_capture.estimate_tokens(b)
+            if kept and total > REVIVAL_DELTA_MAX_TOKENS:
+                break
+            kept.append(b)
+        omitted = len(blocks) - len(kept)
+        note = (f"({omitted} older records omitted — read {transcript_path} after line "
+                f"{after_line})\n\n" if omitted else "")
+        return (f"## {REVIVAL_HANDLE} from source {str(src_sid)[:8]} — they are addressed to "
+                f"this lineage: handle them.\n\n{note}" + "\n\n".join(reversed(kept)) + "\n")
+    except Exception:
+        return ""
+
+
+def truncate_delta(md: str, max_tokens: int) -> str:
+    """A delta cut to max_tokens (floor 2000): its header + role paragraphs kept, then the
+    NEWEST records that fit, with a pointer line for the rest. Never empty for a non-empty md."""
+    if not (md or "").strip():
+        return ""
+    # split on RECORD markers, never on blank lines inside a message (QC M1 finding 4)
+    parts = re.split(r"\n\n(?=\((?:user|assistant|arriving|peer [^)\n]*), line )", md)
+    head_blocks = parts[0].split("\n\n", 2)
+    head = head_blocks[:2]
+    recs = ([head_blocks[2]] if len(head_blocks) > 2 else []) + [p for p in parts[1:] if p.strip()]
+    budget = max(int(max_tokens or 0), 2000) * 4 - sum(len(p) + 2 for p in head)
+    kept = []
+    for p in reversed(recs):
+        if kept and budget - (len(p) + 2) < 0:
+            break
+        budget -= len(p) + 2
+        kept.append(p)
+    omitted = len(recs) - len(kept)
+    note = [f"({omitted} older records omitted — read the source transcript)"] if omitted else []
+    return "\n\n".join(head + note + list(reversed(kept))) + "\n"
+
+
+REVIVAL_HANDLE = "Incoming messages reached the walled source"
+REVIVAL_DELTA_MAX_TOKENS = 12_000
 
 
 DELTA_ROLE = ("You are the driver of this lineage: source {src8} hit its budget wall again. "
@@ -396,14 +534,32 @@ def fits(delta_tokens: int, window_tokens: int, successor_ctx_tokens: int,
 
 
 def successor_ctx_tokens(sid: str) -> int:
-    """estimate_tokens of the successor's own transcript text (0 when not found)."""
+    """estimate_tokens of what the successor's MODEL holds: user/assistant message content
+    after its last compact boundary (0 when not found). Never the raw file: request blobs,
+    attachments and repeated tool output made a 3.2 MB transcript read as 800k tokens, so
+    every delta failed the fit test (12-26)."""
     try:
-        import fa_capture
         home = Path(os.environ.get("HOME") or Path.home())
         matches = sorted(home.glob(f".claude/projects/*/{sid}.jsonl"))
         if not matches:
             return 0
-        return fa_capture.estimate_tokens(matches[-1].read_text(encoding="utf-8", errors="replace"))
+        chars = 0
+        with open(matches[-1], encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict):
+                    continue
+                if rec.get("type") == "system" and rec.get("subtype") == "compact_boundary":
+                    chars = 0
+                elif rec.get("type") in ("user", "assistant"):
+                    msg = rec.get("message")
+                    if isinstance(msg, dict):
+                        c = msg.get("content")
+                        chars += len(c) if isinstance(c, str) else len(json.dumps(c or ""))
+        return -(-chars // 4)                       # ceil(chars / 4), fa_capture's rule
     except Exception:
         return 0
 
@@ -593,6 +749,31 @@ def _transcript_for_prefix(sid: str):
     return None
 
 
+def _journal_recovery_after(src_sid: str, wall_ts):
+    """The newest journal `recovered` event for exactly src_sid (the FULL id — the caller passes
+    the resolved transcript's stem, never the notice's 8-char prefix, so two sessions sharing a
+    prefix cannot vouch for each other) stamped at or after wall_ts, else None. The journal is the
+    second witness: a source resumed mid-turn has no finished assistant reply in its transcript
+    yet, but its recovery is journalled at once (incident 2026-12-19, d4cd2655). An unknown wall
+    time proves nothing."""
+    if wall_ts is None or not src_sid:
+        return None
+    import fa_capture
+    floor = wall_ts.replace(microsecond=0)  # journal ts has 1 s resolution (review F5)
+    best = None
+    for f in (Path(fa_capture.default_root()) / "lineage").glob("*.jsonl"):
+        try:
+            events = read(f.parent.parent, f.stem)
+        except ValueError:  # a stray file whose name is no safe sid: skip it, judge the rest
+            continue
+        for ev in events:
+            sid, t = ev.get("sid"), parse_ts(ev.get("ts"))
+            if (ev.get("kind") == "recovered" and sid == src_sid
+                    and t is not None and t >= floor and (best is None or t > best[0])):
+                best = (t, ev)
+    return best[1] if best else None
+
+
 def verify_source(src_sid: str) -> str:
     """The stand-down staleness check (incident 2026-12-16, mp-0-12-tui): a stand-down is
     only good while its SOURCE can still act. Reads the source transcript TAIL — a trailing
@@ -620,6 +801,11 @@ def verify_source(src_sid: str) -> str:
             return (f"SOURCE-ACTIVE: no unanswered budget wall at the tail of {src_sid[:8]}'s "
                     f"transcript ({age}) — the stand-down stands.")
         wall_ts = next((parse_ts(r.get("timestamp")) for ln, r in records if ln == wall_line), None)
+        rec = _journal_recovery_after(Path(tp).stem, wall_ts)  # the FULL sid: no prefix collision
+        if rec is not None:
+            return (f"SOURCE-ACTIVE: the lineage journal records {src_sid[:8]} recovered "
+                    f"(why={rec.get('why') or '?'}) at {rec.get('ts')}, after its last wall — the "
+                    f"transcript has no finished reply yet (mid-turn); the stand-down stands.")
         return (f"SOURCE-WALLED: {src_sid[:8]} hit its budget wall at "
                 f"{wall_ts.isoformat() if wall_ts else 'an unknown time'} and never replied after "
                 f"it — this stand-down is STALE: the source cannot act, YOU are the driver again. "
@@ -740,8 +926,18 @@ def main(argv) -> int:
             return 2
         return watch(root, argv[1], stall_check=lambda: driver_stalled(
             root, argv[1], datetime.now(timezone.utc), grace))
+    try:
+        lineage = resolve_lineage(root, argv[1])
+    except ValueError as e:  # unsafe sid
+        print(f"fa_lineage.py: {e}\n{USAGE}", file=sys.stderr)
+        return 2
+    except LookupError as e:
+        print(f"fa_lineage.py: {e}", file=sys.stderr)
+        return 2 if str(e).startswith("ambiguous") else 1
+    if lineage != argv[1]:
+        print(f"fa_lineage.py: {argv[1]} resolved to lineage {lineage}", file=sys.stderr)
     sessions = Path(os.environ.get("HOME") or Path.home()) / ".claude" / "sessions"
-    print(render_lineage_section(read(root, argv[1]), lambda s: live_name(s, sessions) is not None), end="")
+    print(render_lineage_section(read(root, lineage), lambda s: live_name(s, sessions) is not None), end="")
     return 0
 
 
