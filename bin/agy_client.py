@@ -157,6 +157,20 @@ def usage_cached(env: Mapping[str, str], ttl_s: float = 600.0,
         os.close(fd)
 
 
+def login_argv(env: Mapping[str, str]) -> tuple:
+    """The sign-in command, on the SAME agy that usage() checks (AGY_BIN, else PATH); a set
+    but missing AGY_BIN raises ValueError (explicit overrides fail loudly)."""
+    return (agy_bin(env) or "agy", "login")
+
+
+def forget_cached(env: Mapping[str, str]) -> None:
+    """Drop the cached usage answer, so the next usage_cached() re-checks (after a sign-in)."""
+    try:
+        _state_path(env).unlink()
+    except FileNotFoundError:
+        pass
+
+
 def parse_envelope(text: str) -> str:
     """The answer text from agy's JSON envelope; anything else raises AgyError (redacted)."""
     try:
@@ -166,7 +180,7 @@ def parse_envelope(text: str) -> str:
     if isinstance(obj, dict) and obj.get("status") == "SUCCESS":
         answer = obj.get("response")
         if isinstance(answer, str) and answer.strip():
-            return answer
+            return redact(answer)   # M1 review: the kept answer may carry a sign-in URL too
         raise AgyError("agy envelope says SUCCESS but carries no response text")
     raise AgyError(redact(json.dumps(obj)[:DETAIL_CAP]))
 

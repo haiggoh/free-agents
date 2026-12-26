@@ -107,6 +107,29 @@ class ProbeGateTests(unittest.TestCase):
                 self.clock.now += rl.PROBE_TTL + 0.1
                 self.assertEqual(b.model_gate(M), 0.0)
 
+    def test_second_429_while_cooling_does_not_escalate(self):
+        # 33b1b53b post-ship review (2026-12-25): requests already in flight when a
+        # cooldown arms come back 429 while now < until; each bumped n and extended
+        # the pause, so one throttle event cost 2-3 backoff steps (measured n12->13
+        # within 0 s). A 429 that lands while the model is ALREADY cooling must not
+        # increment n nor extend the cooldown; at expiry (now >= until) the probe
+        # 429 must still increment.
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__):
+                a, b = self.pair(cls)
+                first = a.note_429(model=M)
+                self.assertEqual(first["consecutive_429s"], 1)
+                straggler = a.note_429(model=M)          # same tick: an in-flight straggler
+                self.assertEqual(straggler["consecutive_429s"], 1,
+                                 "in-flight 429 must not bump n")
+                self.assertAlmostEqual(a.model_cooling(M), 10.0,
+                                       "cooldown must not extend")
+                self.assertAlmostEqual(straggler["pause"], 10.0,
+                                       "pause reports the remaining wait")
+                self.expire(a)
+                probe = a.note_429(model=M)              # real 429 at expiry still increments
+                self.assertEqual(probe["consecutive_429s"], 2)
+
     def test_model_cooling_stays_a_pure_read(self):
         for cls in CLASSES:
             with self.subTest(cls=cls.__name__):
