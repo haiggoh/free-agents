@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.9] — 2026-12-26 — the rate-limiter cooldown no longer escalates on in-flight 429s
 
 ### Fixed — rate-limiter cooldown no longer escalates on in-flight 429s
 
