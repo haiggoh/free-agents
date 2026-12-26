@@ -7,6 +7,8 @@
 - **`--stop <port>` reaches a listening proxy whose pidfile a prior kill removed** (kept without `--force`, stopped with it after a cmdline identity check) — the state that left orphan 4155 unstoppable for hours. The pidless rescue takes the pid whose command line is ours from `lsof -sTCP:LISTEN`, not `head -1` of a list that also holds client sockets.
 - **The test function extractors fail loudly** when an extracted body calls an in-script helper that was not extracted — the harness defect that made the zombie/pid-reuse guard compare empty == empty since 0.88.2 (production was unaffected by that part); the check immediately found three more silently missing helpers in the queue-wait tests.
 
+- **Test isolation:** `test_zero_content_rescue.py` set `LA_BROKEN_MODELS_FILE` at import, so it leaked into every later test on the same parallel worker, and two `test_remote_session.py` tests then failed in the full gate only. The variable is now set for that module alone.
+
 ## [0.105.7] — 2026-12-26 — Plan A M1/M2 review fixes: agy sign-in resolves one binary, status read live
 
 ### Fixed — Plan A M1/M2 milestone review, run after the v0.104.4 release
