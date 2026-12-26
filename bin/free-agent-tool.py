@@ -723,7 +723,7 @@ def availability(entry, env, local_ok=None) -> str:
         return {"not_installed": "agy not installed (brew install --cask antigravity-cli)",
                 "not_signed_in": "agy not signed in (csl → API Keys → Antigravity)",
                 "not_eligible": "agy account not eligible (verify it in the browser)",
-                "unreachable": "agy unreachable"}[st.state]
+                "unreachable": "agy unreachable"}.get(st.state, f"agy unavailable ({st.state})")
     return f"unknown kind {entry.get('kind')!r}"
 
 

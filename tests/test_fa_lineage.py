@@ -117,6 +117,63 @@ def test_driver_fold():
     assert fl.driver([]) is None
 
 
+def test_driver_failed_launch_reverts_to_the_previous_driver():
+    """Ghost successors (incident 2026-12-17, fb1c6b01/d57c9c70): a launch that verify proved
+    NOT_STARTED must not leave a session that never existed as the driver."""
+    evs = [{"kind": "wall", "sid": "A"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch_failed", "tk": "tk-1", "successor": "S1"}]
+    assert fl.driver(evs) == "A"
+    evs += [{"kind": "launch", "tk": "tk-2", "successor": "S2"},
+            {"kind": "launch", "tk": "tk-3", "successor": "S3"},
+            {"kind": "launch_failed", "tk": "tk-3", "successor": "S3"}]
+    assert fl.driver(evs) == "S2"  # reverts one step, not to the root
+
+
+def test_driver_duplicate_launch_then_failure_still_reverts():
+    """A re-journalled launch of the CURRENT driver must not record it as its own predecessor."""
+    evs = [{"kind": "wall", "sid": "A"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch_failed", "tk": "tk-1", "successor": "S1"}]
+    assert fl.driver(evs) == "A"
+
+
+def test_driver_failed_launch_of_a_non_driver_moves_nothing():
+    evs = [{"kind": "wall", "sid": "A"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch", "tk": "tk-2", "successor": "S2"},
+           {"kind": "launch_failed", "tk": "tk-1", "successor": "S1"}]  # late, stale verdict
+    assert fl.driver(evs) == "S2"
+    # GLM review F1: when S2 then fails too, the revert must skip S1 (proven never started)
+    evs.append({"kind": "launch_failed", "tk": "tk-2", "successor": "S2"})
+    assert fl.driver(evs) == "A"
+
+
+def test_driver_failed_relaunch_cycle_terminates():
+    """S1 -> S2 -> S1 relaunch: a predecessor map would cycle (or lose A); both failing -> A."""
+    evs = [{"kind": "wall", "sid": "A"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch", "tk": "tk-2", "successor": "S2"},
+           {"kind": "launch", "tk": "tk-3", "successor": "S1"},
+           {"kind": "launch_failed", "tk": "tk-2", "successor": "S2"},
+           {"kind": "launch_failed", "tk": "tk-3", "successor": "S1"}]
+    assert fl.driver(evs) == "A"
+
+
+def test_driver_relaunch_after_failure_is_the_driver_again():
+    """A late successor (verify upgrades NOT_STARTED) re-appends its launch."""
+    evs = [{"kind": "wall", "sid": "A"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch_failed", "tk": "tk-1", "successor": "S1"},
+           {"kind": "launch", "tk": "tk-1", "successor": "S1"}]
+    assert fl.driver(evs) == "S1"
+    # the relaunch CLEARED S1's failure: a later failed launch unwinds to S1, not past it
+    evs += [{"kind": "launch", "tk": "tk-2", "successor": "S2"},
+            {"kind": "launch_failed", "tk": "tk-2", "successor": "S2"}]
+    assert fl.driver(evs) == "S1"
+
+
 def test_lineage_root_for_successor_inherits(tmp_path):
     fl.append(tmp_path, "A", {"kind": "wall", "sid": "A"})
     fl.append(tmp_path, "A", {"kind": "launch", "tk": "tk-1", "successor": "S1", "route": "r"})
@@ -178,3 +235,130 @@ def test_cli_help_and_unknown_flag(tmp_path):
     r = subprocess.run(exe + ["show", "A"], capture_output=True, text=True, env=env)
     assert r.returncode == 0 and "## Lineage" in r.stdout
     assert json.loads(fl.journal_path(tmp_path, "A").read_text().splitlines()[0])["kind"] == "wall"
+
+
+# `show` read lineage/<ARG>.jsonl by literal name: an 8-char prefix or a successor's own id printed an
+# EMPTY table with exit 0, so live double driving looked absent (2026-12-24, bcb8b177: prefix -> 0 rows,
+# full id -> 7 rows incl. two live successors; one session then told 3 others "no driver recorded").
+ROOT_R = "bcb8b177-a586-4ff3-ac46-a58f17b2e0fc"
+SUCC_S = "99d6cf31-0000-4000-8000-000000000001"
+FORK_F = "d34b758e-0000-4000-8000-000000000002"
+
+
+def _show(tmp_path, monkeypatch, capsys, arg):
+    monkeypatch.setenv("FA_TAKEOVER_DIR", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    rc = fl.main(["show", arg])
+    out, err = capsys.readouterr()
+    rows = [ln.split("|")[1].strip() for ln in out.splitlines() if ln.startswith("| ") and "---" not in ln
+            and not ln.startswith("| session")]
+    return rc, rows, err
+
+
+def _lineage_r(tmp_path):
+    fl.append(tmp_path, ROOT_R, {"kind": "wall", "sid": ROOT_R})
+    fl.append(tmp_path, ROOT_R, {"kind": "launch", "tk": "tk-1", "successor": SUCC_S, "route": "r"})
+    fl.append(tmp_path, ROOT_R, {"kind": "recovered", "sid": FORK_F, "why": "manual"})
+
+
+def test_show_resolves_an_eight_char_prefix(tmp_path, monkeypatch, capsys):
+    _lineage_r(tmp_path)
+    rc, rows, err = _show(tmp_path, monkeypatch, capsys, ROOT_R[:8])
+    assert rc == 0, err
+    assert {ROOT_R[:8], SUCC_S[:8]} <= set(rows)
+
+
+def test_show_resolves_a_successor_to_its_lineage_root(tmp_path, monkeypatch, capsys):
+    _lineage_r(tmp_path)
+    rc, rows, _err = _show(tmp_path, monkeypatch, capsys, SUCC_S)
+    assert rc == 0 and ROOT_R[:8] in rows and SUCC_S[:8] in rows
+
+
+def test_show_resolves_a_member_named_only_by_recovered(tmp_path, monkeypatch, capsys):
+    """A forked session sits in its parent's journal through wall/recovered, never a launch."""
+    _lineage_r(tmp_path)
+    rc, rows, _err = _show(tmp_path, monkeypatch, capsys, FORK_F[:8])
+    assert rc == 0 and ROOT_R[:8] in rows and FORK_F[:8] in rows
+
+
+def test_show_prefers_the_journal_that_launched_the_successor(tmp_path, monkeypatch, capsys):
+    """A successor also mentioned (recovered) in a NEWER, unrelated journal still shows the lineage
+    that launched it — the launch is the membership that decides who it succeeds."""
+    _lineage_r(tmp_path)
+    other = "eeee0000-0000-4000-8000-000000000005"
+    fl.append(tmp_path, other, {"kind": "wall", "sid": other})
+    fl.append(tmp_path, other, {"kind": "recovered", "sid": SUCC_S, "why": "manual"})
+    os.utime(fl.journal_path(tmp_path, other), (2_000_000_000, 2_000_000_000))  # newest by mtime
+    rc, rows, _err = _show(tmp_path, monkeypatch, capsys, SUCC_S[:8])
+    assert rc == 0 and ROOT_R[:8] in rows and other[:8] not in rows
+
+
+def test_show_a_launch_beats_the_successors_own_journal(tmp_path, monkeypatch, capsys):
+    """Review F1: a successor that ALSO has a journal file of its own still shows the lineage that
+    launched it — for the full id and the prefix alike."""
+    _lineage_r(tmp_path)
+    fl.append(tmp_path, SUCC_S, {"kind": "wall", "sid": SUCC_S})
+    for arg in (SUCC_S, SUCC_S[:8]):
+        rc, rows, _err = _show(tmp_path, monkeypatch, capsys, arg)
+        assert rc == 0 and ROOT_R[:8] in rows, (arg, rows)
+
+
+def test_show_empty_or_corrupt_journal_fails_loudly(tmp_path, monkeypatch, capsys):
+    """Review F2: a 0-byte or garbage-only journal must not render an empty lineage with exit 0."""
+    empty, garbage = "aaaa0000-0000-4000-8000-000000000006", "bbbb0000-0000-4000-8000-000000000007"
+    (tmp_path / "lineage").mkdir(parents=True, exist_ok=True)
+    fl.journal_path(tmp_path, empty).write_bytes(b"")
+    fl.journal_path(tmp_path, garbage).write_text("not json\n{truncated\n")
+    for arg in (empty, empty[:8], garbage):
+        rc, rows, err = _show(tmp_path, monkeypatch, capsys, arg)
+        assert rc == 1 and rows == [] and "no lineage journal" in err, (arg, rc, err)
+
+
+def test_show_fork_resolves_to_the_journal_that_named_it_last(tmp_path, monkeypatch, capsys):
+    """Review F4: by the newest event NAMING the fork, not by file mtime (which any event bumps)."""
+    a, b = "aaaa1111-0000-4000-8000-000000000008", "bbbb1111-0000-4000-8000-000000000009"
+    fl.append(tmp_path, a, {"kind": "recovered", "sid": FORK_F, "ts": "2026-12-23T10:00:00Z"})
+    fl.append(tmp_path, b, {"kind": "recovered", "sid": FORK_F, "ts": "2026-12-23T12:00:00Z"})
+    fl.append(tmp_path, a, {"kind": "wall", "sid": a, "ts": "2026-12-23T13:00:00Z"})  # bumps a's mtime
+    os.utime(fl.journal_path(tmp_path, a), (2_000_000_000, 2_000_000_000))
+    rc, _rows, err = _show(tmp_path, monkeypatch, capsys, FORK_F[:8])
+    assert rc == 0 and f"lineage {b}" in err, err
+
+
+def test_show_exact_id_beats_a_longer_id_it_prefixes(tmp_path, monkeypatch, capsys):
+    """Review F6: the complete id is never 'ambiguous'."""
+    fl.append(tmp_path, ROOT_R, {"kind": "launch", "tk": "tk-1", "successor": "s1", "route": "r"})
+    fl.append(tmp_path, "q-root", {"kind": "wall", "sid": "s10"})
+    rc, rows, err = _show(tmp_path, monkeypatch, capsys, "s1")
+    assert rc == 0 and f"lineage {ROOT_R}" in err and "s1" in rows, err
+
+
+def test_show_unknown_sid_fails_loudly(tmp_path, monkeypatch, capsys):
+    _lineage_r(tmp_path)
+    rc, rows, err = _show(tmp_path, monkeypatch, capsys, "deadbeef")
+    assert rc == 1 and rows == []
+    assert "no lineage journal" in err and "deadbeef" in err
+
+
+def test_show_ambiguous_prefix_fails_and_names_the_candidates(tmp_path, monkeypatch, capsys):
+    a, b = "abcd1111-0000-4000-8000-000000000003", "abcd2222-0000-4000-8000-000000000004"
+    fl.append(tmp_path, a, {"kind": "wall", "sid": a})
+    fl.append(tmp_path, b, {"kind": "wall", "sid": b})
+    rc, rows, err = _show(tmp_path, monkeypatch, capsys, "abcd")
+    assert rc == 2 and rows == []
+    assert "ambiguous" in err and "abcd1111" in err and "abcd2222" in err
+
+
+def test_show_unsafe_sid_is_a_usage_error_not_a_traceback(tmp_path, monkeypatch, capsys):
+    rc, _rows, err = _show(tmp_path, monkeypatch, capsys, "../etc")
+    assert rc == 2 and "unsafe" in err
+
+
+def test_show_prefix_through_the_real_cli(tmp_path):
+    """Spawn seam: the shipped entry point under a bare PATH, not only main()."""
+    _lineage_r(tmp_path)
+    exe = [sys.executable, str(REPO / "bin" / "fa_lineage.py")]
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "FA_TAKEOVER_DIR": str(tmp_path)}
+    r = subprocess.run(exe + ["show", SUCC_S[:8]], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+    assert f"| {ROOT_R[:8]} |" in r.stdout and f"| {SUCC_S[:8]} |" in r.stdout
