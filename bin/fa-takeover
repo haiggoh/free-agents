@@ -977,6 +977,31 @@ def _successor_transcript(handoff_path: str, source_path: str):
     return best
 
 
+def _journal_launch_outcome(root: Path, manifest: dict, tk: str, started: bool) -> None:
+    """Tell the lineage journal what verify proved about package tk's launch (ghost successors,
+    2026-12-17): NOT_STARTED appends launch_failed, so fa_lineage.driver() stops naming a session
+    that never existed; a late start re-appends the launch, so it drives again. Idempotent (the
+    newest launch/launch_failed for tk already says so -> nothing written); a package with no
+    journalled launch (manual route) is left alone. A late start never re-asserts over a NEWER
+    launch (review F2: after the retraction auto may have launched another successor, which then
+    legitimately drives). Never raises: verify's verdict comes first."""
+    try:
+        lineage = _lineage_of(root, manifest)
+        events = fa_lineage.read(root, lineage)
+        mine = [i for i, e in enumerate(events)
+                if e.get("tk") == tk and e.get("kind") in ("launch", "launch_failed")
+                and e.get("successor")]
+        if not mine or (events[mine[-1]]["kind"] == "launch") == started:
+            return
+        if started and any(e.get("kind") == "launch" for e in events[mine[-1] + 1:]):
+            return
+        ev = dict(events[mine[-1]], kind="launch" if started else "launch_failed")
+        ev.pop("ts", None)
+        fa_lineage.append(root, lineage, ev)
+    except Exception as e:
+        print(f"fa-takeover: could not journal the launch outcome: {e}", file=sys.stderr)
+
+
 def cmd_verify(args) -> int:
     root = _root()
     pkg_dir = root / args.takeover_id
@@ -1023,6 +1048,7 @@ def cmd_verify(args) -> int:
                 if lj2.get("outcome") == "NOT_STARTED":
                     lj2["outcome"] = "DELIVERED+READ"
                     fa_capture._write_file_durable(lp, json.dumps(lj2, indent=2, sort_keys=True) + "\n")
+                    _journal_launch_outcome(root, manifest, args.takeover_id, started=True)
         except Exception:
             pass
     if not succ:
@@ -1038,6 +1064,7 @@ def cmd_verify(args) -> int:
                 if lj.get("verify") in (None, "pending", "timeout"):
                     lj["outcome"] = "NOT_STARTED"
                     fa_capture._write_file_durable(lp, json.dumps(lj, indent=2, sort_keys=True) + "\n")
+                    _journal_launch_outcome(root, manifest, args.takeover_id, started=False)
             except Exception:
                 pass
         claim = root / ".launched" / ((manifest.get("source") or {}).get("session_id") or "unknown")
