@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.13] — 2026-12-26 — Broker Desktop entry: route names Desktop accepts
+
 ### Fixed — the broker's Desktop entry no longer gets rejected as "not an Anthropic model"
 
 - **Desktop accepted only 2 of the 9 free routes the broker offered.** Its setup screen rejects
