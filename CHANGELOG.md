@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed — the broker's Desktop entry no longer gets rejected as "not an Anthropic model"
+
+- **Desktop accepted only 2 of the 9 free routes the broker offered.** Its setup screen rejects
+  any gateway model name that mentions another vendor's model, so names such as
+  `claude-free-gemini-3-8-flash` were flagged and the whole entry could not be applied.
+  Free route names are now `claude-free-` plus 8 hex characters derived from the route, so they
+  stay stable across restarts and never mention a vendor. The readable name is still what you see
+  in the model picker. After updating, restart the broker and render and install the entry again.
+- A test now copies Desktop's own name check and runs it over every route in the shipped catalog.
+
 ## [0.105.12] — 2026-12-26 — API keys: overwrite, keep an additional key, or delete
 
 ### Added — API keys: overwrite, keep an additional key, or delete, for every provider

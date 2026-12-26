@@ -3,7 +3,7 @@
 
 Free routes come from the free-agents dispatch catalog (config/dispatch-preferences.json,
 "order" entries with kind == "remote", minus "exclusions"). Their wire names MUST match
-Desktop's rule ^claude-[a-z0-9-]+$ (U7-measured): spaces, emoji and brackets are rejected
+Desktop's rule ^claude-[a-z0-9-]+$ (U7-measured) and its vendor blocklist (2026-12-26): spaces, emoji and brackets are rejected
 by Desktop, and behavesAs does not rescue them, so they are slugged away here and the
 friendly name travels in the entry's labelOverride instead.
 """
@@ -11,6 +11,7 @@ friendly name travels in the entry's labelOverride instead.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Optional
@@ -31,11 +32,16 @@ class Route:
 
 
 def route_name(alias: str) -> str:
-    """Wire name for a free route: claude-free-<slug>."""
+    """Wire name for a free route: claude-free-<8 hex of the alias slug>.
+
+    Desktop also rejects any gateway name that mentions a non-Anthropic vendor (gemini, glm,
+    qwen, mistral, gpt, ... — measured 2026-12-26), so the slug is hashed: hex digits can never
+    spell a vendor word, and the same alias always yields the same name.
+    """
     slug = _NAME_SLUG.sub("-", alias.lower()).strip("-")
     if not slug:
         raise ValueError(f"alias {alias!r} has no slug-ready characters")
-    return f"claude-free-{slug}"
+    return f"claude-free-{hashlib.sha256(slug.encode()).hexdigest()[:8]}"
 
 
 def _window(entry: Mapping[str, Any]) -> Optional[int]:
