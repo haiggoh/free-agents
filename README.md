@@ -27,7 +27,7 @@ This is power-user tooling, not a one-click app.
 Automatic takeovers keep your work going when a paid session hits the budget wall: a free
 model picks up where the paid one stopped, without you starting anything.
 
-- **Key rotation runs first**: When a paid key runs out, key rotation (`joyia-keyswitch`)
+- **Key rotation runs first**: When a paid key runs out, key rotation (`keyswitch` (the optional key-rotation helper))
   is tried first. Only when every key is spent does a free successor take over
   automatically, with the work context handed over.
 - **Launch surface: Herdr first** (0.89.0): a successor opens as a **Herdr tab whenever Herdr is
@@ -430,7 +430,7 @@ lineage — source plus every successor — explicit and keeps exactly ONE drive
 
 ## Auto-continue after a key switch (0.104.0)
 
-When joyia-keyswitch heals a budget wall by switching the key (verdict `swapped`), the walled session
+When keyswitch heals a budget wall by switching the key (verdict `swapped`), the walled session
 still sits on the error until something sends it input. `bin/fa-auto-continue.py` closes that gap:
 the wall capture starts it detached; it waits out the key helper's TTL (`FA_AUTO_CONTINUE_DELAY_S`,
 default 75 s), re-checks the verdict, that the session is alive and has not answered since the wall,
@@ -495,7 +495,7 @@ is (re)installed at the next session start on any machine — one visible notice
 ## Desktop broker (📡, opt-in)
 
 A second Desktop configLibrary entry routes Desktop's `claude-*` routes through a local
-LiteLLM **broker** instead of straight at JoyIA: strict-free admission decides per request
+LiteLLM **broker** instead of straight at the paid gateway: strict-free admission decides per request
 whether it may go to a free provider, `count_tokens` is answered locally (one Desktop request
 fires ~60 of them — observed in the U7 probe), and a per-request ledger records the real
 upstream outcome. The entry is additive: the Default entry is never modified, and rollback is
@@ -524,13 +524,13 @@ bin/fa-broker agent-status
   after `FA_BROKER_STOP_GRACE_S` (default 5; an invalid value aborts with exit 2), keeping
   state and exiting 1 if the proxy survived.
 - Credentials: paid routes take their key only from `FA_BROKER_HELPER` (default
-  `joyia-keyswitch-helper`); a missing or failing helper aborts `start` with exit 2 before
-  anything is written. The JoyIA key is **never in LiteLLM's environment or config** (0.90.0),
+  `keyswitch-helper` (the helper's `…-helper` command); a missing or failing helper aborts `start` with exit 2 before
+  anything is written. The gateway key is **never in LiteLLM's environment or config** (0.90.0),
   and helper output (keys, prompt text) is never printed or logged. Free upstreams receive
   nothing client-supplied; the paid lane (below) forwards Default's wire but never a
   credential-bearing header of the client.
 - **The paid lane (0.90.0)** — `bin/fa_broker_paid.py`. Paid models do not go through LiteLLM
-  any more (measured: it dropped `x-claude-code-session-id`/`x-app`, fixed the JoyIA key at
+  any more (measured: it dropped `x-claude-code-session-id`/`x-app`, fixed the gateway key at
   start so the first keyswitch flip left every paid request on a dead key, and cannot retry).
   A `/v1/messages` front route carries them to the Default entry's gateway instead:
   - **The wire is Default's**, except host and credential: every client header is forwarded
@@ -543,12 +543,12 @@ bin/fa-broker agent-status
     reaches running Desktop sessions within the TTL, no restart, no new session. If the helper
     fails the last good key serves for up to 10 minutes, then the broker answers 503.
   - **Rotate and retry**: when the gateway answers 422 *"Budget has been exceeded"*, the broker
-    runs `joyia-keyswitch refused --app desktop` (refusal on stdin, 8 s limit; `FA_BROKER_KEYSWITCH`,
+    runs `keyswitch refused --app desktop` (refusal on stdin, 8 s limit; `FA_BROKER_KEYSWITCH`,
     else PATH, else `~/.local/bin`) under one lock and retries **once** on the new key — Desktop
     never sees the wall. Concurrent refusals rotate once. Everything else (keyswitch cannot rotate:
     exit 3/4/1 or timeout, a second refusal, a non-budget 422) returns the **original answer
     byte-identical**, so the existing StopFailure → takeover chain still works.
-  - A paid `count_tokens` goes to JoyIA and degrades to the local estimate on any failure.
+  - A paid `count_tokens` goes to the paid gateway and degrades to the local estimate on any failure.
   - The ledger gains `retry` (`null` | `none` | `rotated` | `already-rotated` | `gave-up:<why>`)
     and records usage for paid requests (read from the stream by a byte-faithful tap).
 
@@ -557,7 +557,7 @@ bin/fa-broker agent-status
   | broker process down | connection refused on every request of the broker entry | `fa-broker start` (no Desktop restart), or nothing to do with the keep-alive agent installed (launchd restarts it within ~10 s); rollback = re-select Default in Desktop (restarts it) |
   | helper fails (and no key ≤ 10 min old) | 503 `paid key unavailable: credential helper failed (exit N)` | fix keyswitch; the Default entry is unaffected |
   | keyswitch cannot rotate | the original 422 | the takeover chain |
-  | JoyIA down / 5xx | passed through unchanged | — |
+  | the paid gateway down / 5xx | passed through unchanged | — |
 
   Opt-in: nothing changes for Desktop until you apply the broker entry yourself (it restarts
   Desktop once). Not yet exercised against the real gateway: that a budget refusal arrives as a
@@ -2141,3 +2141,5 @@ request reused 13,824. Measured latency fell from 75.8 seconds cold to 9.7 and
 The cache is persistent under
 `~/.cache/local-agents/omlx-auto` by default. Set
 `LA_AUTO_MODE_RUNTIME=rapid` to retain the existing Rapid path.
+
+
