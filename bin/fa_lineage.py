@@ -334,8 +334,7 @@ def build_delta(manifest) -> tuple:
             return "", 0
         records, _malformed = fa_transcript.load_records(str(tp))
         tail = [r for r in records if isinstance(r[0], int) and r[0] > lc]
-        entries = fa_capture._recent_entries(tail)
-        body = "\n\n".join(f"({role}, line {ln})\n{t}" for ln, role, t in entries)
+        body = "\n\n".join(f"({role}, line {ln})\n{t}" for ln, role, t in delta_entries(tail))
         src8 = str(src.get('session_id') or '')[:8]
         # 0.76.0 part A: the role travels with every delta, also an empty one — a successor
         # told to stand down by an unjournalled message must still learn that it drives
@@ -344,6 +343,78 @@ def build_delta(manifest) -> tuple:
         return md, fa_capture.estimate_tokens(md)
     except Exception:
         return "", 0
+
+
+def delta_entries(tail) -> list:
+    """(line, role, text) for a delta: fa_capture's assistant/user entries PLUS cross-session
+    peer messages. A live peer record is harness-flagged (isMeta, origin.kind "peer",
+    promptSource "system"), so the capture renderer drops it as an injection — right for
+    instructions, wrong for a delta: peer receipts are exactly what a successor must see
+    (12-26: 4.5 h of receipts never reached one)."""
+    import fa_capture
+    import fa_transcript
+    out = list(fa_capture._recent_entries(tail))
+    for ln, rec in tail:
+        origin = rec.get("origin") if isinstance(rec, dict) else None
+        if rec.get("type") == "user" and isinstance(origin, dict) and origin.get("kind") == "peer":
+            text = origin.get("body") or fa_transcript.message_text(rec)
+            if isinstance(text, str) and text.strip():
+                out.append((ln, f"peer {origin.get('name') or origin.get('from') or '?'}", text))
+    return sorted(out, key=lambda e: e[0])
+
+
+def revival_delta(transcript_path, src_sid: str, after_line: int, prompt: str = "") -> str:
+    """0.105.x: the records a SHORT revival brought to the walled source — every entry after
+    its latest wall line, plus the prompt arriving now (it may not be written yet). "" when
+    nothing new. Capped at REVIVAL_DELTA_MAX_TOKENS, newest kept. Never raises."""
+    try:
+        import fa_capture
+        import fa_transcript
+        entries = []
+        if transcript_path and os.path.isfile(str(transcript_path)):
+            records, _m = fa_transcript.load_records(str(transcript_path))
+            tail = [r for r in records if isinstance(r[0], int) and r[0] > (after_line or 0)]
+            entries = delta_entries(tail)
+        if isinstance(prompt, str) and prompt.strip() and \
+                not any(prompt.strip() in t or t.strip() in prompt for _l, _r, t in entries):
+            entries.append(("now", "arriving", prompt))
+        if not entries:
+            return ""
+        blocks = [f"({role}, line {ln})\n{t}" for ln, role, t in entries]
+        kept, total = [], 0
+        for b in reversed(blocks):                       # newest first until the cap
+            total += fa_capture.estimate_tokens(b)
+            if kept and total > REVIVAL_DELTA_MAX_TOKENS:
+                break
+            kept.append(b)
+        omitted = len(blocks) - len(kept)
+        note = (f"({omitted} older records omitted — read {transcript_path} after line "
+                f"{after_line})\n\n" if omitted else "")
+        return (f"## {REVIVAL_HANDLE} from source {str(src_sid)[:8]} — they are addressed to "
+                f"this lineage: handle them.\n\n{note}" + "\n\n".join(reversed(kept)) + "\n")
+    except Exception:
+        return ""
+
+
+def truncate_delta(md: str, max_tokens: int) -> str:
+    """A delta cut to max_tokens (floor 2000): its header + role paragraphs kept, then the
+    NEWEST records that fit, with a pointer line for the rest. Never empty for a non-empty md."""
+    parts = md.split("\n\n")
+    head, recs = parts[:2], [p for p in parts[2:] if p.strip()]
+    budget = max(int(max_tokens or 0), 2000) * 4 - sum(len(p) + 2 for p in head)
+    kept = []
+    for p in reversed(recs):
+        if kept and budget - (len(p) + 2) < 0:
+            break
+        budget -= len(p) + 2
+        kept.append(p)
+    omitted = len(recs) - len(kept)
+    note = [f"({omitted} older records omitted — read the source transcript)"] if omitted else []
+    return "\n\n".join(head + note + list(reversed(kept))) + "\n"
+
+
+REVIVAL_HANDLE = "Incoming messages reached the walled source"
+REVIVAL_DELTA_MAX_TOKENS = 12_000
 
 
 DELTA_ROLE = ("You are the driver of this lineage: source {src8} hit its budget wall again. "
@@ -396,14 +467,32 @@ def fits(delta_tokens: int, window_tokens: int, successor_ctx_tokens: int,
 
 
 def successor_ctx_tokens(sid: str) -> int:
-    """estimate_tokens of the successor's own transcript text (0 when not found)."""
+    """estimate_tokens of what the successor's MODEL holds: user/assistant message content
+    after its last compact boundary (0 when not found). Never the raw file: request blobs,
+    attachments and repeated tool output made a 3.2 MB transcript read as 800k tokens, so
+    every delta failed the fit test (12-26)."""
     try:
-        import fa_capture
         home = Path(os.environ.get("HOME") or Path.home())
         matches = sorted(home.glob(f".claude/projects/*/{sid}.jsonl"))
         if not matches:
             return 0
-        return fa_capture.estimate_tokens(matches[-1].read_text(encoding="utf-8", errors="replace"))
+        chars = 0
+        with open(matches[-1], encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict):
+                    continue
+                if rec.get("type") == "system" and rec.get("subtype") == "compact_boundary":
+                    chars = 0
+                elif rec.get("type") in ("user", "assistant"):
+                    msg = rec.get("message")
+                    if isinstance(msg, dict):
+                        c = msg.get("content")
+                        chars += len(c) if isinstance(c, str) else len(json.dumps(c or ""))
+        return -(-chars // 4)                       # ceil(chars / 4), fa_capture's rule
     except Exception:
         return 0
 

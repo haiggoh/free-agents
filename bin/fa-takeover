@@ -611,6 +611,19 @@ def cmd_auto(args) -> int:
     # 0.75.0: one driver per lineage — refuse while a live successor other than the walled
     # session drives (--released skips ONLY the hold, never this gate)
     lineage, events, decision, drv = _gate(root, manifest)
+    stranded = None   # (driver, delta_md, room) when a too-big delta falls through to a launch
+
+    def _strand_guard():
+        # 0.105.x: the fall-through launch was REFUSED (claim held / held / lock busy): the
+        # live driver stays the driver, so it gets the delta — truncated to its room — instead
+        # of nothing (12-26: two re-walls delivered nothing and launched nobody)
+        if stranded:
+            s_drv, s_md, s_room = stranded
+            md = fa_lineage.truncate_delta(s_md, s_room)
+            did = fa_lineage.deliver(root, lineage, s_drv, "delta", md)
+            print(f"fa-takeover: delta {did[:8]} delivered truncated to live driver "
+                  f"{s_drv[:8]} (launch refused)")
+
     if decision == "deliver":
         # 0.75.0 Task 6: a live driver gets the source's DELTA on a plain auto (never a second
         # launch). --released skips ONLY the hold, NEVER this gate; --force-launch overrides.
@@ -625,10 +638,11 @@ def cmd_auto(args) -> int:
                 print(f"fa-takeover: delta {delta_id[:8]} ({delta_tokens} tok) delivered to live "
                       f"driver {drv[:8]} — no launch")
                 return EXIT_OK
-            fa_lineage.append(root, lineage, {"kind": "superseded", "sid": drv, "by": "pending"})
-            fa_lineage.ack_pending_deltas(root, lineage, drv)
+            # 0.105.x: `superseded` is journalled only once the claim is WON (below); a refused
+            # launch must not leave the driver marked superseded with nothing delivered
+            stranded = (drv, delta_md, int(max(window - ctx, 0) * 0.85))
             print(f"fa-takeover: live driver {drv[:8]}; delta {delta_tokens} tok does not fit "
-                  f"(window {window} - ctx {ctx}) — superseded, launching a fresh successor")
+                  f"(window {window} - ctx {ctx}) — launching a fresh successor")
             # fall through: the launch event below moves the driver
         else:
             print(f"fa-takeover: --force-launch: launching anyway; the journal's launch event "
@@ -642,6 +656,7 @@ def cmd_auto(args) -> int:
                              wall=ks.get("wall") or "unknown")
         if notice:
             print(f"fa-takeover: {notice}")
+            _strand_guard()
             return EXIT_HELD
     source_sid = (manifest.get("source") or {}).get("session_id") or "unknown"
     launched = root / ".launched"
@@ -667,6 +682,7 @@ def cmd_auto(args) -> int:
                     os.close(lock_fd)
                     print(f"fa-takeover: another `auto` for session {str(source_sid)[:8]} is in "
                           f"progress — not launching a second successor", file=sys.stderr)
+                    _strand_guard()
                     return EXIT_REFUSED
                 time.sleep(0.05)
     except OSError as e:
@@ -695,10 +711,15 @@ def cmd_auto(args) -> int:
                         pass
                 print(f"fa-takeover: already launched for session {str(source_sid)[:8]} "
                       f"— one successor per budget-wall episode", file=sys.stderr)
+                _strand_guard()
                 return EXIT_REFUSED
     finally:
         if lock_fd is not None:
             os.close(lock_fd)  # closing the descriptor releases the flock, before any window opens
+    if stranded:   # the claim is won: the driver really is being replaced
+        fa_lineage.append(root, lineage, {"kind": "superseded", "sid": stranded[0],
+                                          "by": "pending"})
+        fa_lineage.ack_pending_deltas(root, lineage, stranded[0])
     # 0.71.0 Task 2: the source replied after its own wall -> it recovered; skip the launch
     # and release the claim so a LATER wall can launch.
     if _source_recovered_after_wall(manifest["source"].get("transcript_path")):
