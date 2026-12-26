@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.14] — 2026-12-26 — Broker free routes get through admission
+
 ### Fixed — the broker's free routes now get through its own admission check
 
 - **Every free request through the broker was refused with "no known context window".** The broker
