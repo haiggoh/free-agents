@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+### Fixed — the paid-agent grant check reads more refusals as refusals (security)
+
+`fa_paid_grant` grants paid subagents only when the quoted sentence is the user's own words in
+their transcript, and not part of a refusal. It now refuses in several cases where it used to
+grant:
+
+- **A negation anywhere in the same message counts.** A message made of several text
+  blocks is judged as one message, so "don't do this:" in one block and the request in
+  the next is refused.
+- **More negation words.** Every "n't" contraction (shouldn't, doesn't, won't …),
+  cannot, non-, stop, instead, neither, nor, cancel, revoke, disable and skip now count.
+  "please use non-paid agents" is no longer read as a request for paid agents.
+- **The quote matches whole words.** "sonnet agents" no longer matches inside
+  "non-sonnet agents".
+- **Model-written and injected text stays out.** A compaction summary flagged on the
+  message (not only on the record) is skipped. An injection is now removed even when its tag
+  is left unclosed, is nested inside a tag of the same name, or is split across text blocks.
+  Only harness tags get this treatment: the user's own `Vec<u8>` or `<plan.md>` never hides
+  the rest of their sentence.
+
+Not changed: a later "don't use paid agents" does not yet revoke an earlier request. Whether
+it should is an open design question, because a wrong revocation would permanently break a
+plan's grant row whose source session has already closed.
+
 ## [0.105.26] — 2026-12-27 — local-watch test survives a concurrent gate
 
 
