@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+## [0.105.25] — 2026-12-27 — Swap pre-flight accepts an answered probe as ready
+
+
 ### Fixed — `--swap-model` no longer aborts a swap to a reachable model whose scratch health check stays silent
 
 - **An answered request counts as ready.** The swap pre-flight starts a scratch proxy and used to
