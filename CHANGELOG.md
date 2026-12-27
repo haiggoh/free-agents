@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.15] — 2026-12-27 — Post-upgrade-check calls manage-backend parseably
+
 ### Fixed — post-upgrade-check calls manage-backend with a parseable argv
 
 - **`fa-post-upgrade-check.sh` passed `--json` after the `health` subcommand, which the real
