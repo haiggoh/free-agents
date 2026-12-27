@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed — the local-watch `--open` test no longer fails when another gate runs at the same time
+
+- `test_local_watch_open_opens_through_kit` picked out its watcher by the stub's alias.
+  `local-watch.sh` finds launchers machine-wide (`pgrep`), so a second test gate running on
+  the same Mac contributed a second watcher with the same alias, and the test failed with 2
+  records. That happened twice on 2026-12-27, under load around 20. The test now matches
+  the watcher by its launcher's pid, which is unique. It also starts its own same-alias decoy
+  launcher, so the old alias-only match fails on every run, not only under load.
+
 ## [0.105.25] — 2026-12-27 — Swap pre-flight accepts an answered probe as ready
 
 
