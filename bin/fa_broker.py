@@ -180,6 +180,33 @@ def _registry_providers() -> Mapping[str, Mapping]:
     return provs
 
 
+def _free_timeout_lines() -> list[str]:
+    """The free-lane bounds a free session uses (remote-session.sh), per LiteLLM deployment:
+    stream_timeout = LA_STREAM_TIMEOUT (default 1200 s, 0 disables) is the upstream READ timeout,
+    timeout = LA_REMOTE_API_TIMEOUT_MS (default 1800000 ms) caps the whole call. Without them an upstream
+    call outlives its abandoned client for hours (live 12-27: 63 open NVIDIA calls after 8 h). An override
+    that is set but invalid aborts, naming it."""
+    out = []
+    raw = os.environ.get("LA_STREAM_TIMEOUT", "1200")
+    try:
+        stream = float(raw)
+        if stream < 0:
+            raise ValueError
+    except ValueError:
+        raise ConfigError(f"LA_STREAM_TIMEOUT must be a number of seconds (0 disables; default 1200), got {raw!r}")
+    if stream:
+        out.append(f"      stream_timeout: {stream:g}")
+    raw = os.environ.get("LA_REMOTE_API_TIMEOUT_MS", "1800000")
+    try:
+        total_ms = float(raw)
+        if total_ms <= 0:
+            raise ValueError
+    except ValueError:
+        raise ConfigError(f"LA_REMOTE_API_TIMEOUT_MS must be a positive number of milliseconds (default 1800000), got {raw!r}")
+    out.append(f"      timeout: {total_ms / 1000:g}")
+    return out
+
+
 def _write_config(state: Path, routes: list[Route]) -> Path:
     """LiteLLM's config carries the FREE routes only. Paid traffic goes through the broker's own passthrough
     (fa_broker_paid.py, 0.90.0): LiteLLM dropped Default's headers, fixed the JoyIA key at start (D8) and cannot
@@ -188,11 +215,13 @@ def _write_config(state: Path, routes: list[Route]) -> Path:
     cfg = state / "config.yaml"
     lines = ["model_list:"]
     registry = _registry_providers()  # read ONCE per config: a torn re-read mid-loop could mix naming styles
+    timeouts = _free_timeout_lines()
     for r in routes:
         if r.kind != "free":
             continue
         lines.append(f"  - model_name: {r.name}")
         lines.append("    litellm_params:")
+        lines += timeouts
         if r.kind == "free" and r.upstream.startswith("http"):
             # a hotswap-prepared local server: loopback Anthropic-Messages endpoint
             lines.append("      model: anthropic/local")
@@ -608,7 +637,10 @@ def cmd_start(args: argparse.Namespace) -> int:
         if pid_alive(int(prev["pid"])) and proc_start(int(prev["pid"])) == prev.get("proc_start"):
             print(f"fa-broker: already running (pid {prev['pid']}, port {prev['port']}); run `fa-broker stop` first", file=sys.stderr)
             return 1
-        if prev.get("stopping"):  # QC a2: a front started now would be orphaned when that stop removes the record
+        # QC a2: a front started now would be orphaned when that stop removes the record. Only while the stop can
+        # still finish, though: a marker whose front AND LiteLLM are both dead is stale (its `stop` was killed
+        # mid-way, live 12-27) and would block every start forever.
+        if prev.get("stopping") and (_alive_as(prev) or _alive_as(prev.get("litellm"))):
             print("fa-broker: a stop is in progress; start again once it has finished", file=sys.stderr)
             return 1
         lit = prev.get("litellm")
@@ -639,6 +671,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         paid_base = paid_gateway_url(default_entry)
         catalog = _load_catalog(args.catalog)
         limits = provider_limits()
+        _free_timeout_lines()  # validated here so a bad LA_STREAM_TIMEOUT / LA_REMOTE_API_TIMEOUT_MS exits 2, not a traceback
         state = ensure_state_dir()
         key_file, broker_key = load_or_create_key(state)
     except (RuntimeError, ValueError) as exc:  # ConfigError; LimitsError (a set-but-invalid FA_PROVIDER_LIMITS)

@@ -363,6 +363,26 @@ def test_start_refuses_while_a_stop_is_in_progress(tmp_path):
         run_cli(["stop"], env)
 
 
+def test_a_stale_stop_marker_with_every_process_dead_does_not_block_start(tmp_path):
+    """Live 2026-12-27: `launchctl kickstart -k` killed `run` mid-stop, leaving stopping=true with the front AND
+    LiteLLM already dead. Every start then refused "a stop is in progress" and launchd respawned it every 10 s:
+    the broker stayed down until someone ran `stop` by hand. A marker whose processes are all gone is stale."""
+    env = base_env(tmp_path)
+    _ok(["start", "--port", "0"], env)
+    st = _state(tmp_path)
+    for rec in (st, st["litellm"]):
+        os.kill(rec["pid"], signal.SIGKILL)
+        assert _wait(lambda rec=rec: not alive(rec["pid"]), 5)
+    (tmp_path / "state" / "state.json").write_text(json.dumps(dict(st, stopping=True)))
+    try:
+        r = run_cli(["start", "--port", "0"], env)
+        assert r.returncode == 0, r.stderr[-300:]
+        new = _state(tmp_path)
+        assert new["pid"] != st["pid"] and alive(new["pid"]) and not new.get("stopping")
+    finally:
+        run_cli(["stop"], env)
+
+
 def test_a_front_respawned_while_stop_removed_the_record_is_taken_down(tmp_path, monkeypatch):
     """QC a3: `run` respawning a front while `stop` finishes must not resurrect the record or leave the front."""
     fb = _fa_broker()
@@ -383,3 +403,20 @@ def test_a_front_respawned_while_stop_removed_the_record_is_taken_down(tmp_path,
     assert why and "stop" in why
     assert not sf.exists(), "the stopped broker's record was written back"
     assert spawned[0].wait(timeout=5) is not None, "the respawned front was left running"
+
+
+def test_free_lane_bound_defaults_to_the_free_session_cap(monkeypatch):
+    # user 12-27: free sessions allow far longer than 120 s; remote-session.sh caps a request at 1800 s
+    import importlib.util as u
+    s = u.spec_from_file_location("_fbf_t", Path(__file__).resolve().parent.parent / "bin" / "fa_broker_front.py")
+    m = u.module_from_spec(s); sys.modules[s.name] = m; s.loader.exec_module(m)
+    monkeypatch.delenv("FA_BROKER_LITELLM_TIMEOUT_S", raising=False)
+    assert m._litellm_timeout() == 1800.0
+
+
+def test_an_invalid_free_lane_bound_stops_the_front_at_start(tmp_path):
+    # checked when the front starts: per request, ConfigError escaped the handler and dropped the connection
+    env = dict(os.environ, FA_BROKER_LITELLM_TIMEOUT_S="soon")
+    r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "bin" / "fa_broker_front.py"),
+                        "--port", "0", "--state-dir", str(tmp_path)], env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 2 and "FA_BROKER_LITELLM_TIMEOUT_S" in r.stderr, (r.returncode, r.stderr[-300:])

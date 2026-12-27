@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Fixed — the broker no longer piles up abandoned free-lane calls, and it can always start again
+
+- **Free routes through the broker failed for hours, and every free session on the same NVIDIA account
+  slowed down with them.** The broker's front gave up on a free request after 8 seconds, but LiteLLM kept the
+  call to the provider open, and the client then retried. After 8 hours one broker held 63 open NVIDIA calls,
+  more than the account's whole per-minute allowance. Two changes stop this:
+  - Each free deployment in the broker's LiteLLM config now has the same bounds as a free session:
+    `stream_timeout` 1200 s (`LA_STREAM_TIMEOUT`, 0 disables) and a 1800 s cap on the whole call
+    (`LA_REMOTE_API_TIMEOUT_MS`). A call can no longer outlive its client for hours.
+  - The front now waits as long as that cap (1800 s, `FA_BROKER_LITELLM_TIMEOUT_S`), so it never abandons a
+    call LiteLLM is still working on. When it does give up, the error now says the lane was slow rather than
+    claiming LiteLLM is not running.
+- **The broker could stay down after a restart until someone ran `fa-broker stop` by hand.** A restart that
+  killed the broker in the middle of a stop left a "stop in progress" marker behind. Every start then refused,
+  and launchd retried every 10 seconds. A marker whose processes are all gone is now treated as stale.
+- An invalid value in any of these settings stops `fa-broker start` (or the front) with exit 2 and names it.
+
 ## [0.105.15] — 2026-12-27 — Post-upgrade-check calls manage-backend parseably
 
 ### Fixed — post-upgrade-check calls manage-backend with a parseable argv

@@ -50,10 +50,11 @@ _MESSAGES = "/v1/messages"
 _COUNT_TOKENS = "/v1/messages/count_tokens"
 
 # How long the front waits for LiteLLM to answer a free-route request before 503-ing.
-# Measured live 2026-12-27: a saturated NVIDIA lane completes through LiteLLM after ~90-150 s,
-# so the bound must outwait a slow-but-working upstream (the old 8 s turned every free request
-# under load into an instant 503 that blamed LiteLLM).
-_LITELLM_TIMEOUT_DEFAULT_S = 120.0
+# Measured live 2026-12-27: a saturated NVIDIA lane completes through LiteLLM after ~90-150 s, and the old 8 s
+# turned every one into an instant 503 while LiteLLM kept the abandoned upstream call alive. Free sessions allow a
+# request 1800 s (remote-session.sh API_TIMEOUT_MS, user 12-27), and LiteLLM's own deployments are capped at the
+# same value, so the front never gives up before LiteLLM does.
+_LITELLM_TIMEOUT_DEFAULT_S = 1800.0
 
 
 def _litellm_timeout() -> float:
@@ -473,7 +474,7 @@ def main(argv: list[str] | None = None) -> int:
                     "free traffic reverse-proxied to LiteLLM on an internal port",
         epilog="environment: FA_BROKER_STATE_DIR (state dir), FA_BROKER_UPSTREAM_TIMEOUT_S "
                "(paid bound, default 30), FA_BROKER_LITELLM_TIMEOUT_S (free-lane bound, "
-               "default 120)",
+               "default 1800)",
     )
     ap.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"broker port (default {DEFAULT_PORT})")
     ap.add_argument("--state-dir", default=None,
@@ -482,6 +483,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--self-check", action="store_true",
                     help="assert the front imports no litellm, print a JSON line, and exit")
     args = ap.parse_args(argv)
+    try:  # checked at start: per request, a bad value escaped the handler and dropped the connection
+        _litellm_timeout()
+    except ConfigError as exc:
+        print(f"fa_broker_front: {exc}", file=sys.stderr)
+        return 2
 
     assert_no_litellm()
     if args.self_check:
