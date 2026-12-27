@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.16] — 2026-12-27 — Post-upgrade-check FAIL line drops the empty parentheses
+
 ### Fixed — post-upgrade-check no longer prints an empty "()" on a checker crash
 
 - `bin/fa-post-upgrade-check.sh`: when `manage-backend.py health --all` produced no output and
