@@ -17,8 +17,8 @@ import uuid
 from pathlib import Path
 
 from tests.test_fa_broker_agent import alive, broker_pid, run_err, spawn_run
-from tests.test_broker_e2e import FIX, free_port, rows, wait_port
-from tests.test_fa_broker_cli import REPO, base_env, run_cli, stub
+from tests.test_broker_e2e import FIX, _route_name, free_port, rows, wait_port
+from tests.test_fa_broker_cli import REPO, base_env, proxy_stub, run_cli, stub
 
 
 def _ok(args: list, env: dict) -> None:
@@ -114,6 +114,76 @@ def test_the_front_keeps_answering_when_litellm_dies(tmp_path):
         assert alive(st["pid"]) and _healthy(st["port"]), "a LiteLLM crash took the paid front down"
         out = run_cli(["status"], env).stdout
         assert json.loads(out.splitlines()[0])["free"] == "down", out
+    finally:
+        _ok(["stop"], env)
+
+
+def _free_post(port: int, broker_key: str, model: str, timeout: float = 60):
+    """POST a free-route message through the front; returns (status, body, elapsed_s)."""
+    headers = {"content-type": "application/json", "anthropic-version": "2023-06-01",
+               "authorization": f"Bearer {broker_key}"}
+    body = {"model": model, "max_tokens": 8, "messages": [{"role": "user", "content": "hi"}]}
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages", json.dumps(body).encode(), headers)
+    t0 = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read().decode(), round(time.time() - t0, 1)
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode(), round(time.time() - t0, 1)
+
+
+def test_free_post_survives_a_slow_litellm_under_the_default_bound(tmp_path):
+    """Measured live 2026-12-27: a saturated NVIDIA lane answers through LiteLLM after ~90-150 s
+    (ledger 200s long after the front's old 8 s bound had already 503'd). The default bound must
+    outwait a slow-but-working upstream, so the client gets the answer instead of a refusal."""
+    env = base_env(tmp_path)
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "slow-post"))
+    _ok(["start", "--port", "0"], env)
+    try:
+        st = _state(tmp_path)
+        key = Path(st["key_file"]).read_text().strip()
+        status, text, secs = _free_post(st["port"], key, _route_name("GLM 5.3 Flash"))
+        assert status == 200, text[:300]
+        assert secs >= 10, secs  # the 10 s stub answer really flowed through the front
+    finally:
+        _ok(["stop"], env)
+
+
+def test_free_post_with_a_short_env_bound_says_saturated_not_down(tmp_path):
+    """The 503 must not claim LiteLLM 'is not running' when it merely outlasted the bound:
+    live diagnosis 2026-12-27 chased that wrong message while LiteLLM was healthy (4 ms health)
+    and the NVIDIA upstream was the slow part. FA_BROKER_LITELLM_TIMEOUT_S is an explicit
+    override and must reach the bound."""
+    env = base_env(tmp_path)
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "slow-post"))
+    env["FA_BROKER_LITELLM_TIMEOUT_S"] = "0.3"
+    _ok(["start", "--port", "0"], env)
+    try:
+        st = _state(tmp_path)
+        key = Path(st["key_file"]).read_text().strip()
+        status, text, secs = _free_post(st["port"], key, _route_name("GLM 5.3 Flash"), timeout=30)
+        assert status == 503, text[:300]
+        assert "did not answer within" in text and "0.3" in text, text[:300]
+        assert "is not running" not in text, text[:300]
+        assert secs < 5, secs  # the override bounded the wait; the 10 s stub answer would take longer
+    finally:
+        _ok(["stop"], env)
+
+
+def test_free_post_when_litellm_is_dead_still_says_not_running(tmp_path):
+    """Regression pin for the kept branch: a genuinely down LiteLLM (connection refused) keeps
+    the honest 'not running' message and never claims saturation."""
+    env = base_env(tmp_path)
+    _ok(["start", "--port", "0"], env)
+    try:
+        st = _state(tmp_path)
+        os.kill(st["litellm"]["pid"], signal.SIGKILL)
+        assert _wait(lambda: not alive(st["litellm"]["pid"]), 5)
+        key = Path(st["key_file"]).read_text().strip()
+        status, text, _ = _free_post(st["port"], key, _route_name("GLM 5.3 Flash"), timeout=30)
+        assert status == 503, text[:300]
+        assert "is not running" in text, text[:300]
+        assert "did not answer within" not in text, text[:300]
     finally:
         _ok(["stop"], env)
 
