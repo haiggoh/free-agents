@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.17] — 2026-12-27 — Paid-grant check: only the user's own words count
+
 ### Fixed — the paid-grant check ignores compaction summaries (security)
 
 This fix was prepared as 0.92.3 on 2026-12-21 but never shipped: no 0.92.3 release exists. It
