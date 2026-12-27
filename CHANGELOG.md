@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.105.29] — 2026-12-27 — Bonsai 2.5 GGUF models back in the catalog
+
 ### Fixed — the Ternary Bonsai 2.5 GGUF models are back in the acquisition catalog
 
 - The three Bonsai 2.5 27B entries for the PrismML lane (`bonsai25-ptq1_0`, `bonsai25-pq2_0`,
