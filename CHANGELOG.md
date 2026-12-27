@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.30] — 2026-12-27 — Broker starts with roster routes; every route gets its provider's key
+
 ### Fixed — the broker starts with roster routes, and every route gets its provider's key
 
 - **0.105.28's broker did not start.** The new Cloudflare route needed `CLOUDFLARE_ACCOUNT_ID`, which the
