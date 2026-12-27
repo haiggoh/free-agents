@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.105.15] — 2026-12-27 — Post-upgrade-check calls manage-backend parseably
+
+### Fixed — post-upgrade-check calls manage-backend with a parseable argv
+
+- **`fa-post-upgrade-check.sh` passed `--json` after the `health` subcommand, which the real
+  `manage-backend.py` argparse rejects (exit 2, no output) — the health check silently reported
+  "produced no output" on every run (54 nightly failures, 2026-10-31..12-23).** The script now puts
+  top-level flags (`--json`, `--dry-run`, `--backend`) before the subcommand.
+- The test stub now replicates the real parser's flag rules, and a new seam test runs the real
+  `install/manage-backend.py` against the argv the script builds, so a stub that retypes the
+  parser can no longer hide this class of bug.
+
 ## [0.105.14] — 2026-12-26 — Broker free routes get through admission
 
 ### Fixed — the broker's free routes now get through its own admission check

@@ -3,7 +3,7 @@
 #
 # Usage: bash tests/test_post_upgrade_check.sh
 #
-# The script under test calls `python3 manage-backend.py health --all --json` and (with
+# The script under test calls `python3 manage-backend.py --json health --all` and (with
 # --repair) `--backend X repair V`. These cases stub manage-backend.py via FA_MANAGE_BACKEND
 # (a PYTHON stub — the script runs it under python3) and the notification via FA_NOTIFY_CMD.
 # Nothing here touches real venvs, the live config, or launchd.
@@ -37,16 +37,26 @@ log = os.environ["STUB_LOG"]
 with open(log, "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\n")
 args = sys.argv[1:]
+# Like the real argparse: --json/--dry-run/--backend X are TOP-LEVEL flags, legal only before the
+# subcommand. After it they are a usage error (exit 2, nothing on stdout) — the stub used to accept
+# `health --all --json`, which hid that the real CLI rejects it (failed 54 nightly runs, 2026-10-31..12-23).
+glob = []
+while args and args[0] in ("--json", "--dry-run", "--backend"):
+    n = 2 if args[0] == "--backend" else 1
+    glob, args = glob + args[:n], args[n:]
+if any(a in ("--json", "--dry-run", "--backend") for a in args):
+    sys.stderr.write("manage-backend.py: error: unrecognized arguments: " + " ".join(args) + "\n")
+    sys.exit(2)
 if args[:1] == ["health"]:
-    if "--json" in args:
+    if "--json" in glob:
         with open(os.environ["STUB_HEALTH_JSON"]) as f:
             sys.stdout.write(f.read())
     rc_file = os.environ["STUB_RC_FILE"]
     rc = open(rc_file).read().strip() if os.path.exists(rc_file) else os.environ.get("STUB_HEALTH_RC", "0")
     sys.exit(int(rc))
-if args[:1] == ["--backend"] and args[2:3] == ["repair"]:
+if glob[:1] == ["--backend"] and args[:1] == ["repair"]:
     with open(log, "a") as f:
-        f.write(f"repair {args[1]} {args[3]}\n")
+        f.write(f"repair {glob[1]} {args[1]}\n")
     with open(os.environ["STUB_HEALTH_JSON"], "w") as f:
         f.write("[]")
     with open(os.environ["STUB_RC_FILE"], "w") as f:
@@ -115,6 +125,13 @@ out="$(bash "$SCRIPT" 2>&1)"; rc=$?
 expect_rc 1 $rc "checker crash: exit"
 has "no output" "$out" "checker crash: says so"
 if [ -s "$STUB_NOTIFY" ]; then check 0 "checker crash: notification sent"; else check 1 "checker crash: notification sent"; fi
+
+# 7. SEAM: the REAL manage-backend.py parser must accept the argv the script builds (a stub that
+#    retypes the parser is not coverage — rules/test-the-spawn-seam). No --repair: read-only.
+run_case "$CLEAN" 0
+out="$(FA_MANAGE_BACKEND="$REPO/install/manage-backend.py" bash "$SCRIPT" 2>&1)"; rc=$?
+case "$out" in *"produced no output"*) check 1 "seam: real CLI accepts the health argv" ;; *) check 0 "seam: real CLI accepts the health argv" ;; esac
+if [ "$rc" -le 1 ]; then check 0 "seam: real CLI run exits 0/1 (got $rc)"; else check 1 "seam: real CLI run exits 0/1 (got $rc)"; fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
