@@ -21,7 +21,7 @@ from typing import Any, Mapping
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fa_broker_routes import DEFAULT_PAID_NAMES, Route, load_routes, provider_limits  # noqa: E402
+from fa_broker_routes import DEFAULT_PAID_NAMES, Route, build_routes, provider_limits  # noqa: E402
 
 # Non-credential, non-URL keys carried over from Default verbatim. Anything else
 # (authentication, inferenceCredentialHelper*, inferenceCredentialKind,
@@ -74,7 +74,7 @@ def _check_out_path(out: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--catalog", required=True, help="dispatch-preferences.json to build free routes from")
+    ap.add_argument("--catalog", default=None, help="dispatch-preferences-shaped file to build free routes from (default: the session roster)")
     ap.add_argument("--default", required=True, help="the live Default entry JSON (read-only)")
     ap.add_argument("--base-url", required=True, help="broker loopback URL, http://127.0.0.1:<port>")
     ap.add_argument("--key-file", required=True, help="file holding the generated broker key (mode 600; never printed)")
@@ -83,13 +83,13 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         _check_out_path(Path(args.out))
-        catalog = json.loads(Path(args.catalog).read_text(encoding="utf-8"))
+        catalog = json.loads(Path(args.catalog).read_text(encoding="utf-8")) if args.catalog else None
         default_entry = json.loads(Path(args.default).read_text(encoding="utf-8"))
         key_path = Path(args.key_file)
         if key_path.stat().st_mode & 0o077:
             raise ValueError(f"key file {key_path} must be mode 600")
         broker_key = key_path.read_text(encoding="utf-8").strip()
-        entry = render_entry(default_entry, load_routes(catalog, provider_limits()), args.base_url, broker_key, args.cred_kind)
+        entry = render_entry(default_entry, build_routes(catalog, provider_limits()), args.base_url, broker_key, args.cred_kind)
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"fa_broker_entry: {exc}", file=sys.stderr)
         return 2

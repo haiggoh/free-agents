@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Broker free routes sourced from the session roster (remote-session.sh --inventory) + config/broker-routes.json."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("fa_broker_routes_roster", REPO / "bin" / "fa_broker_routes.py")
+assert _spec and _spec.loader
+routes_mod = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = routes_mod
+_spec.loader.exec_module(routes_mod)
+
+# alias provider display tier local_capable has_key broken model_id
+_TSV = "\n".join("\t".join(r) for r in [
+    ("nvidia-qwen4", "nvidia", "Alibaba Qwen4 35B-A3B", "unknown", "1", "1", "0", "qwen/qwen4-35b-a3b"),
+    ("nvidia-step5-preview", "nvidia", "StepFun Step 5 Preview", "unknown", "1", "1", "0", "stepfun-ai/step-5-preview"),
+    ("nvidia-yi-large", "nvidia", "01.AI Yi Large", "unknown", "1", "1", "1", "01-ai/yi-large"),
+    ("gemini-3.8-flash", "gemini", "Google Gemini 3.8 Flash", "renewing_free", "1", "1", "0", "gemini-3.8-flash"),
+    ("groq-qwen38", "groq", "Alibaba Qwen 3.8 27B", "renewing_free", "1", "1", "0", "qwen/qwen3.8-27b"),
+    ("cloudflare-oss20", "cloudflare", "OpenAI GPT-OSS 20B", "unknown", "1", "1", "0", "@cf/openai/gpt-oss-20b"),
+    ("cerebras-qwen38", "cerebras", "Alibaba Qwen 3.8 27B", "paid", "1", "1", "0", "qwen-3.8-27b"),
+    ("zai", "zai", "ZAI general API (choose model)", "unknown", "1", "1", "0", "SELECT"),
+    ("zai-glm-4.7-flash", "zai", "Z.ai GLM 4.7 Flash (free)", "renewing_free", "1", "0", "0", "glm-4.7-flash"),
+    ("openrouter-nemotron", "openrouter", "NVIDIA Nemotron 3 Super (free)", "renewing_free", "1", "1", "0",
+     "nvidia/nemotron-3-super-120b-a12b:free"),
+]) + "\n"
+
+_POLICY = {"exclude_providers": ["gemini", "groq"], "exclude_aliases": ["nvidia-step5-preview"],
+           "exclude_model_substrings": ["gpt-oss"], "local_aliases": []}
+_LIMITS = {"nvidia:qwen/qwen4-35b-a3b": {"context": 490000}}
+
+
+def _free(routes):
+    return {r.label: r for r in routes if r.kind == "free"}
+
+
+def test_filters_paid_select_broken_and_keyless_rows():
+    free = _free(routes_mod.load_roster_routes(routes_mod.parse_inventory(_TSV), _POLICY, _LIMITS))
+    for gone in ("01.AI Yi Large", "ZAI general API (choose model)", "Z.ai GLM 4.7 Flash (free)"):
+        assert gone not in free
+    assert all(r.label != "Alibaba Qwen 3.8 27B" for r in free.values())  # cerebras paid AND groq excluded
+
+
+def test_policy_excludes_provider_alias_and_model_substring():
+    free = _free(routes_mod.load_roster_routes(routes_mod.parse_inventory(_TSV), _POLICY, _LIMITS))
+    assert set(free) == {"Alibaba Qwen4 35B-A3B", "NVIDIA Nemotron 3 Super (free)"}
+    q = free["Alibaba Qwen4 35B-A3B"]
+    assert q.upstream == "nvidia/qwen/qwen4-35b-a3b"
+    assert q.name == routes_mod.route_name("nvidia-qwen4")
+
+
+def test_window_comes_from_provider_limits():
+    free = _free(routes_mod.load_roster_routes(routes_mod.parse_inventory(_TSV), _POLICY, _LIMITS))
+    assert free["Alibaba Qwen4 35B-A3B"].window == 490000
+    assert free["NVIDIA Nemotron 3 Super (free)"].window is None
+
+
+def test_paid_routes_are_always_present():
+    names = {r.name for r in routes_mod.load_roster_routes([], _POLICY, {}) if r.kind == "paid"}
+    assert names == set(routes_mod.DEFAULT_PAID_NAMES)
+
+
+def test_malformed_inventory_row_aborts():
+    with pytest.raises(ValueError, match="8"):
+        routes_mod.parse_inventory("a\tb\tc\n")
+
+
+def test_invalid_policy_override_aborts(monkeypatch):
+    monkeypatch.setenv("FA_BROKER_ROUTES", "/nonexistent/broker-routes.json")
+    with pytest.raises(ValueError, match="FA_BROKER_ROUTES"):
+        routes_mod.load_policy()
+
+
+def test_shipped_policy_excludes_what_the_user_ruled_out():
+    pol = routes_mod.load_policy()
+    assert {"gemini", "groq"} <= set(pol["exclude_providers"])
+    assert "gpt-oss" in pol["exclude_model_substrings"]
+    assert "nvidia-step5-preview" in pol["exclude_aliases"]
+
+
+def test_inventory_runs_under_launchd_path():
+    out = subprocess.run([str(REPO / "bin" / "remote-session.sh"), "--inventory"], capture_output=True, text=True,
+                         timeout=60, env={"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"]})
+    assert out.returncode == 0, out.stderr[-300:]
+    rows = routes_mod.parse_inventory(out.stdout)
+    assert len(rows) > 10
+
+
+def test_entry_and_broker_route_sets_are_identical(monkeypatch):
+    # both consumers go through build_routes(None, …): one function, one set
+    monkeypatch.setattr(routes_mod, "roster_rows", lambda: routes_mod.parse_inventory(_TSV))
+    monkeypatch.setattr(routes_mod, "load_policy", lambda: _POLICY)
+    a = [r.name for r in routes_mod.build_routes(None, _LIMITS)]
+    b = [r.name for r in routes_mod.build_routes(None, _LIMITS)]
+    assert a == b and routes_mod.route_name("nvidia-qwen4") in a
+
+
+def test_explicit_catalog_keeps_the_catalog_path():
+    cat = {"order": [{"id": "x-model", "kind": "remote", "provider": "nvidia", "model": "x/y"}]}
+    names = [r.name for r in routes_mod.build_routes(cat, {}) if r.kind == "free"]
+    assert names == [routes_mod.route_name("x-model")]
+
+
+def test_shipped_policy_file_is_valid_json():
+    json.loads((REPO / "config" / "broker-routes.json").read_text())

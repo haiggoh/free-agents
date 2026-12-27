@@ -81,7 +81,7 @@ from fa_broker_binding import Binder  # noqa: E402
 import fa_broker_paid as fbp  # noqa: E402
 import fa_tls  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
-from fa_broker_routes import Route, load_routes, provider_limits, route_name  # noqa: E402
+from fa_broker_routes import Route, build_routes, provider_limits, route_name  # noqa: E402
 from fa_broker_security import check_inbound  # noqa: E402
 
 FORBIDDEN_MIN = int(os.environ.get("FA_BROKER_PORT_MIN", "4141"))
@@ -625,11 +625,13 @@ def _catalog_path(flag) -> Path:
             raise ConfigError("--catalog is empty; pass a catalog file or omit the flag")
         return Path(flag)
     value = _env_explicit("FA_BROKER_CATALOG")
-    return Path(value) if value is not None else BIN.parent / "config" / "dispatch-preferences.json"
+    return Path(value) if value is not None else None  # None = the session roster (fa_broker_routes.build_routes)
 
 
-def _load_catalog(flag) -> dict:
+def _load_catalog(flag):
     path = _catalog_path(flag)
+    if path is None:
+        return None
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -688,14 +690,14 @@ def cmd_start(args: argparse.Namespace) -> int:
         paid_base = paid_gateway_url(default_entry)
         catalog = _load_catalog(args.catalog)
         limits = provider_limits()
+        routes = build_routes(catalog, limits)  # the roster run and the policy read can fail: exit 2 like any bad input
         _free_timeout_lines()  # validated here so a bad LA_STREAM_TIMEOUT / LA_REMOTE_API_TIMEOUT_MS exits 2, not a traceback
         state = ensure_state_dir()
         key_file, broker_key = load_or_create_key(state)
     except (RuntimeError, ValueError) as exc:  # ConfigError; LimitsError (a set-but-invalid FA_PROVIDER_LIMITS)
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
-    routes = load_routes(catalog, limits)
-    warnings = _prepare_local_routes(catalog, routes)
+    warnings = _prepare_local_routes(catalog or {}, routes)
     try:
         cfg = _write_config(state, routes)
     except ConfigError as exc:  # cloudflare without CLOUDFLARE_ACCOUNT_ID
@@ -970,7 +972,7 @@ def cmd_render_entry(args: argparse.Namespace) -> int:
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
     return entry_main([
-        "--catalog", str(catalog),
+        *(["--catalog", str(catalog)] if catalog is not None else []),
         "--default", str(default_path),
         "--base-url", args.base_url or f"http://127.0.0.1:{recorded_port()}",
         "--key-file", str(key_file),

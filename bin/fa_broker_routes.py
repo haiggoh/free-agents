@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from dataclasses import dataclass
@@ -112,6 +115,70 @@ def provider_limits() -> Mapping[str, Any]:
         facts = lim.model(pid, mid)
         out[key] = {"context": facts.context if facts else None}
     return out
+
+
+_BIN = Path(__file__).resolve().parent
+_INVENTORY_COLS = ("alias", "provider", "display", "tier", "local_capable", "has_key", "broken", "model_id")
+
+
+def parse_inventory(text: str) -> list[dict]:
+    """Rows of `remote-session.sh --inventory` (TAB-separated, 8 columns; key PRESENCE only, never a secret)."""
+    rows = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        cells = line.split("\t")
+        if len(cells) != len(_INVENTORY_COLS):
+            raise ValueError(f"roster row has {len(cells)} columns, expected 8: {cells[0]!r}")
+        rows.append(dict(zip(_INVENTORY_COLS, cells)))
+    return rows
+
+
+def roster_rows() -> list[dict]:
+    """The session roster, from the script that owns it (its has_key/broken rules are the truth)."""
+    proc = subprocess.run([str(_BIN / "remote-session.sh"), "--inventory"], capture_output=True, text=True, timeout=60)
+    if proc.returncode != 0:
+        raise ValueError(f"remote-session.sh --inventory failed (exit {proc.returncode})")
+    return parse_inventory(proc.stdout)
+
+
+def load_policy() -> dict:
+    """config/broker-routes.json, or the file FA_BROKER_ROUTES names (set but unreadable aborts, naming it)."""
+    override = os.environ.get("FA_BROKER_ROUTES")
+    path = Path(override) if override is not None else _BIN.parent / "config" / "broker-routes.json"
+    try:
+        policy = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        which = "FA_BROKER_ROUTES" if override is not None else "broker route policy"
+        raise ValueError(f"{which} {path}: cannot read it as JSON ({exc.__class__.__name__})") from exc
+    if not isinstance(policy, dict):
+        raise ValueError(f"broker route policy {path}: not a JSON object")
+    return policy
+
+
+def load_roster_routes(rows: list[dict], policy: Mapping[str, Any], limits: Mapping[str, Any]) -> list[Route]:
+    """Free routes for every session-roster row that is free, keyed, not broken and not excluded by policy,
+    plus the paid routes. A window unknown to `limits` stays None (render_entry then hides the route)."""
+    providers = set(policy.get("exclude_providers", []))
+    aliases = set(policy.get("exclude_aliases", []))
+    substrings = [s.lower() for s in policy.get("exclude_model_substrings", [])]
+    order = []
+    for r in rows:
+        mid = r["model_id"]
+        if (r["tier"] == "paid" or mid == "SELECT" or r["has_key"] != "1" or r["broken"] != "0"
+                or r["provider"] in providers or r["alias"] in aliases or any(s in mid.lower() for s in substrings)):
+            continue
+        ctx = (limits.get(f"{r['provider']}:{mid}") or {}).get("context")
+        order.append({"id": r["alias"], "kind": "remote", "provider": r["provider"], "model": mid,
+                      "display": r["display"], "window": ctx})
+    return load_routes({"order": order}, limits)
+
+
+def build_routes(catalog: Optional[Mapping[str, Any]], limits: Mapping[str, Any]) -> list[Route]:
+    """The ONE route source for the broker and its Desktop entry: an explicit catalog, else the session roster."""
+    if catalog is not None:
+        return load_routes(catalog, limits)
+    return load_roster_routes(roster_rows(), load_policy(), limits)
 
 
 def main() -> int:

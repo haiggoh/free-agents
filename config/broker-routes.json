@@ -1,0 +1,7 @@
+{
+  "_doc": "Which session-roster models the Desktop broker offers. A row must also be free, keyed, not broken and have a known context window (config/provider-limits.json). Override the path with FA_BROKER_ROUTES.",
+  "exclude_providers": ["gemini", "groq"],
+  "exclude_aliases": ["nvidia-step5-preview"],
+  "exclude_model_substrings": ["gpt-oss"],
+  "local_aliases": ["qwen-3.8-operator", "qwen-3.8-thinking"]
+}
