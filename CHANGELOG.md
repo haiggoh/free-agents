@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.18] — 2026-12-27 — Broker free lane: no abandoned calls, restarts always recover
+
 ### Fixed — the broker no longer piles up abandoned free-lane calls, and it can always start again
 
 - **Free routes through the broker failed for hours, and every free session on the same NVIDIA account
