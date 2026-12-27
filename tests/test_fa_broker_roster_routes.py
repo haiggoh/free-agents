@@ -112,3 +112,16 @@ def test_explicit_catalog_keeps_the_catalog_path():
 
 def test_shipped_policy_file_is_valid_json():
     json.loads((REPO / "config" / "broker-routes.json").read_text())
+
+
+def test_every_offered_route_has_a_cited_window():
+    # against the REAL roster and limits: an offered free route has a positive window and a recorded source
+    lim = routes_mod.provider_limits()
+    import json as _j
+    raw = _j.loads((REPO / "config" / "provider-limits.json").read_text())["models"]
+    offered = [r for r in routes_mod.build_routes(None, lim) if r.kind == "free" and r.window]
+    assert len(offered) >= 8
+    for r in offered:
+        key = r.upstream.replace("/", ":", 1)
+        assert isinstance(r.window, int) and r.window > 0
+        assert raw[key].get("source"), key

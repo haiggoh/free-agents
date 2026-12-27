@@ -285,12 +285,12 @@
       "reason": "no catalog field/broken-list entry for: context, max_output, broken"
     },
     "nvidia:nvidia/nemotron-3.5-lightning-30b-a3b": {
-      "context": null,
+      "context": 262144,
       "max_output": null,
       "released": null,
       "broken": null,
-      "source": "catalog https://integrate.api.nvidia.com/v1/models 2026-11-22",
-      "reason": "no catalog field/broken-list entry for: context, max_output, broken"
+      "source": "huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 config.json max_position_embeddings 262144 (read 2026-12-27); agrees with openrouter.ai/api/v1/models nvidia/nemotron-3.5-lightning context_length 262144 on 2026-12-27",
+      "reason": "NVIDIA's catalogue has no context field: the model's own config is the source"
     },
     "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b": {
       "context": 1000000,
@@ -5109,20 +5109,20 @@
       "reason": "no catalog entry fetched for this provider and no HF value; filter treats unknown context as shown-tagged"
     },
     "zai:glm-4.5-flash": {
-      "context": null,
+      "context": 128000,
       "max_output": null,
       "released": null,
       "broken": false,
-      "source": "docs/measurements/2026-12-02-session-sized-probe.md (200 on a 29 766-token request)",
-      "reason": "zai's /models catalog does not list this free id, so no catalog context is recorded; filter treats unknown context as shown-tagged"
+      "source": "docs.z.ai/guides/llm/glm-4.5 (lists GLM-4.5-Flash): 'context length has been extended to 128k' (read 2026-12-27)",
+      "reason": "zai's /models catalog does not list this free id; the provider's own docs page is the source"
     },
     "zai:glm-4.7-flash": {
-      "context": null,
+      "context": 200000,
       "max_output": null,
       "released": null,
       "broken": false,
-      "source": "docs/measurements/2026-12-02-session-sized-probe.md (200 on a short request)",
-      "reason": "zai's /models catalog does not list this free id, so no catalog context is recorded; filter treats unknown context as shown-tagged"
+      "source": "docs.z.ai/guides/llm/glm-4.7 GLM-4.7-Flash tab, Context Length card 200K (read 2026-12-27); the HF config zai-org/GLM-4.7-Flash says 202752, the smaller provider figure is kept",
+      "reason": "zai's /models catalog does not list this free id; the provider's own docs page is the source"
     },
     "siliconflow:SELECT": {
       "context": null,
