@@ -19,6 +19,48 @@
   and launchd retried every 10 seconds. A marker whose processes are all gone is now treated as stale.
 - An invalid value in any of these settings stops `fa-broker start` (or the front) with exit 2 and names it.
 
+## [0.105.17] — 2026-12-27 — Paid-grant check: only the user's own words count
+
+### Fixed — the paid-grant check ignores compaction summaries (security)
+
+This fix was prepared as 0.92.3 on 2026-12-21 but never shipped: no 0.92.3 release exists. It
+ships now.
+
+- **A compaction summary can no longer forge a grant.** A recap (`isCompactSummary: true`) is a
+  model-written user-role record. Before this fix, a quote that appeared only in the recap,
+  without a negation word, was accepted as the user's own words. `user_texts` in
+  `bin/fa_paid_grant.py` now skips those records, so such a quote is refused as "not found in
+  the user's own messages".
+- **A real, typed request was refused after a context compaction.** `check_quote` stopped at the
+  first record containing the quote. After a compaction that is the recap, which re-quotes every
+  earlier message and is full of "never"/"not"/"without", so the check reported a negation and
+  never reached the message the user actually typed. It now keeps scanning past a negated match
+  and reports the negation only when no clean message proves the quote.
+- Tests: three provenance tests (a recap alone never proves a quote; a negation-heavy recap does
+  not hide the typed message; a later clean message beats an earlier negated one). All three are
+  red on the previous release's code, and reverting either half of the fix turns its own test
+  red again.
+- **Peer messages and task notifications no longer count as the user's words.** Queued records
+  (`queue-operation`) were passed through unstripped, but they also carry `<task-notification>`,
+  `<cross-session-message>` and `<system-reminder>` blocks. Run over one real coordinator session,
+  the previous code counted 37 peer messages and 89 task notifications as typed by the user; a
+  peer session could therefore "grant" paid agents by writing the sentence. They are now
+  stripped like a prompt's injected blocks, and the strip ends at the same tag's closing tag, so
+  an inner `</note>` no longer leaves an injected block's tail behind. Found by an independent
+  security review of this fix. Tests: a queued notification and a queued peer message are
+  refused, a nested tag cannot leak, and typed queued text beside a reminder still passes.
+
+## [0.105.16] — 2026-12-27 — Post-upgrade-check FAIL line drops the empty parentheses
+
+### Fixed — post-upgrade-check no longer prints an empty "()" on a checker crash
+
+- `bin/fa-post-upgrade-check.sh`: when `manage-backend.py health --all` produced no output and
+  also wrote nothing to stderr, the FAIL line ended in a bare ` ()`. The 0.105.15 test for the
+  stderr suffix checked whether the temp-file variable was SET, which `mktemp` always makes true.
+  The suffix now appears only when stderr's last line has text, so a blank-line-only stderr
+  stays clean too (independent QC caught that case). Tests: empty and blank stderr, plus a
+  positive control proving a crash that does write stderr still shows its last line.
+
 ## [0.105.15] — 2026-12-27 — Post-upgrade-check calls manage-backend parseably
 
 ### Fixed — post-upgrade-check calls manage-backend with a parseable argv

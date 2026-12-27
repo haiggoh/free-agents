@@ -138,8 +138,9 @@ PAID_RE = re.compile(r"\b(paid (sub)?agents?|native agents?|claude subagents?"
                      r"|(sonnet|opus|haiku|fable)\s+(agents?|subagents?|models?))\b")
 # shortcut: keyword + negation regex, not intent parsing — upgrade if it misfires on real quotes.
 NEGATION_RE = re.compile(r"\b(no|not|don't|dont|never|without|avoid)\b")
-# ANY hook/plugin-injected <tag>…</tag> span is stripped, not just <system-reminder>
-INJECTED_RE = re.compile(r"<[a-zA-Z][^>]*>.*?</[a-zA-Z][^>]*>", re.S)
+# ANY hook/plugin-injected <tag>…</tag> span is stripped, not just <system-reminder>; the span ends
+# at the SAME tag's close (\1), so an inner </note> cannot leave the injection's tail behind
+INJECTED_RE = re.compile(r"<([a-zA-Z][\w-]*)\b[^>]*>.*?</\1\s*>", re.S)
 PLAN_ROW_RE = re.compile(
     r"paid-subagents:\s*allowed(?P<opts>.*?)\s*[—–-]+\s*source-session:\s*(?P<sid>[\w-]+)"
     r"\s*[—–-]+\s*[\"“](?P<q>[^\"”]+)[\"”]")
@@ -179,11 +180,15 @@ def user_texts(transcript: Path):
             if not isinstance(r, dict):
                 continue
             if r.get("type") == "queue-operation":
+                # queued records also carry harness/peer text (<task-notification>,
+                # <cross-session-message>, <system-reminder>): strip it like a prompt's
                 if isinstance(r.get("content"), str):
-                    yield r["content"]
+                    yield INJECTED_RE.sub("", r["content"])
                 continue
             msg = r.get("message")
-            if r.get("type") != "user" or r.get("isMeta") \
+            # isCompactSummary: the harness's model-written recap of the session (it re-quotes the
+            # user's old words and is full of "never"/"not") — never the user's own typing
+            if r.get("type") != "user" or r.get("isMeta") or r.get("isCompactSummary") \
                     or (isinstance(msg, dict) and msg.get("isMeta")):
                 continue
             content = msg.get("content") if isinstance(msg, dict) else None
@@ -204,15 +209,20 @@ def check_quote(quote: str, transcript: Path) -> str | None:
         return "quote does not ask for paid agents (sonnet/opus/haiku/fable/paid agents)"
     if NEGATION_RE.search(q):
         return "quote contains a negation (no/not/don't/never/without/avoid) — not a request"
+    negated = False
     for text in user_texts(transcript):
         nt = _norm(text)
         if q in nt:
             # a negated sentence must not donate a non-negated substring ("don't use sonnet
-            # agents" must not prove "use sonnet agents") — check the containing message too
+            # agents" must not prove "use sonnet agents") — check the containing message too,
+            # but keep scanning: another typed message may state the request cleanly
             if NEGATION_RE.search(nt):
-                return ("the user's message containing the quote contains a negation "
-                        "(no/not/don't/never/without/avoid) — not a request")
+                negated = True
+                continue
             return None
+    if negated:
+        return ("the user's message containing the quote contains a negation "
+                "(no/not/don't/never/without/avoid) — not a request")
     return f"quote not found in the user's own messages of {transcript.name}"
 
 

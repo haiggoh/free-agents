@@ -64,7 +64,8 @@ trap 'rm -f "$TMPF" "$TMPE"' EXIT
 # because stderr went to /dev/null — so the FAIL line now carries stderr's last line).
 python3 "$MB" --json health --all >"$TMPF" 2>"$TMPE"
 if [ ! -s "$TMPF" ]; then
-    say "FAIL: manage-backend.py health --all produced no output${TMPE:+ ($(tail -n 1 "$TMPE"))}"
+    err="$(tail -n 1 "$TMPE")"  # test the text, not the file: blank stderr has size > 0
+    say "FAIL: manage-backend.py health --all produced no output${err:+ ($err)}"
     notify
     exit 1
 fi
