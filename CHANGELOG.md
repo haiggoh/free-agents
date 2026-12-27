@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed — `watch-until --self-test` passes in Claude Code sessions (watch kit re-vendored)
+
+- The vendored watch kit (`lib/watch/`) is refreshed from run-to-completion 1.21.1. That release
+  fixes `watch-until --self-test`: Claude Code runs git with `safe.bareRepository=explicit`, which
+  refused the self-test's own scratch bare repo (exit 128). The fix opts that one temporary repo in.
+  `tests/test_watch_until_shim.py` now passes under the hardened setting too.
+- Every free-agents ship needs this re-vendor: the door-kit check compares the vendored copy with
+  run-to-completion's source, and that source moved to 1.21.1.
+
 ## [0.105.30] — 2026-12-27 — Broker starts with roster routes; every route gets its provider's key
 
 ### Fixed — the broker starts with roster routes, and every route gets its provider's key
