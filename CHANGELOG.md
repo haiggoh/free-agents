@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### Fixed — the paid-grant check ignores compaction summaries (security)
+
+This fix was prepared as 0.92.3 on 2026-12-21 but never shipped: no 0.92.3 release exists. It
+ships now.
+
+- **A compaction summary can no longer forge a grant.** A recap (`isCompactSummary: true`) is a
+  model-written user-role record. Before this fix, a quote that appeared only in the recap,
+  without a negation word, was accepted as the user's own words. `user_texts` in
+  `bin/fa_paid_grant.py` now skips those records, so such a quote is refused as "not found in
+  the user's own messages".
+- **A real, typed request was refused after a context compaction.** `check_quote` stopped at the
+  first record containing the quote. After a compaction that is the recap, which re-quotes every
+  earlier message and is full of "never"/"not"/"without", so the check reported a negation and
+  never reached the message the user actually typed. It now keeps scanning past a negated match
+  and reports the negation only when no clean message proves the quote.
+- Tests: three provenance tests (a recap alone never proves a quote; a negation-heavy recap does
+  not hide the typed message; a later clean message beats an earlier negated one). All three are
+  red on the previous release's code, and reverting either half of the fix turns its own test
+  red again.
+
 ## [0.105.15] — 2026-12-27 — Post-upgrade-check calls manage-backend parseably
 
 ### Fixed — post-upgrade-check calls manage-backend with a parseable argv
