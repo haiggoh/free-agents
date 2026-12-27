@@ -59,6 +59,8 @@ def test_a_route_without_its_cloudflare_account_is_dropped_not_fatal(tmp_path):
     assert "CLOUDFLARE_ACCOUNT_ID" in dropped[0][1]
     text = fb._write_config(tmp_path, kept, env={}).read_text()
     assert "claude-free-00000002" in text and "claude-free-00000001" not in text
+    # coordinator 12-27: the 0.105.23 guarantee holds — a dropped Cloudflare route never puts its token anywhere
+    assert "CLOUDFLARE_API_TOKEN" not in text and "cloudflare" not in text.lower()
 
 
 def test_the_cloudflare_account_comes_from_the_child_env(tmp_path):
