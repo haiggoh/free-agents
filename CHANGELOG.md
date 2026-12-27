@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+## [0.105.26] — 2026-12-27 — local-watch test survives a concurrent gate
+
+
 ### Fixed — the local-watch `--open` test no longer fails when another gate runs at the same time
 
 - `test_local_watch_open_opens_through_kit` picked out its watcher by the stub's alias.
