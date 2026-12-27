@@ -27,6 +27,7 @@ from typing import Optional
 
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
+import fa_tls  # noqa: E402  (policy: every urlopen site passes the shared client context)
 from fa_broker_routes import Route, route_name  # noqa: E402
 
 META_DIR = Path.home() / ".claude" / "logs" / "local-agents-configs"  # where hotswap writes server_<port>.meta
@@ -140,7 +141,7 @@ def _pid_alive(pid: str) -> bool:
 
 def _answers(port: int) -> bool:
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=2) as r:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=2, context=fa_tls.client_context()) as r:
             return r.status == 200
     except (OSError, urllib.error.URLError):
         return False
@@ -224,7 +225,7 @@ def forward(port: int, model: str, path: str, headers: dict, body: bytes, timeou
     fwd.update({"x-api-key": "local-no-key", "accept-encoding": "identity", "content-length": str(len(body))})
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, headers=fwd, method="POST")
     try:
-        return urllib.request.urlopen(req, timeout=timeout)
+        return urllib.request.urlopen(req, timeout=timeout, context=fa_tls.client_context())
     except urllib.error.HTTPError as exc:
         return exc
 
