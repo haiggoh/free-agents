@@ -113,14 +113,15 @@ def test_slashless_upstream_keeps_old_naming(monkeypatch, tmp_path):
     assert "os.environ/_API_KEY" not in cfg
 
 
-def test_openai_prefix_without_base_url_warns(monkeypatch, tmp_path, capsys):
+def test_openai_prefix_without_base_url_refuses(monkeypatch, tmp_path):
     # a non-pid prefix without an api_base silently routes to LiteLLM's default
-    # endpoint with a foreign key (GLM review F1) - the config must say so on stderr
+    # endpoint with a foreign key (GLM review F1). It used to warn on stderr and write the config
+    # anyway; since 2026-12-27 it refuses (a warning nobody reads still sent the key away)
     _write_registry(monkeypatch, tmp_path,
                     '{"providers": {"github": {"litellm_prefix": "openai", "key_env": "GITHUB_TOKEN",'
                     ' "api_base_mode": "static"}}}')
-    _cfg("github/test-model")
-    assert "without an api_base" in capsys.readouterr().err
+    with pytest.raises(fa_broker.ConfigError, match="without an api_base"):
+        _cfg("github/test-model")
 
 
 def test_free_deployments_carry_the_free_lane_timeouts(monkeypatch):
@@ -181,6 +182,31 @@ def test_cloudflare_refuses_without_account_id(monkeypatch):
     # no CLOUDFLARE_ACCOUNT_ID -> abort loudly instead of sending the token to api.openai.com
     monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
     with pytest.raises(fa_broker.ConfigError):
+        _cfg("cloudflare/llama-3.1-8b")
+
+
+def test_cloudflare_account_id_cannot_inject_yaml(monkeypatch):
+    # review 2026-12-27 (nvidia-qwen4-35b): .strip() left an inner newline, so the id could add a
+    # second api_base line (last key wins) and send the Cloudflare token to another host
+    import yaml
+
+    for bad in ("x\n      api_base: http://evil.example/v1 #", "   ", "acct/../x", "acct id"):
+        monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", bad)
+        with pytest.raises(fa_broker.ConfigError, match="CLOUDFLARE_ACCOUNT_ID"):
+            _cfg("cloudflare/llama-3.1-8b")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "0123456789abcdef0123456789abcdef")
+    dep = yaml.safe_load(_cfg("cloudflare/llama-3.1-8b"))["model_list"][0]["litellm_params"]
+    assert dep["api_base"] == ("https://api.cloudflare.com/client/v4/accounts/"
+                               "0123456789abcdef0123456789abcdef/ai/v1"), dep
+
+
+def test_openai_prefix_without_api_base_aborts(monkeypatch, tmp_path):
+    # a registry typo (unknown api_base_mode) on an openai-prefix row used to print a warning and
+    # still write a config that sends the provider key to api.openai.com — now it refuses
+    _write_registry(monkeypatch, tmp_path,
+                    '{"providers": {"cloudflare": {"litellm_prefix": "openai", "key_env": "CLOUDFLARE_API_TOKEN",'
+                    ' "api_base_mode": "cloudflared"}}}')
+    with pytest.raises(fa_broker.ConfigError, match="api_base"):
         _cfg("cloudflare/llama-3.1-8b")
 
 

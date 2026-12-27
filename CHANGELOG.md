@@ -10,9 +10,15 @@
   the Cloudflare bearer token to api.openai.com. The cloudflare lane now writes
   `api_base: https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1`, filling
   `{CLOUDFLARE_ACCOUNT_ID}` from the env, and aborts loudly (exit 2, `ConfigError`) when it is unset.
-- **False "registry prefix" warning on every nvidia route:** the warning fired for any non-pid
-  `litellm_prefix`; nvidia's `nvidia_nim` is a real LiteLLM provider. Warn only for the generic
-  `openai` prefix with no `api_base`.
+  The id must be a plain id (letters, digits, `-`, `_`): an id containing a newline could add a
+  second `api_base` line to the config, and LiteLLM's YAML keeps the last one, sending the token
+  to another host. Found by an independent security review before release.
+- **An `openai`-prefix route without an `api_base` now refuses instead of warning.** It used to
+  print a warning nobody reads and write the config anyway, so the provider key still went to
+  api.openai.com. Every real registry row has a static `base_url` or a known mode, so this is only
+  reachable through a registry error, such as a mistyped `api_base_mode`. The broker now stops
+  with exit 2. The false warning on every nvidia route is gone too: nvidia's `nvidia_nim` is a
+  real LiteLLM provider and never reaches this check.
 
 ## [0.105.22] — 2026-12-27 — serve=prism lane finds the newest PrismML build
 

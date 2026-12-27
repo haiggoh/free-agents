@@ -248,19 +248,23 @@ def _write_config(state: Path, routes: list[Route]) -> Path:
                 # Cloudflare's OpenAI-compatible endpoint is per-account and is NOT in the
                 # registry (it embeds {CLOUDFLARE_ACCOUNT_ID}). Fill it from the env; refuse
                 # to write a config that would send the Cloudflare token to api.openai.com.
-                account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
-                if not account_id or not account_id.strip():
+                account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+                # a plain id only: an inner newline would add a second api_base line to the YAML
+                # (last key wins) and send the token to another host
+                if not _ID_RE.fullmatch(account_id):
                     raise ConfigError(
-                        f"route {r.name}: cloudflare provider needs CLOUDFLARE_ACCOUNT_ID set "
-                        f"(your Cloudflare account id); refusing to forward the Cloudflare token "
-                        f"to api.openai.com")
-                lines.append(f"      api_base: https://api.cloudflare.com/client/v4/accounts/{account_id.strip()}/ai/v1")
+                        f"route {r.name}: cloudflare provider needs CLOUDFLARE_ACCOUNT_ID set to "
+                        f"your Cloudflare account id (letters, digits, - and _ only); refusing to "
+                        f"forward the Cloudflare token elsewhere")
+                lines.append(f"      api_base: https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1")
             elif prefix == "openai":
-                # a generic openai prefix with no api_base routes to LiteLLM's default endpoint
-                # with a foreign provider key - say so instead of failing silently. nvidia's
-                # nvidia_nim prefix is a real LiteLLM provider and must not warn here.
-                print(f"fa_broker: route {r.name}: registry prefix 'openai' without an api_base "
-                      f"- LiteLLM will use its own default endpoint", file=sys.stderr)
+                # a generic openai prefix with no api_base sends the provider key to LiteLLM's
+                # default endpoint (api.openai.com). Every real registry row has a static
+                # base_url or a known mode, so this is a registry error: refuse, never warn.
+                # nvidia's nvidia_nim prefix is a real LiteLLM provider and never reaches here.
+                raise ConfigError(
+                    f"route {r.name}: registry prefix 'openai' without an api_base "
+                    f"(api_base_mode {mode!r}); refusing to send the {pid} key to api.openai.com")
     lines += [
         "litellm_settings:",
         "  drop_params: true",
