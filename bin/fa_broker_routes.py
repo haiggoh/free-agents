@@ -168,10 +168,8 @@ def load_roster_routes(rows: list[dict], policy: Mapping[str, Any], limits: Mapp
         if (r["tier"] == "paid" or mid == "SELECT" or r["has_key"] != "1" or r["broken"] != "0"
                 or r["provider"] in providers or r["alias"] in aliases or any(s in mid.lower() for s in substrings)):
             continue
-        ctx = (limits.get(f"{r['provider']}:{mid}") or {}).get("context")
-        order.append({"id": r["alias"], "kind": "remote", "provider": r["provider"], "model": mid,
-                      "display": r["display"], "window": ctx})
-    return load_routes({"order": order}, limits)
+        order.append({"id": r["alias"], "kind": "remote", "provider": r["provider"], "model": mid, "display": r["display"]})
+    return load_routes({"order": order}, limits)  # load_routes reads the window from limits
 
 
 def build_routes(catalog: Optional[Mapping[str, Any]], limits: Mapping[str, Any]) -> list[Route]:
