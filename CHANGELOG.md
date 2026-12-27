@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed — a local model that cannot load says why
+
+When a broker local route cannot load its model, the error now names the reason hotswap gave (for a RAM
+refusal: the preflight's "needs … · available …" figures) instead of its last line, which was an override hint.
+
 ## [0.105.30] — 2026-12-27 — Broker starts with roster routes; every route gets its provider's key
 
 ### Fixed — the broker starts with roster routes, and every route gets its provider's key

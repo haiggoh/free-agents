@@ -152,6 +152,17 @@ def _answers(port: int) -> bool:
         return False
 
 
+def _why(proc) -> str:
+    """The reason a hotswap run gave no port: its first ❌/🛑 line plus the RAM preflight's "needs ~…" figures when
+    present; else its last line. (Its last line is often an override hint, which is not a reason.)"""
+    lines = [ln.strip() for ln in f"{proc.stdout}\n{proc.stderr}".splitlines() if ln.strip()]
+    reason = next((ln for ln in lines if ln.startswith(("❌", "🛑"))), None)
+    if reason is None:
+        return (lines[-1] if lines else "no output")[:200]
+    figures = next((ln for ln in lines if ln.startswith("needs ~")), None)
+    return f"{reason} ({figures})"[:300] if figures else reason[:200]
+
+
 class LocalPool:
     """One load at a time for this broker (two hotswaps would race for the first free port). A cached port is reused
     only while hotswap's own identity rule holds: its meta file names the same alias, its pid is alive, and it answers
@@ -204,8 +215,7 @@ class LocalPool:
             raise LocalLoadError(f"{alias}: hotswap could not run ({exc.__class__.__name__})")
         port_m = re.search(r"^SUCCESS_PORT=(\d+)$", proc.stdout, re.M)
         if not port_m:
-            tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["no output"]
-            raise LocalLoadError(f"{alias}: hotswap gave no port (exit {proc.returncode}: {tail[0][:160]})")
+            raise LocalLoadError(f"{alias}: hotswap gave no port (exit {proc.returncode}: {_why(proc)})")
         port = int(port_m.group(1))
         if PROXY_BAND[0] <= port <= PROXY_BAND[1]:
             raise LocalLoadError(f"{alias}: hotswap returned port {port}, inside the live proxy band; refused")

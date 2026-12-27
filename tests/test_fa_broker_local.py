@@ -419,3 +419,32 @@ def test_a_broken_footprint_helper_is_a_value_error(monkeypatch, tmp_path):
     monkeypatch.setattr(loc, "BIN", tmp_path)  # no estimate-model-footprint.py there
     with pytest.raises(ValueError, match="estimate-model-footprint"):
         loc._context_from_config()
+
+
+def test_a_refused_load_names_the_reason_not_the_override_hint(tmp_path):
+    # live 2026-12-27: the 503 showed hotswap's LAST line ("Override with LA_SKIP_RAM_PREFLIGHT=1 ...")
+    hs = tmp_path / "refusing-hotswap.sh"
+    hs.write_text("""#!/bin/sh
+echo "Scanning ports 8000-8010 for a free slot..."
+echo "    needs ~41.0 GB (weights 15.0 + 26.0 overhead) · available 36.0 GB · floor 16 GB · wired 41.8 of 128.0 GB"
+echo "    swap already in use: 9.4 GB — the machine is ALREADY under pressure."
+echo
+echo "🛑 Not launching qwen-x on port 8000 — see the RAM preflight above."
+echo "   Nothing was killed. Free memory yourself, or retry once a server exits."
+echo "   Override with LA_SKIP_RAM_PREFLIGHT=1 if you are certain the numbers are wrong."
+exit 1
+""")
+    hs.chmod(0o755)
+    with pytest.raises(loc.LocalLoadError) as err:
+        loc.LocalPool(str(hs), load_s=5, meta_dir=tmp_path).port_for("qwen-x")
+    msg = str(err.value)
+    assert "Not launching qwen-x" in msg and "needs ~41.0 GB" in msg and "available 36.0 GB" in msg
+    assert "LA_SKIP_RAM_PREFLIGHT" not in msg  # an override hint is not a reason
+
+
+def test_a_failure_without_a_marked_reason_still_shows_its_last_line(tmp_path):
+    hs = tmp_path / "plain-fail.sh"
+    hs.write_text("#!/bin/sh\necho 'starting'\necho 'out of memory' >&2\nexit 1\n")
+    hs.chmod(0o755)
+    with pytest.raises(loc.LocalLoadError, match="out of memory"):
+        loc.LocalPool(str(hs), load_s=5, meta_dir=tmp_path).port_for("qwen-x")
