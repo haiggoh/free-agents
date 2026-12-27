@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.22] — 2026-12-27 — serve=prism lane finds the newest PrismML build
+
 ### Fixed — the serve=prism lane finds the newest installed PrismML build
 
 - `bin/local-llm-hotswap.sh` still found the PrismML `llama-server` with its own inline lookup:
