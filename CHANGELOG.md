@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.28] — 2026-12-27 — Broker offers the session roster; local models load on first use
+
 ### Added — the Desktop broker offers the session roster, and local session models load on first use
 
 - **More free models in the broker's picker.** The broker's free routes now come from the session roster
