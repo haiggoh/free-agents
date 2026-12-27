@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.20] — 2026-12-27 — fa-which-model shows what a session proxy really served
+
 ### Added
 - **`bin/fa-which-model.sh <port>` — one command asks a session proxy what actually served.**
   Waypoint `nvidia-mistral-large4-is-eol` Action 2: a session launched on a retired alias is
