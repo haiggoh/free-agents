@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed — the broker sends NVIDIA's full model id, so Nemotron works through it
+
+- **Nemotron 3.5 Super VL answered 404 through the broker while the same model worked as a dispatch.** Its id
+  at NVIDIA starts with NVIDIA's own org name (`nvidia/nemotron-3.5-super-vl-120b-a12b`). The broker mistook
+  that for a duplicated provider name and dropped it, so it asked for a model that does not exist. A catalog
+  model id is now sent exactly as written, the same way a dispatch sends it.
+
 ## [0.105.18] — 2026-12-27 — Broker free lane: no abandoned calls, restarts always recover
 
 ### Fixed — the broker no longer piles up abandoned free-lane calls, and it can always start again

@@ -79,12 +79,11 @@ def load_routes(catalog: Mapping[str, Any], limits: Optional[Mapping[str, Any]] 
         seen[name] = alias
         provider = entry.get("provider")
         model = str(entry.get("model") or alias)
-        # M-A finding 1: exclusions-style catalog rows already carry "provider/model";
-        # never double the prefix (la_proxy_hooks.py:241 strips, does not duplicate)
-        if provider and not model.startswith(f"{provider}/"):
-            upstream = f"{provider}/{model}"
-        else:
-            upstream = model
+        # With a provider, "model" is that provider's own id, sent verbatim the way a dispatch sends it. Its first
+        # segment can be an org that happens to share the provider's name (NVIDIA's "nvidia/nemotron-…"): never
+        # strip it (live 12-27: the old "do not double the prefix" rule sent "nemotron-…" and NVIDIA answered 404).
+        # Without a provider the row already carries "provider/model".
+        upstream = f"{provider}/{model}" if provider else model
         routes.append(
             Route(
                 name=name,
