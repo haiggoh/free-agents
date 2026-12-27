@@ -197,7 +197,11 @@ def test_run_exits_1_when_the_front_cannot_come_back_so_launchd_restarts_it(tmp_
         (tmp_path / "state" / "runtime.json").unlink()  # a front cannot boot without it: the respawn must fail
         os.kill(old, signal.SIGKILL)
         assert sup.wait(timeout=30) == 1
-        assert "front-died" in run_err(tmp_path)
+        # broker_pid() returns once start wrote state.json, which can be BEFORE run's own liveness check: under
+        # load the kill lands in that window and run reports the startup failure instead (also exit 1, so launchd
+        # restarts it either way). Seen in the 12-27 full gate; passes alone and in parallel file runs.
+        err = run_err(tmp_path)
+        assert "front-died" in err or "the broker it just started is not alive" in err, err
         if alive(lit_pid):
             os.kill(lit_pid, signal.SIGKILL)
     finally:
