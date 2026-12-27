@@ -4,8 +4,7 @@
 
 ## [0.105.24] — 2026-12-27 — Dead mlx-vlm venvs report broken; tests pass under hardened git
 
-
-### Fixed — a dead mlx-vlm venv reports "broken", and two tests pass under hardened git
+### Fixed — a dead mlx-vlm venv reports "broken", and the pre-trust tests pass under hardened git
 
 - **`installed_versions()` checks venv health before completeness.** A venv whose base
   interpreter is gone is now reported `broken` even when the backend's own marker file is also
@@ -13,10 +12,12 @@
   venv came back `incomplete`, which points the user at a reinstall-the-backend fix instead of
   the rebuild it needs. `test_venv_health.py` pins it; that module is marked `load_sensitive`,
   so the ship gate never ran it and main carried this red unnoticed.
-- **Scratch bare repos are opted in explicitly.** `watch-until --self-test` and
-  `tests/test_fa_pre_trust.py` drive their own throwaway bare repos through `-C`/cwd, which a
-  hardened git environment (`safe.bareRepository=explicit` in `GIT_CONFIG_PARAMETERS`)
-  refuses with exit 128. They now pass `-c safe.bareRepository=all` for those calls only.
+- **Scratch bare repos are opted in explicitly.** `tests/test_fa_pre_trust.py` drives its own
+  throwaway bare repos through cwd, which a hardened git environment
+  (`safe.bareRepository=explicit` in `GIT_CONFIG_PARAMETERS`) refuses with exit 128. It now
+  passes `-c safe.bareRepository=all` for those calls only. The same refusal in the vendored
+  `watch-until --self-test` belongs to its source, run-to-completion; the fix lands there
+  and reaches this repo with the next re-vendor.
 
 ## [0.105.23] — 2026-12-27 — Cloudflare broker route keeps its token on Cloudflare
 
