@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.19] — 2026-12-27 — Session exit keeps the records of a proxy it could not identify
+
 ### Fixed — a session's exit no longer orphans a proxy it could not identify
 
 - `bin/remote-session.sh` `stop_one_proxy` (the EXIT-trap teardown) killed only a proxy it had
