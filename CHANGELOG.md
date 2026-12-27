@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.21] — 2026-12-27 — Broker sends NVIDIA's full model id
+
 ### Fixed — the broker sends NVIDIA's full model id, so Nemotron works through it
 
 - **Nemotron 3.5 Super VL answered 404 through the broker while the same model worked as a dispatch.** Its id
