@@ -11,6 +11,9 @@
   (tests assert both); `--json` for the envelope; `LA_FA_TIMEOUT` for slow lanes (the GLM
   lane's door charge + 429 cooling outran the first hardcoded 120 s); rc-differentiated
   errors (timed out / nothing listening / curl failure / unparsable). Mutation-proven red.
+  An independent review before release added two guards: tracing inherited from the caller
+  (`SHELLOPTS=xtrace`, `bash -x`) is switched off before the key is read, and a set-but-empty
+  `LA_FA_TIMEOUT` is rejected instead of silently becoming 120.
 
 ### Fixed
 - **A retirement note can no longer advise another retired alias from the registry source.**

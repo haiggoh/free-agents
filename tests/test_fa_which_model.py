@@ -153,6 +153,21 @@ class WhichModelTests(unittest.TestCase):
         self.assertIn("timed out", r.stderr)
         self.assertNotIn("proxy down?", r.stderr)
 
+    def test_xtrace_from_the_caller_does_not_print_the_key(self):
+        # review 2026-12-27 (Gemini 3.8 Flash): an inherited xtrace (SHELLOPTS=xtrace, bash -x)
+        # traced `KEY=…` and the printf to stderr. The script must switch tracing off itself.
+        r = self.run_script([str(self.port)], _rundir(self._tmp(), self.port),
+                            {"SHELLOPTS": "xtrace"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-800:])
+        self.assertNotIn(KEY, r.stdout + r.stderr, "an inherited xtrace must not leak the key")
+
+    def test_empty_LA_FA_TIMEOUT_is_rejected_not_defaulted(self):
+        # an explicit override that is set but invalid fails loudly; only UNSET means default
+        r = self.run_script([str(self.port)], _rundir(self._tmp(), self.port), {"LA_FA_TIMEOUT": ""})
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("LA_FA_TIMEOUT", r.stderr)
+        self.assertEqual(_MockProxy.seen, {}, "an invalid override must stop before any request")
+
     def test_key_never_reaches_the_curl_argv(self):
         # review finding 2026-12-22 (Gemini 3.8 Flash): -H "x-api-key: $KEY" puts the key on
         # the curl argv, ps-visible for the whole probe. The key must travel via --config -

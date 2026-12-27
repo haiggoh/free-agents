@@ -11,6 +11,7 @@
 # Exit codes: 0 served / 2 usage or unreadable proxy yaml / 3 upstream 5xx or curl failure
 #             / 4 unparsable or model-less response.
 # The proxy master key is read into KEY and never echoed to stdout or stderr.
+{ set +x; } 2>/dev/null  # an inherited xtrace (SHELLOPTS, bash -x) would trace KEY to stderr
 set -euo pipefail
 
 print_help() {
@@ -70,7 +71,7 @@ if [ -z "$KEY" ]; then
 fi
 
 body='{"model":"claude-opus-5-5","max_tokens":1,"messages":[{"role":"user","content":"probe"}]}'
-timeout="${LA_FA_TIMEOUT:-120}"
+timeout="${LA_FA_TIMEOUT-120}"  # only UNSET defaults; a set-but-empty override is rejected below
 case "$timeout" in
     ''|*[!0-9]*) echo "fa-which-model: LA_FA_TIMEOUT must be numeric, got '$timeout'" >&2; exit 2 ;;
 esac
