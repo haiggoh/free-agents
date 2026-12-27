@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Fixed — the Ternary Bonsai 2.5 GGUF models are back in the acquisition catalog
+
+- The three Bonsai 2.5 27B entries for the PrismML lane (`bonsai25-ptq1_0`, `bonsai25-pq2_0`,
+  and the vision sidecar `bonsai25-mmproj-q8`) were added on 2026-12-21. A merge two days
+  later dropped them from `config/model-catalog.acquisitions.gguf.psv`, so they never
+  reached a release. They are restored as originally written. The files and sizes were
+  re-checked against the HuggingFace API on 2026-12-27.
+- Found by an audit of every commit since 0.90.0 for added lines that later vanished with no
+  ordinary commit removing them. This is the second such loss in the same branch's merges,
+  after the `serve=prism` resolver restored in 0.105.22. The audit found no other loss.
+
 ## [0.105.27] — 2026-12-27 — Paid-agent grant check reads more refusals as refusals
 
 
