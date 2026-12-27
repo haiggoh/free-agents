@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Fixed — `--swap-model` no longer aborts a swap to a reachable model whose scratch health check stays silent
+
+- **An answered request counts as ready.** The swap pre-flight starts a scratch proxy and used to
+  wait only for its `/health` endpoint. A scratch proxy whose health check never answers but
+  that serves `/v1/messages` with HTTP 200 is reachable, yet the swap aborted with "did not
+  become ready". The readiness wait now also sends a minimal `/v1/messages` probe to the
+  scratch port, at most once every 10 s and never to a port in the live band. A 200 answer
+  means ready. A model that fails both checks still aborts and changes nothing.
+- **The scratch proxy gets 120 s without progress instead of 60 s.** A cold target on a loaded
+  machine can stay silent past 60 s and still come up.
+
 ## [0.105.24] — 2026-12-27 — Dead mlx-vlm venvs report broken; tests pass under hardened git
 
 ### Fixed — a dead mlx-vlm venv reports "broken", and the pre-trust tests pass under hardened git
