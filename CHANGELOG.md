@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+## [0.105.24] — 2026-12-27 — Dead mlx-vlm venvs report broken; tests pass under hardened git
+
+
 ### Fixed — a dead mlx-vlm venv reports "broken", and two tests pass under hardened git
 
 - **`installed_versions()` checks venv health before completeness.** A venv whose base
