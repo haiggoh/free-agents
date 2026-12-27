@@ -23,6 +23,45 @@
 A missing or hung roster script, a policy field that is not a list, or an empty `--catalog` now stop with a named
 message (exit 2) instead of a traceback or a silent switch of route source.
 
+## [0.105.27] — 2026-12-27 — Paid-agent grant check reads more refusals as refusals
+
+
+### Fixed — the paid-agent grant check reads more refusals as refusals (security)
+
+`fa_paid_grant` grants paid subagents only when the quoted sentence is the user's own words in
+their transcript, and not part of a refusal. It now refuses in several cases where it used to
+grant:
+
+- **A negation anywhere in the same message counts.** A message made of several text
+  blocks is judged as one message, so "don't do this:" in one block and the request in
+  the next is refused.
+- **More negation words.** Every "n't" contraction (shouldn't, doesn't, won't …),
+  cannot, non-, stop, instead, neither, nor, cancel, revoke, disable and skip now count.
+  "please use non-paid agents" is no longer read as a request for paid agents.
+- **The quote matches whole words.** "sonnet agents" no longer matches inside
+  "non-sonnet agents".
+- **Model-written and injected text stays out.** A compaction summary flagged on the
+  message (not only on the record) is skipped. An injection is now removed even when its tag
+  is left unclosed, is nested inside a tag of the same name, or is split across text blocks.
+  Only harness tags get this treatment: the user's own `Vec<u8>` or `<plan.md>` never hides
+  the rest of their sentence.
+
+Not changed: a later "don't use paid agents" does not yet revoke an earlier request. Whether
+it should is an open design question, because a wrong revocation would permanently break a
+plan's grant row whose source session has already closed.
+
+## [0.105.26] — 2026-12-27 — local-watch test survives a concurrent gate
+
+
+### Fixed — the local-watch `--open` test no longer fails when another gate runs at the same time
+
+- `test_local_watch_open_opens_through_kit` picked out its watcher by the stub's alias.
+  `local-watch.sh` finds launchers machine-wide (`pgrep`), so a second test gate running on
+  the same Mac contributed a second watcher with the same alias, and the test failed with 2
+  records. That happened twice on 2026-12-27, under load around 20. The test now matches
+  the watcher by its launcher's pid, which is unique. It also starts its own same-alias decoy
+  launcher, so the old alias-only match fails on every run, not only under load.
+
 ## [0.105.25] — 2026-12-27 — Swap pre-flight accepts an answered probe as ready
 
 
