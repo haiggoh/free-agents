@@ -1,7 +1,6 @@
 # Changelog
 
 ## [Unreleased]
-
 ### Fixed — the Ternary Bonsai 2.5 GGUF models are back in the acquisition catalog
 
 - The three Bonsai 2.5 27B entries for the PrismML lane (`bonsai25-ptq1_0`, `bonsai25-pq2_0`,
@@ -12,6 +11,29 @@
 - Found by an audit of every commit since 0.90.0 for added lines that later vanished with no
   ordinary commit removing them. This is the second such loss in the same branch's merges,
   after the `serve=prism` resolver restored in 0.105.22. The audit found no other loss.
+
+## [0.105.28] — 2026-12-27 — Broker offers the session roster; local models load on first use
+
+### Added — the Desktop broker offers the session roster, and local session models load on first use
+
+- **More free models in the broker's picker.** The broker's free routes now come from the session roster
+  (`remote-session.sh --inventory`), not from the dispatch catalog. A route is offered when it is free, has a key,
+  is not marked broken and has a known context window. `config/broker-routes.json` leaves out models that do not
+  suit full sessions (GPT-OSS), dispatch-only providers, providers whose free tier rejects session-sized requests,
+  and models that do not answer (`FA_BROKER_ROUTES` names another policy file). An explicit `--catalog` keeps the
+  old behaviour.
+- **Local session models as broker routes.** The policy's `local_aliases` that are on disk appear in the picker.
+  The first request loads the model through `local-llm-hotswap.sh` (one load at a time; `FA_BROKER_LOCAL_LOAD_S`,
+  default 900 s), then the broker forwards to it. It reuses a running server only while that server's own record
+  still names the model, and it never stops a local server. A failed load answers a named 503; other routes keep
+  working.
+- Context windows recorded, with sources, for three more free models
+  (`docs/measurements/2026-12-27-broker-context-windows.md`).
+
+### Fixed — broker start and entry rendering exit 2 on a bad roster or policy
+
+A missing or hung roster script, a policy field that is not a list, or an empty `--catalog` now stop with a named
+message (exit 2) instead of a traceback or a silent switch of route source.
 
 ## [0.105.27] — 2026-12-27 — Paid-agent grant check reads more refusals as refusals
 

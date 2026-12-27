@@ -38,6 +38,7 @@ from fa_broker import ConfigError, handle_request, Binder, state_dir as broker_s
 from fa_broker_admission import count_tokens_reply  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
 import fa_broker_paid as fbp  # noqa: E402  (usage_from for the ledger tap)
+import fa_broker_local  # noqa: E402  (local routes: loaded on first use, served here, never by LiteLLM)
 from fa_broker_paid import PaidKey, PaidKeyError, forward_paid, paid_count_or_none  # noqa: E402
 from fa_broker_routes import Route, load_routes  # noqa: E402
 from fa_broker_security import scrub_upstream_headers  # noqa: E402
@@ -148,10 +149,53 @@ class FrontHandler(BaseHTTPRequestHandler):
         if path.endswith("/count_tokens"):  # paid count: JoyIA's answer or the local estimate
             self._paid_count_tokens(headers, raw, ctx)
             return
-        if ctx["kind"] == "paid":
+        route = app.routes.get(ctx.get("route"))
+        if route is not None and route.upstream.startswith("local:"):
+            self._proxy_local(path, headers, raw, ctx, route.upstream[len("local:"):])
+        elif ctx["kind"] == "paid":
             self._forward_paid(path, headers, raw, ctx)
         else:
             self._reverse_proxy_free(path, headers, raw, ctx)
+
+    # -- local: load on first use, then straight to the local server (streamed) ---------
+
+    def _proxy_local(self, path: str, headers: dict, raw: bytes, ctx: dict, alias: str) -> None:
+        app = self.server.app  # type: ignore[attr-defined]
+        row = {**ctx, "served_by": f"local:{alias}"}
+        try:
+            if app.local_pool is None:
+                raise fa_broker_local.LocalLoadError(f"{alias}: the broker was started without local routes")
+            port, model = app.local_pool.port_for(alias)
+            resp = fa_broker_local.forward(port, model, path, headers, raw, timeout=_litellm_timeout())
+        except (fa_broker_local.LocalLoadError, OSError, urllib.error.URLError) as exc:
+            # a failed or slow load is one route's problem: a fast, named 503; paid and remote free keep working
+            record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None, status=503, **row)
+            self._send_json(503, {"error": {"message": f"local model {alias} failed to load: {exc}"}})
+            return
+        status = resp.status
+        try:
+            self.send_response(resp.status)
+            for k, v in resp.headers.items():
+                if str(k).lower() in ("connection", "keep-alive", "transfer-encoding", "content-length"):
+                    continue
+                self.send_header(k, v)
+            self.end_headers()
+            while True:
+                try:
+                    chunk = resp.read(65536)
+                except OSError:  # the local server stalled or died mid-body: headers are out, so stop and ledger it
+                    status = 502
+                    break
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            status = 499  # the client went away: a truncated answer is not a success row
+        except OSError:
+            status = 502
+        finally:
+            resp.close()
+            record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None, status=status, **row)
 
     # -- paid: straight to JoyIA (streamed) ------------------------------------
 
@@ -458,6 +502,8 @@ class FrontApp:
         self.ledger_path = ledger_path
         self.strict_free = strict_free
         self.broker_key = broker_key
+        local = runtime.get("local")
+        self.local_pool = fa_broker_local.LocalPool(local["hotswap"], float(local["load_s"])) if local else None
 
     def close(self) -> None:
         self.paid_front.close()
