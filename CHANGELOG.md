@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Fixed — the Cloudflare broker route no longer sends its token to api.openai.com (security)
+
+- **Cloudflare free route sent its token to api.openai.com:** `_write_config` only wrote an
+  `api_base` for `api_base_mode: static`, so the cloudflare provider (`api_base_mode: cloudflare`,
+  key `CLOUDFLARE_API_TOKEN`) got `model: openai/<model>` with no `api_base` and LiteLLM forwarded
+  the Cloudflare bearer token to api.openai.com. The cloudflare lane now writes
+  `api_base: https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1`, filling
+  `{CLOUDFLARE_ACCOUNT_ID}` from the env, and aborts loudly (exit 2, `ConfigError`) when it is unset.
+- **False "registry prefix" warning on every nvidia route:** the warning fired for any non-pid
+  `litellm_prefix`; nvidia's `nvidia_nim` is a real LiteLLM provider. Warn only for the generic
+  `openai` prefix with no `api_base`.
+
 ## [0.105.21] — 2026-12-27 — Broker sends NVIDIA's full model id
 
 ### Fixed — the broker sends NVIDIA's full model id, so Nemotron works through it
