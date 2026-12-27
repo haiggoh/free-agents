@@ -821,17 +821,13 @@ fi
 
 # --- prism branch (serve=prism, M3): the PrismML llama.cpp fork serving ternary GGUFs -------
 # The engine installs from the Atomic registry (the prism manager's lane): the binary comes
-# from LA_PRISM_SERVER, else the newest ~/.local/prism-*/bin. The model is a GGUF, so the
+# from la_prism_server (config-lib: LA_PRISM_SERVER, else the highest-numbered ~/.local/prism/b<N>
+# build, bin/ or flat layout). The model is a GGUF, so the
 # Atomic serving profile (T5) and memguard's llama KV-precision flags apply unchanged — the
 # fork reads the same engine flags. An unpromoted machine refuses naming the remedy, never a
 # silent substitution to another backend (that is what a pin means).
 if [ "$SERVE" = "prism" ]; then
-    PRISM_ROOT="${LA_PRISM_SERVER:-}"
-    if [ -z "$PRISM_ROOT" ]; then
-        PRISM_ROOT="$(ls -d "$HOME"/.local/prism/*/bin 2>/dev/null | tail -n 1)"
-    fi
-    PRISM_SERVER="${PRISM_ROOT%/bin}/bin/llama-server"
-    if [ -z "$PRISM_ROOT" ] || [ ! -x "$PRISM_SERVER" ]; then
+    if ! PRISM_SERVER="$(la_prism_server)"; then
         echo "❌ PrismML (llama-server) not found or not runnable: ${PRISM_SERVER:-<none installed>}" >&2
         echo "   Install + approve with:  manage-backend.py --backend prism install <version>" >&2
         echo "   (LA_PRISM_SERVER overrides the resolved binary)" >&2
