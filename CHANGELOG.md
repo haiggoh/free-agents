@@ -9,6 +9,43 @@
   that for a duplicated provider name and dropped it, so it asked for a model that does not exist. A catalog
   model id is now sent exactly as written, the same way a dispatch sends it.
 
+## [0.105.20] — 2026-12-27 — fa-which-model shows what a session proxy really served
+
+### Added
+- **`bin/fa-which-model.sh <port>` — one command asks a session proxy what actually served.**
+  Waypoint `nvidia-mistral-large4-is-eol` Action 2: a session launched on a retired alias is
+  silently served by the fallback chain, and the serving model can change between turns — the
+  /v1/messages response's `.model` field proves what served where the fallback chain only
+  predicts. Reads the master key from `proxy-<port>.yaml` into a variable and never echoes it
+  (tests assert both); `--json` for the envelope; `LA_FA_TIMEOUT` for slow lanes (the GLM
+  lane's door charge + 429 cooling outran the first hardcoded 120 s); rc-differentiated
+  errors (timed out / nothing listening / curl failure / unparsable). Mutation-proven red.
+  An independent review before release added two guards: tracing inherited from the caller
+  (`SHELLOPTS=xtrace`, `bash -x`) is switched off before the key is read, and a set-but-empty
+  `LA_FA_TIMEOUT` is rejected instead of silently becoming 120.
+
+### Fixed
+- **A retirement note can no longer advise another retired alias from the registry source.**
+  The 0.91.1 advice fix (1046e3b3) patched only `config/broken-nvidia-models.json`; the same
+  "Use nvidia-mistral-large4" sentence survived in the `remote-registry.yaml` glm53-full note
+  and propagated to the generated `remote-agents.sh`. `test_broken_list_advice` now scans the
+  registry source too (the generated artifacts inherit its notes), mutation-proven; the stale
+  "Mistral Large 4 leads the visible order" roster comment is corrected.
+
+## [0.105.19] — 2026-12-27 — Session exit keeps the records of a proxy it could not identify
+
+### Fixed — a session's exit no longer orphans a proxy it could not identify
+
+- `bin/remote-session.sh` `stop_one_proxy` (the EXIT-trap teardown) killed only a proxy it had
+  identified, but it wrote the tombstone and deleted the `proxy-<port>.pid` / `.owner` / `.keep`
+  records unconditionally. When the process read was blind (pid alive, `ps` unreadable under
+  load or a sandbox: `_is_our_proxy` rc 2), a proxy that may still be running lost every record:
+  the pidless corpse the 2026-12-21 proxy outage was made of. A blind read now keeps the records
+  and says why; "gone" (rc 1) still clears them as before.
+- The fix was written on 2026-12-22 but parked as work in progress: its test failed for the wrong
+  reason, because the fixture never wrote the pid record, so the check returned "gone" before
+  `ps` was read. The fixture now writes it. The test is red without the fix and green with it.
+
 ## [0.105.18] — 2026-12-27 — Broker free lane: no abandoned calls, restarts always recover
 
 ### Fixed — the broker no longer piles up abandoned free-lane calls, and it can always start again
