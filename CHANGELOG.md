@@ -14,6 +14,18 @@
   `litellm_prefix`; nvidia's `nvidia_nim` is a real LiteLLM provider. Warn only for the generic
   `openai` prefix with no `api_base`.
 
+## [0.105.22] — 2026-12-27 — serve=prism lane finds the newest PrismML build
+
+### Fixed — the serve=prism lane finds the newest installed PrismML build
+
+- `bin/local-llm-hotswap.sh` still found the PrismML `llama-server` with its own inline lookup:
+  `ls -d ~/.local/prism/*/bin | tail -n 1` sorts by text, so build `b9` beat `b10`, and an
+  `LA_PRISM_SERVER` that named the binary itself got `/bin/llama-server` appended. The tested
+  resolver `la_prism_server` in `config/config-lib.sh` (numeric build order, `bin/` or flat
+  layout, a binary-path override) already existed but was never called: the 2026-12-22 change
+  that wired it in reached main's history without its hotswap half. The hotswap now resolves
+  through `la_prism_server`, and `tests/test_hotswap_prism_branch.sh` fails if it stops doing so.
+
 ## [0.105.21] — 2026-12-27 — Broker sends NVIDIA's full model id
 
 ### Fixed — the broker sends NVIDIA's full model id, so Nemotron works through it
