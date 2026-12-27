@@ -7,7 +7,8 @@
 - `bin/fa-post-upgrade-check.sh`: when `manage-backend.py health --all` produced no output and
   also wrote nothing to stderr, the FAIL line ended in a bare ` ()`. The 0.105.15 test for the
   stderr suffix checked whether the temp-file variable was SET, which `mktemp` always makes true.
-  The suffix now appears only when the stderr file has content. Tests: the empty case, plus a
+  The suffix now appears only when stderr's last line has text, so a blank-line-only stderr
+  stays clean too (independent QC caught that case). Tests: empty and blank stderr, plus a
   positive control proving a crash that does write stderr still shows its last line.
 
 ## [0.105.15] — 2026-12-27 — Post-upgrade-check calls manage-backend parseably

@@ -125,7 +125,11 @@ out="$(bash "$SCRIPT" 2>&1)"; rc=$?
 expect_rc 1 $rc "checker crash: exit"
 has "no output" "$out" "checker crash: says so"
 # empty stderr must not leave a bare " ()" on the FAIL line (F4, v0.105.15 QC)
-case "$out" in *"output ()"*) check 1 "checker crash: no empty () when stderr is empty" ;; *) check 0 "checker crash: no empty () when stderr is empty" ;; esac
+case "$out" in *"output ("*) check 1 "checker crash: no () suffix when stderr is empty" ;; *) check 0 "checker crash: no () suffix when stderr is empty" ;; esac
+# stderr that is only a newline has size > 0 but no text: still no suffix (QC nit 5)
+printf 'import sys\nsys.stderr.write("\\n")\nsys.exit(2)\n' > "$SB/bin/mb-blank"
+out="$(FA_MANAGE_BACKEND="$SB/bin/mb-blank" bash "$SCRIPT" 2>&1)"
+case "$out" in *"output ("*) check 1 "checker crash: no () suffix when stderr is blank" ;; *) check 0 "checker crash: no () suffix when stderr is blank" ;; esac
 # positive control: a crash WITH stderr still carries its last line
 printf 'import sys\nsys.stderr.write("boom: real cause\\n")\nsys.exit(2)\n' > "$SB/bin/mb-crash"  # run as python3 "$MB"
 out="$(FA_MANAGE_BACKEND="$SB/bin/mb-crash" bash "$SCRIPT" 2>&1)"
