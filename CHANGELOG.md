@@ -21,6 +21,15 @@ ships now.
   not hide the typed message; a later clean message beats an earlier negated one). All three are
   red on the previous release's code, and reverting either half of the fix turns its own test
   red again.
+- **Peer messages and task notifications no longer count as the user's words.** Queued records
+  (`queue-operation`) were passed through unstripped, but they also carry `<task-notification>`,
+  `<cross-session-message>` and `<system-reminder>` blocks. Run over one real coordinator session,
+  the previous code counted 37 peer messages and 89 task notifications as typed by the user; a
+  peer session could therefore "grant" paid agents by writing the sentence. They are now
+  stripped like a prompt's injected blocks, and the strip ends at the same tag's closing tag, so
+  an inner `</note>` no longer leaves an injected block's tail behind. Found by an independent
+  security review of this fix. Tests: a queued notification and a queued peer message are
+  refused, a nested tag cannot leak, and typed queued text beside a reminder still passes.
 
 ## [0.105.15] — 2026-12-27 — Post-upgrade-check calls manage-backend parseably
 

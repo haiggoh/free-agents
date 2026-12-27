@@ -138,8 +138,9 @@ PAID_RE = re.compile(r"\b(paid (sub)?agents?|native agents?|claude subagents?"
                      r"|(sonnet|opus|haiku|fable)\s+(agents?|subagents?|models?))\b")
 # shortcut: keyword + negation regex, not intent parsing — upgrade if it misfires on real quotes.
 NEGATION_RE = re.compile(r"\b(no|not|don't|dont|never|without|avoid)\b")
-# ANY hook/plugin-injected <tag>…</tag> span is stripped, not just <system-reminder>
-INJECTED_RE = re.compile(r"<[a-zA-Z][^>]*>.*?</[a-zA-Z][^>]*>", re.S)
+# ANY hook/plugin-injected <tag>…</tag> span is stripped, not just <system-reminder>; the span ends
+# at the SAME tag's close (\1), so an inner </note> cannot leave the injection's tail behind
+INJECTED_RE = re.compile(r"<([a-zA-Z][\w-]*)\b[^>]*>.*?</\1\s*>", re.S)
 PLAN_ROW_RE = re.compile(
     r"paid-subagents:\s*allowed(?P<opts>.*?)\s*[—–-]+\s*source-session:\s*(?P<sid>[\w-]+)"
     r"\s*[—–-]+\s*[\"“](?P<q>[^\"”]+)[\"”]")
@@ -179,8 +180,10 @@ def user_texts(transcript: Path):
             if not isinstance(r, dict):
                 continue
             if r.get("type") == "queue-operation":
+                # queued records also carry harness/peer text (<task-notification>,
+                # <cross-session-message>, <system-reminder>): strip it like a prompt's
                 if isinstance(r.get("content"), str):
-                    yield r["content"]
+                    yield INJECTED_RE.sub("", r["content"])
                 continue
             msg = r.get("message")
             # isCompactSummary: the harness's model-written recap of the session (it re-quotes the

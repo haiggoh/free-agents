@@ -185,6 +185,30 @@ class Provenance(unittest.TestCase):
         t = self.transcript([user_str("don't " + Q), user_str("ok, " + Q)])
         self.assertIsNone(pg.check_quote(Q, t))
 
+    # 2026-12-27 QC: queue-operation records also carry harness/peer text (71 task-notifications and
+    # 37 cross-session messages in one real session) — those tags are stripped like a prompt's
+    def test_queued_task_notification_refused(self):
+        t = self.transcript([{"type": "queue-operation", "operation": "enqueue",
+                              "content": "<task-notification>\n" + Q + "\n</task-notification>"}])
+        self.assertIn("not found", pg.check_quote(Q, t) or "")
+
+    def test_queued_cross_session_message_refused(self):
+        # a PEER session's words are not the user's — a relay must never grant paid agents
+        t = self.transcript([{"type": "queue-operation", "operation": "enqueue",
+                              "content": '<cross-session-message from="uds:/tmp/x.sock">\n' + Q
+                                         + "\n</cross-session-message>"}])
+        self.assertIn("not found", pg.check_quote(Q, t) or "")
+
+    def test_queued_typed_text_beside_reminder_passes(self):
+        t = self.transcript([{"type": "queue-operation", "operation": "remove",
+                              "content": "<system-reminder>\nnoise\n</system-reminder>\n" + Q}])
+        self.assertIsNone(pg.check_quote(Q, t))
+
+    def test_nested_tag_inside_an_injection_does_not_leak_its_tail(self):
+        # the strip must end at the SAME tag's close, not at the first inner </note>
+        t = self.transcript([user_blocks("<system-reminder><note>hi</note> " + Q + "</system-reminder>")])
+        self.assertIn("not found", pg.check_quote(Q, t) or "")
+
     def test_default_transcripts_root(self):
         # QC gap 13: with FA_TRANSCRIPTS_DIR unset the root is ~/.claude/projects
         os.environ.pop("FA_TRANSCRIPTS_DIR", None)
