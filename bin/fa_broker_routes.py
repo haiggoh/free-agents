@@ -184,7 +184,12 @@ def build_routes(catalog: Optional[Mapping[str, Any]], limits: Mapping[str, Any]
     """The ONE route source for the broker and its Desktop entry: an explicit catalog, else the session roster."""
     if catalog is not None:
         return load_routes(catalog, limits)
-    return load_roster_routes(roster_rows(), load_policy(), limits)
+    policy = load_policy()
+    sys.path.insert(0, str(_BIN))
+    from fa_broker_local import local_routes  # noqa: E402  (lazy: fa_broker_local imports this module)
+
+    # local routes go LAST: the front's aux route is the first free one, and must never trigger a model load
+    return load_roster_routes(roster_rows(), policy, limits) + local_routes(policy.get("local_aliases", []))
 
 
 def main() -> int:
