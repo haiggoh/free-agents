@@ -125,3 +125,31 @@ def test_every_offered_route_has_a_cited_window():
         key = r.upstream.replace("/", ":", 1)
         assert isinstance(r.window, int) and r.window > 0
         assert raw[key].get("source"), key
+
+
+# M1 review (out-of-family, 2026-12-27): error paths must surface as ValueError (callers exit 2), never a traceback
+def test_roster_script_missing_or_hanging_is_a_value_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(routes_mod, "_BIN", tmp_path)  # no remote-session.sh here
+    with pytest.raises(ValueError, match="remote-session.sh"):
+        routes_mod.roster_rows()
+    slow = tmp_path / "remote-session.sh"
+    slow.write_text("#!/bin/sh\nsleep 5\n")
+    slow.chmod(0o755)
+    monkeypatch.setattr(routes_mod, "_ROSTER_TIMEOUT_S", 0.5)
+    with pytest.raises(ValueError, match="remote-session.sh"):
+        routes_mod.roster_rows()
+
+
+def test_policy_with_non_list_fields_aborts(monkeypatch, tmp_path):
+    bad = tmp_path / "p.json"
+    bad.write_text('{"exclude_providers": null}')
+    monkeypatch.setenv("FA_BROKER_ROUTES", str(bad))
+    with pytest.raises(ValueError, match="exclude_providers"):
+        routes_mod.load_policy()
+
+
+def test_entry_renderer_refuses_an_empty_catalog(tmp_path):
+    out = subprocess.run([sys.executable, str(REPO / "bin" / "fa_broker_entry.py"), "--catalog", "", "--default", "x",
+                          "--base-url", "http://127.0.0.1:4135", "--key-file", "k", "--cred-kind", "static",
+                          "--out", str(tmp_path / "o.json")], capture_output=True, text=True)
+    assert out.returncode == 2 and "catalog" in out.stderr

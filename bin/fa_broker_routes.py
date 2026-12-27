@@ -118,6 +118,7 @@ def provider_limits() -> Mapping[str, Any]:
 
 
 _BIN = Path(__file__).resolve().parent
+_ROSTER_TIMEOUT_S = 60
 _INVENTORY_COLS = ("alias", "provider", "display", "tier", "local_capable", "has_key", "broken", "model_id")
 
 
@@ -136,7 +137,11 @@ def parse_inventory(text: str) -> list[dict]:
 
 def roster_rows() -> list[dict]:
     """The session roster, from the script that owns it (its has_key/broken rules are the truth)."""
-    proc = subprocess.run([str(_BIN / "remote-session.sh"), "--inventory"], capture_output=True, text=True, timeout=60)
+    script = _BIN / "remote-session.sh"
+    try:
+        proc = subprocess.run([str(script), "--inventory"], capture_output=True, text=True, timeout=_ROSTER_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:  # missing, not executable, or hung: callers exit 2
+        raise ValueError(f"{script} --inventory could not run ({exc.__class__.__name__})") from exc
     if proc.returncode != 0:
         raise ValueError(f"remote-session.sh --inventory failed (exit {proc.returncode})")
     return parse_inventory(proc.stdout)
@@ -153,6 +158,9 @@ def load_policy() -> dict:
         raise ValueError(f"{which} {path}: cannot read it as JSON ({exc.__class__.__name__})") from exc
     if not isinstance(policy, dict):
         raise ValueError(f"broker route policy {path}: not a JSON object")
+    for key in ("exclude_providers", "exclude_aliases", "exclude_model_substrings", "local_aliases"):
+        if not isinstance(policy.get(key, []), list):
+            raise ValueError(f"broker route policy {path}: {key} must be a list")
     return policy
 
 

@@ -81,9 +81,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cred-kind", required=True, help="inferenceCredentialKind value, e.g. static")
     ap.add_argument("--out", required=True, help="where to write the rendered entry (never inside configLibrary)")
     args = ap.parse_args(argv)
+    if args.catalog is not None and not args.catalog.strip():  # an empty flag must not silently switch to the roster
+        print("fa_broker_entry: --catalog is empty; pass a catalog file or omit the flag", file=sys.stderr)
+        return 2
     try:
         _check_out_path(Path(args.out))
-        catalog = json.loads(Path(args.catalog).read_text(encoding="utf-8")) if args.catalog else None
+        catalog = json.loads(Path(args.catalog).read_text(encoding="utf-8")) if args.catalog is not None else None
         default_entry = json.loads(Path(args.default).read_text(encoding="utf-8"))
         key_path = Path(args.key_file)
         if key_path.stat().st_mode & 0o077:
