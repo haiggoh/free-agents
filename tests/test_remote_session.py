@@ -1058,6 +1058,9 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
                                 str(self.root / 'bin/library.sh'), str(p.pid)],
                                env=self.env, text=True, capture_output=True).stdout.strip()
         self.assertTrue(start, 'precondition: the real ps reads a start time')
+        # the pid record the launcher writes ("pid start"): without it _is_our_proxy returns 1
+        # (no content) before ps is ever read, and the rc-2 branch under test never runs
+        (rundir / 'proxy-4162.pid').write_text(f'{p.pid} {start}\n')
         self.stub('ps', '#!/bin/sh\ncase "$*" in *lstart*|*command=*) exit 1;; esac\nexec /bin/ps "$@"\n')
         r = subprocess.run(['bash', '-c',
                             'source "$1"; echo "$$ $(_proc_start $$)" > "$2/proxy-4162.owner"; '

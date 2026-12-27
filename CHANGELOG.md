@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Fixed — a session's exit no longer orphans a proxy it could not identify
+
+- `bin/remote-session.sh` `stop_one_proxy` (the EXIT-trap teardown) killed only a proxy it had
+  identified, but it wrote the tombstone and deleted the `proxy-<port>.pid` / `.owner` / `.keep`
+  records unconditionally. When the process read was blind (pid alive, `ps` unreadable under
+  load or a sandbox: `_is_our_proxy` rc 2), a proxy that may still be running lost every record:
+  the pidless corpse the 2026-12-21 proxy outage was made of. A blind read now keeps the records
+  and says why; "gone" (rc 1) still clears them as before.
+- The fix was written on 2026-12-22 but parked as work in progress: its test failed for the wrong
+  reason, because the fixture never wrote the pid record, so the check returned "gone" before
+  `ps` was read. The fixture now writes it. The test is red without the fix and green with it.
+
 ## [0.105.17] — 2026-12-27 — Paid-grant check: only the user's own words count
 
 ### Fixed — the paid-grant check ignores compaction summaries (security)
