@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.31] — 2026-12-27 — A local model that cannot load says why
+
 ### Fixed — a local model that cannot load says why
 
 When a broker local route cannot load its model, the error now names the reason hotswap gave (for a RAM
