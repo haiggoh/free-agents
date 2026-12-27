@@ -60,6 +60,22 @@
     }
   },
   "models": {
+    "meta:muse-ember-1.1": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "Meta Model API docs (dev.meta.ai), read 2026-12-20: muse-ember-1.1, 1M context, $0.07 in / $0.35 out per million tokens",
+      "reason": "paid-only BY DESIGN (Plan A Task 5); not probed — no key on this machine"
+    },
+    "meta:SELECT": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "Meta Model API provider-level pick-model row",
+      "reason": "provider-level row; catalog ids vary by team access, not probed without a key"
+    },
     "extensa:extensa-qwen4": {
       "context": null,
       "max_output": null,

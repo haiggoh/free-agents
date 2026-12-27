@@ -511,7 +511,34 @@ def test_code_grader_still_grades_when_the_running_python_lacks_pytest(monkeypat
     stub = tmp_path / "python-without-pytest"
     stub.write_text("#!/bin/sh\necho 'No module named pytest' >&2\nexit 1\n")
     stub.chmod(0o755)
+    # ...and a PATH pytest that works, built here too: the machine's own PATH pytest may itself be broken
+    # (see the next test), so this test must not lean on it.
+    real_python = ts.sys.executable
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    good = bindir / "pytest"
+    good.write_text(f'#!/bin/sh\nexec "{real_python}" -m pytest "$@"\n')
+    good.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setattr(ts.sys, "executable", str(stub))
+    score, status = ts.grade(t, "```python\ndef f():\n    return 1\n```\n")
+    assert score == 1.0 and status == "ok", (score, status)
+
+
+def test_a_broken_path_pytest_is_skipped_for_one_that_runs(monkeypatch, tmp_path):
+    """Measured 2026-12-23 in the ship gate: /opt/homebrew/bin/pytest sat first on PATH but died with
+    'No module named _pytest' under the gate's environment, so every code task scored 0.0 'wrong' — a harness
+    fault reading as a model failure (8 tournament tests red in two consecutive gates, green alone).
+    The grader must verify a candidate before trusting it, not take the first pytest on PATH."""
+    t = {"id": "c-y", "category": "code", "grader": {"type": "pytest", "entry": "solution.py",
+         "tests": "from solution import f\n\ndef test_ok():\n    assert f() == 1\n"}}
+    monkeypatch.delenv("FA_PYTEST_PYTHON", raising=False)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    broken = bindir / "pytest"
+    broken.write_text("#!/bin/sh\necho \"ModuleNotFoundError: No module named '_pytest'\" >&2\nexit 1\n")
+    broken.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
     score, status = ts.grade(t, "```python\ndef f():\n    return 1\n```\n")
     assert score == 1.0 and status == "ok", (score, status)
 

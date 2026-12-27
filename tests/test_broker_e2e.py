@@ -22,6 +22,12 @@ from pathlib import Path
 
 import pytest
 
+def _route_name(alias: str) -> str:  # names come from the shipped function, never retyped
+    import importlib.util as _u
+    _s = _u.spec_from_file_location("_fa_broker_routes_t", Path(__file__).resolve().parent.parent / "bin" / "fa_broker_routes.py")
+    _m = _u.module_from_spec(_s); __import__("sys").modules[_s.name] = _m; _s.loader.exec_module(_m)
+    return _m.route_name(alias)
+
 REPO = Path(__file__).resolve().parent.parent
 FIX = REPO / "tests" / "fixtures"
 LITELLM = shutil.which("litellm") or str(Path.home() / ".local/pipx/venvs/litellm/bin/litellm")
@@ -124,8 +130,8 @@ def _make_broker(tmp_path_factory, strict: bool):
 
     broker_d = start_broker()
     broker_d.update(logs=logs, planted=planted, free_port=free_p, ledger=tmp / "state" / "ledger.jsonl",
-                    free_name="claude-free-e2e-free", flaky_name="claude-free-e2e-flaky",
-                    nowindow_name="claude-free-e2e-nowindow", flaky_port=flaky_p, sent=[], tmp=tmp, ttl=5.0,
+                    free_name=_route_name("e2e-free"), flaky_name=_route_name("e2e-flaky"),
+                    nowindow_name=_route_name("e2e-nowindow"), flaky_port=flaky_p, sent=[], tmp=tmp, ttl=5.0,
                     restart=lambda: restart(broker_d))
     yield broker_d
     subprocess.run([cli, "stop"], env=env, capture_output=True, text=True, timeout=60)

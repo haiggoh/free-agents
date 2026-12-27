@@ -181,8 +181,8 @@ double-driving one branch — the same incident the handoff already lived throug
 Plain `joyia agent claude` reuses the CURRENT key for the session's life, so a successor started
 that way can be budget-killed on a near-capped key. Launch with a key picker instead:
 `joyia agent claude --select-key --resume ...`. Two launcher traps (measured 2026-12-10):
-`launch-claude-session -- --select-key` puts the flag AFTER joyia's `--`, so it reaches claude,
-not joyia — pass `--select-key` BEFORE the `--`; and `joyia agent claude --select-key --setup-only`
+`launch-claude-session -- --select-key` puts the flag AFTER keyswitch's `--`, so it reaches claude,
+not keyswitch — pass `--select-key` BEFORE the `--`; and `joyia agent claude --select-key --setup-only`
 prints the exports but does not persist a folder link. When a launcher verdict is a bare
 NOT_STARTED, say whether it was waiting at a key picker; the caller's key spend is readable via
 cost-tracker's gateway_spend.py. For Mistral Large / GLM sessions, put "Do NOT invoke any Skill"

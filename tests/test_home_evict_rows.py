@@ -53,6 +53,23 @@ class HomeEvictRows(unittest.TestCase):
     def test_unknown_count_stays_clickable(self):
         self.assertTrue(rows(home())["x"].enabled)          # None = not measured yet
 
+    def test_zero_orphans_reveals_escalation_without_a_sweep(self):
+        # 2026-12-22 (free-agents-38): with no orphans the orphan row greys out, so a user
+        # under memory pressure must reach the escalation row WITHOUT a no-op sweep first.
+        h = home()
+        h.orphan_count = 0
+        self.assertIn("e", rows(h))
+        self.assertTrue(rows(h)["e"].enabled)
+
+    def test_orphans_present_still_hides_escalation_until_sweep(self):
+        h = home()
+        h.orphan_count = 2
+        self.assertNotIn("e", rows(h))                      # harmless-first, unchanged
+
+    def test_unknown_count_still_hides_escalation_until_sweep(self):
+        h = home()
+        self.assertNotIn("e", rows(h))                      # None = not measured: unchanged
+
     def test_escalation_ladder_tier1_then_held_back_arms_tier2_then_resets(self):
         h = home()
         h.note_evict_done("orphans", 0)

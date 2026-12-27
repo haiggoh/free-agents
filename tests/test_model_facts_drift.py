@@ -70,16 +70,43 @@ class ModelFactsDrift(unittest.TestCase):
             with self.subTest(alias=alias):
                 self.assertTrue(alias in self.entries, f"{alias}: alias not in remote-registry.yaml")
 
+    # Plan A Task 3 added a THIRD lane kind: "cli" runs a sign-in CLI (agy) through its own dispatch
+    # program, not an HTTP provider, so it has no remote-registry.yaml entry to agree with. Its
+    # model catalogue is only available live (`agy models`), so offline it is checked against what
+    # the dispatcher actually implements: a known CLI provider whose dispatch program exists.
+    CLI_PROGRAMS = {"agy": "bin/agy-dispatch.py"}
+
+    def _entry_error(self, e):
+        """None when a dispatch/fallback entry agrees with the facts, else the reason."""
+        kind = e.get("kind")
+        if kind == "local":
+            if self.local_aliases and e["alias"] not in self.local_aliases:
+                return f"{e['alias']}: not a la_register alias"
+            return None                     # a checkout without config files cannot judge
+        if kind == "cli":
+            prog = self.CLI_PROGRAMS.get(e.get("provider"))
+            if prog is None:
+                return f"{e.get('provider')}: not an implemented cli provider"
+            if not (ROOT / prog).is_file():
+                return f"{prog}: the cli dispatch program is missing"
+            return None if e.get("model") else f"{e.get('id')}: cli entry names no model"
+        if e["provider"] not in self.providers:
+            return f"{e['provider']}: provider not in the YAML"
+        if (e["provider"], e["model"]) not in self.ids:
+            return f"{e['provider']}:{e['model']}: not in the YAML"
+        return None
+
     def test_dispatch_and_fallback_models_exist(self):
         prefs = load("config/dispatch-preferences.json")
         for e in prefs["order"] + prefs.get("session_fallbacks", {}).get("order", []):
             with self.subTest(entry=e.get("id") or e.get("model")):
-                if e.get("kind") == "local":
-                    if self.local_aliases:          # a checkout without config files cannot judge
-                        self.assertTrue(e["alias"] in self.local_aliases, f"{e['alias']}: not a la_register alias")
-                    continue
-                self.assertTrue(e["provider"] in self.providers, f"{e['provider']}: provider not in the YAML")
-                self.assertTrue((e["provider"], e["model"]) in self.ids, f"{e['provider']}:{e['model']}: not in the YAML")
+                self.assertIsNone(self._entry_error(e))
+
+    def test_cli_check_rejects_an_unknown_cli(self):
+        """Planted positives: the cli branch must be able to fail, not just pass everything."""
+        self.assertIsNotNone(self._entry_error({"kind": "cli", "provider": "nope", "model": "m"}))
+        self.assertIsNotNone(self._entry_error({"kind": "cli", "provider": "agy", "model": ""}))
+        self.assertIsNotNone(self._entry_error({"kind": "remote", "provider": "nope", "model": "m"}))
 
     def test_nothing_hidden_as_broken_is_recommended(self):
         broken = {m["model_id"] for m in load("config/broken-nvidia-models.json")["models"]}

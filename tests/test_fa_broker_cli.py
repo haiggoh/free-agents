@@ -16,6 +16,12 @@ from pathlib import Path
 
 import pytest
 
+def _route_name(alias: str) -> str:  # names come from the shipped function, never retyped
+    import importlib.util as _u
+    _s = _u.spec_from_file_location("_fa_broker_routes_t", Path(__file__).resolve().parent.parent / "bin" / "fa_broker_routes.py")
+    _m = _u.module_from_spec(_s); __import__("sys").modules[_s.name] = _m; _s.loader.exec_module(_m)
+    return _m.route_name(alias)
+
 REPO = Path(__file__).resolve().parent.parent
 BROKER = REPO / "bin" / "fa-broker"
 
@@ -42,7 +48,7 @@ def stub(tmp: Path, name: str, body: str) -> Path:
 
 _PROXY_STUB = '''#!/usr/bin/env python3
 # stand-in for `litellm --config C --port N --host H`: records argv, then behaves per MODE
-import http.server, signal, sys, time
+import http.server, os, signal, sys, time
 MODE = @MODE@
 open(@ARGV_OUT@, "w").write(" ".join(sys.argv[1:]) + "\\n")
 if MODE == "dies-now":
@@ -62,6 +68,15 @@ port = int(sys.argv[sys.argv.index("--port") + 1])
 
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def do_POST(self):  # slow-post only: healthy, accepting, answers after SLOW_POST_S seconds
+        if MODE != "slow-post":
+            self.send_error(501)
+            return
+        time.sleep(int(os.environ.get("SLOW_POST_S", "10")))
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"ok")
@@ -145,8 +160,8 @@ def test_start_writes_state_loopback_only_and_600_key(tmp_path):
     argv = wait_for(tmp_path / "litellm.argv")
     assert "127.0.0.1" in argv  # loopback bind only
     cfg = (tmp_path / "state" / "config.yaml").read_text()
-    assert "claude-free-glm-5-3-flash" in cfg
-    assert "claude-free-local-qwen" in cfg  # local route prepared via the hotswap stub
+    assert _route_name("glm-5-3-flash") in cfg
+    assert _route_name("local-qwen") in cfg  # local route prepared via the hotswap stub
     hs_args = wait_for(tmp_path / "hotswap.argv")
     assert "local/qwen38" in hs_args
     proc2 = run_cli(["status"], env)
@@ -209,7 +224,7 @@ def test_render_entry_subcommand(tmp_path):
     assert entry["inferenceGatewayBaseUrl"] == "http://127.0.0.1:4170"
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     names = [m["name"] for m in entry["inferenceModels"]]
-    assert "claude-free-glm-5-3-flash" in names and "claude-opus-5-5" in names
+    assert _route_name("glm-5-3-flash") in names and "claude-opus-5-5" in names
 
 
 def alive(pid: int) -> bool:

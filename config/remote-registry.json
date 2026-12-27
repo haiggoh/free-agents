@@ -159,6 +159,26 @@
       "anthropic_base": "https://api.llm7.io",
       "notes": "OpenAI-compatible; native Anthropic /v1/messages for SOME models only (GLM-5.3-Flash: \"does not support the requested schema\", 2026-10-20) -- decided per model at launch. Catalog contains free and paid models; claude-* ids answered 402 \"Insufficient balance\" on our account (2026-10-20). PAID since 0.69.0: re-probe 2026-12-02 answered 402 \"balance is too low\" on deepseek-v4.1-flash and Qwen3.8-Flash, and keyless calls 401."
     },
+    "meta": {
+      "id": "meta",
+      "display": "Meta",
+      "tier": "paid",
+      "base_url": "https://api.meta.ai/v1",
+      "chat_path": "/chat/completions",
+      "models_path": "/models",
+      "catalog_url": "",
+      "key_env": "META_MODEL_API_KEY",
+      "extra_env": [],
+      "static_headers": {},
+      "default_models": [
+        "muse-ember-1.1"
+      ],
+      "supports_responses": false,
+      "litellm_prefix": "openai",
+      "api_base_mode": "static",
+      "generic_openai_base": true,
+      "notes": "Meta Model API (dev.meta.ai), pay-as-you-go BY DESIGN — user-approved 2026-12-21 (Plan A Task 5), NOT a 402 probe verdict: no key exists on this machine, so this provider is never probed. Keys start with LLM_ and come from the Model API dashboard. OpenAI-compatible chat/completions ($0.07 in / $0.35 out per million tokens, 1M context). Some teams require a safety_identifier — send a stable, privacy-preserving value only if that HTTP 400 appears."
+    },
     "mistral": {
       "id": "mistral",
       "display": "Mistral",
@@ -709,6 +729,24 @@
       "tier": "trial",
       "notes": "Catalog only. Use --include-trials; account billing not verified.",
       "autocompact_default": "-"
+    },
+    {
+      "alias": "meta",
+      "provider": "meta",
+      "model_id": "SELECT",
+      "display": "Meta (choose model)",
+      "tier": "unknown",
+      "autocompact_default": "-",
+      "notes": "Provider-level pick-model row: Meta Model API ids vary by team access; no key here."
+    },
+    {
+      "alias": "meta-muse-ember",
+      "provider": "meta",
+      "model_id": "muse-ember-1.1",
+      "display": "Meta Muse Ember 1.1",
+      "tier": "paid",
+      "autocompact_default": "1m",
+      "notes": "PAID by design (Meta Model API, pay-as-you-go; user-approved 2026-12-21): reached only when a dispatch names it or the paid-fallback opt-in is on. Not probed — no key here."
     },
     {
       "alias": "mistral",

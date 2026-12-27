@@ -119,3 +119,31 @@ def test_openai_prefix_without_base_url_warns(monkeypatch, tmp_path, capsys):
                     ' "api_base_mode": "static"}}}')
     _cfg("github/test-model")
     assert "without an api_base" in capsys.readouterr().err
+
+
+def test_free_deployments_carry_the_free_lane_timeouts(monkeypatch):
+    # live 12-27: with no LiteLLM timeout, 63 abandoned NVIDIA calls stayed open for 8 h and saturated the
+    # account; the broker now uses the same bounds as a free session (remote-session.sh)
+    monkeypatch.delenv("LA_STREAM_TIMEOUT", raising=False)
+    monkeypatch.delenv("LA_REMOTE_API_TIMEOUT_MS", raising=False)
+    for up in ("nvidia/z-ai/glm-5.3-flash", "http://127.0.0.1:9/v1"):
+        cfg = _cfg(up)
+        assert "      stream_timeout: 1200" in cfg and "      timeout: 1800" in cfg, cfg
+
+
+def test_free_lane_timeout_overrides_follow_the_session_variables(monkeypatch):
+    monkeypatch.setenv("LA_STREAM_TIMEOUT", "0")  # 0 disables, as in remote-session.sh
+    monkeypatch.setenv("LA_REMOTE_API_TIMEOUT_MS", "3600000")
+    cfg = _cfg("groq/openai/gpt-oss-120b")
+    assert "stream_timeout" not in cfg and "      timeout: 3600" in cfg, cfg
+
+
+def test_an_invalid_free_lane_timeout_override_aborts(monkeypatch):
+    import pytest
+
+    for var, bad in (("LA_STREAM_TIMEOUT", "soon"), ("LA_REMOTE_API_TIMEOUT_MS", "-5")):
+        monkeypatch.delenv("LA_STREAM_TIMEOUT", raising=False)
+        monkeypatch.delenv("LA_REMOTE_API_TIMEOUT_MS", raising=False)
+        monkeypatch.setenv(var, bad)
+        with pytest.raises(fa_broker.ConfigError, match=var):
+            _cfg("groq/openai/gpt-oss-120b")
