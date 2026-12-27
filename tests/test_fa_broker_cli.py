@@ -48,7 +48,7 @@ def stub(tmp: Path, name: str, body: str) -> Path:
 
 _PROXY_STUB = '''#!/usr/bin/env python3
 # stand-in for `litellm --config C --port N --host H`: records argv, then behaves per MODE
-import http.server, signal, sys, time
+import http.server, os, signal, sys, time
 MODE = @MODE@
 open(@ARGV_OUT@, "w").write(" ".join(sys.argv[1:]) + "\\n")
 if MODE == "dies-now":
@@ -68,6 +68,15 @@ port = int(sys.argv[sys.argv.index("--port") + 1])
 
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def do_POST(self):  # slow-post only: healthy, accepting, answers after SLOW_POST_S seconds
+        if MODE != "slow-post":
+            self.send_error(501)
+            return
+        time.sleep(int(os.environ.get("SLOW_POST_S", "10")))
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"ok")

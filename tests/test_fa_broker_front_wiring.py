@@ -17,8 +17,8 @@ import uuid
 from pathlib import Path
 
 from tests.test_fa_broker_agent import alive, broker_pid, run_err, spawn_run
-from tests.test_broker_e2e import FIX, free_port, rows, wait_port
-from tests.test_fa_broker_cli import REPO, base_env, run_cli, stub
+from tests.test_broker_e2e import FIX, _route_name, free_port, rows, wait_port
+from tests.test_fa_broker_cli import REPO, base_env, proxy_stub, run_cli, stub
 
 
 def _ok(args: list, env: dict) -> None:
@@ -118,6 +118,76 @@ def test_the_front_keeps_answering_when_litellm_dies(tmp_path):
         _ok(["stop"], env)
 
 
+def _free_post(port: int, broker_key: str, model: str, timeout: float = 60):
+    """POST a free-route message through the front; returns (status, body, elapsed_s)."""
+    headers = {"content-type": "application/json", "anthropic-version": "2023-06-01",
+               "authorization": f"Bearer {broker_key}"}
+    body = {"model": model, "max_tokens": 8, "messages": [{"role": "user", "content": "hi"}]}
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages", json.dumps(body).encode(), headers)
+    t0 = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read().decode(), round(time.time() - t0, 1)
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode(), round(time.time() - t0, 1)
+
+
+def test_free_post_survives_a_slow_litellm_under_the_default_bound(tmp_path):
+    """Measured live 2026-12-27: a saturated NVIDIA lane answers through LiteLLM after ~90-150 s
+    (ledger 200s long after the front's old 8 s bound had already 503'd). The default bound must
+    outwait a slow-but-working upstream, so the client gets the answer instead of a refusal."""
+    env = base_env(tmp_path)
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "slow-post"))
+    _ok(["start", "--port", "0"], env)
+    try:
+        st = _state(tmp_path)
+        key = Path(st["key_file"]).read_text().strip()
+        status, text, secs = _free_post(st["port"], key, _route_name("GLM 5.3 Flash"))
+        assert status == 200, text[:300]
+        assert secs >= 10, secs  # the 10 s stub answer really flowed through the front
+    finally:
+        _ok(["stop"], env)
+
+
+def test_free_post_with_a_short_env_bound_says_saturated_not_down(tmp_path):
+    """The 503 must not claim LiteLLM 'is not running' when it merely outlasted the bound:
+    live diagnosis 2026-12-27 chased that wrong message while LiteLLM was healthy (4 ms health)
+    and the NVIDIA upstream was the slow part. FA_BROKER_LITELLM_TIMEOUT_S is an explicit
+    override and must reach the bound."""
+    env = base_env(tmp_path)
+    env["FA_BROKER_LITELLM_CMD"] = str(proxy_stub(tmp_path, "slow-post"))
+    env["FA_BROKER_LITELLM_TIMEOUT_S"] = "0.3"
+    _ok(["start", "--port", "0"], env)
+    try:
+        st = _state(tmp_path)
+        key = Path(st["key_file"]).read_text().strip()
+        status, text, secs = _free_post(st["port"], key, _route_name("GLM 5.3 Flash"), timeout=30)
+        assert status == 503, text[:300]
+        assert "did not answer within" in text and "0.3" in text, text[:300]
+        assert "is not running" not in text, text[:300]
+        assert secs < 5, secs  # the override bounded the wait; the 10 s stub answer would take longer
+    finally:
+        _ok(["stop"], env)
+
+
+def test_free_post_when_litellm_is_dead_still_says_not_running(tmp_path):
+    """Regression pin for the kept branch: a genuinely down LiteLLM (connection refused) keeps
+    the honest 'not running' message and never claims saturation."""
+    env = base_env(tmp_path)
+    _ok(["start", "--port", "0"], env)
+    try:
+        st = _state(tmp_path)
+        os.kill(st["litellm"]["pid"], signal.SIGKILL)
+        assert _wait(lambda: not alive(st["litellm"]["pid"]), 5)
+        key = Path(st["key_file"]).read_text().strip()
+        status, text, _ = _free_post(st["port"], key, _route_name("GLM 5.3 Flash"), timeout=30)
+        assert status == 503, text[:300]
+        assert "is not running" in text, text[:300]
+        assert "did not answer within" not in text, text[:300]
+    finally:
+        _ok(["stop"], env)
+
+
 def test_run_exits_1_when_the_front_cannot_come_back_so_launchd_restarts_it(tmp_path):
     env = base_env(tmp_path)
     sup = spawn_run(env, tmp_path)
@@ -127,7 +197,11 @@ def test_run_exits_1_when_the_front_cannot_come_back_so_launchd_restarts_it(tmp_
         (tmp_path / "state" / "runtime.json").unlink()  # a front cannot boot without it: the respawn must fail
         os.kill(old, signal.SIGKILL)
         assert sup.wait(timeout=30) == 1
-        assert "front-died" in run_err(tmp_path)
+        # broker_pid() returns once start wrote state.json, which can be BEFORE run's own liveness check: under
+        # load the kill lands in that window and run reports the startup failure instead (also exit 1, so launchd
+        # restarts it either way). Seen in the 12-27 full gate; passes alone and in parallel file runs.
+        err = run_err(tmp_path)
+        assert "front-died" in err or "the broker it just started is not alive" in err, err
         if alive(lit_pid):
             os.kill(lit_pid, signal.SIGKILL)
     finally:
@@ -293,6 +367,26 @@ def test_start_refuses_while_a_stop_is_in_progress(tmp_path):
         run_cli(["stop"], env)
 
 
+def test_a_stale_stop_marker_with_every_process_dead_does_not_block_start(tmp_path):
+    """Live 2026-12-27: `launchctl kickstart -k` killed `run` mid-stop, leaving stopping=true with the front AND
+    LiteLLM already dead. Every start then refused "a stop is in progress" and launchd respawned it every 10 s:
+    the broker stayed down until someone ran `stop` by hand. A marker whose processes are all gone is stale."""
+    env = base_env(tmp_path)
+    _ok(["start", "--port", "0"], env)
+    st = _state(tmp_path)
+    for rec in (st, st["litellm"]):
+        os.kill(rec["pid"], signal.SIGKILL)
+        assert _wait(lambda rec=rec: not alive(rec["pid"]), 5)
+    (tmp_path / "state" / "state.json").write_text(json.dumps(dict(st, stopping=True)))
+    try:
+        r = run_cli(["start", "--port", "0"], env)
+        assert r.returncode == 0, r.stderr[-300:]
+        new = _state(tmp_path)
+        assert new["pid"] != st["pid"] and alive(new["pid"]) and not new.get("stopping")
+    finally:
+        run_cli(["stop"], env)
+
+
 def test_a_front_respawned_while_stop_removed_the_record_is_taken_down(tmp_path, monkeypatch):
     """QC a3: `run` respawning a front while `stop` finishes must not resurrect the record or leave the front."""
     fb = _fa_broker()
@@ -313,3 +407,20 @@ def test_a_front_respawned_while_stop_removed_the_record_is_taken_down(tmp_path,
     assert why and "stop" in why
     assert not sf.exists(), "the stopped broker's record was written back"
     assert spawned[0].wait(timeout=5) is not None, "the respawned front was left running"
+
+
+def test_free_lane_bound_defaults_to_the_free_session_cap(monkeypatch):
+    # user 12-27: free sessions allow far longer than 120 s; remote-session.sh caps a request at 1800 s
+    import importlib.util as u
+    s = u.spec_from_file_location("_fbf_t", Path(__file__).resolve().parent.parent / "bin" / "fa_broker_front.py")
+    m = u.module_from_spec(s); sys.modules[s.name] = m; s.loader.exec_module(m)
+    monkeypatch.delenv("FA_BROKER_LITELLM_TIMEOUT_S", raising=False)
+    assert m._litellm_timeout() == 1800.0
+
+
+def test_an_invalid_free_lane_bound_stops_the_front_at_start(tmp_path):
+    # checked when the front starts: per request, ConfigError escaped the handler and dropped the connection
+    env = dict(os.environ, FA_BROKER_LITELLM_TIMEOUT_S="soon")
+    r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "bin" / "fa_broker_front.py"),
+                        "--port", "0", "--state-dir", str(tmp_path)], env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 2 and "FA_BROKER_LITELLM_TIMEOUT_S" in r.stderr, (r.returncode, r.stderr[-300:])

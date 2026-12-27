@@ -20,6 +20,7 @@ import asyncio
 import json
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -49,7 +50,25 @@ _MESSAGES = "/v1/messages"
 _COUNT_TOKENS = "/v1/messages/count_tokens"
 
 # How long the front waits for LiteLLM to answer a free-route request before 503-ing.
-_LITELLM_TIMEOUT_S = 8.0
+# Measured live 2026-12-27: a saturated NVIDIA lane completes through LiteLLM after ~90-150 s, and the old 8 s
+# turned every one into an instant 503 while LiteLLM kept the abandoned upstream call alive. Free sessions allow a
+# request 1800 s (remote-session.sh API_TIMEOUT_MS, user 12-27), and LiteLLM's own deployments are capped at the
+# same value, so the front never gives up before LiteLLM does.
+_LITELLM_TIMEOUT_DEFAULT_S = 1800.0
+
+
+def _litellm_timeout() -> float:
+    """Free-lane bound; FA_BROKER_LITELLM_TIMEOUT_S overrides it (an invalid override aborts)."""
+    raw = os.environ.get("FA_BROKER_LITELLM_TIMEOUT_S")
+    if raw is None:
+        return _LITELLM_TIMEOUT_DEFAULT_S
+    try:
+        t = float(raw)
+    except ValueError:
+        raise ConfigError(f"FA_BROKER_LITELLM_TIMEOUT_S must be a number of seconds, got {raw!r}")
+    if t <= 0:
+        raise ConfigError(f"FA_BROKER_LITELLM_TIMEOUT_S must be positive, got {raw!r}")
+    return t
 
 LITELLM_NOT_RUNNING = "litellm-not-running"
 
@@ -232,10 +251,18 @@ class FrontHandler(BaseHTTPRequestHandler):
         try:
             resp = pf.open_free(path, fwd, raw)
         except (OSError, urllib.error.URLError) as exc:
-            # LiteLLM down: paid traffic keeps working; free gets a clear, fast error
+            # LiteLLM down, or outlasted the bound while its upstream crawls: paid traffic keeps
+            # working; free gets a clear, fast error that names which of the two happened.
+            reason = getattr(exc, "reason", None)
+            if isinstance(exc, socket.timeout) or isinstance(reason, socket.timeout):
+                msg = (f"free lane slow: LiteLLM on 127.0.0.1:{pf.internal_port} did not answer "
+                       f"within {_litellm_timeout():g}s (upstream saturated or paused); "
+                       f"retry or pick another route")
+            else:
+                msg = (f"free lane unavailable: LiteLLM on 127.0.0.1:{pf.internal_port} "
+                       f"is not running ({exc})")
             record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None, status=503, **ctx)
-            self._send_json(503, {"error": {"message": f"free lane unavailable: LiteLLM on "
-                                        f"127.0.0.1:{pf.internal_port} is not running ({exc})"}})
+            self._send_json(503, {"error": {"message": msg}})
             return
         try:
             self.send_response(resp.status)
@@ -408,14 +435,14 @@ class PaidFront:
         """POST to LiteLLM on the internal port; returns the raw urllib response (an
         HTTPError IS a response and is returned as such). Raises OSError/URLError when
         LiteLLM is down — the caller turns that into the 503 JSON. Bounded by
-        _LITELLM_TIMEOUT_S: never a hang."""
+        _litellm_timeout(): never a hang."""
         url = f"http://127.0.0.1:{self.internal_port}{path}"
         req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
         # fa_tls.context is passed for policy compliance (the TLS test scans every urlopen site);
         # for this loopback http URL urllib ignores it.
         try:
             return urllib.request.urlopen(
-                req, timeout=_LITELLM_TIMEOUT_S, context=fa_tls.client_context(),
+                req, timeout=_litellm_timeout(), context=fa_tls.client_context(),
             )
         except urllib.error.HTTPError as exc:
             return exc
@@ -445,6 +472,9 @@ def main(argv: list[str] | None = None) -> int:
         prog="fa_broker_front",
         description="stdlib front for the Desktop broker: paid traffic straight to JoyIA, "
                     "free traffic reverse-proxied to LiteLLM on an internal port",
+        epilog="environment: FA_BROKER_STATE_DIR (state dir), FA_BROKER_UPSTREAM_TIMEOUT_S "
+               "(paid bound, default 30), FA_BROKER_LITELLM_TIMEOUT_S (free-lane bound, "
+               "default 1800)",
     )
     ap.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"broker port (default {DEFAULT_PORT})")
     ap.add_argument("--state-dir", default=None,
@@ -453,6 +483,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--self-check", action="store_true",
                     help="assert the front imports no litellm, print a JSON line, and exit")
     args = ap.parse_args(argv)
+    try:  # checked at start: per request, a bad value escaped the handler and dropped the connection
+        _litellm_timeout()
+    except ConfigError as exc:
+        print(f"fa_broker_front: {exc}", file=sys.stderr)
+        return 2
 
     assert_no_litellm()
     if args.self_check:
