@@ -12,6 +12,15 @@
   that wired it in reached main's history without its hotswap half. The hotswap now resolves
   through `la_prism_server`, and `tests/test_hotswap_prism_branch.sh` fails if it stops doing so.
 
+## [0.105.21] — 2026-12-27 — Broker sends NVIDIA's full model id
+
+### Fixed — the broker sends NVIDIA's full model id, so Nemotron works through it
+
+- **Nemotron 3.5 Super VL answered 404 through the broker while the same model worked as a dispatch.** Its id
+  at NVIDIA starts with NVIDIA's own org name (`nvidia/nemotron-3.5-super-vl-120b-a12b`). The broker mistook
+  that for a duplicated provider name and dropped it, so it asked for a model that does not exist. A catalog
+  model id is now sent exactly as written, the same way a dispatch sends it.
+
 ## [0.105.20] — 2026-12-27 — fa-which-model shows what a session proxy really served
 
 ### Added

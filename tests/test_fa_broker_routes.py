@@ -122,8 +122,12 @@ def test_unknown_window_is_none_not_zero():
     assert by_name[fa_broker_routes.route_name("mistral-large-4")].window is None
     assert by_name[fa_broker_routes.route_name("Gemini 3.8 Flash!")].window == 1048576
     assert by_name[fa_broker_routes.route_name("Gemini 3.8 Flash!")].upstream == "gemini/gemini-3.8-flash"
-    # M-A finding 1: a model already carrying the provider prefix must not be double-prefixed
-    assert by_name[fa_broker_routes.route_name("mistral-large-4")].upstream == "nvidia/mistral-large-4-1t-a52b"
+    # with a provider, "model" is the provider's own id, sent verbatim: a leading segment equal to the provider's
+    # name is NVIDIA's org (live 12-27 404 when it was stripped), so it is kept, never de-duplicated
+    assert by_name[fa_broker_routes.route_name("mistral-large-4")].upstream == "nvidia/nvidia/mistral-large-4-1t-a52b"
+    # without a provider the row already carries "provider/model" and goes through as is
+    no_prov = fa_broker_routes.load_routes({"order": [{"id": "np", "kind": "remote", "model": "groq/openai/gpt-oss-120b"}]})
+    assert {r.name: r for r in no_prov}[fa_broker_routes.route_name("np")].upstream == "groq/openai/gpt-oss-120b"
     assert by_name[fa_broker_routes.route_name("Gemini 3.8 Flash!")].label == "Gemini 3.8 Flash"
     # excluded ids and non-remote entries are not free routes
     assert fa_broker_routes.route_name("nvidia-nemotron-3-ultra") not in by_name

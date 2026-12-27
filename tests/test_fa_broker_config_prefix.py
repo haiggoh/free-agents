@@ -147,3 +147,20 @@ def test_an_invalid_free_lane_timeout_override_aborts(monkeypatch):
         monkeypatch.setenv(var, bad)
         with pytest.raises(fa_broker.ConfigError, match=var):
             _cfg("groq/openai/gpt-oss-120b")
+
+
+def test_every_real_catalog_route_sends_the_providers_own_model_id(monkeypatch, tmp_path):
+    # live 12-27: Nemotron's catalog model is "nvidia/nemotron-3.5-super-vl-120b-a12b" (NVIDIA's org is part of
+    # the id), but the broker sent "nemotron-3.5-…" and NVIDIA answered 404. A dispatch sends the id verbatim.
+    import json
+    from fa_broker_routes import load_routes
+
+    monkeypatch.setattr(fa_broker, "_registry_providers", lambda: {"nvidia": {"litellm_prefix": "nvidia_nim"}})
+    root = Path(__file__).resolve().parent.parent
+    catalog = json.loads((root / "config" / "dispatch-preferences.json").read_text())
+    routes = [r for r in load_routes(catalog) if r.kind == "free"]
+    cfg = fa_broker._write_config(tmp_path, routes).read_text()
+    nvidia = [e for e in catalog["order"] if e.get("kind") == "remote" and e.get("provider") == "nvidia" and not e.get("paid")]
+    assert any(str(e["model"]).startswith("nvidia/") for e in nvidia), "no org==provider row left to prove this"
+    for e in nvidia:
+        assert f"      model: nvidia_nim/{e['model']}\n" in cfg, (e["id"], e["model"])
