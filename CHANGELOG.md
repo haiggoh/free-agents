@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+## [0.105.31] — 2026-12-27 — watch-until self-test passes in Claude Code sessions
+
+
 ### Fixed — `watch-until --self-test` passes in Claude Code sessions (watch kit re-vendored)
 
 - The vendored watch kit (`lib/watch/`) is refreshed from run-to-completion 1.21.1. That release
