@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.23] — 2026-12-27 — Cloudflare broker route keeps its token on Cloudflare
+
 ### Fixed — the Cloudflare broker route no longer sends its token to api.openai.com (security)
 
 - **Cloudflare free route sent its token to api.openai.com:** `_write_config` only wrote an
