@@ -153,3 +153,9 @@ def test_entry_renderer_refuses_an_empty_catalog(tmp_path):
                           "--base-url", "http://127.0.0.1:4135", "--key-file", "k", "--cred-kind", "static",
                           "--out", str(tmp_path / "o.json")], capture_output=True, text=True)
     assert out.returncode == 2 and "catalog" in out.stderr
+
+
+def test_routes_that_failed_the_broker_smoke_stay_out_until_qualified():
+    # 2026-12-27 broker smoke: Cloudflare 400 (body rejected), Z.ai 404/overloaded — offering them looks like "nothing works"
+    pol = routes_mod.load_policy()
+    assert {"cloudflare-qwen38", "zai-glm-4.5-flash", "zai-glm-4.7-flash"} <= set(pol["exclude_aliases"])

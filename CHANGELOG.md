@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Fixed — the broker starts with roster routes, and every route gets its provider's key
+
+- **0.105.28's broker did not start.** The new Cloudflare route needed `CLOUDFLARE_ACCOUNT_ID`, which the
+  broker's environment never had, and one route that could not be written safely aborted the whole start (launchd
+  then retried forever). The broker now resolves each free route's provider credentials with `remote-keys.sh`,
+  the same way a free session does, and a route that still cannot be written safely is left out with a start
+  warning instead of stopping the broker.
+- **Keys for every provider.** The broker used to load keys for four providers only, so the roster's other free
+  routes would have reached their provider without a key.
+- Cloudflare Qwen 3.8 and the Z.ai GLM Flash routes are left out of the broker until they pass a broker smoke
+  test (Cloudflare rejected the request body; Z.ai answered 404/overloaded on 2026-12-27).
+
 ## [0.105.28] — 2026-12-27 — Broker offers the session roster; local models load on first use
 
 ### Added — the Desktop broker offers the session roster, and local session models load on first use

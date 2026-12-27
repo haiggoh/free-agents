@@ -70,7 +70,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import asdict
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, Optional
 
 BIN = Path(__file__).resolve().parent
 if __package__ in (None, ""):
@@ -208,11 +208,82 @@ def _free_timeout_lines() -> list[str]:
     return out
 
 
-def _write_config(state: Path, routes: list[Route]) -> Path:
+def _deployment_lines(r: Route, registry: Mapping, timeouts: list, env: Mapping) -> list:
+    """One free route's LiteLLM deployment. Raises ConfigError when it cannot be written without sending a key
+    to the wrong host (no Cloudflare account id; an openai prefix with no api_base)."""
+    lines: list = []
+    lines.append(f"  - model_name: {r.name}")
+    lines.append("    litellm_params:")
+    lines += timeouts
+    if r.kind == "free" and r.upstream.startswith("http"):
+        # a hotswap-prepared local server: loopback Anthropic-Messages endpoint
+        lines.append("      model: anthropic/local")
+        lines.append(f"      api_base: {r.upstream}")
+        lines.append("      api_key: local-no-key")
+    elif r.kind == "free":
+        # the registry's litellm_prefix/key_env/base_url are the truth: a provider id is NOT always
+        # LiteLLM's provider name (nvidia -> nvidia_nim; extensa -> openai + a static api_base)
+        pid, _, model = r.upstream.partition("/")
+        prov = registry.get(pid, {})
+        if not isinstance(prov, dict):  # a provider entry that is not an object falls back per-provider
+            prov = {}
+        prefix = prov.get("litellm_prefix") or pid
+        if model:
+            lines.append(f"      model: {prefix}/{model}")
+        else:
+            # a slash-less upstream cannot be split: write it verbatim (old behaviour)
+            lines.append(f"      model: {r.upstream}")
+        lines.append(f"      api_key: os.environ/{prov.get('key_env') or pid.upper() + '_API_KEY'}")
+        mode = prov.get("api_base_mode")
+        if mode == "static" and prov.get("base_url"):
+            lines.append(f"      api_base: {prov['base_url']}")
+        elif mode == "cloudflare":
+            # Cloudflare's OpenAI-compatible endpoint is per-account and is NOT in the
+            # registry (it embeds {CLOUDFLARE_ACCOUNT_ID}). Fill it from the env; refuse
+            # to write a config that would send the Cloudflare token to api.openai.com.
+            account_id = env.get("CLOUDFLARE_ACCOUNT_ID", "")
+            # a plain id only: an inner newline would add a second api_base line to the YAML
+            # (last key wins) and send the token to another host
+            if not _ID_RE.fullmatch(account_id):
+                raise ConfigError(
+                    f"route {r.name}: cloudflare provider needs CLOUDFLARE_ACCOUNT_ID set to "
+                    f"your Cloudflare account id (letters, digits, - and _ only); refusing to "
+                    f"forward the Cloudflare token elsewhere")
+            lines.append(f"      api_base: https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1")
+        elif prefix == "openai":
+            # a generic openai prefix with no api_base sends the provider key to LiteLLM's
+            # default endpoint (api.openai.com). Every real registry row has a static
+            # base_url or a known mode, so this is a registry error: refuse, never warn.
+            # nvidia's nvidia_nim prefix is a real LiteLLM provider and never reaches here.
+            raise ConfigError(
+                f"route {r.name}: registry prefix 'openai' without an api_base "
+                f"(api_base_mode {mode!r}); refusing to send the {pid} key to api.openai.com")
+    return lines
+
+
+def _safe_routes(routes: list[Route], env: Optional[Mapping] = None) -> tuple:
+    """(kept, dropped): a free route whose deployment cannot be written safely is dropped with its reason, so one
+    provider's missing setting never takes the whole broker down (live 12-27: 0.105.28 looped under launchd)."""
+    env = os.environ if env is None else env
+    registry = _registry_providers()
+    kept, dropped = [], []
+    for r in routes:
+        if r.kind == "free" and not r.upstream.startswith("local:"):
+            try:
+                _deployment_lines(r, registry, [], env)
+            except ConfigError as exc:
+                dropped.append((r.name, str(exc)))
+                continue
+        kept.append(r)
+    return kept, dropped
+
+
+def _write_config(state: Path, routes: list[Route], env: Optional[Mapping] = None) -> Path:
     """LiteLLM's config carries the FREE routes only. Paid traffic goes through the broker's own passthrough
     (fa_broker_paid.py, 0.90.0): LiteLLM dropped Default's headers, fixed the JoyIA key at start (D8) and cannot
     retry, so a paid model name that reaches LiteLLM finds no deployment and fails closed — and the JoyIA key
     never enters the LiteLLM process at all."""
+    env = os.environ if env is None else env
     cfg = state / "config.yaml"
     lines = ["model_list:"]
     registry = _registry_providers()  # read ONCE per config: a torn re-read mid-loop could mix naming styles
@@ -220,52 +291,7 @@ def _write_config(state: Path, routes: list[Route]) -> Path:
     for r in routes:
         if r.kind != "free" or r.upstream.startswith("local:"):  # local routes are served by the front itself
             continue
-        lines.append(f"  - model_name: {r.name}")
-        lines.append("    litellm_params:")
-        lines += timeouts
-        if r.kind == "free" and r.upstream.startswith("http"):
-            # a hotswap-prepared local server: loopback Anthropic-Messages endpoint
-            lines.append("      model: anthropic/local")
-            lines.append(f"      api_base: {r.upstream}")
-            lines.append("      api_key: local-no-key")
-        elif r.kind == "free":
-            # the registry's litellm_prefix/key_env/base_url are the truth: a provider id is NOT always
-            # LiteLLM's provider name (nvidia -> nvidia_nim; extensa -> openai + a static api_base)
-            pid, _, model = r.upstream.partition("/")
-            prov = registry.get(pid, {})
-            if not isinstance(prov, dict):  # a provider entry that is not an object falls back per-provider
-                prov = {}
-            prefix = prov.get("litellm_prefix") or pid
-            if model:
-                lines.append(f"      model: {prefix}/{model}")
-            else:
-                # a slash-less upstream cannot be split: write it verbatim (old behaviour)
-                lines.append(f"      model: {r.upstream}")
-            lines.append(f"      api_key: os.environ/{prov.get('key_env') or pid.upper() + '_API_KEY'}")
-            mode = prov.get("api_base_mode")
-            if mode == "static" and prov.get("base_url"):
-                lines.append(f"      api_base: {prov['base_url']}")
-            elif mode == "cloudflare":
-                # Cloudflare's OpenAI-compatible endpoint is per-account and is NOT in the
-                # registry (it embeds {CLOUDFLARE_ACCOUNT_ID}). Fill it from the env; refuse
-                # to write a config that would send the Cloudflare token to api.openai.com.
-                account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
-                # a plain id only: an inner newline would add a second api_base line to the YAML
-                # (last key wins) and send the token to another host
-                if not _ID_RE.fullmatch(account_id):
-                    raise ConfigError(
-                        f"route {r.name}: cloudflare provider needs CLOUDFLARE_ACCOUNT_ID set to "
-                        f"your Cloudflare account id (letters, digits, - and _ only); refusing to "
-                        f"forward the Cloudflare token elsewhere")
-                lines.append(f"      api_base: https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1")
-            elif prefix == "openai":
-                # a generic openai prefix with no api_base sends the provider key to LiteLLM's
-                # default endpoint (api.openai.com). Every real registry row has a static
-                # base_url or a known mode, so this is a registry error: refuse, never warn.
-                # nvidia's nvidia_nim prefix is a real LiteLLM provider and never reaches here.
-                raise ConfigError(
-                    f"route {r.name}: registry prefix 'openai' without an api_base "
-                    f"(api_base_mode {mode!r}); refusing to send the {pid} key to api.openai.com")
+        lines += _deployment_lines(r, registry, timeouts, env)
     lines += [
         "litellm_settings:",
         "  drop_params: true",
@@ -283,14 +309,29 @@ def _write_config(state: Path, routes: list[Route]) -> Path:
     return cfg
 
 
-def _provider_env() -> dict:
-    """Child env for LiteLLM: the FREE providers' keys. The JoyIA key is deliberately NOT here (0.90.0)."""
+def _provider_env(providers=()) -> dict:
+    """Child env for LiteLLM: the FREE providers' keys. The JoyIA key is deliberately NOT here (0.90.0).
+    Each provider a free route uses is resolved by remote-keys.sh --env, exactly as a free session resolves it
+    (key file aliases, extra variables such as CLOUDFLARE_ACCOUNT_ID). Values go into the env only: never printed."""
     env = dict(os.environ)
     keys_dir = Path(os.environ.get("LA_API_KEYS_DIR") or Path.home() / ".api_keys")  # the repo-wide override
     for r_provider in ("NVIDIA", "GEMINI", "GROQ", "MISTRAL"):
         keyfile = keys_dir / r_provider.lower()
         if keyfile.exists():
             env[f"{r_provider}_API_KEY"] = keyfile.read_text().strip()
+    for pid in providers:
+        if not _ID_RE.fullmatch(pid):
+            continue
+        try:
+            out = subprocess.run([str(BIN / "remote-keys.sh"), "--env", pid], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            continue  # no credentials resolvable: the route then fails at request time like a keyless session
+        if out.returncode != 0:
+            continue
+        for line in out.stdout.splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name.isidentifier() and name.isupper():
+                env.setdefault(name, value)  # an explicit variable in the broker's own env wins
     return env
 
 
@@ -686,12 +727,13 @@ def cmd_start(args: argparse.Namespace) -> int:
         _, default_entry = load_default_entry(args.default)
         helper_argv, helper_source = _paid_helper(default_entry)
         _check_paid_helper(helper_argv)
-        child_env = _provider_env()
         keyswitch_bin = _keyswitch_bin()
         paid_base = paid_gateway_url(default_entry)
         catalog = _load_catalog(args.catalog)
         limits = provider_limits()
         routes = build_routes(catalog, limits)  # the roster run and the policy read can fail: exit 2 like any bad input
+        child_env = _provider_env(sorted({r.upstream.partition("/")[0] for r in routes
+                                          if r.kind == "free" and not r.upstream.startswith(("local:", "http"))}))
         local = None
         if any(r.upstream.startswith("local:") for r in routes):  # set-but-invalid FA_BROKER_HOTSWAP / _LOCAL_LOAD_S exit 2
             local = {"hotswap": fa_broker_local.hotswap_path(), "load_s": fa_broker_local.load_bound_s()}
@@ -702,8 +744,10 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
     warnings = _prepare_local_routes(catalog or {}, routes)
+    routes, dropped = _safe_routes(routes, child_env)
+    warnings += [f"route {name} left out: {why}" for name, why in dropped]
     try:
-        cfg = _write_config(state, routes)
+        cfg = _write_config(state, routes, env=child_env)
     except ConfigError as exc:  # cloudflare without CLOUDFLARE_ACCOUNT_ID
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
