@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+## [0.105.27] — 2026-12-27 — Paid-agent grant check reads more refusals as refusals
+
+
 ### Fixed — the paid-agent grant check reads more refusals as refusals (security)
 
 `fa_paid_grant` grants paid subagents only when the quoted sentence is the user's own words in
