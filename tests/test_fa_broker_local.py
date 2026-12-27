@@ -299,3 +299,95 @@ def test_invalid_local_overrides_abort_naming_them(monkeypatch):
     monkeypatch.setenv("FA_BROKER_LOCAL_LOAD_S", "soon")
     with pytest.raises(ValueError, match="FA_BROKER_LOCAL_LOAD_S"):
         loc.load_bound_s()
+
+
+# M2 review (out-of-family, 2026-12-27)
+def test_a_different_alias_fails_fast_while_another_loads(env):
+    tmp, meta, ports, add_fake = env
+    add_fake()
+    pool = loc.LocalPool(str(_hotswap(tmp, ports, meta, sleep=3)), load_s=30, meta_dir=meta)
+    t = threading.Thread(target=lambda: pool.port_for("qwen-a"))
+    t.start()
+    import time as _t
+    _t.sleep(0.5)
+    t0 = _t.time()
+    with pytest.raises(loc.LocalLoadError, match="qwen-a.*loading"):
+        pool.port_for("qwen-b")
+    assert _t.time() - t0 < 1.0
+    t.join()
+
+
+def test_a_cached_alias_is_served_while_another_loads(env):
+    tmp, meta, ports, add_fake = env
+    first = add_fake()
+    add_fake()
+    pool = loc.LocalPool(str(_hotswap(tmp, ports, meta)), load_s=30, meta_dir=meta)
+    pool.port_for("qwen-a")
+    pool.hotswap = str(_hotswap(tmp, ports, meta, sleep=3))
+    t = threading.Thread(target=lambda: pool.port_for("qwen-b"))
+    t.start()
+    import time as _t
+    _t.sleep(0.5)
+    t0 = _t.time()
+    assert pool.port_for("qwen-a") == (first.port, "m")
+    assert _t.time() - t0 < 1.5
+    t.join()
+
+
+def test_registry_resolution_timeout_is_a_value_error(monkeypatch):
+    def hang(*a, **k):
+        raise subprocess.TimeoutExpired(cmd="bash", timeout=60)
+    monkeypatch.setattr(loc.subprocess, "run", hang)
+    with pytest.raises(ValueError, match="registry"):
+        loc._on_disk_dirs(["qwen-x"])
+
+
+def test_a_stalled_local_body_is_ledgered_and_the_front_keeps_serving(env, monkeypatch):
+    tmp, meta, ports, add_fake = env
+    import socket as _s
+    stall = _s.socket()
+    stall.bind(("127.0.0.1", 0))
+    stall.listen(4)
+    sport = stall.getsockname()[1]
+
+    def serve():
+        while True:
+            try:
+                c, _ = stall.accept()
+            except OSError:
+                return
+            c.recv(65536)
+            c.sendall(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 999\r\n\r\n{\"partial\":")
+    threading.Thread(target=serve, daemon=True).start()
+    (meta / f"server_{sport}.meta").write_text(f"alias=qwen-x\npid={os.getpid()}\n")
+    hs = tmp / "stall-hs.sh"
+    hs.write_text(f"#!/bin/sh\necho DISPATCH_MODEL=m\necho SUCCESS_PORT={sport}\n")
+    hs.chmod(0o755)
+    monkeypatch.setenv("FA_BROKER_LITELLM_TIMEOUT_S", "1")
+    srv, key, name = _front(tmp, hs, meta)
+    try:
+        try:
+            _post(srv.server_address[1], key, name)
+        except Exception:
+            pass  # the client may see a truncated body; the point is what the front does next
+        rows = [json.loads(l) for l in (tmp / "ledger.jsonl").read_text().splitlines()]
+        assert rows[-1]["status"] == 502, rows[-1]
+        import urllib.request
+        with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/health", timeout=5) as r:
+            assert r.status == 200
+    finally:
+        stall.close()
+        srv.shutdown()
+        srv.app.close()
+
+
+def test_a_local_alias_colliding_with_a_roster_route_aborts(monkeypatch):
+    import fa_broker_routes as fr
+    monkeypatch.setattr(fr, "roster_rows", lambda: [{"alias": "qwen-x", "provider": "nvidia", "display": "X", "tier": "unknown",
+                                                    "local_capable": "1", "has_key": "1", "broken": "0", "model_id": "a/b"}])
+    monkeypatch.setattr(fr, "load_policy", lambda: {"local_aliases": ["qwen-x"]})
+    monkeypatch.setattr(loc, "_on_disk_dirs", lambda a: {})
+    import fa_broker_local as real_loc
+    monkeypatch.setattr(real_loc, "local_routes", lambda aliases: [fr.Route(fr.route_name("qwen-x"), "x", "free", "local:qwen-x", 1)])
+    with pytest.raises(ValueError, match="collision"):
+        fr.build_routes(None, {})

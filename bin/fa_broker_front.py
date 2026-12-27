@@ -172,6 +172,7 @@ class FrontHandler(BaseHTTPRequestHandler):
             record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None, status=503, **row)
             self._send_json(503, {"error": {"message": f"local model {alias} failed to load: {exc}"}})
             return
+        status = resp.status
         try:
             self.send_response(resp.status)
             for k, v in resp.headers.items():
@@ -180,15 +181,21 @@ class FrontHandler(BaseHTTPRequestHandler):
                 self.send_header(k, v)
             self.end_headers()
             while True:
-                chunk = resp.read(65536)
+                try:
+                    chunk = resp.read(65536)
+                except OSError:  # the local server stalled or died mid-body: headers are out, so stop and ledger it
+                    status = 502
+                    break
                 if not chunk:
                     break
                 self.wfile.write(chunk)
         except (BrokenPipeError, ConnectionResetError):
-            pass
+            status = 499  # the client went away: a truncated answer is not a success row
+        except OSError:
+            status = 502
         finally:
             resp.close()
-            record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None, status=resp.status, **row)
+            record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None, status=status, **row)
 
     # -- paid: straight to JoyIA (streamed) ------------------------------------
 

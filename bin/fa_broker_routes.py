@@ -189,7 +189,13 @@ def build_routes(catalog: Optional[Mapping[str, Any]], limits: Mapping[str, Any]
     from fa_broker_local import local_routes  # noqa: E402  (lazy: fa_broker_local imports this module)
 
     # local routes go LAST: the front's aux route is the first free one, and must never trigger a model load
-    return load_roster_routes(roster_rows(), policy, limits) + local_routes(policy.get("local_aliases", []))
+    routes = load_roster_routes(roster_rows(), policy, limits)
+    names = {r.name: r.upstream for r in routes}
+    for r in local_routes(policy.get("local_aliases", [])):
+        if r.name in names:
+            raise ValueError(f"route collision: local {r.upstream!r} and {names[r.name]!r} both render {r.name!r}")
+        routes.append(r)
+    return routes
 
 
 def main() -> int:

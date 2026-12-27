@@ -85,8 +85,11 @@ def _on_disk_dirs(aliases: list[str]) -> dict[str, Path]:
     """{alias: model dir} for the aliases whose weights are really on disk, via the registry's own la_on_disk."""
     if not aliases:
         return {}
-    proc = subprocess.run(["bash", "-c", _RESOLVE, "_", str(BIN.parent), *aliases],
-                          capture_output=True, text=True, timeout=60)
+    try:
+        proc = subprocess.run(["bash", "-c", _RESOLVE, "_", str(BIN.parent), *aliases],
+                              capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:  # no bash, or config-lib hung: callers exit 2
+        raise ValueError(f"local model registry could not be read ({exc.__class__.__name__})") from exc
     if proc.returncode != 0:
         raise ValueError(f"local model registry could not be read (config-lib exit {proc.returncode}; it needs bash 4+)")
     out = {}
@@ -144,14 +147,17 @@ def _answers(port: int) -> bool:
 
 
 class LocalPool:
-    """One load at a time for this broker; a cached port is reused only while hotswap's own identity rule holds:
-    its meta file names the same alias, its pid is alive, and it answers /v1/models."""
+    """One load at a time for this broker (two hotswaps would race for the first free port). A cached port is reused
+    only while hotswap's own identity rule holds: its meta file names the same alias, its pid is alive, and it answers
+    /v1/models. While alias A loads, a request for A waits for that load; a request for B that needs a load fails fast
+    with a named error, and a request for an already-loaded B is served without waiting."""
 
     def __init__(self, hotswap: str, load_s: float, meta_dir: Path = META_DIR):
         self.hotswap = hotswap
         self.load_s = load_s
         self.meta_dir = Path(meta_dir)
-        self._lock = threading.Lock()
+        self._cond = threading.Condition()
+        self._loading: Optional[str] = None
         self._cache: dict[str, tuple[int, str]] = {}
 
     def _still_serves(self, alias: str, port: int) -> bool:
@@ -159,27 +165,46 @@ class LocalPool:
         return meta.get("alias") == alias and _pid_alive(meta.get("pid", "")) and _answers(port)
 
     def port_for(self, alias: str) -> tuple[int, str]:
-        with self._lock:
-            hit = self._cache.get(alias)
-            if hit and self._still_serves(alias, hit[0]):
-                return hit
+        hit = self._cache.get(alias)
+        if hit and self._still_serves(alias, hit[0]):  # outside the condition: a cache hit never waits on a load
+            return hit
+        with self._cond:
+            waited = False
+            while self._loading == alias:
+                self._cond.wait()
+                waited = True
+            if waited and alias in self._cache:  # the load we waited for just finished
+                return self._cache[alias]
+            if self._loading is not None:
+                raise LocalLoadError(f"another local model ({self._loading}) is loading; retry {alias} once it is up")
             self._cache.pop(alias, None)
-            try:
-                proc = subprocess.run([self.hotswap, alias], capture_output=True, text=True, timeout=self.load_s)
-            except subprocess.TimeoutExpired:
-                raise LocalLoadError(f"{alias}: still loading after {self.load_s:g}s (FA_BROKER_LOCAL_LOAD_S)")
-            except OSError as exc:
-                raise LocalLoadError(f"{alias}: hotswap could not run ({exc.__class__.__name__})")
-            port_m = re.search(r"^SUCCESS_PORT=(\d+)$", proc.stdout, re.M)
-            if not port_m:
-                tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["no output"]
-                raise LocalLoadError(f"{alias}: hotswap gave no port (exit {proc.returncode}: {tail[0][:160]})")
-            port = int(port_m.group(1))
-            if PROXY_BAND[0] <= port <= PROXY_BAND[1]:
-                raise LocalLoadError(f"{alias}: hotswap returned port {port}, inside the live proxy band; refused")
-            model_m = re.search(r"^DISPATCH_MODEL=(\S+)$", proc.stdout, re.M)
-            self._cache[alias] = (port, model_m.group(1) if model_m else alias)
-            return self._cache[alias]
+            self._loading = alias
+        try:
+            result = self._load(alias)
+            with self._cond:
+                self._cache[alias] = result
+            return result
+        finally:
+            with self._cond:
+                self._loading = None
+                self._cond.notify_all()
+
+    def _load(self, alias: str) -> tuple[int, str]:
+        try:
+            proc = subprocess.run([self.hotswap, alias], capture_output=True, text=True, timeout=self.load_s)
+        except subprocess.TimeoutExpired:
+            raise LocalLoadError(f"{alias}: still loading after {self.load_s:g}s (FA_BROKER_LOCAL_LOAD_S)")
+        except OSError as exc:
+            raise LocalLoadError(f"{alias}: hotswap could not run ({exc.__class__.__name__})")
+        port_m = re.search(r"^SUCCESS_PORT=(\d+)$", proc.stdout, re.M)
+        if not port_m:
+            tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["no output"]
+            raise LocalLoadError(f"{alias}: hotswap gave no port (exit {proc.returncode}: {tail[0][:160]})")
+        port = int(port_m.group(1))
+        if PROXY_BAND[0] <= port <= PROXY_BAND[1]:
+            raise LocalLoadError(f"{alias}: hotswap returned port {port}, inside the live proxy band; refused")
+        model_m = re.search(r"^DISPATCH_MODEL=(\S+)$", proc.stdout, re.M)
+        return (port, model_m.group(1) if model_m else alias)
 
 
 _KEEP_HEADERS = ("anthropic-version", "anthropic-beta", "content-type", "accept")
