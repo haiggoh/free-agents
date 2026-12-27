@@ -391,3 +391,31 @@ def test_a_local_alias_colliding_with_a_roster_route_aborts(monkeypatch):
     monkeypatch.setattr(real_loc, "local_routes", lambda aliases: [fr.Route(fr.route_name("qwen-x"), "x", "free", "local:qwen-x", 1)])
     with pytest.raises(ValueError, match="collision"):
         fr.build_routes(None, {})
+
+
+# final review (GLM 5.3 Flash, 2026-12-27)
+def test_entry_renders_exactly_the_running_brokers_routes(tmp_path, monkeypatch):
+    import fa_broker_entry as fe
+    import fa_broker_routes as fr
+    monkeypatch.setattr(fr, "roster_rows", lambda: (_ for _ in ()).throw(AssertionError("roster must not re-run")))
+    served = fr.Route(fr.route_name("qwen-x"), "qwen-x (local)", "free", "local:qwen-x", 262144)
+    rt = tmp_path / "runtime.json"
+    from dataclasses import asdict
+    rt.write_text(json.dumps({"routes": [asdict(served)]}))
+    default = tmp_path / "default.json"
+    default.write_text(json.dumps({"inferenceModels": [{"name": "claude-sonnet"}]}))
+    key = tmp_path / "k"
+    key.write_text("x" * 40)
+    key.chmod(0o600)
+    out = tmp_path / "entry.json"
+    rc = fe.main(["--runtime", str(rt), "--default", str(default), "--base-url", "http://127.0.0.1:4135",
+                  "--key-file", str(key), "--cred-kind", "static", "--out", str(out)])
+    assert rc == 0
+    names = [m["name"] for m in json.loads(out.read_text())["inferenceModels"]]
+    assert served.name in names
+
+
+def test_a_broken_footprint_helper_is_a_value_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(loc, "BIN", tmp_path)  # no estimate-model-footprint.py there
+    with pytest.raises(ValueError, match="estimate-model-footprint"):
+        loc._context_from_config()

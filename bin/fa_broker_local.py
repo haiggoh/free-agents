@@ -64,11 +64,16 @@ def hotswap_path() -> str:
 
 
 def _context_from_config():
-    spec = importlib.util.spec_from_file_location("_fa_footprint", BIN / "estimate-model-footprint.py")
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.context_from_config
+    path = BIN / "estimate-model-footprint.py"
+    try:
+        spec = importlib.util.spec_from_file_location("_fa_footprint", path)
+        if spec is None or spec.loader is None:
+            raise ImportError("no loader")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.context_from_config
+    except Exception as exc:  # any failure here must exit 2 with a name, never a traceback
+        raise ValueError(f"{path.name} could not be loaded ({exc.__class__.__name__})") from exc
 
 
 _RESOLVE = r'''

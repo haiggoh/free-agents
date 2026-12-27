@@ -974,11 +974,13 @@ def cmd_render_entry(args: argparse.Namespace) -> int:
         state = ensure_state_dir()
         key_file = Path(args.key_file) if args.key_file else load_or_create_key(state)[0]
         catalog = _catalog_path(args.catalog)
+        runtime = state / "runtime.json"
     except RuntimeError as exc:  # includes ConfigError
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
     return entry_main([
-        *(["--catalog", str(catalog)] if catalog is not None else []),
+        *(["--catalog", str(catalog)] if catalog is not None else
+          ["--runtime", str(runtime)] if runtime.exists() else []),  # the routes the broker serves, not a fresh roster run
         "--default", str(default_path),
         "--base-url", args.base_url or f"http://127.0.0.1:{recorded_port()}",
         "--key-file", str(key_file),

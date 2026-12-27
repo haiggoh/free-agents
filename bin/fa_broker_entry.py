@@ -74,6 +74,7 @@ def _check_out_path(out: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--runtime", default=None, help="a running broker's runtime.json: render exactly the routes it serves")
     ap.add_argument("--catalog", default=None, help="dispatch-preferences-shaped file to build free routes from (default: the session roster)")
     ap.add_argument("--default", required=True, help="the live Default entry JSON (read-only)")
     ap.add_argument("--base-url", required=True, help="broker loopback URL, http://127.0.0.1:<port>")
@@ -92,8 +93,12 @@ def main(argv: list[str] | None = None) -> int:
         if key_path.stat().st_mode & 0o077:
             raise ValueError(f"key file {key_path} must be mode 600")
         broker_key = key_path.read_text(encoding="utf-8").strip()
-        entry = render_entry(default_entry, build_routes(catalog, provider_limits()), args.base_url, broker_key, args.cred_kind)
-    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        if args.runtime is not None:  # offered == served: never re-run the roster between start and render
+            routes = [Route(**r) for r in json.loads(Path(args.runtime).read_text(encoding="utf-8"))["routes"]]
+        else:
+            routes = build_routes(catalog, provider_limits())
+        entry = render_entry(default_entry, routes, args.base_url, broker_key, args.cred_kind)
+    except (ValueError, OSError, json.JSONDecodeError, KeyError, TypeError) as exc:  # Key/TypeError: a malformed runtime.json
         print(f"fa_broker_entry: {exc}", file=sys.stderr)
         return 2
     # M-A finding 2: the rendered entry embeds the broker key — write it mode 600
