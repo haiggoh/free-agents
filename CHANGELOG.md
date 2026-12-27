@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed — post-upgrade-check no longer prints an empty "()" on a checker crash
+
+- `bin/fa-post-upgrade-check.sh`: when `manage-backend.py health --all` produced no output and
+  also wrote nothing to stderr, the FAIL line ended in a bare ` ()`. The 0.105.15 test for the
+  stderr suffix checked whether the temp-file variable was SET, which `mktemp` always makes true.
+  The suffix now appears only when the stderr file has content. Tests: the empty case, plus a
+  positive control proving a crash that does write stderr still shows its last line.
+
 ## [0.105.15] — 2026-12-27 — Post-upgrade-check calls manage-backend parseably
 
 ### Fixed — post-upgrade-check calls manage-backend with a parseable argv
