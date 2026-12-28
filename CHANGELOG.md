@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.39] — 2026-12-28 — New Desktop chats start on a paid model again
+
 ### Fixed — new Desktop chats start on a paid model again
 
 - The broker's model list (`GET /v1/models`) now puts the paid models first, in your Default
