@@ -34,8 +34,8 @@
   stored key in place while it runs, which looked like a change; the key is now compared by a
   fingerprint kept in the broker's own state. New `--when-closed` waits for Desktop to close
   instead of refusing.
-- Local broker requests no longer go through an environment proxy (`http_proxy` and friends): a
-  request to a local model stays on this machine.
+- Local broker requests no longer go through an environment proxy (`http_proxy` and friends) and
+  never follow a redirect: a request to a local model stays on this machine.
 
 ## [0.105.43] — 2026-12-28 — Watchdog window, revival-delta dedupe, proxy-free local probe
 

@@ -300,7 +300,8 @@ def test_stale_and_busy_keeps_waiting_then_exit_3_without_restart(broker):
     elapsed = time.time() - started
     assert res.returncode == 3, res.stdout + res.stderr
     assert elapsed >= 0.9  # the deadline is whole seconds (date +%s): --wait-idle 2 waits between 1 and 2 s
-    assert broker.calls() == []          # NO restart call of any kind
+    # NO restart call of any kind (read-only probes — launchctl print, lsof — may run)
+    assert [c for c in broker.calls() if " kickstart " in c or c.startswith("fa-broker ")] == [], broker.calls()
     assert broker.version() == OLD_VERSION
     assert broker.server.inflight == 3
 
@@ -399,7 +400,7 @@ def test_an_old_broker_mid_request_is_never_cut(broker, tmp_path):
     extra = _old_broker(broker, tmp_path, [head, server_side, client_side])
     res = broker.run("--if-stale", "--wait-idle", "2", extra_env=extra)
     assert res.returncode == 3, res.stdout + res.stderr
-    assert broker.kickstarts() == [] and not any(c.startswith("launchctl") for c in broker.calls())
+    assert [c for c in broker.calls() if " kickstart " in c or c.startswith("fa-broker ")] == [], broker.calls()
 
 
 def test_only_a_client_side_socket_does_not_count_as_busy(broker, tmp_path):
@@ -454,3 +455,42 @@ def test_a_broker_that_comes_back_on_the_old_version_is_a_failed_restart(broker)
     assert res.returncode == 1, res.stdout + res.stderr
     assert len(broker.kickstarts()) == 1
     assert "did not report " + NEW_VERSION in res.stderr
+
+
+
+# --- M2 review (GLM 5.3, 2026-12-28) -------------------------------------------------------------------------
+
+def test_an_invalid_override_aborts_naming_it(broker):
+    for var in ("FA_BROKER_RESTART_WAIT_IDLE", "FA_BROKER_RESTART_POLL_S", "FA_BROKER_RESTART_READY_S"):
+        res = broker.run(extra_env={var: "600s"})
+        assert res.returncode == 2 and var in res.stderr, (var, res.stderr)
+    assert broker.calls() == []
+
+
+def test_no_installed_version_means_no_restart(broker, tmp_path):
+    env = {"FA_BROKER_RESTART_VERSION": "", "CLAUDE_PLUGIN_ROOT": str(tmp_path / "empty-cache")}
+    res = broker.run(extra_env=env)
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert broker.kickstarts() == [] and broker.calls() == []
+
+
+def test_the_installed_version_is_the_newest_cache_dir_by_version_order(broker, tmp_path):
+    # the real resolution (no override) with macOS's own /usr/bin/sort: 0.105.10 is newer than 0.105.9
+    cache = tmp_path / "cache"
+    for v in ("0.105.9", "0.105.10"):
+        d = cache / "haiggoh" / "free-agents" / v
+        d.mkdir(parents=True)
+        (d / "VERSION").write_text(v + "\n")
+    env = {"FA_BROKER_RESTART_VERSION": "", "CLAUDE_PLUGIN_ROOT": str(cache), "FA_TEST_NEW_VERSION": "0.105.10",
+           "PATH": str(broker.fake_bin) + ":/usr/bin:/bin"}
+    res = broker.run("--if-stale", extra_env=env)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert len(broker.kickstarts()) == 1 and broker.version() == "0.105.10"
+
+
+def test_dry_run_on_a_busy_broker_prints_the_plan_without_waiting(broker):
+    broker.set_inflight(2)
+    started = time.time()
+    res = broker.run("--dry-run")
+    assert res.returncode == 0 and "would wait" in res.stdout, res.stdout + res.stderr
+    assert time.time() - started < 5 and broker.calls() == []

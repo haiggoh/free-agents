@@ -111,7 +111,7 @@ def test_a_shared_server_inside_the_proxy_band_is_refused(tmp_path, monkeypatch)
     try:
         pool.port_for("qwen4-35b-a3b-oq4e")
     except loc.LocalLoadError as exc:
-        assert "proxy band" in str(exc)
+        assert "live session bands" in str(exc)
     else:
         raise AssertionError("a port in the live proxy band was accepted")
 
@@ -167,3 +167,62 @@ def test_the_liveness_probe_never_rides_an_env_proxy(monkeypatch):
         assert loc._answers(srv.server_address[1]) is True, "a cached local port read as dead under an env proxy"
     finally:
         srv.shutdown()
+
+
+def test_a_shared_server_in_the_session_band_or_with_a_bad_port_is_refused(tmp_path, monkeypatch):
+    hotswap = tmp_path / "hotswap"
+    hotswap.write_text("#!/bin/sh\nexit 1\n")
+    hotswap.chmod(0o755)
+    for bad in ((8005, "m"), ("8060", "m"), (None, "m")):
+        monkeypatch.setattr(loc, "_shared_server", lambda alias, bad=bad: bad)
+        pool = loc.LocalPool(str(hotswap), load_s=5, meta_dir=tmp_path)
+        try:
+            pool.port_for("qwen4-35b-a3b-oq4e")
+        except loc.LocalLoadError:
+            continue
+        raise AssertionError(f"shared server {bad!r} was accepted")
+
+
+class _Redirect(BaseHTTPRequestHandler):
+    target = ""
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        self.send_response(302)  # urllib follows a 302 on its own (as a GET): 307 alone would prove nothing
+        self.send_header("location", _Redirect.target)
+        self.send_header("content-length", "0")
+        self.end_headers()
+
+
+class _Elsewhere(BaseHTTPRequestHandler):
+    hits: list = []
+
+    def log_message(self, *a):
+        pass
+
+    def _hit(self):
+        _Elsewhere.hits.append(self.command)
+        self.send_response(200)
+        self.send_header("content-length", "0")
+        self.end_headers()
+
+    do_GET = do_POST = _hit
+
+
+def test_a_local_server_redirect_is_never_followed():
+    elsewhere = ThreadingHTTPServer(("127.0.0.1", 0), _Elsewhere)  # stands in for an off-machine host
+    threading.Thread(target=elsewhere.serve_forever, daemon=True).start()
+    _Redirect.target = f"http://127.0.0.1:{elsewhere.server_address[1]}/v1/messages"
+    redir = ThreadingHTTPServer(("127.0.0.1", 0), _Redirect)
+    threading.Thread(target=redir.serve_forever, daemon=True).start()
+    try:
+        _Elsewhere.hits.clear()
+        resp = loc.forward(redir.server_address[1], "m", "/v1/messages", {"content-type": "application/json"},
+                           b'{"model": "x", "messages": [{"role": "user", "content": "private"}]}', timeout=10)
+        assert resp.status == 302, "the redirect comes back as the answer"
+        assert _Elsewhere.hits == [], "the request followed the redirect to another host"
+    finally:
+        redir.shutdown()
+        elsewhere.shutdown()

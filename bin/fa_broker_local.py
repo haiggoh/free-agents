@@ -32,6 +32,7 @@ from fa_broker_routes import Route, route_name  # noqa: E402
 
 META_DIR = Path.home() / ".claude" / "logs" / "local-agents-configs"  # where hotswap writes server_<port>.meta
 PROXY_BAND = (4141, 4190)
+SESSION_BAND = (8000, 8010)  # live local sessions are served here too: never a target for broker traffic
 _LOAD_DEFAULT_S = 900.0
 
 
@@ -87,9 +88,15 @@ exit 0
 '''
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):  # a 3xx comes back as the answer: the prompt is never re-sent elsewhere
+        return None
+
+
 def _no_proxy_open(req, timeout: float):
-    """urlopen for 127.0.0.1 that ignores http_proxy & co.: a local (private) request never rides an env proxy."""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+    """urlopen for 127.0.0.1 that ignores http_proxy & co. and follows no redirect: a local (private) request
+    never rides an env proxy and never leaves the machine."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect(),
                                          urllib.request.HTTPSHandler(context=fa_tls.client_context()))
     return opener.open(req, timeout=timeout)
 
@@ -235,8 +242,9 @@ class LocalPool:
     def port_for(self, alias: str) -> tuple[int, str]:
         shared = _shared_server(alias)  # the user's own server already serves it: send there, load nothing
         if shared is not None:
-            if PROXY_BAND[0] <= shared[0] <= PROXY_BAND[1]:
-                raise LocalLoadError(f"{alias}: the shared server's port {shared[0]} is inside the live proxy band; refused")
+            port = shared[0]
+            if not isinstance(port, int) or any(lo <= port <= hi for lo, hi in (PROXY_BAND, SESSION_BAND)):
+                raise LocalLoadError(f"{alias}: the shared server's port {port!r} is not usable (live session bands); refused")
             return shared
         hit = self._cache.get(alias)
         if hit and self._still_serves(alias, hit[0]):  # outside the condition: a cache hit never waits on a load

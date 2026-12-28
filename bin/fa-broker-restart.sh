@@ -3,13 +3,13 @@
 #
 # WHY THIS EXISTS
 # The broker is one long-lived local process: every plugin reaches it through the port
-# in its state.json, and it holds the dispatch queue. Restarting it by hand means first
+# in its state.json, and requests stream through it. Restarting it by hand means first
 # working out WHICH process is the broker, and every way of doing that by name or by
 # port (signalling whatever name matches, killing whatever a port scan prints) can take
 # out something else — another session's backend, or a listener inside a reserved band
 # this machine's live sessions are served through. So this script refuses to identify
 # any process at all: it asks the broker what it is (state.json for the port, /health
-# for the version and the queue depth) and lets the process's own owner restart it.
+# for the version and the requests in flight) and lets the process's own owner restart it.
 #
 # WHAT ONE RUN DOES, IN ORDER
 #   1. read the port from the broker state dir: ${FA_BROKER_STATE_DIR}/state.json.
@@ -41,7 +41,8 @@
 #         and act even when /health already reports the installed version)
 #
 # Exit: 0 restarted, or nothing to do (not stale / no broker state)
-#       1 restart failed — /health never came back with the expected version
+#       1 restart failed — /health never came back with the expected version — or no installed
+#         version was found to check against (then nothing is restarted)
 #       2 usage
 #       3 not idle in time — nothing was restarted
 
@@ -105,14 +106,14 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-# A broken interval would turn every poll into an instant spin, so fall back to the
-# default rather than fail the run over a test knob.
-case "${POLL_S:-}" in
-    ''|*[!0-9.]*|.|*.*.*) POLL_S=2 ;;
-esac
-case "${READY_S:-}" in
-    ''|*[!0-9]*) READY_S=60 ;;
-esac
+# An override that is set but invalid aborts (exit 2) naming it: a silent default would run the wrong wait.
+_bad_env() {
+    printf 'fa-broker-restart.sh: %s must be %s, got %s\n' "$1" "$2" "'$3'" >&2
+    exit 2
+}
+case "$POLL_S" in ''|*[!0-9.]*|.|*.*.*) _bad_env FA_BROKER_RESTART_POLL_S "a number of seconds" "$POLL_S" ;; esac
+case "$READY_S" in ''|*[!0-9]*) _bad_env FA_BROKER_RESTART_READY_S "a whole number of seconds" "$READY_S" ;; esac
+case "$WAIT_IDLE" in ''|*[!0-9]*) _bad_env FA_BROKER_RESTART_WAIT_IDLE "a whole number of seconds" "$WAIT_IDLE" ;; esac
 
 # --- 1. the port, from the broker's own state ---------------------------------
 if [ ! -f "$STATE_FILE" ]; then
@@ -214,6 +215,11 @@ installed_version() {
 }
 
 EXPECTED="$(installed_version || true)"
+if [ -z "$EXPECTED" ]; then
+    echo "fa-broker-restart.sh: no installed free-agents version under $CACHE_DIR — cannot verify a restart." >&2
+    echo "RESULT: exit 1 — nothing was restarted (the new version could not be told apart from the old one)." >&2
+    exit 1
+fi
 
 if [ "$IF_STALE" = 1 ]; then
     if sample_health; then
@@ -226,6 +232,20 @@ if [ "$IF_STALE" = 1 ]; then
         echo "fa-broker-restart.sh: /health on :$PORT did not answer — treating it as stale."
     fi
 fi
+
+# --dry-run calls NO launchctl at all — not even the probe — and does not wait: it prints the plan and stops.
+if [ "$DRY_RUN" = 1 ]; then
+    echo "  [dry-run] would wait until :$PORT has nothing in flight (up to ${WAIT_IDLE}s), then:"
+    echo "  [dry-run]   agent loaded (launchctl print $AGENT_TARGET) -> launchctl kickstart -k $AGENT_TARGET"
+    echo "  [dry-run]   not loaded -> $FA_BROKER stop; $FA_BROKER start"
+    echo "  [dry-run] then wait up to ${READY_S}s for :$PORT /health to report $EXPECTED."
+    echo "RESULT: dry run — nothing was restarted and no launchctl or fa-broker call was made."
+    exit 0
+fi
+
+# read-only: which owner restarts it — decided now, so the restart follows the idle check with no gap
+LOADED=0
+launchctl print "$AGENT_TARGET" >/dev/null 2>&1 && LOADED=1
 
 # --- 3. never restart over an in-flight dispatch ------------------------------
 _deadline=$(( $(date +%s) + WAIT_IDLE ))
@@ -244,18 +264,9 @@ done
 echo "fa-broker-restart.sh: :$PORT is idle (inflight 0)."
 
 # --- 4. restart through the owner --------------------------------------------
-# --dry-run calls NO launchctl at all — not even the probe — so it prints the two
-# possible actions and stops. Printing the plan is the whole point of the flag.
-if [ "$DRY_RUN" = 1 ]; then
-    echo "  [dry-run] would run: launchctl print $AGENT_TARGET"
-    echo "  [dry-run]   loaded   -> launchctl kickstart -k $AGENT_TARGET"
-    echo "  [dry-run]   not loaded -> $FA_BROKER stop; $FA_BROKER start"
-    echo "  [dry-run] then wait up to ${READY_S}s for :$PORT /health to report ${EXPECTED:-any version}."
-    echo "RESULT: dry run — nothing was restarted and no launchctl or fa-broker call was made."
-    exit 0
-fi
-
-if launchctl print "$AGENT_TARGET" >/dev/null 2>&1; then
+# shortcut: a request that arrives in the milliseconds between the last /health read and the kickstart is still cut;
+# closing that fully needs the front to drain on SIGTERM for longer than fa-broker's 5 s stop grace.
+if [ "$LOADED" = 1 ]; then
     echo "→ restart via launchd: launchctl kickstart -k $AGENT_TARGET"
     if ! launchctl kickstart -k "$AGENT_TARGET" >/dev/null 2>&1; then
         echo "fa-broker-restart.sh: launchctl kickstart -k $AGENT_TARGET failed." >&2
@@ -284,8 +295,8 @@ fi
 # --- 5. wait for /health to come back on the expected version -----------------
 _ready_deadline=$(( $(date +%s) + READY_S ))
 while : ; do
-    if sample_health && { [ -z "$EXPECTED" ] || [ "$HEALTH_VERSION" = "$EXPECTED" ]; }; then
-        echo "✅ :$PORT answers /health — version ${HEALTH_VERSION:-unknown}${EXPECTED:+ (expected $EXPECTED)}"
+    if sample_health && [ "$HEALTH_VERSION" = "$EXPECTED" ]; then
+        echo "✅ :$PORT answers /health — version ${HEALTH_VERSION:-unknown} (expected $EXPECTED)"
         echo "RESULT: restarted — the broker on :$PORT is up and serving ${HEALTH_VERSION:-unknown}."
         exit 0
     fi
@@ -294,6 +305,6 @@ while : ; do
     fi
     sleep "$POLL_S"
 done
-echo "fa-broker-restart.sh: /health on :$PORT did not report ${EXPECTED:-a version} within ${READY_S}s (last: ${HEALTH_VERSION:-unreachable})." >&2
+echo "fa-broker-restart.sh: /health on :$PORT did not report $EXPECTED within ${READY_S}s (last: ${HEALTH_VERSION:-unreachable})." >&2
 echo "RESULT: exit 1 — restart failed, the broker did not come back healthy." >&2
 exit 1
