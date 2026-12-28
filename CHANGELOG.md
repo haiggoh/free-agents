@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.36] — 2026-12-28 — A paid session through the broker no longer reads as free
+
 ### Fixed — a paid session through the broker no longer reads as a free lane
 
 The broker forwards paid models to the paid gateway, yet every free-agents check that asks "does
