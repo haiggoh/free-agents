@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running
+
+- **New ladder rung `local-qwen4-35b`** (alias `qwen4-35b-a3b-oq4e`), the last local rung, so the
+  existing order is unchanged: the same Qwen4 35B-A3B as the NVIDIA lane, private to the machine.
+- **A local dispatch reuses a live shared server** instead of loading a second copy. When the
+  server named in `config/local-fallback.json` (today oMLX on `127.0.0.1:8060`) is up and already
+  lists the model, the request goes straight to it; nothing starts, stops or reconfigures that
+  server. Otherwise the hot-swapper runs as before. Only a loopback host qualifies.
+  `local-fallback-config.py` gains `shared_server_for(alias)` so every reader uses the same rule.
+
+### Fixed
+
+- `local-fallback-config.py` now also runs under the system Python 3.9 its callers can get from
+  `PATH=/usr/bin:/bin`.
+
 ## [0.105.39] — 2026-12-28 — New Desktop chats start on a paid model again
 
 ### Fixed — new Desktop chats start on a paid model again
