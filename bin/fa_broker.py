@@ -1117,11 +1117,19 @@ def cmd_install_profile(args: argparse.Namespace) -> int:
             return 2
         entry = json.loads(Path(tmp).read_text(encoding="utf-8"))
         if args.dry_run:
-            plan = fp.plan_install(library, entry)
+            plan = fp.plan_install(library, entry, recorded=fp._read_record(state / "profile.json"))
             print(f"fa-broker: install-profile --dry-run: profile {plan['id']} ({'new' if plan['new'] else 'existing'}); "
                   f"would write: {', '.join(str(w) for w in plan['writes']) or 'nothing (already current)'}")
             return 0
-        res = fp.install(library, entry, lock_dir=state)
+        if args.when_closed:
+            res = fp.install_when_closed(library, entry, pending=state / "profile-pending", lock_dir=state,
+                                         record=state / "profile.json")
+            if res is None:
+                print(f"fa-broker: install-profile: Desktop is running; {fp.PROFILE_NAME!r} will be added the next time "
+                      "Desktop is closed (nothing written)")
+                return 0
+        else:
+            res = fp.install(library, entry, lock_dir=state, record=state / "profile.json")
     except fp.ProfileError as exc:
         print(f"fa-broker: install-profile: {exc}", file=sys.stderr)
         return 3
@@ -1464,6 +1472,8 @@ def main(argv: list[str] | None = None) -> int:
                       help="write a static model list (old behaviour); default: none, Desktop discovers it from GET /v1/models")
     p_ip = sub.add_parser("install-profile", help="write the broker as its own Desktop profile (Default stays untouched)")
     p_ip.add_argument("--dry-run", action="store_true", help="print the files it would write; change nothing")
+    p_ip.add_argument("--when-closed", action="store_true",
+                      help="while Desktop runs, leave a pending marker and exit 0 instead of refusing (automatic setup)")
     args = ap.parse_args(argv)
     if args.command == "start":
         return cmd_start(args)

@@ -238,3 +238,82 @@ def test_the_payload_reads_the_real_default_fixtures_keys():
         if m.get("anthropicFamilyTier"):
             assert out[m["name"]]["anthropic_family_tier"] == m["anthropicFamilyTier"]
     assert any(m.get("anthropicFamilyTier") for m in rows), "the fixture must exercise the tier key"
+
+
+# -- 2026-12-28 auto-setup plan, Task 3: Desktop seals the key in place; a deferred write -----------------------------
+
+def _seal(lib: Path, pid: str) -> None:
+    """What Desktop does while running (measured 14:57:05): the key field is replaced by an encrypted value."""
+    p = lib / f"{pid}.json"
+    e = json.loads(p.read_text())
+    e["inferenceGatewayApiKey"] = "SEALED" + "x" * 204
+    p.write_text(json.dumps(e))
+
+
+def test_a_sealed_key_with_the_same_fingerprint_is_not_a_change(tmp_path):
+    lib = _lib(tmp_path)
+    rec = tmp_path / "profile.json"
+    first = fp.install(lib, ENTRY, running=_off, lock_dir=tmp_path, record=rec)
+    _seal(lib, first["id"])
+    sealed = (lib / f"{first['id']}.json").read_bytes()
+    again = fp.install(lib, ENTRY, running=_off, lock_dir=tmp_path, record=rec, stamp="Z")
+    assert again["writes"] == [], "Desktop's sealing must not trigger a rewrite"
+    assert (lib / f"{first['id']}.json").read_bytes() == sealed and not list(lib.glob("*.bak-Z*"))
+    assert SECRET not in rec.read_text(), "the record holds a fingerprint, never the key"
+
+
+def test_a_new_key_or_a_changed_field_is_a_change_even_when_sealed(tmp_path):
+    lib = _lib(tmp_path)
+    rec = tmp_path / "profile.json"
+    first = fp.install(lib, ENTRY, running=_off, lock_dir=tmp_path, record=rec)
+    _seal(lib, first["id"])
+    rotated = dict(ENTRY, inferenceGatewayApiKey="rotated-key-" + "q" * 30)
+    assert fp.install(lib, rotated, running=_off, lock_dir=tmp_path, record=rec)["writes"], "a rotated key rewrites"
+    _seal(lib, first["id"])
+    moved = dict(rotated, inferenceGatewayBaseUrl="http://127.0.0.1:4136")
+    assert fp.install(lib, moved, running=_off, lock_dir=tmp_path, record=rec)["writes"], "a changed field rewrites"
+
+
+def test_an_old_static_model_list_is_a_change(tmp_path):
+    lib = _lib(tmp_path, with_broker=True)
+    rec = tmp_path / "profile.json"
+    (lib / "b-1.json").write_text(json.dumps(dict(ENTRY, inferenceModels=[{"name": "claude-sonnet"}])))
+    res = fp.install(lib, ENTRY, running=_off, lock_dir=tmp_path, record=rec)
+    assert res["writes"] and "inferenceModels" not in json.loads((lib / "b-1.json").read_text())
+
+
+def test_when_closed_defers_while_desktop_runs_and_clears_the_marker_later(tmp_path):
+    lib = _lib(tmp_path)
+    pending = tmp_path / "profile-pending"
+    before = _shas(lib)
+    res = fp.install_when_closed(lib, ENTRY, running=lambda: True, lock_dir=tmp_path, pending=pending)
+    assert res is None and pending.exists() and _shas(lib) == before
+    res = fp.install_when_closed(lib, ENTRY, running=_off, lock_dir=tmp_path, pending=pending)
+    assert res is not None and res["new"] and not pending.exists()
+
+
+def test_cli_when_closed_defers_then_writes_and_a_sealed_rerun_writes_nothing(tmp_path):
+    import subprocess
+    lib = _lib(tmp_path)
+    env = _cli_env(tmp_path, lib)
+    sleeper = subprocess.Popen(["sleep", "30"])
+    try:
+        env["FA_BROKER_DESKTOP_PROCESS"] = "sleep"
+        before = _shas(lib)
+        proc = _run(["install-profile", "--when-closed"], env)
+    finally:
+        sleeper.kill()
+    assert proc.returncode == 0 and "next time" in proc.stdout, proc.stderr
+    assert _shas(lib) == before and (tmp_path / "state" / "profile-pending").exists()
+    env["FA_BROKER_DESKTOP_PROCESS"] = "fa-no-such-desktop-process"
+    proc = _run(["install-profile", "--when-closed"], env)
+    assert proc.returncode == 0, proc.stderr
+    assert not (tmp_path / "state" / "profile-pending").exists()
+    pid = json.loads((lib / "_meta.json").read_text())["entries"][1]["id"]
+    _seal(lib, pid)
+    sealed = _shas(lib)
+    proc = _run(["install-profile", "--when-closed"], env)
+    assert proc.returncode == 0 and "0 file(s) written" in proc.stdout, proc.stdout
+    assert _shas(lib) == sealed, "Desktop's sealed key is left alone"
+    key = (tmp_path / "state" / "broker.key").read_text().strip()
+    assert key not in (tmp_path / "state" / "profile.json").read_text()

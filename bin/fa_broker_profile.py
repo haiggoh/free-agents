@@ -11,6 +11,7 @@ copied to `<file>.bak-<UTC>`, matching the library's existing backups. Nothing s
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -74,8 +75,34 @@ def _backup(path: Path, stamp: str) -> None:
     shutil.copy2(path, dest)
 
 
-def plan_install(library: Path, entry: Mapping[str, Any], name: str = PROFILE_NAME) -> dict:
-    """Pure read: what install would change. {'id', 'new', 'entry_changed', 'writes': [paths]}."""
+# Desktop seals these in place while it runs (measured 2026-12-28: the stored key became a 210-char encrypted value),
+# so they are compared by the fingerprint recorded at write time, never by the bytes in the file.
+_SEALED_FIELDS = ("inferenceGatewayApiKey",)
+
+
+def _public(entry: Mapping[str, Any]) -> dict:
+    return {k: v for k, v in entry.items() if k not in _SEALED_FIELDS}
+
+
+def _fingerprint(entry: Mapping[str, Any]) -> str:
+    raw = json.dumps([entry.get(k) for k in _SEALED_FIELDS])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _read_record(record: Path | None) -> dict:
+    try:
+        rec = json.loads(record.read_text(encoding="utf-8")) if record else {}
+    except (OSError, ValueError):
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def plan_install(library: Path, entry: Mapping[str, Any], name: str = PROFILE_NAME,
+                 recorded: Mapping[str, Any] | None = None) -> dict:
+    """Pure read: what install would change. {'id', 'new', 'entry_changed', 'writes': [paths]}.
+    Changed = no file, a non-sealed field differs (an old static model list counts), or the sealed fields'
+    fingerprint differs from the one `recorded` at the last write (an empty record = changed, once; recorded=None =
+    the caller keeps no record, so the sealed fields are compared literally)."""
     if name in _PROTECTED_NAMES:
         raise ProfileError(f"refusing to write a profile named {name!r}: that profile stays unaltered")
     meta_path = library / "_meta.json"
@@ -97,7 +124,16 @@ def plan_install(library: Path, entry: Mapping[str, Any], name: str = PROFILE_NA
     if entry_path.parent != library or entry_path.is_symlink():
         raise ProfileError(f"{entry_path} is not a plain file inside {library}")
     payload = json.dumps(entry, indent=2) + "\n"
-    changed = not entry_path.is_file() or entry_path.read_text(encoding="utf-8") != payload
+    try:
+        current = json.loads(entry_path.read_text(encoding="utf-8")) if entry_path.is_file() else None
+    except (OSError, ValueError):
+        current = None
+    if not isinstance(current, dict) or _public(current) != _public(entry):
+        changed = True
+    elif recorded is None:  # no record kept by this caller: the sealed fields must match literally
+        changed = any(current.get(k) != entry.get(k) for k in _SEALED_FIELDS)
+    else:
+        changed = recorded.get("id") != pid or recorded.get("key_sha") != _fingerprint(entry)
     writes = ([entry_path] if changed else []) + ([] if hits else [meta_path])
     return {"id": pid, "new": not hits, "entry_changed": changed, "writes": writes, "_payload": payload, "_meta": meta}
 
@@ -107,7 +143,7 @@ _RUNNING = "Claude Desktop is running; quit it first (it holds the profiles in m
 
 def install(library: Path, entry: Mapping[str, Any], *, name: str = PROFILE_NAME,
             running: Callable[[], bool] = desktop_running, stamp: str | None = None,
-            lock_dir: Path | None = None) -> dict:
+            lock_dir: Path | None = None, record: Path | None = None) -> dict:
     """Write the broker profile. Returns plan_install's result (minus private keys).
     One install at a time (an flock in lock_dir, default the temp dir, never inside the library); the
     library is read under that lock, and Desktop is re-checked right before each write."""
@@ -116,7 +152,7 @@ def install(library: Path, entry: Mapping[str, Any], *, name: str = PROFILE_NAME
         fcntl.flock(lock, fcntl.LOCK_EX)
         if running():
             raise ProfileError(_RUNNING)
-        plan = plan_install(library, entry, name)
+        plan = plan_install(library, entry, name, None if record is None else _read_record(record))
         stamp = stamp or time.strftime("%Y%m%dT%H%M%S", time.gmtime())
         meta_path = library / "_meta.json"
         for path in plan["writes"]:
@@ -134,4 +170,22 @@ def install(library: Path, entry: Mapping[str, Any], *, name: str = PROFILE_NAME
             meta["entries"].append({"id": plan["id"], "name": name})  # appliedId is left exactly as it was
             _write_atomic(meta_path, (json.dumps(meta, indent=2) + "\n").encode("utf-8"),
                           meta_path.stat().st_mode & 0o777)
+        if record is not None and plan["entry_changed"]:  # outside the library (broker state dir); no key, a hash
+            _write_atomic(record, (json.dumps({"id": plan["id"], "key_sha": _fingerprint(entry)}) + "\n").encode(), 0o600)
     return {k: v for k, v in plan.items() if not k.startswith("_")}
+
+
+def install_when_closed(library: Path, entry: Mapping[str, Any], *, pending: Path,
+                        running: Callable[[], bool] = desktop_running, **kw) -> dict | None:
+    """install(), or — while Desktop runs, or when it starts mid-install — leave `pending` and return None
+    (the user's choice 2026-12-28: "Next time Desktop is closed"). A finished install removes `pending`.
+    install() checks Desktop itself (before and between writes); its refusal becomes the pending marker here."""
+    try:
+        res = install(library, entry, running=running, **kw)
+    except ProfileError as exc:
+        if str(exc).startswith(_RUNNING):
+            pending.touch()
+            return None
+        raise
+    pending.unlink(missing_ok=True)
+    return res
