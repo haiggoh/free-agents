@@ -138,24 +138,35 @@ PAID_RE = re.compile(r"\b(paid (sub)?agents?|native agents?|claude subagents?"
                      r"|(sonnet|opus|haiku|fable)\s+(agents?|subagents?|models?))\b")
 # shortcut: keyword + negation regex, not intent parsing — upgrade if it misfires on real quotes.
 # \w+n't covers every contraction (don't, shouldn't, won't …); "non" catches "non-paid agents"
-NEGATION_RE = re.compile(r"\b(no|not|non|never|without|cannot|dont|cant|wont|\w+n't|instead|neither|nor"
-                         r"|off|avoid\w*|stop\w*|cancel\w*|revok\w*|disabl\w*|skip\w*|quit\w*)\b"
+NEGATION_RE = re.compile(r"\b(no|not|non|none|never|without|cannot|dont|cant|wont|\w+n't"
+                         r"|didnt|doesnt|isnt|arent|wasnt|werent|shouldnt|wouldnt|couldnt|havent|hasnt"
+                         r"|instead|neither|nor|off|zero|ban|banned|deny|denied|veto\w*|refrain\w*|forbid\w*"
+                         r"|abort\w*|avoid\w*|stop\w*|cancel\w*|revok\w*|disabl\w*|skip\w*|quit\w*)\b"
                          r"|\?")  # review 2026-12-28: inflections count, and a question is never a request
-# HARNESS tags only (review 2026-12-28): stripping can only ever REMOVE a negation, so a user's own
-# "<note>never</note>", "<plan.md>" or "Vec<u8>" is kept (a plugin tag left in can only ADD
-# negation words, i.e. refuse). Innermost spans first, repeated, so NESTED same-name tags close in
-# pairs and the stray-close rule below only fires on a genuinely unbalanced message.
+# what a LATER negated message must mention to revoke (wider than PAID_RE: "stop, no more sonnet")
+REVOKE_SUBJECT_RE = re.compile(r"\b(sonnet|opus|haiku|fable|paid|agents?|subagents?|sub-agents?|grant)\b")
+# Tags are removed by ONE linear scan (review 2026-12-28 QC: the regex strippers backtracked
+# cubically — 24 s on a 60 KB message — and mishandled nested, unclosed, prefixed and namespaced
+# tags). Two views, both erring towards REFUSING:
+#   negation view (_strip): only BALANCED harness spans go; everything else, the user's own
+#     "<note>never</note>" included, stays — stripping can only ever remove a negation;
+#   match view (_match_view): every tag span goes, an unclosed tag drops the rest of the message,
+#     a stray close drops everything before it, and each gap becomes a separator so removed text
+#     can never glue two words into the quote.
 _HARNESS = r"(?:system-reminder|task-notification|cross-session-message|user-prompt-submit-hook|local-command-[\w-]+|command-[\w-]+)"
-INJECTED_RE = re.compile(r"<(" + _HARNESS + r")\b[^>]*>(?:(?!<\1\b).)*?</\1\s*>", re.S)
-UNCLOSED_RE = re.compile(r"<" + _HARNESS + r"\b[^>]*>.*", re.S)
-STRAY_CLOSE_RE = re.compile(r"^.*</" + _HARNESS + r"\s*>", re.S)
+_HARNESS_NAME = re.compile(_HARNESS + r"\Z")
+# the lookahead ends the name, and [^<>]* stops at the next "<": every scan from a "<" is bounded
+TAG_TOKEN_RE = re.compile(r"<(/?)([A-Za-z][\w:.-]*)(?=[\s/>])[^<>]*>")
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"))
 PLAN_ROW_RE = re.compile(
     r"paid-subagents:\s*allowed(?P<opts>.*?)\s*[—–-]+\s*source-session:\s*(?P<sid>[\w-]+)"
     r"\s*[—–-]+\s*[\"“](?P<q>[^\"”]+)[\"”]")
 
 
 def _norm(s: str) -> str:
-    s = s.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'}))
+    import unicodedata
+    s = unicodedata.normalize("NFKC", s).translate(_ZERO_WIDTH)  # fullwidth "？" -> "?", no hidden chars
+    s = s.translate(str.maketrans({"’": "'", "‘": "'", "`": "'", "´": "'", "“": '"', "”": '"', "_": " "}))
     return " ".join(s.lower().split())
 
 
@@ -175,23 +186,51 @@ def find_transcript(session_id: str) -> Path | None:
     return hits[0] if hits else None
 
 
-# MATCH view only: text inside ANY tag (a plugin's <hook-context>, the user's own <note>) never
-# proves a request. The NEGATION view (_strip) keeps non-harness tags, so their negations count.
-ANY_TAG_RE = re.compile(r"<([a-zA-Z][\w-]*)\b[^>]*>(?:(?!<\1\b).)*?</\1\s*>", re.S)
+def _remove_tags(text: str, eligible, strict: bool, sep: str) -> str:
+    """One pass over the tag tokens; a per-name open count keeps every close O(1) amortised."""
+    cut, stack, opened = [], [], {}
+    for m in TAG_TOKEN_RE.finditer(text):
+        name = m.group(2).lower()
+        if not eligible(name):
+            continue
+        if not m.group(1):                      # an opening tag
+            if m.group(0).endswith("/>"):
+                cut.append((m.start(), m.end()))
+            else:
+                stack.append((name, m.start()))
+                opened[name] = opened.get(name, 0) + 1
+        elif opened.get(name):                  # closes the innermost open tag of that name
+            while True:
+                n, start = stack.pop()
+                opened[n] -= 1
+                if n == name:
+                    cut.append((start, m.end()))
+                    break
+        elif strict:                            # a stray close: the message began inside a block
+            cut.append((0, m.end()))
+    if strict and stack:                        # an unclosed tag: its block runs to the end
+        cut.append((stack[0][1], len(text)))
+    if not cut:
+        return text
+    out, pos = [], 0
+    for start, end in sorted(cut):
+        if end <= pos:
+            continue
+        out.append(text[pos:max(pos, start)])
+        out.append(sep)
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def _match_view(text: str) -> str:
-    prev = None
-    while prev != text:
-        prev, text = text, ANY_TAG_RE.sub("", text)
-    return text
+    """Text inside ANY tag never proves a request; a removed span leaves a separator token."""
+    return _remove_tags(text, lambda n: True, True, " \x00 ")
 
 
 def _strip(text: str) -> str:
-    prev = None
-    while prev != text:  # peel nested harness spans from the inside out
-        prev, text = text, INJECTED_RE.sub("", text)
-    return UNCLOSED_RE.sub("", STRAY_CLOSE_RE.sub("", text))
+    """The negation view: only balanced harness spans are removed."""
+    return _remove_tags(text, lambda n: bool(_HARNESS_NAME.match(n)), False, " ")
 
 
 def user_texts(transcript: Path):
@@ -246,7 +285,7 @@ def check_quote(quote: str, transcript: Path) -> str | None:
         if found:
             # review 2026-12-28: a LATER message that talks about paid agents with a negation
             # ("stop, no more sonnet agents") revokes the earlier request
-            if PAID_RE.search(nt) and NEGATION_RE.search(nt):
+            if REVOKE_SUBJECT_RE.search(nt) and NEGATION_RE.search(nt):
                 return "the user later revoked it (a later message negates paid agents) — not a request"
             continue
         if q_re.search(mt):

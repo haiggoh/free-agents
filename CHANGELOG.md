@@ -16,7 +16,13 @@ ways that check could grant anyway:
   tag still never counts as the request itself.
 - **More negations and questions:** inflected forms (disabled, cancelled, avoiding, stopped,
   revoked, skipped, quit), "… off", and any question ("why did it use sonnet agents?") now refuse.
-- **A later revocation** ("actually stop, no more sonnet agents") now wins over an earlier request.
+- **A later revocation** ("actually stop, no more sonnet agents") now wins over an earlier request, even when it only names the model or the grant ("stop, no more sonnet", "cancel the paid-agent grant").
+- **Tags are now removed by one linear scan** instead of regexes: a crafted 60 KB message used to
+  take 24 s, and unclosed, nested, prefixed (`<hook-x>`) or namespaced (`<plugin:context>`) tags
+  could leave plugin text counting as the user's. Text before a stray close or after an unclosed
+  tag no longer counts as the request, a removed span can no longer glue words together, and
+  spelling tricks (`don`t`, a fullwidth `？`, zero-width characters, `not_allowed`, `didnt`) and
+  words like none, forbid, deny and refrain now read as negations.
 
 When in doubt the check refuses; the cost of a false refusal is asking the user to say it again.
 
