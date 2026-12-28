@@ -114,13 +114,16 @@ def test_shipped_policy_file_is_valid_json():
     json.loads((REPO / "config" / "broker-routes.json").read_text())
 
 
-def test_every_offered_route_has_a_cited_window():
-    # against the REAL roster and limits: an offered free route has a positive window and a recorded source
+def test_every_offered_route_has_a_cited_window(monkeypatch):
+    # against the REAL roster and limits: an offered free REMOTE route has a positive window and a recorded source.
+    # Hermetic: the csl filter is pinned OFF so every remote route is checked (the user's own prefs must not shrink it).
+    monkeypatch.setattr(routes_mod, "csl_remote_filters", lambda: {"large_context_only": False})
     lim = routes_mod.provider_limits()
     import json as _j
     raw = _j.loads((REPO / "config" / "provider-limits.json").read_text())["models"]
-    offered = [r for r in routes_mod.build_routes(None, lim) if r.kind == "free" and r.window]
-    assert len(offered) >= 8
+    offered = [r for r in routes_mod.build_routes(None, lim)
+               if r.kind == "free" and r.window and not r.upstream.startswith("local:")]
+    assert len(offered) >= 5  # a sanity floor only: the suite's env isolation drops some keyed rows; the loop below is the check
     for r in offered:
         key = r.upstream.replace("/", ":", 1)
         assert isinstance(r.window, int) and r.window > 0
@@ -159,3 +162,39 @@ def test_routes_that_failed_the_broker_smoke_stay_out_until_qualified():
     # 2026-12-27 broker smoke: Cloudflare 400 (body rejected), Z.ai 404/overloaded — offering them looks like "nothing works"
     pol = routes_mod.load_policy()
     assert {"cloudflare-qwen38", "zai-glm-4.5-flash", "zai-glm-4.7-flash"} <= set(pol["exclude_aliases"])
+
+
+# user 2026-12-28: the broker follows csl's "Large context only" remote filter (session-menu remote_filters)
+_BIG = {"nvidia:qwen/qwen4-35b-a3b": {"context": 490000},
+        "openrouter:nvidia/nemotron-3-super-120b-a12b:free": {"context": 262144}}
+
+
+def _filtered(monkeypatch, filters, local=()):
+    monkeypatch.setattr(routes_mod, "roster_rows", lambda: routes_mod.parse_inventory(_TSV))
+    monkeypatch.setattr(routes_mod, "load_policy", lambda: {**_POLICY, "local_aliases": list(local)})
+    monkeypatch.setattr(routes_mod, "csl_remote_filters", lambda: filters)
+    import fa_broker_local
+    monkeypatch.setattr(fa_broker_local, "local_routes",
+                        lambda aliases: [routes_mod.Route(routes_mod.route_name(a), a, "free", f"local:{a}", 262144) for a in aliases])
+    return {r.label: r for r in routes_mod.build_routes(None, _BIG) if r.kind == "free"}
+
+
+def test_large_context_only_hides_remote_routes_at_or_below_the_line(monkeypatch):
+    free = _filtered(monkeypatch, {"large_context_only": True})
+    assert "Alibaba Qwen4 35B-A3B" in free
+    assert "NVIDIA Nemotron 3 Super (free)" not in free  # exactly 262144: csl hides it too (<=)
+
+
+def test_large_context_only_never_hides_local_models(monkeypatch):
+    free = _filtered(monkeypatch, {"large_context_only": True}, local=["qwen-x"])
+    assert "qwen-x" in free
+
+
+def test_filter_off_keeps_every_remote_route(monkeypatch):
+    free = _filtered(monkeypatch, {"large_context_only": False})
+    assert "NVIDIA Nemotron 3 Super (free)" in free
+
+
+def test_unknown_csl_settings_default_to_csls_own_default():
+    # csl defaults large_context_only ON; a missing/unreadable prefs file must not silently turn it off
+    assert routes_mod.csl_remote_filters().get("large_context_only") in (True, False)

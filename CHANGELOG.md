@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed — the broker follows csl's "Large context only" filter
+
+The Desktop broker now reads csl's remote-screen setting. While "Large context only" is on (csl's default), it
+offers only remote models whose context window is above 256K, the same rule csl's remote list uses; local session
+models are never hidden by it. Turn the filter off in csl and restart the broker to see the smaller-context
+models. Nemotron 3 Ultra is left out: NVIDIA no longer serves it to this account.
+
 ## [0.105.32] — 2026-12-27 — A local model that cannot load says why
 
 ### Fixed — a local model that cannot load says why
