@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.35] — 2026-12-28 — Desktop discovers the broker's models; one-command profile setup
+
 ### Added — Desktop discovers the broker's models; one-command profile setup
 
 - The broker answers `GET /v1/models` (it was a 404), in the shape Desktop's model discovery reads:
