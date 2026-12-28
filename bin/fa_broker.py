@@ -110,6 +110,62 @@ def proc_start(pid: int) -> str:
     return re.sub(r"\s+", "_", out.strip())
 
 
+# --- local-proxy descriptor (0.105.34) -----------------------------------------------------------
+# A neutral contract, not a free-agents API: any loopback proxy may write
+# ${XDG_STATE_HOME:-~/.local/state}/llm-proxies/<port>.json so a cost tracker can tell which gateway
+# and key a session on that port really pays with. Never a key value, never a helper path.
+# proc_start = `LC_ALL=C ps -o lstart= -p <pid>`, whitespace runs replaced by "_" (proc_start() above).
+
+def proxy_descriptor_dir() -> Path:
+    env = os.environ.get("FA_PROXY_DESCRIPTOR_DIR")
+    if env:  # an explicit override that is set but invalid aborts, never falls through to the default
+        if not Path(env).is_dir():
+            raise ConfigError(f"FA_PROXY_DESCRIPTOR_DIR={env} is not a directory")
+        return Path(env)
+    return Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")) / "llm-proxies"
+
+
+def proxy_descriptor(port: int, pid: int, start: str, paid_base: str, helper_argv: list, free_models: list) -> dict:
+    profile = helper_argv[-1] if len(helper_argv) == 2 and re.fullmatch(r"[A-Za-z][\w-]*", str(helper_argv[-1])) else None
+    return {"schema": 1, "name": "free-agents broker", "port": int(port), "pid": int(pid), "proc_start": start,
+            "upstream": {"base_url": paid_base},
+            "credential": {"kind": "keyswitch", "profile": profile} if profile else {"kind": "unknown"},
+            "free_models": list(free_models)}
+
+
+def write_proxy_descriptor(desc: dict) -> Path:
+    d = proxy_descriptor_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{desc['port']}.json"
+    tmp = d / f".{desc['port']}.json.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(desc, indent=2) + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, f)  # atomic: a reader never sees half a file
+    return f
+
+
+def _publish_descriptor(state: Path, rec: Mapping) -> None:
+    """Write the descriptor for the RUNNING front (its pid/proc_start); a failure is a warning, never fatal:
+    the broker serves fine without it, only cost attribution degrades to "key unknown"."""
+    try:
+        rt = json.loads((state / "runtime.json").read_text(encoding="utf-8"))
+        free = [r["name"] for r in rt.get("routes", []) if r.get("kind") == "free"]
+        write_proxy_descriptor(proxy_descriptor(rec["port"], rec["pid"], rec["proc_start"],
+                                                rt.get("paid_base_url") or "", rt.get("helper") or [], free))
+    except (OSError, ValueError, KeyError, ConfigError) as exc:
+        print(f"fa-broker: warning: local-proxy descriptor not written ({exc.__class__.__name__})", file=sys.stderr)
+
+
+def remove_proxy_descriptor(port: int, pid: int) -> None:
+    """Only OUR file: a newer broker on the same port may already have replaced it."""
+    try:
+        f = proxy_descriptor_dir() / f"{int(port)}.json"
+        if json.loads(f.read_text()).get("pid") == int(pid):
+            f.unlink()
+    except (OSError, ValueError, ConfigError):
+        pass
+
+
 def pid_alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -634,6 +690,7 @@ def _front_back(state_file: Path, rec: dict):
         return "the broker was stopped while the front was starting"
     rec.update(pid=proc.pid, proc_start=proc_start(proc.pid), ready=True)
     write_state(state_file, rec)
+    _publish_descriptor(state_file.parent, rec)  # the front's pid changed: the descriptor must follow it
     return None
 
 
@@ -738,6 +795,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         if any(r.upstream.startswith("local:") for r in routes):  # set-but-invalid FA_BROKER_HOTSWAP / _LOCAL_LOAD_S exit 2
             local = {"hotswap": fa_broker_local.hotswap_path(), "load_s": fa_broker_local.load_bound_s()}
         _free_timeout_lines()  # validated here so a bad LA_STREAM_TIMEOUT / LA_REMOTE_API_TIMEOUT_MS exits 2, not a traceback
+        proxy_descriptor_dir()  # a set-but-invalid FA_PROXY_DESCRIPTOR_DIR exits 2 before anything starts
         state = ensure_state_dir()
         key_file, broker_key = load_or_create_key(state)
     except (RuntimeError, ValueError) as exc:  # ConfigError; LimitsError (a set-but-invalid FA_PROVIDER_LIMITS)
@@ -825,6 +883,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     assert front is not None
     record_["ready"] = True
     write_state(state_file, record_)
+    _publish_descriptor(state, record_)
     print(json.dumps({"status": "started", "pid": front.pid, "port": port, "internal_port": internal,
                       "strict_free": bool(args.strict_free)}))
     return 0
@@ -864,6 +923,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
             print(f"fa-broker: LiteLLM pid {lit['pid']} survived SIGKILL; state kept so `stop` can be retried", file=sys.stderr)
             return 1
         state_file.unlink()
+        remove_proxy_descriptor(state["port"], pid)
         print(json.dumps({"status": "stale", "pid": pid, "signalled": False}))
         return 0
     state["stopping"] = True  # `run` reads this before respawning a front that just died
@@ -884,6 +944,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
     if lit_end == "killed":  # report the worst of the two: a SIGTERM-deaf LiteLLM is news even when the front stopped cleanly
         status = "killed"
     state_file.unlink()
+    remove_proxy_descriptor(state["port"], pid)
     print(json.dumps({"status": status, "pid": pid, "signalled": True}))
     return 0
 

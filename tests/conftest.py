@@ -53,6 +53,9 @@ os.environ.setdefault("LA_URL_OPENER", "true")
 # Subprocesses inherit it. Tests that exercise the override itself use monkeypatch.setenv.
 import tempfile as _tempfile  # noqa: E402
 os.environ["FA_QUOTA_LEDGER_DIR"] = _tempfile.mkdtemp(prefix="fa-quota-test-")
+# 0.105.34: every broker start writes a local-proxy descriptor; never into the user's real
+# ~/.local/state/llm-proxies (cost-tracker would read a test broker as a live one)
+os.environ["FA_PROXY_DESCRIPTOR_DIR"] = _tempfile.mkdtemp(prefix="fa-proxy-desc-test-")
 
 # 0.54.0 Task 1 Step 0 — fence the machine-wide shared state BEFORE any new test exists.
 # The scrub above deleted every inherited LA_*, which makes rate limiting ON at its DEFAULT
