@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.37] — 2026-12-28 — A healthy model no longer makes a second proxy fail over
+
 ### Fixed — a healthy model no longer makes a second proxy fail over
 
 The per-model probe gate (one caller probes a model whose cooldown has just expired; the others
