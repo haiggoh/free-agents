@@ -172,15 +172,32 @@ NEGATION_RE = re.compile(r"\b(no|not|non|none|never|without|cannot|dont|cant|won
                          r"|instead|neither|nor|off|zero|ban|banned|deny|denied|veto(?:es|ed|ing)?|refrain(?:s|ed|ing)?|forbid(?:s|den|ding)?|forbade"
                          r"|aborts?|aborted|aborting|avoids?|avoided|avoiding|avoidance|stops?|stopped|stopping"
                          r"|cancels?|cancell?ed|cancell?ing|cancellation|revoke[sd]?|revoking|disabled?|disables|disabling"
-                         r"|skips?|skipped|skipping|quits?|quitting|ignor(?:e|es|ed|ing)|block(?:s|ed|ing)?"
-                         r"|free[- ](?:lanes?|models?|only|tier)|only[- ]free)\b"  # inflections, not stems: "quite" is no "quit"
+                         r"|skips?|skipped|skipping|quits?|quitting)\b"  # inflections, not stems: "quite" is no "quit"
                          r"|\?")  # review 2026-12-28: inflections count, and a question is never a request
+# a removal verb aimed at the paid subject ("ignore/block/remove/drop the sonnet agents"); bare "block" or
+# "ignore lint warnings" is no negation (QC 2026-12-28)
+NEG_OBJ_RE = re.compile(r"\b(?:ignor\w*|block\w*|remov\w*|drop\w*|delet\w*|replac\w*|kill\w*|reject\w*"
+                        r"|prohibit\w*|refus\w*|uninstall\w*|hold off|turn off|switch off)\s+(?:\w+\s+){0,2}?"
+                        r"(?:paid|sonnet|opus|haiku|fable|native|claude|agents?|subagents?)\b")
+FREE_ONLY_RE = re.compile(r"\b(?:stick|stuck|keep|kept|stay|stayed|only|just)\w*\s+(?:to\s+|with\s+|on\s+|use\s+)?"
+                          r"(?:the\s+)?free\b")
+
+
+def _negated(s: str) -> bool:
+    return bool(NEGATION_RE.search(s) or NEG_OBJ_RE.search(s) or FREE_ONLY_RE.search(s))
+
+
 # second pass 2026-12-28, user ruling "request verb needed": the SENTENCE holding the quote must ask
 REQUEST_RE = re.compile(r"\b(use|using|run|running|spawn|spawning|launch|launching|try|allow|enable"
                         r"|go ahead|go with|please|start|dispatch|delegate|employ|switch to|bring in|fire up)\b")
-# a sentence opening with a question word is a question, "?" or not
+# a question, "?" or not: opening with a question word, a wh-word before the quote, or an inverted
+# auxiliary ("can we", "did it") before it (QC 2026-12-28: "btw how do i use …", "— can we use …")
 QUESTION_START_RE = re.compile(r"(why|how|what|when|where|who|which|whose|did|does|do|is|are|was|were"
                                r"|can|could|would|should|will|shall|has|have|had|may|might)\b")
+QUESTION_IN_RE = re.compile(r"\b(?:why|how|what|when|where|who|which|whose)\b"
+                            r"|\b(?:did|does|do|is|are|was|were|can|could|would|should|will|shall|has|have|had|may|might)"
+                            r"\s+(?:i|you|we|it|they|he|she|this|that|there|anyone|someone)\b")
+_BOUNDARY = re.compile(r"[.!?](?=\s|$)")  # "foo.py" and "v0.5" are no sentence ends
 # what a LATER negated message must mention to revoke (wider than PAID_RE: "stop, no more sonnet")
 REVOKE_SUBJECT_RE = re.compile(r"\b(sonnet|opus|haiku|fable|paid|agents?|subagents?|sub-agents?|grant)\b")
 # Tags are removed by ONE linear scan (review 2026-12-28 QC: the regex strippers backtracked
@@ -211,11 +228,17 @@ def _norm(s: str, underscore: bool = True) -> str:
     return " ".join(s.lower().split())
 
 
-def _sentence(text: str, start: int, end: int) -> str:
-    """The sentence of `text` around [start, end): from the last . ! ? before it to the next one after."""
-    lo = max(text.rfind(c, 0, start) for c in ".!?") + 1
-    his = [i for i in (text.find(c, end) for c in ".!?") if i != -1]
-    return text[lo:min(his) if his else len(text)].strip(" ,;:'\"()-\x00")
+def _sentence(text: str, start: int, end: int) -> tuple[str, str]:
+    """(the sentence around [start, end), its part before start); a sentence ends at . ! ? + space/end."""
+    lo = max((m.end() for m in _BOUNDARY.finditer(text, 0, start)), default=0)
+    hi = next((m.start() for m in _BOUNDARY.finditer(text, end)), len(text))
+    return re.sub(r"^\W+", "", text[lo:hi]), text[lo:start]
+
+
+def _asks(text: str, start: int, end: int) -> bool:
+    """True when the sentence holding [start, end) is a request and not a question."""
+    s, before = _sentence(text, start, end)
+    return bool(REQUEST_RE.search(s)) and not QUESTION_START_RE.match(s) and not QUESTION_IN_RE.search(before)
 
 
 def transcripts_root() -> Path:
@@ -282,11 +305,13 @@ def _strip(text: str) -> str:
 
 
 def _ts(r: dict) -> float | None:
+    """A record's UTC time; missing, unparsable or naive (no zone: would read as local time) -> None."""
     from datetime import datetime
     try:
-        return datetime.fromisoformat(str(r["timestamp"]).replace("Z", "+00:00")).timestamp()
+        dt = datetime.fromisoformat(str(r["timestamp"]).replace("Z", "+00:00"))
     except (KeyError, ValueError, TypeError):
         return None
+    return None if dt.tzinfo is None else dt.timestamp()
 
 
 def user_texts(transcript: Path, after: float | None = None):
@@ -295,6 +320,8 @@ def user_texts(transcript: Path, after: float | None = None):
     (their option labels are model-authored), or isMeta records (skill bodies)."""
     with open(transcript, encoding="utf-8", errors="replace") as fh:
         for line in fh:
+            if not line.strip():
+                continue  # a blank line is no record (QC: a trailing newline refused every grant)
             try:
                 r = json.loads(line)
             except ValueError:
@@ -302,8 +329,14 @@ def user_texts(transcript: Path, after: float | None = None):
                 continue
             if not isinstance(r, dict):
                 continue
-            if after is not None and not ((_ts(r) or float("-inf")) > after):
-                continue  # typed before the last revoke (or undated): spent consent
+            if after is not None:
+                ts = _ts(r)
+                if ts is None:
+                    if r.get("type") in ("user", "queue-operation"):
+                        yield None  # undated after a revoke: cannot place it, so it fails closed after a match
+                    continue
+                if ts <= after:
+                    continue  # typed before the last revoke: spent consent
             if r.get("type") == "queue-operation":
                 # queued records also carry harness/peer text (<task-notification>,
                 # <cross-session-message>, <system-reminder>): strip it like a prompt's
@@ -329,12 +362,14 @@ def user_texts(transcript: Path, after: float | None = None):
 
 def check_quote(quote: str, transcript: Path, after: float | None = None) -> str | None:
     """None when the quote is proven to be the user's request for paid agents; else the refusal."""
-    q = _norm(quote or "", underscore=False)
+    q = _norm(quote or "", underscore=False).rstrip(" .!")
+    if _BOUNDARY.search(q):
+        return "quote spans more than one sentence — pass the one sentence that asks"
     if len(q) < MIN_QUOTE:
         return f"quote too short (< {MIN_QUOTE} chars) — pass the user's exact sentence"
     if not PAID_RE.search(q):
         return "quote does not ask for paid agents (sonnet/opus/haiku/fable/paid agents)"
-    if NEGATION_RE.search(_norm(quote or "")):
+    if _negated(_norm(quote or "")):
         return "quote contains a negation (no/not/never/without/avoid/stop/instead/…n't) — not a request"
     # word-anchored: "sonnet agents" must not match inside "non-sonnet agents"
     q_re = re.compile(r"(?<![\w-])" + re.escape(q) + r"(?![\w-])")
@@ -344,23 +379,23 @@ def check_quote(quote: str, transcript: Path, after: float | None = None) -> str
             if found:
                 return "the transcript has an unreadable line after the request — cannot rule out a revocation"
             continue
-        nt, mt = _norm(_strip(text)), _norm(_match_view(text), underscore=False)  # both views from the RAW text
+        # both views from the RAW text; a line break ends a sentence in the match view
+        nt, mt = _norm(_strip(text)), _norm(_match_view(text).replace("\n", " . "), underscore=False)
         if found:
             # review 2026-12-28: a LATER message that talks about paid agents with a negation
             # ("stop, no more sonnet agents") revokes the earlier request
-            if REVOKE_SUBJECT_RE.search(nt) and NEGATION_RE.search(nt):
+            if REVOKE_SUBJECT_RE.search(nt) and _negated(nt):
                 return "the user later revoked it (a later message negates paid agents) — not a request"
             continue
-        hit = q_re.search(mt)
-        if hit:
-            s = _sentence(mt, hit.start(), hit.end())
-            if not REQUEST_RE.search(s) or QUESTION_START_RE.match(s):
+        hits = list(q_re.finditer(mt))
+        if hits:
+            if not any(_asks(mt, h.start(), h.end()) for h in hits):  # QC: any occurrence may be the request
                 mention = True  # a bare mention or a question asks nothing; another message may
                 continue
             # a negated sentence must not donate a non-negated substring ("don't use sonnet
             # agents" must not prove "use sonnet agents") — check the containing message too,
             # but keep scanning: another typed message may state the request cleanly
-            if NEGATION_RE.search(nt):
+            if _negated(nt):
                 negated = True
                 continue
             found = True
@@ -379,8 +414,12 @@ def parse_plan_row(text: str) -> dict | None:
     m = PLAN_ROW_RE.search(text or "")
     if not m:
         return None
-    models = re.findall(r"model:\s*([a-z]+)", m.group("opts")) or None
-    calls = re.search(r"calls:\s*(\d+)", m.group("opts"))
+    opts = m.group("opts")
+    if not re.fullmatch(r"(?:[\s,;]*(?:model:\s*(?:sonnet|opus|haiku|fable)\b|calls:\s*[1-9]\d*\b))*[\s,;]*", opts):
+        raise ValueError(f"unparsable paid-subagents options {opts.strip()!r} — use model: <sonnet|opus|haiku|fable> "
+                         "and calls: <N >= 1>")  # QC 2026-12-28: an unread token silently widened to any model
+    models = re.findall(r"model:\s*([a-z]+)", opts) or None
+    calls = re.search(r"calls:\s*(\d+)", opts)
     return {"models": models, "calls": int(calls.group(1)) if calls else None,
             "source_session": m.group("sid"), "quote": m.group("q").strip()}
 
@@ -471,13 +510,14 @@ def main(argv=None) -> int:
         return 0
     if not (a.quote or a.plan):
         ap.error("one of --quote, --plan, --show, --revoke is required")
-    if int(a.idle_hours * 3600) < 1:
+    import math
+    if not math.isfinite(a.idle_hours) or int(a.idle_hours * 3600) < 1:
         ap.error("--idle-hours too small (idle_s must be >= 1)")
     try:
         if a.plan:
             try:
                 row = parse_plan_row(Path(a.plan).read_text(encoding="utf-8"))
-            except OSError as exc:
+            except (OSError, ValueError) as exc:  # ValueError: not UTF-8, or unparsable row options
                 ap.error(f"cannot read plan {a.plan}: {exc}")
             if row is None:
                 ap.error(f"{a.plan} has no `paid-subagents: allowed … source-session: … \"…\"` row")
@@ -508,7 +548,8 @@ def main(argv=None) -> int:
     if transcript is None:
         print(f"fa_paid_grant: refused — no transcript for session {src_sid}", file=sys.stderr)
         return 1
-    why = check_quote(quote, transcript, after=revoked_at(sid))
+    marks = [w for w in (revoked_at(sid), revoked_at(src_sid)) if w is not None]  # QC: the source session's revoke counts
+    why = check_quote(quote, transcript, after=max(marks) if marks else None)
     if why:
         print(f"fa_paid_grant: refused — {why}", file=sys.stderr)
         return 1

@@ -133,3 +133,85 @@ class Pass2Cli(unittest.TestCase):
         r = self.run_cli("--plan", p, "--model", "sonnet", "--calls-exact", "2")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.grant()["models"], {"sonnet": 2})
+
+
+class Pass2QC(unittest.TestCase):
+    """QC on the second pass (google-agy-hydrogen, 2026-12-28): each case reproduced before the fix."""
+    setUp, _restore, transcript = base.Provenance.setUp, base.Provenance._restore, base.Provenance.transcript
+
+    def granted(self, quote, *recs):
+        recs = [r if isinstance(r, dict) else user_str(r) for r in recs]
+        return pg.check_quote(quote, self.transcript(recs)) is None
+
+    def test_false_grants_refuse(self):
+        for q, m in (("check the log. sonnet agents", "Please check the log. Sonnet agents were mentioned there."),
+                     ("run sonnet agents", "Why did foo.py say to run sonnet agents"),
+                     ("use sonnet agents", "btw how do i use sonnet agents"),
+                     ("use sonnet agents", "Wait why did it use sonnet agents"),
+                     ("use sonnet agents", "— can we use sonnet agents"),
+                     ("please remove sonnet agents", "please remove sonnet agents from the config"),
+                     ("please drop the sonnet agents", "please drop the sonnet agents now"),
+                     ("sonnet agents run the review", "Should sonnet agents run the review")):  # opening aux, no pronoun
+            with self.subTest(m=m):
+                self.assertFalse(self.granted(q, m), m)
+
+    def test_false_refusals_grant(self):
+        for q, m in (("sonnet agents", "We talked about sonnet agents yesterday. Please use sonnet agents for the review."),
+                     ("please use sonnet agents for the review", "please use sonnet agents for the review of the auth block"),
+                     ("please use sonnet agents for the review", "please use sonnet agents for the review and ignore lint warnings"),
+                     ("sonnet agents for the review", "Please use foo.py with sonnet agents for the review"),
+                     ("please use sonnet agents for the review", "What changed\nplease use sonnet agents for the review"),
+                     ("you can use sonnet agents", "ok, you can use sonnet agents now")):
+            with self.subTest(m=m):
+                self.assertTrue(self.granted(q, m), m)
+
+    def test_a_trailing_blank_line_is_not_unreadable(self):
+        p = self.transcript([user_str("please use sonnet agents for the review")])
+        with open(p, "a") as fh:
+            fh.write("\n\n")
+        self.assertIsNone(pg.check_quote("please use sonnet agents for the review", p))
+
+    def test_an_undated_record_after_the_watermark_fails_closed(self):
+        p = self.transcript([{"type": "user", "timestamp": "2999-01-01T00:00:00Z",
+                              "message": {"role": "user", "content": "please use sonnet agents for the review"}},
+                             user_str("stop, no more sonnet agents")])
+        self.assertIsNotNone(pg.check_quote("please use sonnet agents for the review", p, after=1.0))
+
+    def test_a_naive_timestamp_is_undated(self):
+        self.assertIsNone(pg._ts({"timestamp": "2026-12-28T14:00:00"}))
+        self.assertIsNotNone(pg._ts({"timestamp": "2026-12-28T14:00:00Z"}))
+
+
+class Pass2QCCli(unittest.TestCase):
+    setUp, run_cli, grant = cli_base.Cli.setUp, cli_base.Cli.run_cli, cli_base.Cli.grant
+    write, plan = Pass2Cli.write, Pass2Cli.plan
+    Q = Pass2Cli.Q
+
+    def test_plan_revoke_in_the_source_session_counts(self):
+        p = self.plan(f'paid-subagents: allowed — source-session: src — "{self.Q}"')
+        self.assertEqual(self.run_cli("--revoke", sid="src").returncode, 0)
+        r = self.run_cli("--plan", p, sid="cur")
+        self.assertEqual(r.returncode, 1, r.stderr)
+
+    def test_bad_plan_options_refuse(self):
+        for opts in ("model: sonnet calls: 0", "calls: 0", "model: Sonnet", 'model: "sonnet"', "model: sonnet calls: -1"):
+            with self.subTest(opts=opts):
+                p = self.plan(f'paid-subagents: allowed {opts} — source-session: src — "{self.Q}"')
+                r = self.run_cli("--plan", p, "--model", "opus")
+                self.assertEqual(r.returncode, 2, (opts, r.stdout, r.stderr))
+                self.assertIsNone(self.grant())
+
+    def test_non_utf8_plan_is_a_usage_error(self):
+        p = self.proj.parent / "bad.md"
+        p.write_bytes(b"\xff\xfe paid-subagents")
+        r = self.run_cli("--plan", str(p))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_non_finite_idle_hours_is_a_usage_error(self):
+        self.write("cur", _rec(self.Q, "2020-01-01T00:00:00.000Z"))
+        for v in ("nan", "inf", "-inf"):
+            with self.subTest(v=v):
+                r = self.run_cli("--quote", self.Q, "--idle-hours", v)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
