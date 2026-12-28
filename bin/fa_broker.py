@@ -117,8 +117,8 @@ def proc_start(pid: int) -> str:
 # proc_start = `LC_ALL=C ps -o lstart= -p <pid>`, whitespace runs replaced by "_" (proc_start() above).
 
 def proxy_descriptor_dir() -> Path:
-    env = os.environ.get("FA_PROXY_DESCRIPTOR_DIR")
-    if env:  # an explicit override that is set but invalid aborts, never falls through to the default
+    env = _env_explicit("FA_PROXY_DESCRIPTOR_DIR")  # set-but-empty aborts too
+    if env is not None:  # an explicit override that is set but invalid aborts, never falls through to the default
         if not Path(env).is_dir():
             raise ConfigError(f"FA_PROXY_DESCRIPTOR_DIR={env} is not a directory")
         return Path(env)
@@ -152,7 +152,7 @@ def _publish_descriptor(state: Path, rec: Mapping) -> None:
         free = [r["name"] for r in rt.get("routes", []) if r.get("kind") == "free"]
         write_proxy_descriptor(proxy_descriptor(rec["port"], rec["pid"], rec["proc_start"],
                                                 rt.get("paid_base_url") or "", rt.get("helper") or [], free))
-    except (OSError, ValueError, KeyError, ConfigError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ConfigError) as exc:  # incl. non-object JSON
         print(f"fa-broker: warning: local-proxy descriptor not written ({exc.__class__.__name__})", file=sys.stderr)
 
 
@@ -160,7 +160,8 @@ def remove_proxy_descriptor(port: int, pid: int) -> None:
     """Only OUR file: a newer broker on the same port may already have replaced it."""
     try:
         f = proxy_descriptor_dir() / f"{int(port)}.json"
-        if json.loads(f.read_text()).get("pid") == int(pid):
+        d = json.loads(f.read_text())
+        if isinstance(d, dict) and d.get("pid") == int(pid):
             f.unlink()
     except (OSError, ValueError, ConfigError):
         pass
@@ -745,6 +746,11 @@ def cmd_start(args: argparse.Namespace) -> int:
     except ValueError:
         print(f"fa-broker: FA_BROKER_READY_S must be a positive number of seconds, got {os.environ['FA_BROKER_READY_S']!r}", file=sys.stderr)
         return 2
+    try:  # before the reuse-LiteLLM early return below: that path writes a descriptor too (M1 QC finding 2)
+        proxy_descriptor_dir()
+    except ConfigError as exc:
+        print(f"fa-broker: {exc}", file=sys.stderr)
+        return 2
     existing = state_dir() / "state.json"
     if existing.exists():  # M-B finding 1: a second start used to overwrite this and orphan the first proxy
         try:
@@ -795,7 +801,6 @@ def cmd_start(args: argparse.Namespace) -> int:
         if any(r.upstream.startswith("local:") for r in routes):  # set-but-invalid FA_BROKER_HOTSWAP / _LOCAL_LOAD_S exit 2
             local = {"hotswap": fa_broker_local.hotswap_path(), "load_s": fa_broker_local.load_bound_s()}
         _free_timeout_lines()  # validated here so a bad LA_STREAM_TIMEOUT / LA_REMOTE_API_TIMEOUT_MS exits 2, not a traceback
-        proxy_descriptor_dir()  # a set-but-invalid FA_PROXY_DESCRIPTOR_DIR exits 2 before anything starts
         state = ensure_state_dir()
         key_file, broker_key = load_or_create_key(state)
     except (RuntimeError, ValueError) as exc:  # ConfigError; LimitsError (a set-but-invalid FA_PROVIDER_LIMITS)

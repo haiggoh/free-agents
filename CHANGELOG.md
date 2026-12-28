@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Added — the broker publishes a local-proxy descriptor
+
+A cost tracker looking at a session whose `ANTHROPIC_BASE_URL` is `http://127.0.0.1:4135` could not
+tell which gateway or key that session really pays with, so it showed "key unknown". The broker now
+writes `${XDG_STATE_HOME:-~/.local/state}/llm-proxies/<port>.json`, a neutral contract any loopback
+proxy may publish:
+
+- `upstream.base_url` — the paid gateway the passthrough forwards to;
+- `credential` — `{"kind": "keyswitch", "profile": "desktop"}` when the key comes from a profile, else
+  `{"kind": "unknown"}`; never a key value, never the helper's path;
+- `free_models` — the route names served for free;
+- `pid` + `proc_start` — so a reader can ignore a file left behind by a dead broker.
+
+It is written at `start` and again whenever the front respawns (its pid changes), and `stop` removes
+it only while it is still this broker's own file. A set-but-invalid or empty `FA_PROXY_DESCRIPTOR_DIR`
+makes `start` exit 2 on every start path; a write failure only warns, since the broker serves fine
+without it. Takes effect once the broker is restarted.
+
 ## [0.105.33] — 2026-12-28 — Broker follows csl's Large context only filter
 
 ### Changed — the broker follows csl's "Large context only" filter
