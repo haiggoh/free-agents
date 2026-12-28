@@ -180,6 +180,27 @@ def load_roster_routes(rows: list[dict], policy: Mapping[str, Any], limits: Mapp
     return load_routes({"order": order}, limits)  # load_routes reads the window from limits
 
 
+def csl_remote_filters() -> dict:
+    """csl's remote-screen filters (session-menu prefs), read-only. Unreadable -> csl's own default (large context ON)."""
+    try:
+        sys.path.insert(0, str(_BIN))
+        import session_menu_state  # noqa: E402
+
+        filters = session_menu_state.load().remote_filters
+        return dict(filters) if isinstance(filters, Mapping) else {"large_context_only": True}
+    except Exception:  # a broken prefs file must not widen the list silently, nor stop the broker
+        return {"large_context_only": True}
+
+
+def _large_context_line() -> int:
+    """csl's 'Large context only' line (provider-limits.json large_context_threshold; the picker uses the same 262144)."""
+    try:
+        value = json.loads((_BIN.parent / "config" / "provider-limits.json").read_text(encoding="utf-8")).get("large_context_threshold")
+        return int(value) if isinstance(value, int) and value > 0 else 262144
+    except (OSError, ValueError):
+        return 262144
+
+
 def build_routes(catalog: Optional[Mapping[str, Any]], limits: Mapping[str, Any]) -> list[Route]:
     """The ONE route source for the broker and its Desktop entry: an explicit catalog, else the session roster."""
     if catalog is not None:
@@ -190,6 +211,10 @@ def build_routes(catalog: Optional[Mapping[str, Any]], limits: Mapping[str, Any]
 
     # local routes go LAST: the front's aux route is the first free one, and must never trigger a model load
     routes = load_roster_routes(roster_rows(), policy, limits)
+    if csl_remote_filters().get("large_context_only"):
+        # the same rule as csl's remote screen: a known window at or below the line is hidden (locals are not remote)
+        line = _large_context_line()
+        routes = [r for r in routes if r.kind != "free" or r.window is None or r.window > line]
     names = {r.name: r.upstream for r in routes}
     for r in local_routes(policy.get("local_aliases", [])):
         if r.name in names:
