@@ -427,6 +427,22 @@ def delta_entries(tail) -> list:
     return sorted(out, key=lambda e: e[0])
 
 
+_XMSG_BODY = re.compile(r"<cross-session-message\b[^>]*>(.*?)</cross-session-message>", re.S)
+
+
+def _same_message(prompt: str, text: str) -> bool:
+    """True when transcript entry `text` IS the arriving `prompt`: the prompt is inside the entry, or the
+    entry is exactly the peer body the prompt wraps. Never a bare substring the other way round
+    (review 2026-12-28 P2-9: a tail entry "ok" swallowed every prompt containing "ok")."""
+    p, t = prompt.strip(), (text or "").strip()
+    if not t:
+        return False
+    if p in t:
+        return True
+    body = _XMSG_BODY.search(p)
+    return bool(body) and body.group(1).strip() == t
+
+
 def revival_delta(transcript_path, src_sid: str, after_line: int, prompt: str = "") -> str:
     """0.105.x: the records a SHORT revival brought to the walled source — every entry after
     its latest wall line, plus the prompt arriving now (it may not be written yet). "" when
@@ -440,7 +456,7 @@ def revival_delta(transcript_path, src_sid: str, after_line: int, prompt: str = 
             tail = [r for r in records if isinstance(r[0], int) and r[0] > (after_line or 0)]
             entries = delta_entries(tail)
         if isinstance(prompt, str) and prompt.strip() and \
-                not any(prompt.strip() in t or t.strip() in prompt for _l, _r, t in entries):
+                not any(_same_message(prompt, t) for _l, _r, t in entries):
             entries.append(("now", "arriving", prompt))
         if not entries:
             return ""

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **A short line in a takeover's revival delta no longer swallows the message arriving now.** The
+  delta dropped the arriving prompt whenever ANY transcript entry was a substring of it, so a tail
+  reply like "ok" hid every prompt containing "ok" from the successor. It now dedupes only the same
+  message: the prompt inside an entry, or a peer entry equal to the body the prompt wraps.
+
 ## [0.105.42] — 2026-12-28 — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running
 
 ### Added — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running
