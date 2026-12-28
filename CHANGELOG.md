@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.41] — 2026-12-28 — The paid-agent check needs an actual request, and a revoke sticks
+
 ### Fixed — the paid-agent permission check needs an actual request, and a revoke sticks
 
 A second review of the check that lets a session use paid subagents found more ways it could grant
