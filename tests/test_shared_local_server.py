@@ -150,7 +150,11 @@ PROXY_VARS = ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_pro
 
 
 def test_a_proxy_env_never_carries_the_probe(tmp_path, server, monkeypatch):
-    # QC 2026-12-28: urlopen honoured HTTP_PROXY, so the loopback probe went to the proxy and failed
+    # QC 2026-12-28: urlopen honoured HTTP_PROXY, so the loopback probe went to the proxy and failed.
+    # urlopen caches its opener (and the proxy env it read) per process: without this reset the test
+    # passed whenever an earlier test had probed first — green in the gate, broken for a real caller.
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "_opener", None)
     for v in PROXY_VARS:
         monkeypatch.setenv(v, f"http://127.0.0.1:{_dead_port()}")
     monkeypatch.delenv("no_proxy", raising=False)

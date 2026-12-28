@@ -285,3 +285,41 @@ def test_watchdog_off_switch_and_invalid_value(tmp_path):
     env2["FA_SWAP_WATCHDOG"] = "maybe"
     r = _run(tmp_path / "b", w2, tr2, env2)
     assert r.returncode == 2 and "FA_SWAP_WATCHDOG" in r.stderr
+
+
+SLOW_STUB = STUB.replace('''with open(os.environ["STUB_TRANSCRIPT"], "a") as fh:''', '''import subprocess, time
+time.sleep(float(os.environ.get("STUB_SLEEP", "0")))  # a slow lane: delivery lands late
+reply = os.environ.get("STUB_REPLY_AFTER")
+if reply:  # the woken session answers a little after the message lands
+    subprocess.Popen([sys.executable, "-c", "import json,sys,time; time.sleep(float(sys.argv[1]));"
+                      "open(sys.argv[2],'a').write(json.dumps(json.loads(sys.argv[3]))+'\\\\n')",
+                      reply, os.environ["STUB_TRANSCRIPT"], os.environ["STUB_REPLY_JSON"]])
+with open(os.environ["STUB_TRANSCRIPT"], "a") as fh:''')
+
+
+def test_watchdog_counts_from_a_late_continue_not_from_the_wall(tmp_path):
+    """Review 2026-12-28 P2-4: t0 was taken at the wall, so a continue delivered after the watchdog
+    window made the watchdog check at once and launch a takeover while the woken session was about to
+    answer: two drivers on one task. After a delivered continue the window starts at the delivery."""
+    tr, wall_id, env = _setup(tmp_path)
+    (tmp_path / "launcher").write_text(SLOW_STUB)
+    _watch(tmp_path, tr, wall_id, env)
+    env.update({"FA_AUTO_CONTINUE": "1", "FA_SWAP_WATCHDOG_S": "2", "STUB_SLEEP": "3",
+                "STUB_REPLY_AFTER": "1", "STUB_REPLY_JSON": json.dumps(REPLY)})
+    r = _run(tmp_path, wall_id, tr, env)
+    assert r.returncode == 0, r.stderr
+    assert _lines(tmp_path / "lanes.log") == ["lane-a"]
+    assert not (tmp_path / "replay.log").exists(), "a takeover fired on top of a delivered continue"
+    log = (tmp_path / "takeovers" / "auto-continue" / "auto-continue.log").read_text()
+    assert "the session recovered" in log, log
+
+
+def test_watchdog_still_fires_after_a_late_continue_that_got_no_reply(tmp_path):
+    """Control: the continue landed, but the session never answered within the window -> takeover."""
+    tr, wall_id, env = _setup(tmp_path)
+    (tmp_path / "launcher").write_text(SLOW_STUB)
+    kept = _watch(tmp_path, tr, wall_id, env)
+    env.update({"FA_AUTO_CONTINUE": "1", "FA_SWAP_WATCHDOG_S": "1", "STUB_SLEEP": "2"})
+    r = _run(tmp_path, wall_id, tr, env)
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "replay.log").read_text().split() == [str(kept)]

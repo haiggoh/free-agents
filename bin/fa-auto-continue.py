@@ -202,40 +202,44 @@ def run(sid: str, wall_id: str, transcript: str) -> int:
         _log(root, f"{wall_id}: verdict {verdict.get('verdict')!r} is not 'swapped' — nothing sent")
         return 0
     key = str(verdict.get("key") or "?")
-    rc = _continue(st, root, sid, wall_id, transcript, key) if st["continue"] else 0
+    rc, sent_at = _continue(st, root, sid, wall_id, transcript, key) if st["continue"] else (0, None)
     if st["watchdog"]:
-        rc = max(rc, _watchdog(st, root, sid, wall_id, transcript, key, t0))
+        # review 2026-12-28 P2-4: a delivered continue is a fresh attempt — the session gets the full
+        # window from the moment it was woken, else a late delivery meant an instant takeover on top
+        rc = max(rc, _watchdog(st, root, sid, wall_id, transcript, key, t0 if sent_at is None else sent_at))
     return rc
 
 
-def _continue(st: dict, root: Path, sid: str, wall_id: str, transcript: str, key: str) -> int:
+def _continue(st: dict, root: Path, sid: str, wall_id: str, transcript: str, key: str) -> tuple[int, float | None]:
+    """(exit code, monotonic time the continue was delivered, or None when none was)."""
     # Loop guard (2026-12-24): a continue that reached a process still holding the OLD key walls
     # again under a new wall id but the same verdict key — one attempt per session per new key.
     if not _claim(root, f"key-{sid}-{key}"):
         _log(root, f"{wall_id}: a continue for key {key} was already sent to session {sid[:8]} — nothing sent")
-        return 0
+        return 0, None
     for lane in st["lanes"]:
         if _answered(transcript):
             _log(root, f"{wall_id}: the session answered after its wall — nothing sent")
-            return 0
+            return 0, None
         to = _address(sid)
         if to is None:
             _log(root, f"{wall_id}: session {sid[:8]} is not alive — nothing sent")
-            return 0
+            return 0, None
         if _send_once(st, lane, to, key, transcript):
             _log(root, f"{wall_id}: SENT continue via {lane}")
-            return 0
+            return 0, time.monotonic()
         _log(root, f"{wall_id}: lane {lane} did not deliver")
     _log(root, f"{wall_id}: MISSED — no lane delivered the continue message")
     import fa_notify
     fa_notify.notify("free-agents: auto-continue missed",
                      f"Key switched, but no free lane could wake session {sid[:8]} — send it any "
                      f"message to continue.", caller="fa-auto-continue")
-    return 1
+    return 1, None
 
 
 def _watchdog(st: dict, root: Path, sid: str, wall_id: str, transcript: str, key: str, t0: float) -> int:
-    """User 2026-12-24 "Build the watchdog": no real reply within FA_SWAP_WATCHDOG_S of the wall =
+    """User 2026-12-24 "Build the watchdog": no real reply within FA_SWAP_WATCHDOG_S of the wall (or of a
+    delivered continue, whichever is later) =
     the swap did not reach the running process (measured: it can keep the old key for hours) ->
     the takeover an unswapped wall would have got, through budget-wall-capture's own path."""
     left = st["watchdog_s"] - (time.monotonic() - t0)

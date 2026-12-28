@@ -37,6 +37,30 @@
 - Local broker requests no longer go through an environment proxy (`http_proxy` and friends): a
   request to a local model stays on this machine.
 
+## [0.105.43] — 2026-12-28 — Watchdog window, revival-delta dedupe, proxy-free local probe
+
+### Fixed — the swapped-wall watchdog no longer starts a takeover right after a continue landed
+
+When a budget wall was healed by a key switch, the watchdog counted its window from the wall itself.
+If the continue message reached the session late (the 75 s wait plus a slow free lane can outlast the
+window), the watchdog checked at once, saw no answer yet, and launched a takeover while the woken
+session was about to answer: two sessions driving the same task. After a delivered continue the
+window now starts at the delivery; with no continue sent it still counts from the wall.
+
+### Fixed — a short line in a takeover's revival delta no longer hides the arriving message
+
+- **A short line in a takeover's revival delta no longer swallows the message arriving now.** The
+  delta dropped the arriving prompt whenever ANY transcript entry was a substring of it, so a tail
+  reply like "ok" hid every prompt containing "ok" from the successor. It now dedupes only the same
+  message: the prompt inside an entry, or a peer entry equal to the body the prompt wraps.
+
+### Fixed — the live local server is found even with a proxy set in the environment
+
+The check that finds the already-running local server (0.105.42) went through `http_proxy` /
+`HTTP_PROXY` when one was set, failed there, and the dispatch quietly fell back to starting its own
+copy. It now never uses a proxy. Its test had been passing only because an earlier test in the same
+run had already built Python's cached URL opener; it now resets that cache and fails on the old code.
+
 ## [0.105.42] — 2026-12-28 — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running
 
 ### Added — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running

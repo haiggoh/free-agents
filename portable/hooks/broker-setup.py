@@ -24,10 +24,10 @@ def main(argv) -> int:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
         import fa_broker_auto
         notice = fa_broker_auto.check()
-    except Exception:  # a session start must never fail on this
+        if notice:
+            print(json.dumps({"systemMessage": notice}))
+    except Exception:  # a session start must never fail on this (a closed stdout included)
         return 0
-    if notice:
-        print(json.dumps({"systemMessage": notice}))
     return 0
 
 
