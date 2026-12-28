@@ -13,6 +13,48 @@ entry straight through. Also, the sliding-window limiter's probe claimer now inc
 id, as the token-bucket limiter's already did: two processes can hold limiters at the same memory
 address, and a bare address let both believe they held the probe.
 
+## [0.105.36] — 2026-12-28 — A paid session through the broker no longer reads as free
+
+### Fixed — a paid session through the broker no longer reads as a free lane
+
+The broker forwards paid models to the paid gateway, yet every free-agents check that asks "does
+this session cost anything?" treated any loopback `ANTHROPIC_BASE_URL` as free. In a broker
+session on a paid model that meant: the session-start notice said "this session already runs on
+FREE inference", the paid-Agent guard and the plan-route guard were skipped, `local_only_policy`
+read the broker port as a *local model* session, and the eligibility probe refused it as a free
+lane.
+
+All five now ask the new `bin/fa_local_proxy.py` first. It reads the descriptor the broker
+publishes (0.105.34) and counts the session as paid only while the broker process that wrote it is
+still running with the same start time (not a zombie) and its upstream is an http(s) gateway that
+is not itself this machine (`127.0.0.0/8`, `::1`, `::ffff:127.x`, `localhost.` all count as this
+machine). No descriptor: every check behaves exactly as before. A missing or failing reader falls
+back to the old rule instead of crashing a hook. Checks that mean "the endpoint is on this
+machine" — never kill the proxy you run on, the transport's loopback test, the lane mark — are
+unchanged, since the broker really is local. `fa_local_proxy.py <base_url>` prints the live
+descriptor (`--help`).
+
+## [0.105.35] — 2026-12-28 — Desktop discovers the broker's models; one-command profile setup
+
+### Added — Desktop discovers the broker's models; one-command profile setup
+
+- The broker answers `GET /v1/models` (it was a 404), in the shape Desktop's model discovery reads:
+  labels, paid tiers, context windows. Free routes are never offered as a 1M variant. The same
+  broker key and loopback checks as `/v1/messages` apply.
+- The broker entry no longer carries a static model list, so Desktop discovers the list from the
+  broker at launch. A route change no longer needs a new entry. `render-entry --with-model-list`
+  keeps the old list as a rollback path.
+- Paid models in that list are exactly the ones your Default profile lists, with Default's own
+  labels, tiers and 1M flags (recorded read-only when the broker starts). None is invented.
+- Upgrading: an entry rendered by an earlier version keeps its static list and works as before.
+  Run `fa-broker install-profile` (Desktop closed) to switch to discovery. On a Desktop build
+  without gateway model discovery, render with `--with-model-list` instead.
+- New `fa-broker install-profile [--dry-run]`: writes the broker as its OWN Desktop profile,
+  "Free routes (broker)". It writes only that profile's file plus one `_meta.json` row, backed
+  up first. Default and the applied profile are never touched, so picking Default always gives
+  the unaltered paid setup. It refuses while Desktop runs, prints no key, and a second run
+  changes nothing.
+
 ## [0.105.34] — 2026-12-28 — Broker publishes a local-proxy descriptor
 
 ### Added — the broker publishes a local-proxy descriptor
