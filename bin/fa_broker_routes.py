@@ -48,8 +48,11 @@ def models_payload(routes: list[Route], paid_models: Optional[list] = None) -> d
     Paid rows come ONLY from Default's own picker rows (`paid_models`, recorded at start): a paid route Default
     does not list is not offered, and no capability (1M, tier) is ever invented for one."""
     paid = {m["name"]: m for m in paid_models or [] if isinstance(m, dict) and isinstance(m.get("name"), str)}
+    # Desktop makes the FIRST row the default model: paid rows lead, in Default's order; free rows keep runtime order
+    rank = {name: i for i, name in enumerate(paid)}
+    ordered = sorted(offered_routes(routes), key=lambda r: (0, rank.get(r.name, len(rank))) if r.kind == "paid" else (1, 0))
     data = []
-    for r in offered_routes(routes):
+    for r in ordered:
         row: dict[str, Any] = {"type": "model", "id": r.name, "created_at": "1970-01-01T00:00:00Z"}
         if r.kind == "paid":
             src = paid.get(r.name)
