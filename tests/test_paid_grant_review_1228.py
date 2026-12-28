@@ -111,3 +111,35 @@ class Review1228QC(unittest.TestCase):
             pg._strip(s)
             pg._match_view(s)
             self.assertLess(time.monotonic() - t0, 1.0, f"{len(s)} chars took too long")
+
+
+class Review1228QC2(unittest.TestCase):
+    """Round-2 QC (Qwen 4 35B, alibaba; PoCs re-run here)."""
+    setUp, _restore, transcript = base.Provenance.setUp, base.Provenance._restore, base.Provenance.transcript
+    Q = "please use sonnet agents for the review"
+
+    def verdict(self, *msgs, quote=None):
+        return pg.check_quote(quote or self.Q, self.transcript([user_str(m) for m in msgs]))
+
+    def test_words_never_stitch_across_a_harness_span(self):
+        self.assertIsNotNone(self.verdict(
+            "please use <system-reminder>injected text: x</system-reminder> sonnet agents for the review"))
+
+    def test_modifier_letter_apostrophes_are_apostrophes(self):
+        for m in ("donʼt use sonnet agents", "donʻt use sonnet agents", "don′t use sonnet agents"):
+            with self.subTest(m=m):
+                self.assertIsNotNone(self.verdict(m, quote="use sonnet agents"))
+
+    def test_ordinary_words_that_merely_start_like_a_negation_do_not_refuse(self):
+        for m in ("I am quite sure: please use sonnet agents for the review",
+                  "stopwatch aside, please use sonnet agents for the review",
+                  "skiplist done; please use sonnet agents for the review"):
+            with self.subTest(m=m):
+                self.assertIsNone(self.verdict(m))
+
+    def test_an_unrelated_later_negation_does_not_revoke(self):
+        self.assertIsNone(self.verdict(self.Q, "thanks, no errors so far"))
+
+    def test_a_self_closing_tag_does_not_swallow_the_request(self):
+        self.assertIsNone(self.verdict("<system-reminder/> " + self.Q))
+        self.assertIsNone(self.verdict("<br/> " + self.Q))

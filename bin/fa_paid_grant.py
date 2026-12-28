@@ -140,8 +140,10 @@ PAID_RE = re.compile(r"\b(paid (sub)?agents?|native agents?|claude subagents?"
 # \w+n't covers every contraction (don't, shouldn't, won't …); "non" catches "non-paid agents"
 NEGATION_RE = re.compile(r"\b(no|not|non|none|never|without|cannot|dont|cant|wont|\w+n't"
                          r"|didnt|doesnt|isnt|arent|wasnt|werent|shouldnt|wouldnt|couldnt|havent|hasnt"
-                         r"|instead|neither|nor|off|zero|ban|banned|deny|denied|veto\w*|refrain\w*|forbid\w*"
-                         r"|abort\w*|avoid\w*|stop\w*|cancel\w*|revok\w*|disabl\w*|skip\w*|quit\w*)\b"
+                         r"|instead|neither|nor|off|zero|ban|banned|deny|denied|veto(?:es|ed|ing)?|refrain(?:s|ed|ing)?|forbid(?:s|den|ding)?|forbade"
+                         r"|aborts?|aborted|aborting|avoids?|avoided|avoiding|avoidance|stops?|stopped|stopping"
+                         r"|cancels?|cancell?ed|cancell?ing|cancellation|revoke[sd]?|revoking|disabled?|disables|disabling"
+                         r"|skips?|skipped|skipping|quits?|quitting)\b"  # inflections, not stems: "quite" is no "quit"
                          r"|\?")  # review 2026-12-28: inflections count, and a question is never a request
 # what a LATER negated message must mention to revoke (wider than PAID_RE: "stop, no more sonnet")
 REVOKE_SUBJECT_RE = re.compile(r"\b(sonnet|opus|haiku|fable|paid|agents?|subagents?|sub-agents?|grant)\b")
@@ -166,7 +168,7 @@ PLAN_ROW_RE = re.compile(
 def _norm(s: str) -> str:
     import unicodedata
     s = unicodedata.normalize("NFKC", s).translate(_ZERO_WIDTH)  # fullwidth "？" -> "?", no hidden chars
-    s = s.translate(str.maketrans({"’": "'", "‘": "'", "`": "'", "´": "'", "“": '"', "”": '"', "_": " "}))
+    s = s.translate(str.maketrans({"’": "'", "‘": "'", "`": "'", "´": "'", "ʼ": "'", "ʻ": "'", "′": "'", "“": '"', "”": '"', "_": " "}))
     return " ".join(s.lower().split())
 
 
@@ -234,8 +236,8 @@ def _strip(text: str) -> str:
 
 
 def user_texts(transcript: Path):
-    """Yield the USER's own typed text: prompt records (minus hook-injected <tag> spans) and
-    mid-turn queued messages. Never assistant text, tool output, AskUserQuestion answers
+    """Yield the USER's own typed text, RAW (check_quote builds its two tag-stripped views from it,
+    so a removed span always leaves a separator): prompt records and mid-turn queued messages. Never assistant text, tool output, AskUserQuestion answers
     (their option labels are model-authored), or isMeta records (skill bodies)."""
     with open(transcript, encoding="utf-8", errors="replace") as fh:
         for line in fh:
@@ -249,7 +251,7 @@ def user_texts(transcript: Path):
                 # queued records also carry harness/peer text (<task-notification>,
                 # <cross-session-message>, <system-reminder>): strip it like a prompt's
                 if isinstance(r.get("content"), str):
-                    yield _strip(r["content"])
+                    yield r["content"]
                 continue
             msg = r.get("message")
             # isCompactSummary: the harness's model-written recap of the session (it re-quotes the
@@ -259,11 +261,11 @@ def user_texts(transcript: Path):
                 continue
             content = msg.get("content") if isinstance(msg, dict) else None
             if isinstance(content, str):
-                yield _strip(content)
+                yield content
             elif isinstance(content, list):
                 # ONE text per message: a negation in another block of the same message counts
                 # (joined BEFORE stripping, so an injection split across blocks is still removed)
-                yield _strip("\n".join(b["text"] for b in content
+                yield ("\n".join(b["text"] for b in content
                                         if isinstance(b, dict) and b.get("type") == "text"
                                         and isinstance(b.get("text"), str)))
 
@@ -281,7 +283,7 @@ def check_quote(quote: str, transcript: Path) -> str | None:
     q_re = re.compile(r"(?<![\w-])" + re.escape(q) + r"(?![\w-])")
     negated = found = False
     for text in user_texts(transcript):
-        nt, mt = _norm(text), _norm(_match_view(text))   # negation view, match view
+        nt, mt = _norm(_strip(text)), _norm(_match_view(text))   # both views from the RAW text
         if found:
             # review 2026-12-28: a LATER message that talks about paid agents with a negation
             # ("stop, no more sonnet agents") revokes the earlier request
