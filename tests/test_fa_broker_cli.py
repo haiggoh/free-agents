@@ -218,13 +218,23 @@ def test_no_hardcoded_checkout_or_cache_version_literals():
 def test_render_entry_subcommand(tmp_path):
     env = base_env(tmp_path)
     out = tmp_path / "entry.json"
-    proc = run_cli(["render-entry", "--out", str(out), "--base-url", "http://127.0.0.1:4170", "--cred-kind", "static"], env)
+    proc = run_cli(["render-entry", "--out", str(out), "--base-url", "http://127.0.0.1:4170", "--cred-kind", "static", "--with-model-list"], env)
     assert proc.returncode == 0, proc.stderr
     entry = json.loads(out.read_text())
     assert entry["inferenceGatewayBaseUrl"] == "http://127.0.0.1:4170"
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     names = [m["name"] for m in entry["inferenceModels"]]
     assert _route_name("glm-5-3-flash") in names and "claude-opus-5-5" in names
+
+
+def test_render_entry_default_lets_desktop_discover_the_models(tmp_path):
+    env = base_env(tmp_path)
+    out = tmp_path / "entry.json"
+    proc = run_cli(["render-entry", "--out", str(out), "--base-url", "http://127.0.0.1:4170", "--cred-kind", "static"], env)
+    assert proc.returncode == 0, proc.stderr
+    entry = json.loads(out.read_text())
+    assert "inferenceModels" not in entry, "a static list replaces Desktop's discovery from GET /v1/models"
+    assert entry["inferenceGatewayBaseUrl"] == "http://127.0.0.1:4170"
 
 
 def alive(pid: int) -> bool:
@@ -700,6 +710,19 @@ def test_a_port_taken_while_local_routes_are_prepared_is_caught_before_the_spawn
         subprocess.run(["pkill", "-f", str(holder)], capture_output=True)  # only the holder this test started
     assert proc.returncode == 1 and "already in use" in proc.stderr, proc.stderr
     assert not (tmp_path / "litellm.argv").exists(), "a proxy was spawned onto a port taken during preparation"
+
+
+def test_start_records_defaults_paid_picker_rows_for_discovery(tmp_path):
+    env = base_env(tmp_path)  # FA_BROKER_DEFAULT_ENTRY = the fixture, which lists sonnet, haiku and opus
+    proc = run_cli(["start", "--port", "0"], env)
+    assert proc.returncode == 0, proc.stderr
+    try:
+        rt = json.loads((tmp_path / "state" / "runtime.json").read_text())
+        fixture = json.loads((REPO / "tests" / "fixtures" / "default_entry.sample.json").read_text())
+        assert [m["name"] for m in rt["paid_models"]] == ["claude-sonnet", "claude-haiku", "claude-opus-5-5"]
+        assert rt["paid_models"] == fixture["inferenceModels"], "copied verbatim: flags, tiers and labels are Default's own"
+    finally:
+        run_cli(["stop"], env)
 
 
 def test_runtime_carries_the_paid_lane_settings_and_never_a_key(tmp_path):

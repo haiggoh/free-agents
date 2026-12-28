@@ -4,7 +4,16 @@
 
 Subcommands: start [--port N] [--strict-free] [--default FILE], stop, status,
 render-entry --out FILE [--base-url URL] [--default FILE], run (same flags as start),
-install-agent [--dry-run], uninstall-agent [--dry-run], agent-status.
+install-agent [--dry-run], uninstall-agent [--dry-run], agent-status,
+install-profile [--dry-run].
+
+install-profile writes the broker as its OWN Desktop profile, "Free routes (broker)": the entry's
+own <id>.json plus, when new, one row in _meta.json. Default and appliedId are never touched, so
+switching back to Default always restores the unaltered paid setup. It refuses while Desktop runs
+(FA_BROKER_DESKTOP_PROCESS: the executable path suffix to look for, default
+Claude.app/Contents/MacOS/Claude), backs every changed
+file up as <file>.bak-<UTC>, and prints no credential. The entry has no model list: Desktop
+discovers the models from the broker's GET /v1/models at launch, so it is written once.
 
 run is start in the foreground: it starts the broker (or adopts one that is already running),
 then stays up while the broker lives. It exits 1 when the broker dies on its own, 0 after
@@ -81,7 +90,7 @@ from fa_broker_binding import Binder  # noqa: E402
 import fa_broker_paid as fbp  # noqa: E402
 import fa_tls  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
-from fa_broker_routes import Route, build_routes, provider_limits, route_name  # noqa: E402
+from fa_broker_routes import DEFAULT_PAID_NAMES, Route, build_routes, provider_limits, route_name  # noqa: E402
 import fa_broker_local  # noqa: E402
 from fa_broker_security import check_inbound  # noqa: E402
 
@@ -566,6 +575,17 @@ def load_default_entry(flag):
     return path, entry
 
 
+def paid_picker_rows(entry) -> list:
+    """Default's inferenceModels rows for the broker's paid names (dict rows only; a bare string row keeps its name)."""
+    rows = entry.get("inferenceModels") if isinstance(entry, dict) else None
+    out = []
+    for m in rows if isinstance(rows, list) else []:
+        row = {"name": m} if isinstance(m, str) else m
+        if isinstance(row, dict) and row.get("name") in DEFAULT_PAID_NAMES:
+            out.append(dict(row))
+    return out
+
+
 def paid_gateway_url(entry) -> str:
     """The paid routes' upstream. An empty api_base would default to api.anthropic.com WITH the JoyIA key, so insist."""
     url = entry.get("inferenceGatewayBaseUrl")
@@ -821,6 +841,8 @@ def cmd_start(args: argparse.Namespace) -> int:
         # never a local route: an aux request must not trigger a model load
         "aux_free_route": next((r.name for r in free_routes if not r.upstream.startswith("local:")), None),
         "local": local,
+        # Default's own paid picker rows (read-only copy): GET /v1/models offers exactly these, with their real flags
+        "paid_models": paid_picker_rows(default_entry),
         "key_file": str(key_file),
         "ledger": str(state / "ledger.jsonl"),
         # the paid lane (fa_broker_paid.py): where paid requests go, how the key is fetched, who rotates it
@@ -1076,6 +1098,45 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 1
 
 
+def cmd_install_profile(args: argparse.Namespace) -> int:
+    import tempfile
+    import fa_broker_profile as fp
+
+    try:
+        library = config_library()
+        state = ensure_state_dir()
+    except RuntimeError as exc:
+        print(f"fa-broker: {exc}", file=sys.stderr)
+        return 2
+    fd, tmp = tempfile.mkstemp(prefix=".install-entry-", dir=state)  # state dir is mode 700; never inside configLibrary
+    os.close(fd)
+    try:
+        ns = argparse.Namespace(out=tmp, base_url=None, cred_kind="static", catalog=None, default=None, key_file=None,
+                                with_model_list=False)
+        if cmd_render_entry(ns) != 0:
+            return 2
+        entry = json.loads(Path(tmp).read_text(encoding="utf-8"))
+        if args.dry_run:
+            plan = fp.plan_install(library, entry)
+            print(f"fa-broker: install-profile --dry-run: profile {plan['id']} ({'new' if plan['new'] else 'existing'}); "
+                  f"would write: {', '.join(str(w) for w in plan['writes']) or 'nothing (already current)'}")
+            return 0
+        res = fp.install(library, entry, lock_dir=state)
+    except fp.ProfileError as exc:
+        print(f"fa-broker: install-profile: {exc}", file=sys.stderr)
+        return 3
+    except (OSError, ValueError) as exc:
+        print(f"fa-broker: install-profile: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    target = library / f"{res['id']}.json"
+    print(f"fa-broker: profile {fp.PROFILE_NAME!r} {'added' if res['new'] else 'updated'}: {target} "
+          f"({target.stat().st_size} bytes); {len(res['writes'])} file(s) written. Default and the applied profile are unchanged. "
+          f"Open Desktop and pick {fp.PROFILE_NAME!r} to use the broker; pick Default to go back.")
+    return 0
+
+
 def cmd_render_entry(args: argparse.Namespace) -> int:
     from fa_broker_entry import main as entry_main
 
@@ -1096,6 +1157,7 @@ def cmd_render_entry(args: argparse.Namespace) -> int:
         "--key-file", str(key_file),
         "--cred-kind", args.cred_kind,
         "--out", args.out,
+        *(["--with-model-list"] if args.with_model_list else []),
     ])
 
 
@@ -1398,6 +1460,10 @@ def main(argv: list[str] | None = None) -> int:
     p_re.add_argument("--catalog", default=None)
     p_re.add_argument("--default", default=None, help="Desktop's Default entry file; default: FA_BROKER_DEFAULT_ENTRY, else the entry named Default in the configLibrary")
     p_re.add_argument("--key-file", default=None)
+    p_re.add_argument("--with-model-list", action="store_true",
+                      help="write a static model list (old behaviour); default: none, Desktop discovers it from GET /v1/models")
+    p_ip = sub.add_parser("install-profile", help="write the broker as its own Desktop profile (Default stays untouched)")
+    p_ip.add_argument("--dry-run", action="store_true", help="print the files it would write; change nothing")
     args = ap.parse_args(argv)
     if args.command == "start":
         return cmd_start(args)
@@ -1413,6 +1479,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_status(args)
     if args.command == "render-entry":
         return cmd_render_entry(args)
+    if args.command == "install-profile":
+        return cmd_install_profile(args)
     return 2
 
 

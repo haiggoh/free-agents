@@ -409,7 +409,7 @@ def test_entry_renders_exactly_the_running_brokers_routes(tmp_path, monkeypatch)
     key.chmod(0o600)
     out = tmp_path / "entry.json"
     rc = fe.main(["--runtime", str(rt), "--default", str(default), "--base-url", "http://127.0.0.1:4135",
-                  "--key-file", str(key), "--cred-kind", "static", "--out", str(out)])
+                  "--key-file", str(key), "--cred-kind", "static", "--out", str(out), "--with-model-list"])
     assert rc == 0
     names = [m["name"] for m in json.loads(out.read_text())["inferenceModels"]]
     assert served.name in names

@@ -58,6 +58,29 @@ class ProbeGateTests(unittest.TestCase):
                 self.assertGreater(b.model_gate(M), 0.0, "a second proxy must not stampede")
                 self.assertEqual(a.try_acquire(model=M), 0.0, "the probe itself gets a token")
 
+    def test_a_model_that_never_cooled_is_never_probe_claimed(self):
+        """Review 2026-12-28 #1: a model with NO cooldown entry is healthy. The gate used to claim a
+        probe slot for it anyway, so a second proxy on the same healthy model failed over for up to
+        PROBE_TTL (la_proxy_hooks asks the gate on every chained request)."""
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__):
+                a, b = self.pair(cls)
+                self.assertEqual(a.model_gate(M), 0.0)
+                self.assertEqual(b.model_gate(M), 0.0, "a healthy model must not make the 2nd proxy fail over")
+                self.assertEqual(a.model_gate(M), 0.0)
+
+    def test_after_the_probe_succeeds_nobody_is_held_back(self):
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__):
+                a, b = self.pair(cls)
+                a.note_429(model=M)
+                self.expire(a)
+                self.assertEqual(a.model_gate(M), 0.0, "a probes")
+                a.note_success(model=M)
+                self.assertEqual(b.model_gate(M), 0.0, "cleared: b goes straight through")
+                self.assertEqual(a.model_gate(M), 0.0)
+                self.assertEqual(b.model_gate(M), 0.0, "and keeps going through: no fresh claim")
+
     def test_colliding_claimer_ids_cannot_both_hold_probe(self):
         """Two proxies whose probe-claimer ids collide (e.g. same pid across
         processes) must not both believe they hold the probe slot; the second
@@ -73,6 +96,20 @@ class ProbeGateTests(unittest.TestCase):
                     self.assertEqual(a.model_gate(M), 0.0, "first caller after expiry probes")
                     self.assertGreater(b.model_gate(M), 0.0,
                                        "colliding claimer id must not both hold probe")
+
+    def test_same_address_in_two_processes_cannot_both_hold_probe(self):
+        """Review 2026-12-28 #6: id(self) is an address, so two PROCESSES can hold limiters at the
+        same id; the claimer must fold in the pid for both classes (SlidingWindow used bare id)."""
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__):
+                a, b = self.pair(cls)
+                a.note_429(model=M)
+                self.expire(a)
+                with mock.patch.object(rl, "id", create=True, side_effect=lambda o: 7):
+                    with mock.patch.object(os, "getpid", return_value=1001):
+                        self.assertEqual(a.model_gate(M), 0.0, "process 1001 claims the probe")
+                    with mock.patch.object(os, "getpid", return_value=1002):
+                        self.assertGreater(b.model_gate(M), 0.0, "process 1002, same address: fails over")
 
     def test_probe_success_clears_for_everyone(self):
         for cls in CLASSES:
