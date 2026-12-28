@@ -77,3 +77,55 @@ class Pass2Provenance(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import test_paid_grant_cli as cli_base  # noqa: E402
+
+
+def _rec(text, ts):
+    return json.dumps({"type": "user", "timestamp": ts, "message": {"role": "user", "content": text}}) + "\n"
+
+
+class Pass2Cli(unittest.TestCase):
+    setUp, run_cli, grant = cli_base.Cli.setUp, cli_base.Cli.run_cli, cli_base.Cli.grant
+    Q = "go ahead and use sonnet agents for the review"
+
+    def write(self, sid, *lines):
+        (self.proj / f"{sid}.jsonl").write_text("".join(lines))
+
+    def test_revoke_means_the_old_quote_cannot_re_arm(self):  # read-only finding: no watermark
+        self.write("cur", _rec(self.Q, "2020-01-01T00:00:00.000Z"))
+        self.assertEqual(self.run_cli("--quote", self.Q, "--model", "sonnet", "--calls-exact", "1").returncode, 0)
+        self.assertEqual(self.run_cli("--revoke").returncode, 0)
+        r = self.run_cli("--quote", self.Q)  # same old words, now uncapped
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIsNone(self.grant())
+
+    def test_after_revoke_new_words_re_arm(self):  # control
+        self.write("cur", _rec(self.Q, "2020-01-01T00:00:00.000Z"))
+        self.assertEqual(self.run_cli("--quote", self.Q).returncode, 0)
+        self.assertEqual(self.run_cli("--revoke").returncode, 0)
+        self.write("cur", _rec(self.Q, "2020-01-01T00:00:00.000Z"), _rec(self.Q, "2999-01-01T00:00:00.000Z"))
+        r = self.run_cli("--quote", self.Q)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def plan(self, row):
+        p = self.proj.parent / "plan.md"
+        p.write_text(row + "\n")
+        self.write("src", _rec(self.Q, "2020-01-01T00:00:00.000Z"))
+        return str(p)
+
+    def test_plan_flags_cannot_widen_the_plan_row(self):  # read-only finding: --plan overrides
+        p = self.plan(f'paid-subagents: allowed model: sonnet calls: 2 — source-session: src — "{self.Q}"')
+        for extra in (["--model", "opus"], ["--model", "sonnet", "--calls", "50"],
+                      ["--model", "sonnet", "--calls-exact", "9"], ["--model", "sonnet", "--model", "opus"]):
+            with self.subTest(extra=extra):
+                r = self.run_cli("--plan", p, *extra)
+                self.assertEqual(r.returncode, 2, (extra, r.stderr))
+                self.assertIsNone(self.grant())
+
+    def test_plan_flags_may_narrow_the_plan_row(self):  # control
+        p = self.plan(f'paid-subagents: allowed model: sonnet calls: 4 — source-session: src — "{self.Q}"')
+        r = self.run_cli("--plan", p, "--model", "sonnet", "--calls-exact", "2")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.grant()["models"], {"sonnet": 2})

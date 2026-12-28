@@ -120,12 +120,41 @@ def use_grant(session_id: str, tool_name: str, model: str | None,
         return ("allow", f"paid-agent grant ({doc.get('source')})")
 
 
-def revoke(session_id: str) -> bool:
+def revoked_path(session_id: str) -> Path:
+    return grant_path(session_id).with_suffix(".revoked")
+
+
+def revoke(session_id: str, now: float | None = None) -> bool:
+    """End the grant AND leave a watermark: only the user's words typed after it can re-arm
+    (second pass 2026-12-28: the old quote used to re-arm an uncapped grant)."""
+    p = revoked_path(session_id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"revoked_at": time.time() if now is None else now}) + "\n", encoding="utf-8")
     try:
         grant_path(session_id).unlink()
         return True
     except OSError:
         return False
+
+
+def revoked_at(session_id: str) -> float | None:
+    """The last revoke's time; an unreadable watermark is the newest possible (refuses every quote)."""
+    p = revoked_path(session_id)
+    if not p.exists():
+        return None
+    try:
+        v = json.loads(p.read_text(encoding="utf-8"))["revoked_at"]
+        return float(v)
+    except (OSError, ValueError, KeyError, TypeError):
+        return float("inf")
+
+
+def _within(models: dict | None, bound: dict | None) -> bool:
+    """True when `models` asks for no more than `bound` (None = any model, uncapped)."""
+    if bound is None:
+        return True
+    return models is not None and all(
+        m in bound and (bound[m] is None or (c is not None and c <= bound[m])) for m, c in models.items())
 
 
 # --- provenance: the quote must be the USER's own words in a transcript ------------------------
@@ -252,7 +281,15 @@ def _strip(text: str) -> str:
     return _remove_tags(text, lambda n: bool(_HARNESS_NAME.match(n)), False, " ")
 
 
-def user_texts(transcript: Path):
+def _ts(r: dict) -> float | None:
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(r["timestamp"]).replace("Z", "+00:00")).timestamp()
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
+def user_texts(transcript: Path, after: float | None = None):
     """Yield the USER's own typed text, RAW (check_quote builds its two tag-stripped views from it,
     so a removed span always leaves a separator): prompt records and mid-turn queued messages. Never assistant text, tool output, AskUserQuestion answers
     (their option labels are model-authored), or isMeta records (skill bodies)."""
@@ -265,6 +302,8 @@ def user_texts(transcript: Path):
                 continue
             if not isinstance(r, dict):
                 continue
+            if after is not None and not ((_ts(r) or float("-inf")) > after):
+                continue  # typed before the last revoke (or undated): spent consent
             if r.get("type") == "queue-operation":
                 # queued records also carry harness/peer text (<task-notification>,
                 # <cross-session-message>, <system-reminder>): strip it like a prompt's
@@ -288,7 +327,7 @@ def user_texts(transcript: Path):
                                         and isinstance(b.get("text"), str)))
 
 
-def check_quote(quote: str, transcript: Path) -> str | None:
+def check_quote(quote: str, transcript: Path, after: float | None = None) -> str | None:
     """None when the quote is proven to be the user's request for paid agents; else the refusal."""
     q = _norm(quote or "", underscore=False)
     if len(q) < MIN_QUOTE:
@@ -300,7 +339,7 @@ def check_quote(quote: str, transcript: Path) -> str | None:
     # word-anchored: "sonnet agents" must not match inside "non-sonnet agents"
     q_re = re.compile(r"(?<![\w-])" + re.escape(q) + r"(?![\w-])")
     negated = found = mention = False
-    for text in user_texts(transcript):
+    for text in user_texts(transcript, after):
         if text is None:
             if found:
                 return "the transcript has an unreadable line after the request — cannot rule out a revocation"
@@ -442,15 +481,21 @@ def main(argv=None) -> int:
                 ap.error(f"cannot read plan {a.plan}: {exc}")
             if row is None:
                 ap.error(f"{a.plan} has no `paid-subagents: allowed … source-session: … \"…\"` row")
-            names = a.model or (row["models"] or [])
-            est = a.calls or ([row["calls"]] * len(names) if row["calls"] and names else [])
-            if row["calls"] and not names:
+            row_names = row["models"] or []
+            if row["calls"] and not row_names:
                 ap.error("the plan row sets calls: without model:")
-            bad = [m for m in names if m not in MODELS]
+            bad = [m for m in row_names if m not in MODELS]
             if bad:
                 ap.error(f"unknown model in plan row: {bad}")
+            bound, row_est = _models(ap, row_names, [row["calls"]] * len(row_names) if row["calls"] else [], [])
+            names = a.model or row_names
+            if a.calls or a.calls_exact:
+                models, estimate = _models(ap, names, a.calls, a.calls_exact)
+            else:
+                models, estimate = _models(ap, names, [row["calls"]] * len(names) if row["calls"] else [], [])
+            if not _within(models, bound):  # second pass 2026-12-28: flags may narrow the row, never widen it
+                ap.error("--model/--calls cannot widen the plan row's paid-subagents bounds")
             quote, src_sid, source = row["quote"], row["source_session"], f"plan:{a.plan}"
-            models, estimate = _models(ap, names, est, a.calls_exact)
         else:
             quote, src_sid, source = a.quote, sid, "chat"
             models, estimate = _models(ap, a.model, a.calls, a.calls_exact)
@@ -463,7 +508,7 @@ def main(argv=None) -> int:
     if transcript is None:
         print(f"fa_paid_grant: refused — no transcript for session {src_sid}", file=sys.stderr)
         return 1
-    why = check_quote(quote, transcript)
+    why = check_quote(quote, transcript, after=revoked_at(sid))
     if why:
         print(f"fa_paid_grant: refused — {why}", file=sys.stderr)
         return 1
@@ -472,9 +517,7 @@ def main(argv=None) -> int:
     if armed is not None:
         # a re-arm may reset a SPENT cap (checkpoint, not wall) but never raise or remove the
         # bounds the first arm set — those numbers are model-passed, not user-verified
-        if models is None or any(m not in armed
-                                 or (armed[m] is not None and (c is None or c > armed[m]))
-                                 for m, c in models.items()):
+        if not _within(models, armed):
             ap.error("re-arm cannot raise or remove the armed cap — keep the same bounds or "
                      "revoke first")
     rearm = grant_path(sid).exists()
