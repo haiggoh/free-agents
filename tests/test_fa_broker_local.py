@@ -192,7 +192,7 @@ def test_local_routes_resolve_on_disk_aliases_with_their_window(tmp_path, monkey
     md.mkdir()
     (md / "config.json").write_text(json.dumps({"text_config": {"max_position_embeddings": 262144}}))
     monkeypatch.setattr(loc, "_on_disk_dirs", lambda aliases: {"qwen-x": md} if "qwen-x" in aliases else {})
-    routes = loc.local_routes(["qwen-x", "not-downloaded"])
+    routes = loc.local_routes([("qwen-x", "Qwen X"), ("not-downloaded", "Not Downloaded")])
     assert [(r.upstream, r.window, r.kind) for r in routes] == [("local:qwen-x", 262144, "free")]
     assert routes[0].name.startswith("claude-free-")
 

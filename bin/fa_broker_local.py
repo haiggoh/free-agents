@@ -87,6 +87,54 @@ exit 0
 '''
 
 
+def _no_proxy_open(req, timeout: float):
+    """urlopen for 127.0.0.1 that ignores http_proxy & co.: a local (private) request never rides an env proxy."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         urllib.request.HTTPSHandler(context=fa_tls.client_context()))
+    return opener.open(req, timeout=timeout)
+
+
+LADDER = BIN.parent / "config" / "dispatch-preferences.json"
+
+
+def ladder_locals(path: Path = LADDER) -> list[tuple[str, str]]:
+    """(alias, model name) per local rung of the dispatch ladder — smoke-tested, not excluded, one per model (an
+    -operator/-thinking pair is one model: csl's _model_identity). Unreadable ladder -> [] (no local route)."""
+    try:
+        prefs = json.loads(Path(path).read_text(encoding="utf-8"))
+        order, exclusions = prefs.get("order") or [], prefs.get("exclusions") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    from session_picker_model import _model_identity  # noqa: E402  (reuse csl's rule, never a copy)
+
+    banned = {e.get("id") for e in exclusions if isinstance(e, dict)}
+    seen, out = set(), []
+    for e in order:
+        if not isinstance(e, dict) or e.get("kind") != "local" or e.get("smoke_tested") is not True or e.get("id") in banned:
+            continue
+        alias = e.get("alias")
+        if not isinstance(alias, str) or not alias or _model_identity(alias) in seen:
+            continue
+        seen.add(_model_identity(alias))
+        name = re.sub(r"\s*\([^)]*\)\s*$", "", str(e.get("display") or "")) or alias
+        out.append((alias, name))
+    return out
+
+
+def _shared_server(alias: str) -> Optional[tuple[int, str]]:
+    """(port, model_id) when the user's live local server already serves `alias` (bin/local-fallback-config.py
+    shared_server_for, user 2026-12-28: reuse it, never load a second copy). Requests only. Never raises."""
+    try:
+        spec = importlib.util.spec_from_file_location("_fa_local_fallback", BIN / "local-fallback-config.py")
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.shared_server_for(alias)
+    except Exception:  # a broken helper must not stop the hotswap path
+        return None
+
+
 def _on_disk_dirs(aliases: list[str]) -> dict[str, Path]:
     """{alias: model dir} for the aliases whose weights are really on disk, via the registry's own la_on_disk."""
     if not aliases:
@@ -106,8 +154,11 @@ def _on_disk_dirs(aliases: list[str]) -> dict[str, Path]:
     return out
 
 
-def local_routes(aliases: list[str]) -> list[Route]:
-    """One free route per on-disk alias; window from the model's config.json (unknown -> None, then hidden)."""
+def local_routes(models: list[tuple[str, str]]) -> list[Route]:
+    """One free route per on-disk (alias, model name), labelled "<model> · local"; window from the model's
+    config.json (unknown -> None, then hidden)."""
+    names = dict(models)
+    aliases = [a for a, _ in models]
     dirs = _on_disk_dirs(list(aliases))
     if not dirs:
         return []
@@ -121,7 +172,7 @@ def local_routes(aliases: list[str]) -> list[Route]:
             window = ctx_of(json.loads((d / "config.json").read_text(encoding="utf-8")))
         except (OSError, ValueError):
             window = None
-        routes.append(Route(name=route_name(alias), label=f"{alias} (local)", kind="free",
+        routes.append(Route(name=route_name(alias), label=f"{names[alias]} · local", kind="free",
                             upstream=f"local:{alias}", window=window))
     return routes
 
@@ -146,7 +197,7 @@ def _pid_alive(pid: str) -> bool:
 
 def _answers(port: int) -> bool:
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=2, context=fa_tls.client_context()) as r:
+        with _no_proxy_open(f"http://127.0.0.1:{port}/v1/models", timeout=2) as r:
             return r.status == 200
     except (OSError, urllib.error.URLError):
         return False
@@ -182,6 +233,11 @@ class LocalPool:
         return meta.get("alias") == alias and _pid_alive(meta.get("pid", "")) and _answers(port)
 
     def port_for(self, alias: str) -> tuple[int, str]:
+        shared = _shared_server(alias)  # the user's own server already serves it: send there, load nothing
+        if shared is not None:
+            if PROXY_BAND[0] <= shared[0] <= PROXY_BAND[1]:
+                raise LocalLoadError(f"{alias}: the shared server's port {shared[0]} is inside the live proxy band; refused")
+            return shared
         hit = self._cache.get(alias)
         if hit and self._still_serves(alias, hit[0]):  # outside the condition: a cache hit never waits on a load
             return hit
@@ -240,7 +296,7 @@ def forward(port: int, model: str, path: str, headers: dict, body: bytes, timeou
     fwd.update({"x-api-key": "local-no-key", "accept-encoding": "identity", "content-length": str(len(body))})
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, headers=fwd, method="POST")
     try:
-        return urllib.request.urlopen(req, timeout=timeout, context=fa_tls.client_context())
+        return _no_proxy_open(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
         return exc
 

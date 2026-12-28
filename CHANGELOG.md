@@ -12,6 +12,21 @@
 - New `bin/fa-broker-restart.sh` (`--if-stale`, `--wait-idle S`, `--dry-run`): restarts the broker
   only when it is idle, through its keep-alive agent or `fa-broker stop/start`, never by name.
 - The broker's `/health` reports the requests in flight and the version it runs.
+- `fa-broker-restart.sh` runs from your PATH or by double-click, like `la-evict.sh`; with no arguments
+  it restarts once nothing is in flight.
+
+### Changed — Desktop's model list
+
+- Paid models follow the gateway's tier aliases (`claude-sonnet`, `claude-haiku`, `claude-opus`) and
+  are labelled with the version each one serves right now, e.g. "Claude Opus 5.5". When a tier moves
+  to a new version, the next session start says so once.
+- Local models come from the dispatch ladder (its local rungs, smoke-tested and not excluded), one
+  row per model. The old `local_aliases` list in `config/broker-routes.json` is no longer read.
+- Every free row names its lane, so the same model on two lanes is two clear choices:
+  "Qwen4 35B-A3B · NVIDIA" and "Qwen4 35B-A3B · local".
+- A local model your own running server already serves is sent there (the shared-server rule in
+  `config/local-fallback.json`): no second copy is loaded. Requests only; the server is never
+  started, stopped or reconfigured.
 
 ### Fixed
 
@@ -19,6 +34,8 @@
   stored key in place while it runs, which looked like a change; the key is now compared by a
   fingerprint kept in the broker's own state. New `--when-closed` waits for Desktop to close
   instead of refusing.
+- Local broker requests no longer go through an environment proxy (`http_proxy` and friends): a
+  request to a local model stays on this machine.
 
 ## [0.105.42] — 2026-12-28 — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running
 
