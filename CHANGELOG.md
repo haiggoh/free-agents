@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.40] — 2026-12-28 — A paid answer that times out mid-stream is still written to the broker ledger
+
 ### Fixed — a paid answer that times out mid-stream is still written to the broker ledger
 
 When the paid gateway went silent partway through a streamed answer (the upstream read timeout) or the
