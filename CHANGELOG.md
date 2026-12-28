@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.42] — 2026-12-28 — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running
+
 ### Added — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running
 
 - **New ladder rung `local-qwen4-35b`** (alias `qwen4-35b-a3b-oq4e`), the last local rung, so the
