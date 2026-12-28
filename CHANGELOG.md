@@ -17,7 +17,16 @@ on words that were not a request:
 - **`--revoke` now sticks:** it leaves a watermark, and only words the user types after it can
   re-arm the grant. The old quote used to re-arm an uncapped grant at once.
 - **`--plan` flags can narrow the plan row but never widen it:** a different model or a bigger
-  `--calls` is refused, and `--calls-exact` is no longer ignored when the row sets `calls:`.
+  `--calls` is refused, and `--calls-exact` is no longer ignored when the row sets `calls:`. A row
+  with `calls: 0` or an option the parser cannot read (`model: Sonnet`) is refused instead of
+  becoming "any model, no cap", and a revoke in the plan's source session counts too.
+- **Sentences are read as sentences:** a quote may not span two of them, a dot inside `foo.py` no
+  longer ends one, a line break does, and every occurrence of the quote in a message is checked.
+  "block" and "ignore" only refuse when they point at the paid agents ("ignore sonnet agents"), so
+  "the auth block" or "ignore lint warnings" no longer do; "remove/drop/replace the sonnet agents"
+  now refuse.
+- A non-UTF-8 plan file and `--idle-hours nan|inf` are usage errors instead of crashes; a trailing
+  blank line in a transcript is no longer read as damage.
 
 Unchanged on purpose: text between two harness notices still counts as the user's own words, and a
 capped grant still bounds Agent calls only (a Workflow under it is allowed, as documented).
