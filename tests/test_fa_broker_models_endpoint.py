@@ -140,3 +140,10 @@ def test_other_get_paths_stay_404(tmp_path):
     finally:
         srv.shutdown()
     assert code == 404
+
+
+def test_paid_models_come_first_in_defaults_order_so_new_chats_start_paid():
+    # Desktop: "Without inferenceModels, the default model is the first one in the picker" (user 2026-12-28: paid first)
+    runtime_order = [ROUTES[2], ROUTES[1], ROUTES[3], ROUTES[0]]  # free, opus, free, sonnet — as a live runtime lists them
+    ids = [m["id"] for m in models_payload([Route(**r) for r in runtime_order], PAID_MODELS)["data"]]
+    assert ids == ["claude-sonnet", "claude-opus-5-5", "claude-free-aaaa0001", "claude-free-aaaa0002"]
