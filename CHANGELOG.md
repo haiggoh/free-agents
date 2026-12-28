@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.44] — 2026-12-28 — The broker sets itself up on install and update; Desktop's models follow the gateway and the ladder
+
 ### Added — the broker sets itself up on install and update
 
 - No terminal step any more. With Claude Desktop (3P) and a usable paid Default profile, the first
