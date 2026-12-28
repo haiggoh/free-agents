@@ -155,3 +155,35 @@ def test_truncation_still_works_when_a_peer_name_has_parentheses(tmp_path):
     assert "older records omitted" in out
     assert "MSG-29" in out and "MSG-0 " not in out          # newest kept, oldest dropped
     assert len(out) < len(md) // 3
+
+
+def _assistant(text):
+    return {"type": "assistant", "sessionId": SRC, "timestamp": _iso(DT_SHORT),
+            "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
+
+
+def test_a_short_tail_entry_never_swallows_the_arriving_prompt(tmp_path):
+    """Review 2026-12-28 P2-9: the dedupe `t.strip() in prompt` let any short entry ("ok") that occurs
+    inside the arriving prompt drop it. Only the SAME message may dedupe."""
+    for short in ("ok", "PROMPT", "-"):
+        sub = tmp_path / short.replace("-", "dash")
+        sub.mkdir()
+        body = _revival(sub, [_wall(_iso(DT_SHORT)), _assistant(short)],
+                        f"ok, {PROBE_P} — please handle this")
+        assert PROBE_P in body, (short, body)
+
+
+def test_a_peer_body_equal_to_the_arriving_message_still_dedupes(tmp_path):
+    """Control (the case the reverse check existed for): the transcript keeps the peer BODY, the hook
+    payload carries the full <cross-session-message> wrapper of the same message."""
+    body = _revival(tmp_path, [_wall(_iso(DT_SHORT)), _user(_xmsg(PROBE_P))], _xmsg(PROBE_P))
+    assert body.count(PROBE_P) == 1
+
+
+def test_a_live_peer_record_with_a_bare_origin_body_still_dedupes(tmp_path):
+    """The live peer record keeps the BARE body in origin.body (delta_entries reads that first), while
+    the hook payload is the full <cross-session-message> wrapper: same message, so it appears once."""
+    rec = _user(_xmsg(PROBE_P))
+    rec["origin"]["body"] = PROBE_P
+    body = _revival(tmp_path, [_wall(_iso(DT_SHORT)), rec], _xmsg(PROBE_P))
+    assert body.count(PROBE_P) == 1, body
