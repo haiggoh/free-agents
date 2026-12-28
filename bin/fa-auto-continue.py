@@ -206,7 +206,7 @@ def run(sid: str, wall_id: str, transcript: str) -> int:
     if st["watchdog"]:
         # review 2026-12-28 P2-4: a delivered continue is a fresh attempt — the session gets the full
         # window from the moment it was woken, else a late delivery meant an instant takeover on top
-        rc = max(rc, _watchdog(st, root, sid, wall_id, transcript, key, sent_at or t0))
+        rc = max(rc, _watchdog(st, root, sid, wall_id, transcript, key, t0 if sent_at is None else sent_at))
     return rc
 
 
