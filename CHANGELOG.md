@@ -17,6 +17,13 @@ window now starts at the delivery; with no continue sent it still counts from th
   reply like "ok" hid every prompt containing "ok" from the successor. It now dedupes only the same
   message: the prompt inside an entry, or a peer entry equal to the body the prompt wraps.
 
+### Fixed — the live local server is found even with a proxy set in the environment
+
+The check that finds the already-running local server (0.105.42) went through `http_proxy` /
+`HTTP_PROXY` when one was set, failed there, and the dispatch quietly fell back to starting its own
+copy. It now never uses a proxy. Its test had been passing only because an earlier test in the same
+run had already built Python's cached URL opener; it now resets that cache and fails on the old code.
+
 ## [0.105.42] — 2026-12-28 — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running
 
 ### Added — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running

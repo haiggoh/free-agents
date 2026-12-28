@@ -72,7 +72,9 @@ def shared_server_for(alias: str, timeout: float = 2.0) -> tuple[int, str] | Non
         return None
     import urllib.request
     try:
-        with urllib.request.urlopen(f"http://{host}:{port}/v1/models", timeout=timeout) as resp:
+        # never the env/system proxy: a loopback probe sent to a proxy fails and the live server is missed
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://{host}:{port}/v1/models", timeout=timeout) as resp:
             ids = {m.get("id") for m in json.load(resp).get("data", []) if isinstance(m, dict)}
     except Exception:  # down, slow, not OpenAI-shaped: start nothing new here, the caller falls back
         return None
