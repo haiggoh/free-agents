@@ -143,8 +143,15 @@ NEGATION_RE = re.compile(r"\b(no|not|non|none|never|without|cannot|dont|cant|won
                          r"|instead|neither|nor|off|zero|ban|banned|deny|denied|veto(?:es|ed|ing)?|refrain(?:s|ed|ing)?|forbid(?:s|den|ding)?|forbade"
                          r"|aborts?|aborted|aborting|avoids?|avoided|avoiding|avoidance|stops?|stopped|stopping"
                          r"|cancels?|cancell?ed|cancell?ing|cancellation|revoke[sd]?|revoking|disabled?|disables|disabling"
-                         r"|skips?|skipped|skipping|quits?|quitting)\b"  # inflections, not stems: "quite" is no "quit"
+                         r"|skips?|skipped|skipping|quits?|quitting|ignor(?:e|es|ed|ing)|block(?:s|ed|ing)?"
+                         r"|free[- ](?:lanes?|models?|only|tier)|only[- ]free)\b"  # inflections, not stems: "quite" is no "quit"
                          r"|\?")  # review 2026-12-28: inflections count, and a question is never a request
+# second pass 2026-12-28, user ruling "request verb needed": the SENTENCE holding the quote must ask
+REQUEST_RE = re.compile(r"\b(use|using|run|running|spawn|spawning|launch|launching|try|allow|enable"
+                        r"|go ahead|go with|please|start|dispatch|delegate|employ|switch to|bring in|fire up)\b")
+# a sentence opening with a question word is a question, "?" or not
+QUESTION_START_RE = re.compile(r"(why|how|what|when|where|who|which|whose|did|does|do|is|are|was|were"
+                               r"|can|could|would|should|will|shall|has|have|had|may|might)\b")
 # what a LATER negated message must mention to revoke (wider than PAID_RE: "stop, no more sonnet")
 REVOKE_SUBJECT_RE = re.compile(r"\b(sonnet|opus|haiku|fable|paid|agents?|subagents?|sub-agents?|grant)\b")
 # Tags are removed by ONE linear scan (review 2026-12-28 QC: the regex strippers backtracked
@@ -165,11 +172,21 @@ PLAN_ROW_RE = re.compile(
     r"\s*[—–-]+\s*[\"“](?P<q>[^\"”]+)[\"”]")
 
 
-def _norm(s: str) -> str:
+def _norm(s: str, underscore: bool = True) -> str:
+    """underscore=True (negation view) reads "not_allowed" as words; the MATCH view keeps "_" so an
+    identifier (test_sonnet_agents) can never prove a quote (second pass 2026-12-28, finding 4)."""
     import unicodedata
     s = unicodedata.normalize("NFKC", s).translate(_ZERO_WIDTH)  # fullwidth "？" -> "?", no hidden chars
-    s = s.translate(str.maketrans({"’": "'", "‘": "'", "`": "'", "´": "'", "ʼ": "'", "ʻ": "'", "′": "'", "“": '"', "”": '"', "_": " "}))
+    s = s.translate(str.maketrans({"’": "'", "‘": "'", "`": "'", "´": "'", "ʼ": "'", "ʻ": "'", "′": "'", "“": '"', "”": '"',
+                                   **({"_": " "} if underscore else {})}))
     return " ".join(s.lower().split())
+
+
+def _sentence(text: str, start: int, end: int) -> str:
+    """The sentence of `text` around [start, end): from the last . ! ? before it to the next one after."""
+    lo = max(text.rfind(c, 0, start) for c in ".!?") + 1
+    his = [i for i in (text.find(c, end) for c in ".!?") if i != -1]
+    return text[lo:min(his) if his else len(text)].strip(" ,;:'\"()-\x00")
 
 
 def transcripts_root() -> Path:
@@ -244,6 +261,7 @@ def user_texts(transcript: Path):
             try:
                 r = json.loads(line)
             except ValueError:
+                yield None  # unreadable (e.g. truncated): check_quote fails closed if it follows the request
                 continue
             if not isinstance(r, dict):
                 continue
@@ -272,25 +290,34 @@ def user_texts(transcript: Path):
 
 def check_quote(quote: str, transcript: Path) -> str | None:
     """None when the quote is proven to be the user's request for paid agents; else the refusal."""
-    q = _norm(quote or "")
+    q = _norm(quote or "", underscore=False)
     if len(q) < MIN_QUOTE:
         return f"quote too short (< {MIN_QUOTE} chars) — pass the user's exact sentence"
     if not PAID_RE.search(q):
         return "quote does not ask for paid agents (sonnet/opus/haiku/fable/paid agents)"
-    if NEGATION_RE.search(q):
+    if NEGATION_RE.search(_norm(quote or "")):
         return "quote contains a negation (no/not/never/without/avoid/stop/instead/…n't) — not a request"
     # word-anchored: "sonnet agents" must not match inside "non-sonnet agents"
     q_re = re.compile(r"(?<![\w-])" + re.escape(q) + r"(?![\w-])")
-    negated = found = False
+    negated = found = mention = False
     for text in user_texts(transcript):
-        nt, mt = _norm(_strip(text)), _norm(_match_view(text))   # both views from the RAW text
+        if text is None:
+            if found:
+                return "the transcript has an unreadable line after the request — cannot rule out a revocation"
+            continue
+        nt, mt = _norm(_strip(text)), _norm(_match_view(text), underscore=False)  # both views from the RAW text
         if found:
             # review 2026-12-28: a LATER message that talks about paid agents with a negation
             # ("stop, no more sonnet agents") revokes the earlier request
             if REVOKE_SUBJECT_RE.search(nt) and NEGATION_RE.search(nt):
                 return "the user later revoked it (a later message negates paid agents) — not a request"
             continue
-        if q_re.search(mt):
+        hit = q_re.search(mt)
+        if hit:
+            s = _sentence(mt, hit.start(), hit.end())
+            if not REQUEST_RE.search(s) or QUESTION_START_RE.match(s):
+                mention = True  # a bare mention or a question asks nothing; another message may
+                continue
             # a negated sentence must not donate a non-negated substring ("don't use sonnet
             # agents" must not prove "use sonnet agents") — check the containing message too,
             # but keep scanning: another typed message may state the request cleanly
@@ -303,6 +330,9 @@ def check_quote(quote: str, transcript: Path) -> str | None:
     if negated:
         return ("the user's message containing the quote contains a negation "
                 "(no/not/never/without/avoid/stop/instead/…n't) — not a request")
+    if mention:
+        return ("the user's sentence containing the quote does not ask for anything (no use/run/spawn/"
+                "launch/try/allow/please/go ahead, or it is a question) — not a request")
     return f"quote not found in the user's own messages of {transcript.name}"
 
 
