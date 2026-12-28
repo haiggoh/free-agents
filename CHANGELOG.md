@@ -20,6 +20,15 @@
   fingerprint kept in the broker's own state. New `--when-closed` waits for Desktop to close
   instead of refusing.
 
+## [0.105.40] — 2026-12-28 — A paid answer that times out mid-stream is still written to the broker ledger
+
+### Fixed — a paid answer that times out mid-stream is still written to the broker ledger
+
+When the paid gateway went silent partway through a streamed answer (the upstream read timeout) or the
+stream failed in any other way after the headers were sent, the broker skipped the ledger row, so that
+request's spend was never recorded. Every paid request now writes exactly one row, and a stream that
+breaks mid-body is recorded as `502` with whatever token counts arrived, never as a success.
+
 ## [0.105.39] — 2026-12-28 — New Desktop chats start on a paid model again
 
 ### Fixed — new Desktop chats start on a paid model again

@@ -214,6 +214,7 @@ class FrontHandler(BaseHTTPRequestHandler):
             self._send_json(502, {"error": {"message": f"paid upstream unavailable: {exc.__class__.__name__}"}})
             return
         head, tail = b"", b""
+        status, tokens_in, tokens_out = res.status, None, None
         try:
             self.send_response(res.status)
             for k, v in res.headers.items():
@@ -226,6 +227,9 @@ class FrontHandler(BaseHTTPRequestHandler):
                         chunk = pf.loop.run(agen.__anext__())
                     except StopAsyncIteration:
                         break
+                    except Exception:  # upstream timed out or died mid-body: headers are out, so stop and ledger it
+                        status = 502
+                        break
                     if len(head) < 8192:
                         head += chunk[:8192 - len(head)]
                     tail = (tail + chunk)[-8192:]
@@ -234,16 +238,19 @@ class FrontHandler(BaseHTTPRequestHandler):
                 head = tail = res.body or b""
                 self.wfile.write(res.body or b"")
             tokens_in, tokens_out = fbp.usage_from(head, tail)
-            record(app.ledger_path, ts=time.time(), in_tokens=tokens_in, out_tokens=tokens_out,
-                   status=res.status, retry=res.retry, **ctx)
         except (BrokenPipeError, ConnectionResetError):
-            record(app.ledger_path, ts=time.time(), in_tokens=None, out_tokens=None,
-                   status=res.status, retry=res.retry, **ctx)  # the row is still the request's outcome
+            pass  # the client went away; the row is still the request's outcome
+        except OSError:
+            status = 502
         finally:
             try:
-                pf.loop.run(res.close())
-            except Exception:
-                pass
+                record(app.ledger_path, ts=time.time(), in_tokens=tokens_in, out_tokens=tokens_out,
+                       status=status, retry=res.retry, **ctx)
+            finally:  # a failing ledger write must never leak the upstream response
+                try:
+                    pf.loop.run(res.close())
+                except Exception:
+                    pass
 
     # -- paid count_tokens: JoyIA's answer, or the local estimate (Desktop asks ~60x/run)
 
