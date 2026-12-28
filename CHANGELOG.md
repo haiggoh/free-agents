@@ -4,7 +4,7 @@
 
 ### Fixed — the paid-agent permission check no longer grants on words that are not a request
 
-Arming paid subagents needs the user's own words, found in their transcript, asking for them. Four
+Arming paid subagents needs the user's own words, found in their transcript, asking for them. Several
 ways that check could grant anyway:
 
 - **Nested harness tags** swallowed the user's negation: in `don't … <system-reminder>outer
@@ -21,7 +21,8 @@ ways that check could grant anyway:
   take 24 s, and unclosed, nested, prefixed (`<hook-x>`) or namespaced (`<plugin:context>`) tags
   could leave plugin text counting as the user's. Text before a stray close or after an unclosed
   tag no longer counts as the request, a removed span can no longer glue words together, and
-  spelling tricks (`don`t`, a fullwidth `？`, zero-width characters, `not_allowed`, `didnt`) and
+  spelling tricks (`don`t`, curly and modifier apostrophes such as `don’t` and `donʼt`, a
+  fullwidth `？`, zero-width characters, `not_allowed`, `didnt`) and
   words like none, forbid, deny and refrain now read as negations.
 
 When in doubt the check refuses; the cost of a false refusal is asking the user to say it again.
