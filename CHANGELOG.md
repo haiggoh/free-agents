@@ -21,6 +21,27 @@ machine" — never kill the proxy you run on, the transport's loopback test, the
 unchanged, since the broker really is local. `fa_local_proxy.py <base_url>` prints the live
 descriptor (`--help`).
 
+## [0.105.35] — 2026-12-28 — Desktop discovers the broker's models; one-command profile setup
+
+### Added — Desktop discovers the broker's models; one-command profile setup
+
+- The broker answers `GET /v1/models` (it was a 404), in the shape Desktop's model discovery reads:
+  labels, paid tiers, context windows. Free routes are never offered as a 1M variant. The same
+  broker key and loopback checks as `/v1/messages` apply.
+- The broker entry no longer carries a static model list, so Desktop discovers the list from the
+  broker at launch. A route change no longer needs a new entry. `render-entry --with-model-list`
+  keeps the old list as a rollback path.
+- Paid models in that list are exactly the ones your Default profile lists, with Default's own
+  labels, tiers and 1M flags (recorded read-only when the broker starts). None is invented.
+- Upgrading: an entry rendered by an earlier version keeps its static list and works as before.
+  Run `fa-broker install-profile` (Desktop closed) to switch to discovery. On a Desktop build
+  without gateway model discovery, render with `--with-model-list` instead.
+- New `fa-broker install-profile [--dry-run]`: writes the broker as its OWN Desktop profile,
+  "Free routes (broker)". It writes only that profile's file plus one `_meta.json` row, backed
+  up first. Default and the applied profile are never touched, so picking Default always gives
+  the unaltered paid setup. It refuses while Desktop runs, prints no key, and a second run
+  changes nothing.
+
 ## [0.105.34] — 2026-12-28 — Broker publishes a local-proxy descriptor
 
 ### Added — the broker publishes a local-proxy descriptor

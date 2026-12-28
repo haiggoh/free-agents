@@ -501,13 +501,21 @@ fires ~60 of them — observed in the U7 probe), and a per-request ledger record
 upstream outcome. The entry is additive: the Default entry is never modified, and rollback is
 re-selecting Default in Desktop's settings.
 
+Setup is one command, once: quit Desktop, run `bin/fa-broker install-profile`, open Desktop and
+pick **Free routes (broker)**. It writes only that profile (its own file plus one `_meta.json`
+row, each backed up first); Default and the applied profile stay as they were, and it refuses
+while Desktop runs. The profile carries no model list: Desktop asks the broker's `GET /v1/models`
+at launch, so route changes (new models, the csl "Large context only" filter) show up after a
+broker restart and the next Desktop launch, with no new entry to install.
+
 Commands (`bin/fa-broker`, exit codes: 0 ok, 1 refused/failed at runtime, 2 usage/config):
 
 ```bash
 bin/fa-broker start [--port N] [--strict-free]
 bin/fa-broker stop
 bin/fa-broker status
-bin/fa-broker render-entry --out FILE
+bin/fa-broker install-profile [--dry-run] # write the broker profile once (Desktop closed; Default untouched)
+bin/fa-broker render-entry --out FILE [--with-model-list]   # the same entry as a file; the flag adds the old static list
 bin/fa-broker run [--port N]            # start (or adopt) the broker and stay in the foreground
 bin/fa-broker install-agent [--dry-run]    # opt-in keep-alive LaunchAgent (0.91.0)
 bin/fa-broker uninstall-agent [--dry-run]

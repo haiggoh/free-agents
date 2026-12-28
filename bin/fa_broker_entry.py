@@ -21,7 +21,7 @@ from typing import Any, Mapping
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fa_broker_routes import DEFAULT_PAID_NAMES, Route, build_routes, provider_limits  # noqa: E402
+from fa_broker_routes import DEFAULT_PAID_NAMES, Route, build_routes, offered_routes, provider_limits  # noqa: E402
 
 # Non-credential, non-URL keys carried over from Default verbatim. Anything else
 # (authentication, inferenceCredentialHelper*, inferenceCredentialKind,
@@ -47,8 +47,11 @@ def render_entry(
     base_url: str,
     broker_key: str,
     cred_kind: str,
+    with_model_list: bool = False,
 ) -> dict:
-    """Pure: build the broker entry dict; writes nothing."""
+    """Pure: build the broker entry dict; writes nothing. Without a model list Desktop discovers the
+    picker from the broker's GET /v1/models, so the entry never has to change when the routes do;
+    with_model_list=True restores the old static list (rollback path)."""
     match = _LOOPBACK_URL.match(base_url)
     if not match:
         raise ValueError(f"base_url must be http://127.0.0.1:<port>, got {base_url!r}")
@@ -58,10 +61,10 @@ def render_entry(
     entry["inferenceGatewayBaseUrl"] = base_url
     entry["inferenceCredentialKind"] = cred_kind
     entry["inferenceGatewayApiKey"] = broker_key
-    paid = [dict(m) for m in default_entry.get("inferenceModels", []) if m.get("name") in DEFAULT_PAID_NAMES]
-    # a free route with no known window refuses every request (admission fails closed): never offer it
-    free = [{"name": r.name, "labelOverride": r.label} for r in routes if r.kind == "free" and r.window]
-    entry["inferenceModels"] = paid + free
+    if with_model_list:
+        paid = [dict(m) for m in default_entry.get("inferenceModels", []) if m.get("name") in DEFAULT_PAID_NAMES]
+        free = [{"name": r.name, "labelOverride": r.label} for r in offered_routes(routes) if r.kind == "free"]
+        entry["inferenceModels"] = paid + free
     return entry
 
 
@@ -81,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--key-file", required=True, help="file holding the generated broker key (mode 600; never printed)")
     ap.add_argument("--cred-kind", required=True, help="inferenceCredentialKind value, e.g. static")
     ap.add_argument("--out", required=True, help="where to write the rendered entry (never inside configLibrary)")
+    ap.add_argument("--with-model-list", action="store_true",
+                    help="write a static inferenceModels list (old behaviour) instead of letting Desktop discover it")
     args = ap.parse_args(argv)
     if args.catalog is not None and not args.catalog.strip():  # an empty flag must not silently switch to the roster
         print("fa_broker_entry: --catalog is empty; pass a catalog file or omit the flag", file=sys.stderr)
@@ -97,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
             routes = [Route(**r) for r in json.loads(Path(args.runtime).read_text(encoding="utf-8"))["routes"]]
         else:
             routes = build_routes(catalog, provider_limits())
-        entry = render_entry(default_entry, routes, args.base_url, broker_key, args.cred_kind)
+        entry = render_entry(default_entry, routes, args.base_url, broker_key, args.cred_kind, args.with_model_list)
     except (ValueError, OSError, json.JSONDecodeError, KeyError, TypeError) as exc:  # Key/TypeError: a malformed runtime.json
         print(f"fa_broker_entry: {exc}", file=sys.stderr)
         return 2
