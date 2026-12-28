@@ -575,6 +575,13 @@ def load_default_entry(flag):
     return path, entry
 
 
+def _own_version() -> Optional[str]:
+    try:
+        return (BIN.parent / "VERSION").read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
 def _paid_versions(helper_argv, paid_base: str, key_ttl: float):
     """The gateway's tier alias -> version map, read once at start with the paid key (in-process only). None, with one
     warning line, when it cannot be read; FA_BROKER_PAID_DISCOVERY=0 skips it (tests, or an offline gateway)."""
@@ -868,6 +875,8 @@ def cmd_start(args: argparse.Namespace) -> int:
         "paid_models": paid_picker_rows(default_entry),
         # what each paid tier alias serves right now (gateway /model/info at start), None = not known
         "paid_versions": paid_versions,
+        # the plugin version this broker runs (GET /health "version"): fa-broker-restart.sh --if-stale compares it
+        "version": _own_version(),
         "key_file": str(key_file),
         "ledger": str(state / "ledger.jsonl"),
         # the paid lane (fa_broker_paid.py): where paid requests go, how the key is fetched, who rotates it
