@@ -712,6 +712,19 @@ def test_a_port_taken_while_local_routes_are_prepared_is_caught_before_the_spawn
     assert not (tmp_path / "litellm.argv").exists(), "a proxy was spawned onto a port taken during preparation"
 
 
+def test_start_records_defaults_paid_picker_rows_for_discovery(tmp_path):
+    env = base_env(tmp_path)  # FA_BROKER_DEFAULT_ENTRY = the fixture, which lists sonnet, haiku and opus
+    proc = run_cli(["start", "--port", "0"], env)
+    assert proc.returncode == 0, proc.stderr
+    try:
+        rt = json.loads((tmp_path / "state" / "runtime.json").read_text())
+        fixture = json.loads((REPO / "tests" / "fixtures" / "default_entry.sample.json").read_text())
+        assert [m["name"] for m in rt["paid_models"]] == ["claude-sonnet", "claude-haiku", "claude-opus-5-5"]
+        assert rt["paid_models"] == fixture["inferenceModels"], "copied verbatim: flags, tiers and labels are Default's own"
+    finally:
+        run_cli(["stop"], env)
+
+
 def test_runtime_carries_the_paid_lane_settings_and_never_a_key(tmp_path):
     env = env_no_default(tmp_path, make_config_library(tmp_path))
     proc = run_cli(["start", "--port", "0"], env)

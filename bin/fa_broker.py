@@ -89,7 +89,7 @@ from fa_broker_binding import Binder  # noqa: E402
 import fa_broker_paid as fbp  # noqa: E402
 import fa_tls  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
-from fa_broker_routes import Route, build_routes, provider_limits, route_name  # noqa: E402
+from fa_broker_routes import DEFAULT_PAID_NAMES, Route, build_routes, provider_limits, route_name  # noqa: E402
 import fa_broker_local  # noqa: E402
 from fa_broker_security import check_inbound  # noqa: E402
 
@@ -574,6 +574,17 @@ def load_default_entry(flag):
     return path, entry
 
 
+def paid_picker_rows(entry) -> list:
+    """Default's inferenceModels rows for the broker's paid names (dict rows only; a bare string row keeps its name)."""
+    rows = entry.get("inferenceModels") if isinstance(entry, dict) else None
+    out = []
+    for m in rows if isinstance(rows, list) else []:
+        row = {"name": m} if isinstance(m, str) else m
+        if isinstance(row, dict) and row.get("name") in DEFAULT_PAID_NAMES:
+            out.append(dict(row))
+    return out
+
+
 def paid_gateway_url(entry) -> str:
     """The paid routes' upstream. An empty api_base would default to api.anthropic.com WITH the JoyIA key, so insist."""
     url = entry.get("inferenceGatewayBaseUrl")
@@ -829,6 +840,8 @@ def cmd_start(args: argparse.Namespace) -> int:
         # never a local route: an aux request must not trigger a model load
         "aux_free_route": next((r.name for r in free_routes if not r.upstream.startswith("local:")), None),
         "local": local,
+        # Default's own paid picker rows (read-only copy): GET /v1/models offers exactly these, with their real flags
+        "paid_models": paid_picker_rows(default_entry),
         "key_file": str(key_file),
         "ledger": str(state / "ledger.jsonl"),
         # the paid lane (fa_broker_paid.py): where paid requests go, how the key is fetched, who rotates it

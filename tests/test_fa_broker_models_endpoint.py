@@ -26,12 +26,18 @@ ROUTES = [
     {"name": "claude-free-aaaa0002", "label": "Mid Remote", "kind": "free", "upstream": "nvidia/x/mid", "window": 490000},
     {"name": "claude-free-aaaa0003", "label": "No Window", "kind": "free", "upstream": "openrouter/x/nowin", "window": None},
     {"name": "claude-free-aaaa0004", "label": "qwen-x (local)", "kind": "free", "upstream": "local:qwen-x", "window": 262144},
+    {"name": "claude-haiku", "label": "claude-haiku", "kind": "paid", "upstream": "claude-haiku", "window": None},
+]
+# Default's own rows, as `start` records them: sonnet and opus listed, haiku NOT (so it is never offered)
+PAID_MODELS = [
+    {"name": "claude-sonnet", "supports1m": True, "anthropicFamilyTier": "sonnet", "isFamilyDefault": True, "maxEffort": "max"},
+    {"name": "claude-opus-5-5", "supports1m": False, "labelOverride": "Claude Opus 5.5", "anthropicFamilyTier": "opus"},
 ]
 
 
 def _front(tmp: Path):
     runtime = {"routes": ROUTES, "paid_base_url": "http://127.0.0.1:9", "helper": ["/usr/bin/true"], "key_ttl_s": 60,
-               "internal_port": 9, "strict_free": False, "local": None}
+               "internal_port": 9, "strict_free": False, "local": None, "paid_models": PAID_MODELS}
     app = ff.FrontApp(runtime, KEY, tmp / "ledger.jsonl", False)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), ff.FrontHandler)
     srv.app = app
@@ -70,7 +76,7 @@ def test_models_lists_exactly_the_offered_routes_with_labels(tmp_path):
     assert status == 200
     rows = {m["id"]: m for m in body["data"]}
     assert list(rows) == ["claude-sonnet", "claude-opus-5-5", "claude-free-aaaa0001", "claude-free-aaaa0002",
-                          "claude-free-aaaa0004"], "order follows the runtime; a window-less route is never offered"
+                          "claude-free-aaaa0004"], "runtime order; never a window-less route or one Default lacks"
     assert body["has_more"] is False and body["last_id"] == "claude-free-aaaa0004"
     assert rows["claude-free-aaaa0001"]["display_name"] == "Big Remote"
     assert rows["claude-free-aaaa0004"]["display_name"] == "qwen-x (local)"
@@ -78,23 +84,40 @@ def test_models_lists_exactly_the_offered_routes_with_labels(tmp_path):
     assert all(m["type"] == "model" for m in body["data"])
 
 
-def test_free_rows_never_offer_a_1m_variant_and_paid_rows_keep_their_tier(tmp_path):
-    rows = {m["id"]: m for m in models_payload([Route(**r) for r in ROUTES])["data"]}
+def test_free_rows_never_offer_a_1m_variant_and_paid_rows_copy_defaults_flags(tmp_path):
+    rows = {m["id"]: m for m in models_payload([Route(**r) for r in ROUTES], PAID_MODELS)["data"]}
     # supports_1m=false wins over max_input_tokens in Desktop's parser: a free route never gets a [1m] picker variant
     assert rows["claude-free-aaaa0001"]["supports_1m"] is False
     assert rows["claude-sonnet"]["anthropic_family_tier"] == "sonnet"
-    assert rows["claude-opus-5-5"]["anthropic_family_tier"] == "opus"
-    assert rows["claude-opus-5-5"]["display_name"] == "Claude Opus 5.5"
     assert rows["claude-sonnet"]["supports_1m"] is True and rows["claude-sonnet"]["is_family_default"] is True
+    assert rows["claude-opus-5-5"]["display_name"] == "Claude Opus 5.5"
+    assert rows["claude-opus-5-5"]["supports_1m"] is False, "Default's flag, never an invented True"
+    assert "is_family_default" not in rows["claude-opus-5-5"]
+    assert "claude-haiku" not in rows, "a paid route Default does not list is never offered"
 
 
-def test_the_entry_and_the_endpoint_offer_the_same_free_routes():
+def test_without_defaults_rows_no_paid_model_is_offered():
+    ids = [m["id"] for m in models_payload([Route(**r) for r in ROUTES])["data"]]
+    assert ids and all(i.startswith("claude-free-") for i in ids)
+
+
+def test_the_entry_and_the_endpoint_offer_the_same_models():
     import fa_broker_entry as fe
     routes = [Route(**r) for r in ROUTES]
-    entry = fe.render_entry({}, routes, "http://127.0.0.1:4135", KEY, "static", with_model_list=True)
-    listed = {m["name"] for m in entry["inferenceModels"]}
-    served = {m["id"] for m in models_payload(routes)["data"] if m["id"].startswith("claude-free-")}
-    assert listed == served == {r.name for r in offered_routes(routes) if r.kind == "free"}
+    entry = fe.render_entry({"inferenceModels": PAID_MODELS}, routes, "http://127.0.0.1:4135", KEY, "static",
+                            with_model_list=True)
+    listed = [m["name"] for m in entry["inferenceModels"]]
+    served = [m["id"] for m in models_payload(routes, PAID_MODELS)["data"]]
+    assert sorted(listed) == sorted(served), "the static list and discovery never disagree, paid rows included"
+    assert {r.name for r in offered_routes(routes) if r.kind == "free"} <= set(served)
+
+
+def test_start_records_only_defaults_paid_rows():
+    import fa_broker
+    rows = fa_broker.paid_picker_rows({"inferenceModels": ["claude-haiku", {"name": "claude-opus-5-5", "supports1m": True},
+                                                          {"name": "gpt-x"}, 7]})
+    assert rows == [{"name": "claude-haiku"}, {"name": "claude-opus-5-5", "supports1m": True}]
+    assert fa_broker.paid_picker_rows({}) == [] and fa_broker.paid_picker_rows({"inferenceModels": "x"}) == []
 
 
 def test_the_default_entry_has_no_model_list_so_desktop_discovers():

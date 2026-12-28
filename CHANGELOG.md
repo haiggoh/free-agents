@@ -10,6 +10,11 @@
 - The broker entry no longer carries a static model list, so Desktop discovers the list from the
   broker at launch. A route change no longer needs a new entry. `render-entry --with-model-list`
   keeps the old list as a rollback path.
+- Paid models in that list are exactly the ones your Default profile lists, with Default's own
+  labels, tiers and 1M flags (recorded read-only when the broker starts). None is invented.
+- Upgrading: an entry rendered by an earlier version keeps its static list and works as before.
+  Run `fa-broker install-profile` (Desktop closed) to switch to discovery. On a Desktop build
+  without gateway model discovery, render with `--with-model-list` instead.
 - New `fa-broker install-profile [--dry-run]`: writes the broker as its OWN Desktop profile,
   "Free routes (broker)". It writes only that profile's file plus one `_meta.json` row, backed
   up first. Default and the applied profile are never touched, so picking Default always gives
