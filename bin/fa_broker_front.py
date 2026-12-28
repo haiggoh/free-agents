@@ -243,12 +243,14 @@ class FrontHandler(BaseHTTPRequestHandler):
         except OSError:
             status = 502
         finally:
-            record(app.ledger_path, ts=time.time(), in_tokens=tokens_in, out_tokens=tokens_out,
-                   status=status, retry=res.retry, **ctx)
             try:
-                pf.loop.run(res.close())
-            except Exception:
-                pass
+                record(app.ledger_path, ts=time.time(), in_tokens=tokens_in, out_tokens=tokens_out,
+                       status=status, retry=res.retry, **ctx)
+            finally:  # a failing ledger write must never leak the upstream response
+                try:
+                    pf.loop.run(res.close())
+                except Exception:
+                    pass
 
     # -- paid count_tokens: JoyIA's answer, or the local estimate (Desktop asks ~60x/run)
 

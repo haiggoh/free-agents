@@ -516,3 +516,37 @@ def test_paid_stream_raising_a_non_oserror_mid_body_is_ledgered_as_502(tmp_path,
         assert len(paid) == 1 and paid[0]["status"] == 502, rows
     finally:
         srv.shutdown()
+
+
+def test_paid_upstream_is_closed_even_when_the_ledger_write_fails(tmp_path, monkeypatch):
+    """QC 12-28: record() raising (unwritable ledger) must not skip closing the upstream response."""
+    srv, port, rt = _start_front(tmp_path, _free_port(), _free_port())
+    closed = threading.Event()
+
+    async def stream():
+        yield SSE[0]
+
+    async def close():
+        closed.set()
+
+    monkeypatch.setattr(srv.app.paid_front, "paid_result",
+                        lambda *a, **k: fbp.PaidResult(200, {"content-type": "text/event-stream"},
+                                                       None, stream(), "none", close))
+
+    def boom(*a, **k):
+        raise PermissionError("ledger is read-only")
+
+    monkeypatch.setattr(fbf, "record", boom)
+    try:
+        _wait_port(port)
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages",
+                                     data=b'{"model":"claude-sonnet","stream":true}',
+                                     headers={"content-type": "application/json", "x-api-key": "BROKER-KEY"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                r.read()
+        except (http.client.IncompleteRead, OSError):
+            pass
+        assert closed.wait(5), "upstream response was never closed"
+    finally:
+        srv.shutdown()
