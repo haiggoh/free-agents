@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.43] — 2026-12-28 — Watchdog window, revival-delta dedupe, proxy-free local probe
+
 ### Fixed — the swapped-wall watchdog no longer starts a takeover right after a continue landed
 
 When a budget wall was healed by a key switch, the watchdog counted its window from the wall itself.
