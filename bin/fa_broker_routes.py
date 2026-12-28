@@ -22,7 +22,9 @@ from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Optional
 
 # The Default entry's Claude names always route to JoyIA (plan Global Constraints).
-DEFAULT_PAID_NAMES = ("claude-sonnet", "claude-haiku", "claude-opus-5-5")
+DEFAULT_PAID_NAMES = ("claude-sonnet", "claude-haiku", "claude-opus-5-5", "claude-opus")
+# the gateway's tier aliases (claude-opus = its newest Opus): what /v1/models offers once live versions are known
+_TIER_ALIAS = {"sonnet": "claude-sonnet", "haiku": "claude-haiku", "opus": "claude-opus"}
 
 _NAME_SLUG = re.compile(r"[^a-z0-9]+")
 
@@ -42,12 +44,27 @@ def offered_routes(routes: list[Route]) -> list[Route]:
     return [r for r in routes if r.kind == "paid" or r.window]
 
 
-def models_payload(routes: list[Route], paid_models: Optional[list] = None) -> dict:
+def models_payload(routes: list[Route], paid_models: Optional[list] = None,
+                   paid_versions: Optional[Mapping[str, Any]] = None) -> dict:
     """GET /v1/models body in the shape Desktop's gateway discovery parses (id, display_name, supports_1m,
     max_input_tokens, anthropic_family_tier, is_family_default, has_more/last_id).
     Paid rows come ONLY from Default's own picker rows (`paid_models`, recorded at start): a paid route Default
-    does not list is not offered, and no capability (1M, tier) is ever invented for one."""
-    paid = {m["name"]: m for m in paid_models or [] if isinstance(m, dict) and isinstance(m.get("name"), str)}
+    does not list is not offered, and no capability (1M, tier) is ever invented for one.
+    `paid_versions` ({tier: {label, supports_1m}}, read from the gateway at start): a Default row of a tier the
+    gateway reports is offered as that tier's alias (claude-opus = the gateway's newest Opus) with the live label
+    and 1M flag; a tier it does not report keeps Default's row as it is."""
+    served = {r.name for r in routes if r.kind == "paid"}
+    paid: dict[str, Mapping[str, Any]] = {}
+    for m in paid_models or []:
+        if not (isinstance(m, dict) and isinstance(m.get("name"), str)):
+            continue
+        live = (paid_versions or {}).get(m.get("anthropicFamilyTier") or "")
+        alias = _TIER_ALIAS.get(m.get("anthropicFamilyTier") or "")
+        if isinstance(live, Mapping) and alias in served:
+            paid.setdefault(alias, {**m, "name": alias, "labelOverride": live.get("label"),
+                                    "supports1m": live.get("supports_1m")})
+        else:
+            paid.setdefault(m["name"], m)
     # Desktop makes the FIRST row the default model: paid rows lead, in Default's order; free rows keep runtime order
     rank = {name: i for i, name in enumerate(paid)}
     ordered = sorted(offered_routes(routes), key=lambda r: (0, rank.get(r.name, len(rank))) if r.kind == "paid" else (1, 0))

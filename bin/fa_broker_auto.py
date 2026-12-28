@@ -128,4 +128,9 @@ def check(*, spawn: Spawn = spawn_detached, now: Optional[float] = None, stalene
         if mine and theirs != mine:
             spawn(["/bin/bash", str(BIN / "fa-broker-restart.sh"), "--if-stale", "--wait-idle", "600"], log)
             done.append(f"restarting the broker on {mine} once it is idle (it runs {theirs or 'an older version'})")
+    if not staleness_only:
+        import fa_broker_paid
+        moved = fa_broker_paid.take_tier_notice(state)  # "Newest, but tell me" (user 2026-12-28): once per move
+        if moved:
+            done.append(moved)
     return ("free-agents: " + "; ".join(done) + ".") if done else ""

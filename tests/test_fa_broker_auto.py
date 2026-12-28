@@ -136,3 +136,10 @@ def test_the_runner_writes_a_pending_profile_before_it_runs_the_broker():
     i = next(n for n, ln in enumerate(lines) if "install-profile --when-closed" in ln)
     j = next(n for n, ln in enumerate(lines) if ln.startswith("exec python3") and ln.endswith(" run"))
     assert i < j and lines[i].rstrip().endswith("|| true"), "a failed profile write must never stop the broker"
+
+
+def test_a_paid_tier_move_is_announced_once_at_session_start(box):
+    _set_up(box)
+    (box["state"] / "paid-notice.txt").write_text("opus now serves Claude Opus 5.6 (was Claude Opus 5.5)\n")
+    assert "opus now serves Claude Opus 5.6" in fa.check(spawn=box["spawn"], now=1000.0)
+    assert fa.check(spawn=box["spawn"], now=1000.0) == "", "shown once"

@@ -338,7 +338,7 @@ class FrontHandler(BaseHTTPRequestHandler):
             if refused is not None:
                 self._send_json(refused[0], {"error": {"message": refused[1]}})
             else:
-                self._send_json(200, models_payload(list(app.routes.values()), app.paid_models))
+                self._send_json(200, models_payload(list(app.routes.values()), app.paid_models, app.paid_versions))
         else:
             self._send_json(404, {"error": {"message": "not found"}})
 
@@ -512,6 +512,7 @@ class FrontApp:
         self.strict_free = strict_free
         self.broker_key = broker_key
         self.paid_models = runtime.get("paid_models") or []  # an older runtime.json without it offers free routes only
+        self.paid_versions = runtime.get("paid_versions")  # tier -> live label; None keeps Default's paid rows as they are
         local = runtime.get("local")
         self.local_pool = fa_broker_local.LocalPool(local["hotswap"], float(local["load_s"])) if local else None
 

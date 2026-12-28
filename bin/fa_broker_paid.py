@@ -257,5 +257,86 @@ def main(argv: list | None = None) -> int:
     return 0
 
 
+# -- newest paid version per tier (plan 2026-12-28 Task 6; user: "Tier aliases + live labels") ---------------------
+
+PAID_TIER_ALIASES = {"sonnet": "claude-sonnet", "haiku": "claude-haiku", "opus": "claude-opus"}
+_VERSIONED = re.compile(r"claude-(sonnet|haiku|opus)-(\d+)-(\d+)")
+
+
+def make_fetch(base_url: str, timeout_s: float = 10.0) -> Callable[[str, str], Any]:
+    """GET <base><path> with the paid key in the headers only; returns parsed JSON (raises on any failure)."""
+    import json as _json
+    import urllib.request
+    import fa_tls
+
+    def fetch(path: str, key: str) -> Any:
+        req = urllib.request.Request(base_url.rstrip("/") + path, headers={
+            "x-api-key": key, "authorization": f"Bearer {key}", "anthropic-version": "2023-06-01"})
+        with urllib.request.urlopen(req, timeout=timeout_s, context=fa_tls.client_context()) as r:
+            return _json.loads(r.read())
+    return fetch
+
+
+def discover_paid_versions(key: str, *, fetch: Callable[[str, str], Any]) -> Optional[dict]:
+    """{tier: {target, label, supports_1m}} for each tier alias the gateway maps to a versioned Claude model, or None
+    when the gateway cannot be read. Reads ONLY the model id from each row's litellm_params (rows may carry keys)."""
+    try:
+        info, models = fetch("/model/info", key), fetch("/v1/models", key)
+        rows, listed = info["data"], models["data"]
+        if not isinstance(rows, list) or not isinstance(listed, list):
+            return None
+    except Exception:  # unreachable, refused, malformed: the caller keeps the static routes
+        return None
+    max_in = {m.get("id"): m.get("max_input_tokens") for m in listed if isinstance(m, dict)}
+    out: dict = {}
+    for tier, alias in PAID_TIER_ALIASES.items():
+        row = next((r for r in rows if isinstance(r, dict) and r.get("model_name") == alias), None)
+        model = str(((row or {}).get("litellm_params") or {}).get("model") or "")
+        m = _VERSIONED.search(model)
+        if m is None or m.group(1) != tier:
+            continue
+        window = max_in.get(alias)
+        out[tier] = {"target": f"claude-{tier}-{m.group(2)}-{m.group(3)}",
+                     "label": f"Claude {tier.capitalize()} {m.group(2)}.{m.group(3)}",
+                     "supports_1m": isinstance(window, int) and window >= 1_000_000}
+    return out or None
+
+
+def note_tier_moves(state_dir: Path, versions: Optional[dict]) -> list:
+    """Compare with the last recorded targets (state/paid-versions.json); record the new ones; queue one notice
+    line per tier that moved (state/paid-notice.txt). The first look records without announcing."""
+    import json as _json
+    if not versions:
+        return []
+    rec_path, notice_path = state_dir / "paid-versions.json", state_dir / "paid-notice.txt"
+    try:
+        before = _json.loads(rec_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        before = None
+    if not isinstance(before, dict):
+        before = {}  # first look (or an unreadable record): record only, announce nothing
+    moved = []
+    for tier, v in versions.items():
+        old = before.get(tier)
+        if isinstance(old, dict) and old.get("target") != v["target"]:
+            moved.append(f"{tier} now serves {v['label']} (was {old.get('label') or old.get('target')})")
+    rec_path.write_text(_json.dumps(versions) + "\n", encoding="utf-8")
+    if moved:
+        with open(notice_path, "a", encoding="utf-8") as fh:
+            fh.write("".join(line + "\n" for line in moved))
+    return moved
+
+
+def take_tier_notice(state_dir: Path) -> str:
+    """The queued tier-move lines, joined, and clear them (shown once); '' when none."""
+    path = state_dir / "paid-notice.txt"
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+        path.unlink()
+    except OSError:
+        return ""
+    return "; ".join(text.splitlines())
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
