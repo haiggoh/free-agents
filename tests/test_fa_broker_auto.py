@@ -143,3 +143,34 @@ def test_a_paid_tier_move_is_announced_once_at_session_start(box):
     (box["state"] / "paid-notice.txt").write_text("opus now serves Claude Opus 5.6 (was Claude Opus 5.5)\n")
     assert "opus now serves Claude Opus 5.6" in fa.check(spawn=box["spawn"], now=1000.0)
     assert fa.check(spawn=box["spawn"], now=1000.0) == "", "shown once"
+
+
+# M1 review (GLM 5.3, 2026-12-28): a gate for the agent/profile must never stop the restart of an older broker
+
+def test_an_unusable_default_still_lets_an_older_broker_be_restarted(box, monkeypatch):
+    _set_up(box, running="0.0.1")
+    ag.plist_path().unlink()  # the agent needs an install...
+    monkeypatch.setattr(fa, "_paid_default_usable", lambda: False)  # ...which an unusable Default forbids
+    fa.check(spawn=box["spawn"], now=1000.0)
+    assert _verbs(box["calls"]) == ["fa-broker-restart.sh"], "no agent install, but the running broker is still upgraded"
+
+
+def test_no_desktop_still_lets_an_older_broker_be_restarted(box):
+    _set_up(box, running="0.0.1")
+    (box["lib"] / "_meta.json").unlink()
+    fa.check(spawn=box["spawn"], now=1000.0)
+    assert _verbs(box["calls"]) == ["fa-broker-restart.sh"]
+
+
+def test_a_tier_notice_survives_a_failed_unlink(box, monkeypatch):
+    import fa_broker_paid as fbp
+    (box["state"] / "paid-notice.txt").write_text("opus now serves Claude Opus 5.6 (was Claude Opus 5.5)\n")
+    real_unlink = Path.unlink
+
+    def refuse(self, *a, **k):
+        if self.name == "paid-notice.txt":
+            raise PermissionError("read-only")
+        return real_unlink(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    assert "Claude Opus 5.6" in fbp.take_tier_notice(box["state"]), "a notice read but not cleared is still shown"

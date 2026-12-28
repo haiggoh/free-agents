@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import re
 import subprocess
 import sys
@@ -263,7 +264,7 @@ PAID_TIER_ALIASES = {"sonnet": "claude-sonnet", "haiku": "claude-haiku", "opus":
 _VERSIONED = re.compile(r"claude-(sonnet|haiku|opus)-(\d+)-(\d+)")
 
 
-def make_fetch(base_url: str, timeout_s: float = 10.0) -> Callable[[str, str], Any]:
+def make_fetch(base_url: str, timeout_s: float = 3.0) -> Callable[[str, str], Any]:
     """GET <base><path> with the paid key in the headers only; returns parsed JSON (raises on any failure)."""
     import json as _json
     import urllib.request
@@ -320,7 +321,9 @@ def note_tier_moves(state_dir: Path, versions: Optional[dict]) -> list:
         old = before.get(tier)
         if isinstance(old, dict) and old.get("target") != v["target"]:
             moved.append(f"{tier} now serves {v['label']} (was {old.get('label') or old.get('target')})")
-    rec_path.write_text(_json.dumps(versions) + "\n", encoding="utf-8")
+    tmp = rec_path.with_suffix(".tmp")  # atomic: a torn record would re-baseline and swallow a move (M1 review)
+    tmp.write_text(_json.dumps(versions) + "\n", encoding="utf-8")
+    os.replace(tmp, rec_path)
     if moved:
         with open(notice_path, "a", encoding="utf-8") as fh:
             fh.write("".join(line + "\n" for line in moved))
@@ -332,9 +335,12 @@ def take_tier_notice(state_dir: Path) -> str:
     path = state_dir / "paid-notice.txt"
     try:
         text = path.read_text(encoding="utf-8").strip()
-        path.unlink()
     except OSError:
         return ""
+    try:
+        path.unlink()
+    except OSError:  # shown now even if it cannot be cleared (it may show again: better than never)
+        pass
     return "; ".join(text.splitlines())
 
 

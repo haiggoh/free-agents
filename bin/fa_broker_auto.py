@@ -108,15 +108,13 @@ def check(*, spawn: Spawn = spawn_detached, now: Optional[float] = None, stalene
     marker = state / "auto-restart.at"
     if staleness_only and _recent(marker, now):
         return ""  # the per-prompt path: one stat while the last look is under THROTTLE_S old
-    if not (_library() / "_meta.json").is_file():
-        return ""  # no Claude Desktop 3P on this machine: nothing to set up
     log = state / "auto-setup.log"
     fa_broker = str(BIN / "fa-broker")
     done: list[str] = []
-    if not staleness_only:
+    # agent + profile need Desktop 3P and a usable paid Default (else the agent crash-loops); the restart of an
+    # already-running older broker below needs neither (M1 review)
+    if not staleness_only and (_library() / "_meta.json").is_file() and (not _agent_needs_install() or _paid_default_usable()):
         if _agent_needs_install():
-            if not _paid_default_usable():
-                return ""
             spawn([fa_broker, "install-agent"], log)
             done.append("installed the broker's keep-alive agent")
         if not (state / "profile.json").is_file() or (state / "profile-pending").exists():
