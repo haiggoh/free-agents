@@ -621,6 +621,8 @@ def _model_gate(models: dict, probe_claims: dict, model: str, now: float,
     mutates `probe_claims` (claiming or releasing) and returns the wait.
     """
     model = _cool_key(model)
+    if model not in models:
+        return 0.0                  # never cooled (or a probe's 200 cleared it): healthy, nothing to probe
     cooling = max(0.0, float(models.get(model, {}).get("until", 0.0)) - now)
     if cooling > 0:
         return cooling
@@ -1612,7 +1614,7 @@ class SlidingWindowLimiter(_GrantLoopMixin):
             self._consecutive_429s = consecutive_429s
             self._last_429_time = last_429_time
             self._probe_claims = probe_claims
-            wait = _model_gate(models, probe_claims, model, now, id(self), PROBE_TTL)
+            wait = _model_gate(models, probe_claims, model, now, f"{os.getpid()}-{id(self)}", PROBE_TTL)
             self._write(fd, stamps, cooldown_until, consecutive_429s, last_429_time, models,
                         waiters=waiters, probe_claims=probe_claims)
             return wait

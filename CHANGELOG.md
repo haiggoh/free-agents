@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Fixed — a healthy model no longer makes a second proxy fail over
+
+The per-model probe gate (one caller probes a model whose cooldown has just expired; the others
+keep failing over) claimed its probe slot for **any** model without a cooldown entry, including
+one that had never been rate-limited. Every chained request asks the gate, so the first proxy to
+touch a perfectly healthy model held the slot and every other proxy failed over to a fallback for
+up to a minute (or until the first one's success). The gate now lets a model with no cooldown
+entry straight through. Also, the sliding-window limiter's probe claimer now includes the process
+id, as the token-bucket limiter's already did: two processes can hold limiters at the same memory
+address, and a bare address let both believe they held the probe.
+
 ## [0.105.34] — 2026-12-28 — Broker publishes a local-proxy descriptor
 
 ### Added — the broker publishes a local-proxy descriptor
