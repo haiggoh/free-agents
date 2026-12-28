@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Added — the broker sets itself up on install and update
+
+- No terminal step any more. With Claude Desktop (3P) and a usable paid Default profile, the first
+  session after an install or update installs the broker's keep-alive agent, adds the broker
+  profile the next time Desktop is closed, and restarts an older running broker on the new version
+  once no request is in flight. Default and the applied profile are never changed.
+  `FA_BROKER_AUTO=0` turns it off.
+- New `bin/fa-broker-restart.sh` (`--if-stale`, `--wait-idle S`, `--dry-run`): restarts the broker
+  only when it is idle, through its keep-alive agent or `fa-broker stop/start`, never by name.
+- The broker's `/health` reports the requests in flight and the version it runs.
+
+### Fixed
+
+- `fa-broker install-profile` no longer rewrites the profile on every run. Desktop encrypts the
+  stored key in place while it runs, which looked like a change; the key is now compared by a
+  fingerprint kept in the broker's own state. New `--when-closed` waits for Desktop to close
+  instead of refusing.
+
 ## [0.105.38] — 2026-12-28 — The paid-agent check no longer grants on words that are not a request
 
 ### Fixed — the paid-agent permission check no longer grants on words that are not a request

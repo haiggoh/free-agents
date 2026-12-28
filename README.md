@@ -501,12 +501,18 @@ fires ~60 of them — observed in the U7 probe), and a per-request ledger record
 upstream outcome. The entry is additive: the Default entry is never modified, and rollback is
 re-selecting Default in Desktop's settings.
 
-Setup is one command, once: quit Desktop, run `bin/fa-broker install-profile`, open Desktop and
-pick **Free routes (broker)**. It writes only that profile (its own file plus one `_meta.json`
-row, each backed up first); Default and the applied profile stay as they were, and it refuses
-while Desktop runs. The profile carries no model list: Desktop asks the broker's `GET /v1/models`
-at launch, so route changes (new models, the csl "Large context only" filter) show up after a
-broker restart and the next Desktop launch, with no new entry to install.
+Setup needs nothing from you. With Claude Desktop (3P) and a usable paid Default profile, the first
+session after installing or updating free-agents sets the broker up by itself (hook `broker-setup.py`):
+it installs the keep-alive LaunchAgent, adds the **Free routes (broker)** profile the next time
+Desktop is closed (Desktop rewrites its profiles while it runs, so it is never written then; at the
+latest at the next login), and restarts an older running broker on the new version as soon as no
+request is in flight (`bin/fa-broker-restart.sh --if-stale --wait-idle 600`). Then pick the profile in
+Desktop once. The installer writes only that profile (its own file plus one `_meta.json` row, each
+backed up first); Default and the applied profile stay as they were, so picking Default always
+gives the unaltered paid setup. The profile carries no model list: Desktop asks the broker's
+`GET /v1/models` at launch, so route changes show up with no new entry to install. Turn all of it
+off with `FA_BROKER_AUTO=0`. The same steps stay available by hand: `fa-broker install-profile`,
+`bin/fa-broker-restart.sh`.
 
 Commands (`bin/fa-broker`, exit codes: 0 ok, 1 refused/failed at runtime, 2 usage/config):
 
