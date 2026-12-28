@@ -20,6 +20,56 @@
   fingerprint kept in the broker's own state. New `--when-closed` waits for Desktop to close
   instead of refusing.
 
+## [0.105.42] — 2026-12-28 — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running
+
+### Added — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running
+
+- **New ladder rung `local-qwen4-35b`** (alias `qwen4-35b-a3b-oq4e`), the last local rung, so the
+  existing order is unchanged: the same Qwen4 35B-A3B as the NVIDIA lane, private to the machine.
+- **A local dispatch reuses a live shared server** instead of loading a second copy. When the
+  server named in `config/local-fallback.json` (today oMLX on `127.0.0.1:8060`) is up and already
+  lists the model, the request goes straight to it; nothing starts, stops or reconfigures that
+  server. Otherwise the hot-swapper runs as before. Only a loopback host qualifies.
+  `local-fallback-config.py` gains `shared_server_for(alias)` so every reader uses the same rule.
+
+### Fixed
+
+- `local-fallback-config.py` now also runs under the system Python 3.9 its callers can get from
+  `PATH=/usr/bin:/bin`.
+- A local dispatch's request (`curl … localhost`) never goes through an `http_proxy` /
+  `HTTPS_PROXY` set in the environment, so a private prompt cannot leave the machine that way.
+
+## [0.105.41] — 2026-12-28 — The paid-agent check needs an actual request, and a revoke sticks
+
+### Fixed — the paid-agent permission check needs an actual request, and a revoke sticks
+
+A second review of the check that lets a session use paid subagents found more ways it could grant
+on words that were not a request:
+
+- **A bare mention no longer counts.** The sentence holding the quote must ask for something (use,
+  run, spawn, launch, try, allow, enable, please, go ahead …), so "Update the docs for sonnet
+  agents." refuses. A sentence opening with a question word ("why did it use paid agents") is a
+  question even without a `?`.
+- **More refusals:** ignore, block, "stick to free lanes", "only free"; an identifier such as
+  `test_sonnet_agents` never proves "sonnet agents"; and an unreadable transcript line after the
+  request refuses instead of being skipped.
+- **`--revoke` now sticks:** it leaves a watermark, and only words the user types after it can
+  re-arm the grant. The old quote used to re-arm an uncapped grant at once.
+- **`--plan` flags can narrow the plan row but never widen it:** a different model or a bigger
+  `--calls` is refused, and `--calls-exact` is no longer ignored when the row sets `calls:`. A row
+  with `calls: 0` or an option the parser cannot read (`model: Sonnet`) is refused instead of
+  becoming "any model, no cap", and a revoke in the plan's source session counts too.
+- **Sentences are read as sentences:** a quote may not span two of them, a dot inside `foo.py` no
+  longer ends one, a line break does, and every occurrence of the quote in a message is checked.
+  "block" and "ignore" only refuse when they point at the paid agents ("ignore sonnet agents"), so
+  "the auth block" or "ignore lint warnings" no longer do; "remove/drop/replace the sonnet agents"
+  now refuse.
+- A non-UTF-8 plan file and `--idle-hours nan|inf` are usage errors instead of crashes; a trailing
+  blank line in a transcript is no longer read as damage.
+
+Unchanged on purpose: text between two harness notices still counts as the user's own words, and a
+capped grant still bounds Agent calls only (a Workflow under it is allowed, as documented).
+
 ## [0.105.40] — 2026-12-28 — A paid answer that times out mid-stream is still written to the broker ledger
 
 ### Fixed — a paid answer that times out mid-stream is still written to the broker ledger

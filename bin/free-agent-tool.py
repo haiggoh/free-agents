@@ -369,6 +369,19 @@ def _release_once_holders(out) -> None:
         sh.release_id(hid, stop=True)
 
 
+def _shared_local_server(alias: str):
+    """bin/local-fallback-config.py's shared_server_for (the one reader of config/local-fallback.json)."""
+    import importlib.util
+    try:
+        spec = importlib.util.spec_from_file_location("local_fallback_config",
+                                                      REPO_ROOT / "bin" / "local-fallback-config.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.shared_server_for(alias)
+    except Exception:  # a missing or broken reader must never block a dispatch: hotswap as before
+        return None
+
+
 def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: int = 8192,
                            server: str = "once") -> str:
     """Execute a dispatch against a local model via hotswap + curl.
@@ -376,6 +389,13 @@ def execute_local_dispatch(alias: str, prompt: str, spoof_id: str, max_tokens: i
     server="once" (default): this dispatch holds the server only for this call — the holder is
     released on success, failure and timeout alike, and the server stops if nobody else holds it.
     server="run": the holder lives with the calling Claude session (SessionEnd releases it)."""
+    shared = _shared_local_server(alias)
+    if shared is not None:  # the user's live server already serves these weights: no second copy
+        port, model_id = shared
+        print(f"free-agents: reusing the live local server on :{port} ({model_id}) — no new copy",
+              file=sys.stderr)
+        return _local_chat(port, {"model": model_id, "messages": [{"role": "user", "content": prompt}],
+                                  "max_tokens": max_tokens, "temperature": 0.7})
     import server_holders as sh
     owner = os.getpid() if server == "once" else (sh.claude_ancestor_pid() or os.getppid())
     henv = {**os.environ, "FA_HOLDER_KIND": server, "FA_HOLDER_OWNER_PID": str(owner)}
@@ -474,7 +494,7 @@ def _local_chat(port, payload) -> str:
     while True:
         curl_result = subprocess.run(
             [
-                "curl", "-s",
+                "curl", "-s", "--noproxy", "*",  # a local prompt never rides a proxy (QC 2026-12-28)
                 f"http://localhost:{port}/v1/chat/completions",
                 "-H", "Content-Type: application/json",
                 "-d", json.dumps(payload)

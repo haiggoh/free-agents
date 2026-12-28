@@ -167,6 +167,22 @@
       "note": "Private and very fast; smaller, so weaker on hard tasks: bulk and mechanical work."
     },
     {
+      "id": "local-qwen4-35b",
+      "kind": "local",
+      "alias": "qwen4-35b-a3b-oq4e",
+      "display": "Qwen4 35B-A3B (local)",
+      "max_tokens": 16384,
+      "smoke_tested": true,
+      "family": "alibaba",
+      "roles": [
+        "operator",
+        "reasoner",
+        "validator",
+        "utility"
+      ],
+      "note": "Private (never leaves the machine). The same Qwen4 35B-A3B as the NVIDIA lane, served by oMLX from ~/.models/Qwen4-35B-A3B-oQ4e-mtp (user 2026-12-28: visible as its own choice next to the NVIDIA lane)."
+    },
+    {
       "id": "mistral-codestral",
       "kind": "remote",
       "provider": "mistral",
