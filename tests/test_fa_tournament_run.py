@@ -77,12 +77,16 @@ def test_run_trial_reruns_over_existing_repo(tmp_path, monkeypatch):
                   extra={"package": "x", "visible_tests": "tests", "oracle": None})
     lane = fr.parse_lane("remote:nvidia-glm53")
     fr.run_trial(lane, trial, 1, allow_paid=False)
-    # re-running over the same run dir must not raise FileExistsError on copytree;
-    # both runs write the same run-1 receipt, so it is overwritten, not duplicated
+    # a completed run (rc_wall.txt present) is IMMUTABLE: the re-run skips it and
+    # lands in run-2 — overwriting destroyed a graded model tree once already
+    marker = root / "smoke" / "remote-nvidia-glm53" / "run-1" / "repo" / "MODEL-WORK.txt"
+    marker.write_text("graded tree\n")
     fr.run_trial(lane, trial, 1, allow_paid=False)
+    assert marker.read_text() == "graded tree\n", "completed run-1 repo was wiped by a re-run"
+    run2 = root / "smoke" / "remote-nvidia-glm53" / "run-2"
+    assert (run2 / "rc_wall.txt").exists(), "re-run did not land in run-2"
     walls = sorted(root.rglob("rc_wall.txt"))
-    assert len(walls) == 1, walls
-    assert (walls[0].parent / "repo").is_dir()  # repo re-copied cleanly over itself
+    assert len(walls) == 2, walls
 
 
 def test_rc_wall_written_after_exit(tmp_path, monkeypatch):

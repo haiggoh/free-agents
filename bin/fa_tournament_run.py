@@ -55,8 +55,16 @@ def run_trial(lane: Lane, trial, tries: int, allow_paid: bool) -> list:
     if lane.kind == "paid" and not allow_paid:
         raise ValueError(f"paid lane {lane.target!r} needs --allow-paid")
     run_dirs = []
-    for i in range(tries):
-        run_dir = results_root() / trial.name / f"{lane.kind}-{lane.target}" / f"run-{i+1}"
+    for _ in range(tries):
+        lane_root = results_root() / trial.name / f"{lane.kind}-{lane.target}"
+        # a COMPLETED run (rc_wall.txt present) is immutable data: re-running the same
+        # lane/trial must skip it, never wipe it — wiping destroyed a graded model tree
+        # once already (the M3 re-grade discrepancy). Each attempt takes the first
+        # run-index without a completion receipt, independent of the loop counter.
+        n = 1
+        while (lane_root / f"run-{n}" / "rc_wall.txt").exists():
+            n += 1
+        run_dir = lane_root / f"run-{n}"
         target = run_dir / "repo"
         if target.exists():
             shutil.rmtree(target)
