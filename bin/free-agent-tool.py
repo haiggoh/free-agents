@@ -494,7 +494,7 @@ def _local_chat(port, payload) -> str:
     while True:
         curl_result = subprocess.run(
             [
-                "curl", "-s",
+                "curl", "-s", "--noproxy", "*",  # a local prompt never rides a proxy (QC 2026-12-28)
                 f"http://localhost:{port}/v1/chat/completions",
                 "-H", "Content-Type: application/json",
                 "-d", json.dumps(payload)

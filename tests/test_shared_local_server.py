@@ -138,3 +138,60 @@ def test_the_reader_runs_under_the_system_python(tmp_path):
     r = subprocess.run(["python3", str(ROOT / "bin" / "local-fallback-config.py"), "--field", "port"],
                        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
+
+
+def _dead_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+PROXY_VARS = ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
+
+
+def test_a_proxy_env_never_carries_the_probe(tmp_path, server, monkeypatch):
+    # QC 2026-12-28: urlopen honoured HTTP_PROXY, so the loopback probe went to the proxy and failed
+    for v in PROXY_VARS:
+        monkeypatch.setenv(v, f"http://127.0.0.1:{_dead_port()}")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.setenv("LA_LOCAL_FALLBACK_CONFIG", str(_cfg(tmp_path, server)))
+    assert lfc.shared_server_for("qwen4-35b-a3b-oq4e") == (server, "Qwen4-35B-A3B-oQ4e-mtp")
+
+
+def test_a_proxy_env_never_carries_the_private_prompt(tmp_path, server, monkeypatch):
+    # QC 2026-12-28: _local_chat's curl honoured http_proxy for localhost — a private prompt could leave
+    for v in PROXY_VARS:
+        monkeypatch.setenv(v, f"http://127.0.0.1:{_dead_port()}")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    fat = _load("fat_proxy", "bin/free-agent-tool.py")
+    assert fat._local_chat(server, {"model": "x", "messages": []}) == "QWEN4-LOCAL-OK"
+
+
+def test_ipv6_loopback_is_bracketed(tmp_path, monkeypatch):
+    class V6(ThreadingHTTPServer):
+        address_family = socket.AF_INET6
+    try:
+        srv = V6(("::1", 0), _FakeOpenAI)
+    except OSError:
+        pytest.skip("no IPv6 loopback on this host")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        _FakeOpenAI.models = ["Qwen4-35B-A3B-oQ4e-mtp"]
+        port = srv.server_address[1]
+        monkeypatch.setenv("LA_LOCAL_FALLBACK_CONFIG", str(_cfg(tmp_path, port, host="::1")))
+        assert lfc.shared_server_for("qwen4-35b-a3b-oq4e") == (port, "Qwen4-35B-A3B-oQ4e-mtp")
+    finally:
+        srv.shutdown()
+
+
+def test_malformed_config_fields_never_raise(tmp_path, monkeypatch):
+    p = tmp_path / "bad.json"
+    for cfg in ({"ram_alias": "qwen4-35b-a3b-oq4e", "model_id": "m", "server": "http://127.0.0.1:8060"},
+                {"ram_alias": "qwen4-35b-a3b-oq4e", "model_id": ["m"], "server": {"host": "127.0.0.1", "port": 1}},
+                {"ram_alias": "qwen4-35b-a3b-oq4e", "model_id": "m", "server": {"host": ["x"], "port": 1}},
+                ["not", "an", "object"]):
+        p.write_text(json.dumps(cfg))
+        monkeypatch.setenv("LA_LOCAL_FALLBACK_CONFIG", str(p))
+        assert lfc.shared_server_for("qwen4-35b-a3b-oq4e") is None, cfg

@@ -63,9 +63,12 @@ def shared_server_for(alias: str, timeout: float = 2.0) -> tuple[int, str] | Non
         return None
     if not cfg or not alias or cfg.get("ram_alias") != alias:
         return None
-    server = cfg.get("server") or {}
+    server = cfg.get("server")
+    if not isinstance(server, dict):
+        return None
     host, port, model_id = server.get("host"), server.get("port"), cfg.get("model_id")
-    if host not in _LOOPBACK or not isinstance(port, int) or not model_id:
+    if not isinstance(host, str) or host not in _LOOPBACK or not isinstance(port, int) \
+            or not isinstance(model_id, str) or not model_id:
         return None
     import urllib.request
     try:

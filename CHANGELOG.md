@@ -16,6 +16,8 @@
 
 - `local-fallback-config.py` now also runs under the system Python 3.9 its callers can get from
   `PATH=/usr/bin:/bin`.
+- A local dispatch's request (`curl … localhost`) never goes through an `http_proxy` /
+  `HTTPS_PROXY` set in the environment, so a private prompt cannot leave the machine that way.
 
 ## [0.105.39] — 2026-12-28 — New Desktop chats start on a paid model again
 
