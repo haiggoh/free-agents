@@ -427,3 +427,126 @@ def test_front_never_imports_litellm():
     assert proc.returncode == 0, proc.stderr
     out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out["litellm_imported"] is False, out
+
+
+# ---- review 12-28 #2: a paid stream that dies mid-body still gets its ledger row ----
+
+class _StallingJoyIA(BaseHTTPRequestHandler):
+    """200 + SSE headers and one event, then silence past the upstream read timeout."""
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        n = int(self.headers.get("content-length") or 0)
+        self.rfile.read(n)
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.send_header("content-length", "100000")
+        self.end_headers()
+        self.wfile.write(SSE[0])
+        self.wfile.flush()
+        time.sleep(3)  # outlasts the front's 1 s upstream timeout mid-body
+        self.close_connection = True
+
+
+def test_paid_stream_timing_out_mid_body_is_still_ledgered(tmp_path, monkeypatch):
+    monkeypatch.setenv("FA_BROKER_UPSTREAM_TIMEOUT_S", "1")
+    paid_port = _free_port()
+    _start_http_server(_StallingJoyIA, paid_port)
+    _wait_port(paid_port)
+    srv, port, rt = _start_front(tmp_path, _free_port(), paid_port)
+    try:
+        _wait_port(port)
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages",
+                                     data=b'{"model":"claude-sonnet","stream":true}',
+                                     headers={"content-type": "application/json", "x-api-key": "BROKER-KEY"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                assert r.status == 200
+                r.read()
+        except (http.client.IncompleteRead, OSError):
+            pass  # the client sees a truncated answer: expected
+        ledger = Path(rt["ledger"])
+        end = time.time() + 5
+        rows = []
+        while time.time() < end and not rows:
+            rows = [json.loads(l) for l in ledger.read_text().splitlines()] if ledger.exists() else []
+            if not rows:
+                time.sleep(0.05)
+        paid = [r for r in rows if r.get("kind") == "paid"]
+        assert len(paid) == 1, rows
+        assert paid[0]["status"] == 502, paid[0]  # truncated is not a success row
+    finally:
+        srv.shutdown()
+
+
+def test_paid_stream_raising_a_non_oserror_mid_body_is_ledgered_as_502(tmp_path, monkeypatch):
+    """http.client.IncompleteRead (and any other non-OSError) mid-body: still one 502 row."""
+    srv, port, rt = _start_front(tmp_path, _free_port(), _free_port())
+
+    async def stream():
+        yield SSE[0]
+        raise http.client.IncompleteRead(b"")
+
+    async def close():
+        return None
+
+    monkeypatch.setattr(srv.app.paid_front, "paid_result",
+                        lambda *a, **k: fbp.PaidResult(200, {"content-type": "text/event-stream"},
+                                                       None, stream(), "none", close))
+    try:
+        _wait_port(port)
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages",
+                                     data=b'{"model":"claude-sonnet","stream":true}',
+                                     headers={"content-type": "application/json", "x-api-key": "BROKER-KEY"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                r.read()
+        except (http.client.IncompleteRead, OSError):
+            pass
+        ledger = Path(rt["ledger"])
+        end = time.time() + 5
+        rows = []
+        while time.time() < end and not rows:
+            rows = [json.loads(l) for l in ledger.read_text().splitlines()] if ledger.exists() else []
+            if not rows:
+                time.sleep(0.05)
+        paid = [r for r in rows if r.get("kind") == "paid"]
+        assert len(paid) == 1 and paid[0]["status"] == 502, rows
+    finally:
+        srv.shutdown()
+
+
+def test_paid_upstream_is_closed_even_when_the_ledger_write_fails(tmp_path, monkeypatch):
+    """QC 12-28: record() raising (unwritable ledger) must not skip closing the upstream response."""
+    srv, port, rt = _start_front(tmp_path, _free_port(), _free_port())
+    closed = threading.Event()
+
+    async def stream():
+        yield SSE[0]
+
+    async def close():
+        closed.set()
+
+    monkeypatch.setattr(srv.app.paid_front, "paid_result",
+                        lambda *a, **k: fbp.PaidResult(200, {"content-type": "text/event-stream"},
+                                                       None, stream(), "none", close))
+
+    def boom(*a, **k):
+        raise PermissionError("ledger is read-only")
+
+    monkeypatch.setattr(fbf, "record", boom)
+    try:
+        _wait_port(port)
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages",
+                                     data=b'{"model":"claude-sonnet","stream":true}',
+                                     headers={"content-type": "application/json", "x-api-key": "BROKER-KEY"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                r.read()
+        except (http.client.IncompleteRead, OSError):
+            pass
+        assert closed.wait(5), "upstream response was never closed"
+    finally:
+        srv.shutdown()
