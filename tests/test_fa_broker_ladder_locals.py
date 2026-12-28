@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -129,6 +130,9 @@ def test_local_requests_never_ride_an_env_proxy(monkeypatch):
             monkeypatch.setenv(var, "http://127.0.0.1:9")  # a dead proxy: a request sent there fails
         monkeypatch.delenv("no_proxy", raising=False)
         monkeypatch.delenv("NO_PROXY", raising=False)
+        # urlopen caches ONE opener per process, built with the proxy env of its first use: reset it, or a
+        # regression back to plain urlopen passes inertly after any earlier no-proxy request in this worker
+        monkeypatch.setattr(urllib.request, "_opener", None)
         resp = loc.forward(srv.server_address[1], "served-model", "/v1/messages", {"content-type": "application/json"},
                            json.dumps({"model": "x", "messages": []}).encode(), timeout=10)
         assert resp.status == 200
@@ -157,6 +161,9 @@ def test_the_liveness_probe_never_rides_an_env_proxy(monkeypatch):
             monkeypatch.setenv(var, "http://127.0.0.1:9")
         monkeypatch.delenv("no_proxy", raising=False)
         monkeypatch.delenv("NO_PROXY", raising=False)
+        # urlopen caches ONE opener per process, built with the proxy env of its first use: reset it, or a
+        # regression back to plain urlopen passes inertly after any earlier no-proxy request in this worker
+        monkeypatch.setattr(urllib.request, "_opener", None)
         assert loc._answers(srv.server_address[1]) is True, "a cached local port read as dead under an env proxy"
     finally:
         srv.shutdown()
