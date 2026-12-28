@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.33] — 2026-12-28 — Broker follows csl's Large context only filter
+
 ### Changed — the broker follows csl's "Large context only" filter
 
 The Desktop broker now reads csl's remote-screen setting. While "Large context only" is on (csl's default), it
