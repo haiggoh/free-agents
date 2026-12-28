@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Fixed — the paid-agent permission check no longer grants on words that are not a request
+
+Arming paid subagents needs the user's own words, found in their transcript, asking for them. Four
+ways that check could grant anyway:
+
+- **Nested harness tags** swallowed the user's negation: in `don't … <system-reminder>outer
+  <system-reminder>inner</system-reminder> …</system-reminder> use sonnet agents` the outer tag
+  closed early and the leftover close tag wiped everything before it, "don't" included. Harness
+  spans are now peeled from the inside out.
+- **The user's own tags** were stripped too, so `use sonnet agents (<note>never do this</note>)`
+  lost its "never". Only harness tags are removed when looking for a negation; text inside any
+  tag still never counts as the request itself.
+- **More negations and questions:** inflected forms (disabled, cancelled, avoiding, stopped,
+  revoked, skipped, quit), "… off", and any question ("why did it use sonnet agents?") now refuse.
+- **A later revocation** ("actually stop, no more sonnet agents") now wins over an earlier request.
+
+When in doubt the check refuses; the cost of a false refusal is asking the user to say it again.
+
 ## [0.105.34] — 2026-12-28 — Broker publishes a local-proxy descriptor
 
 ### Added — the broker publishes a local-proxy descriptor

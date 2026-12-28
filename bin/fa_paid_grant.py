@@ -138,14 +138,15 @@ PAID_RE = re.compile(r"\b(paid (sub)?agents?|native agents?|claude subagents?"
                      r"|(sonnet|opus|haiku|fable)\s+(agents?|subagents?|models?))\b")
 # shortcut: keyword + negation regex, not intent parsing — upgrade if it misfires on real quotes.
 # \w+n't covers every contraction (don't, shouldn't, won't …); "non" catches "non-paid agents"
-NEGATION_RE = re.compile(r"\b(no|not|non|never|without|avoid|cannot|dont|cant|wont|\w+n't"
-                         r"|stop|instead|neither|nor|cancel|revoke|disable|skip)\b")
-# ANY hook/plugin-injected <tag>…</tag> span is stripped, not just <system-reminder>; the span ends
-# at the SAME tag's close (\1), so an inner </note> cannot leave the injection's tail behind
-INJECTED_RE = re.compile(r"<([a-zA-Z][\w-]*)\b[^>]*>.*?</\1\s*>", re.S)
-# HARNESS tags only (never the user's own "<plan.md>" or "Vec<u8>", whose tail may hold a negation):
-# an unclosed one is dropped to the end, a stray close (nested same-name tag) from the start
+NEGATION_RE = re.compile(r"\b(no|not|non|never|without|cannot|dont|cant|wont|\w+n't|instead|neither|nor"
+                         r"|off|avoid\w*|stop\w*|cancel\w*|revok\w*|disabl\w*|skip\w*|quit\w*)\b"
+                         r"|\?")  # review 2026-12-28: inflections count, and a question is never a request
+# HARNESS tags only (review 2026-12-28): stripping can only ever REMOVE a negation, so a user's own
+# "<note>never</note>", "<plan.md>" or "Vec<u8>" is kept (a plugin tag left in can only ADD
+# negation words, i.e. refuse). Innermost spans first, repeated, so NESTED same-name tags close in
+# pairs and the stray-close rule below only fires on a genuinely unbalanced message.
 _HARNESS = r"(?:system-reminder|task-notification|cross-session-message|user-prompt-submit-hook|local-command-[\w-]+|command-[\w-]+)"
+INJECTED_RE = re.compile(r"<(" + _HARNESS + r")\b[^>]*>(?:(?!<\1\b).)*?</\1\s*>", re.S)
 UNCLOSED_RE = re.compile(r"<" + _HARNESS + r"\b[^>]*>.*", re.S)
 STRAY_CLOSE_RE = re.compile(r"^.*</" + _HARNESS + r"\s*>", re.S)
 PLAN_ROW_RE = re.compile(
@@ -174,8 +175,23 @@ def find_transcript(session_id: str) -> Path | None:
     return hits[0] if hits else None
 
 
+# MATCH view only: text inside ANY tag (a plugin's <hook-context>, the user's own <note>) never
+# proves a request. The NEGATION view (_strip) keeps non-harness tags, so their negations count.
+ANY_TAG_RE = re.compile(r"<([a-zA-Z][\w-]*)\b[^>]*>(?:(?!<\1\b).)*?</\1\s*>", re.S)
+
+
+def _match_view(text: str) -> str:
+    prev = None
+    while prev != text:
+        prev, text = text, ANY_TAG_RE.sub("", text)
+    return text
+
+
 def _strip(text: str) -> str:
-    return UNCLOSED_RE.sub("", STRAY_CLOSE_RE.sub("", INJECTED_RE.sub("", text)))
+    prev = None
+    while prev != text:  # peel nested harness spans from the inside out
+        prev, text = text, INJECTED_RE.sub("", text)
+    return UNCLOSED_RE.sub("", STRAY_CLOSE_RE.sub("", text))
 
 
 def user_texts(transcript: Path):
@@ -224,17 +240,25 @@ def check_quote(quote: str, transcript: Path) -> str | None:
         return "quote contains a negation (no/not/never/without/avoid/stop/instead/…n't) — not a request"
     # word-anchored: "sonnet agents" must not match inside "non-sonnet agents"
     q_re = re.compile(r"(?<![\w-])" + re.escape(q) + r"(?![\w-])")
-    negated = False
+    negated = found = False
     for text in user_texts(transcript):
-        nt = _norm(text)
-        if q_re.search(nt):
+        nt, mt = _norm(text), _norm(_match_view(text))   # negation view, match view
+        if found:
+            # review 2026-12-28: a LATER message that talks about paid agents with a negation
+            # ("stop, no more sonnet agents") revokes the earlier request
+            if PAID_RE.search(nt) and NEGATION_RE.search(nt):
+                return "the user later revoked it (a later message negates paid agents) — not a request"
+            continue
+        if q_re.search(mt):
             # a negated sentence must not donate a non-negated substring ("don't use sonnet
             # agents" must not prove "use sonnet agents") — check the containing message too,
             # but keep scanning: another typed message may state the request cleanly
             if NEGATION_RE.search(nt):
                 negated = True
                 continue
-            return None
+            found = True
+    if found:
+        return None
     if negated:
         return ("the user's message containing the quote contains a negation "
                 "(no/not/never/without/avoid/stop/instead/…n't) — not a request")
