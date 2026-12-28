@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### Fixed — the paid-agent permission check needs an actual request, and a revoke sticks
+
+A second review of the check that lets a session use paid subagents found more ways it could grant
+on words that were not a request:
+
+- **A bare mention no longer counts.** The sentence holding the quote must ask for something (use,
+  run, spawn, launch, try, allow, enable, please, go ahead …), so "Update the docs for sonnet
+  agents." refuses. A sentence opening with a question word ("why did it use paid agents") is a
+  question even without a `?`.
+- **More refusals:** ignore, block, "stick to free lanes", "only free"; an identifier such as
+  `test_sonnet_agents` never proves "sonnet agents"; and an unreadable transcript line after the
+  request refuses instead of being skipped.
+- **`--revoke` now sticks:** it leaves a watermark, and only words the user types after it can
+  re-arm the grant. The old quote used to re-arm an uncapped grant at once.
+- **`--plan` flags can narrow the plan row but never widen it:** a different model or a bigger
+  `--calls` is refused, and `--calls-exact` is no longer ignored when the row sets `calls:`.
+
+Unchanged on purpose: text between two harness notices still counts as the user's own words, and a
+capped grant still bounds Agent calls only (a Workflow under it is allowed, as documented).
+
 ## [0.105.38] — 2026-12-28 — The paid-agent check no longer grants on words that are not a request
 
 ### Fixed — the paid-agent permission check no longer grants on words that are not a request

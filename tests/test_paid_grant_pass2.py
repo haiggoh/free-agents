@@ -38,6 +38,10 @@ class Pass2Provenance(unittest.TestCase):
             with self.subTest(m=m):
                 q = "use sonnet agents" if "use sonnet" in m else "paid agents"
                 self.assertFalse(self.granted(q, m), m)
+        # ignore/block alone (a request verb present, no other negation): mutation M7 must turn these red
+        for m in ("please ignore sonnet agents for now", "please block sonnet agents in this repo"):
+            with self.subTest(m=m):
+                self.assertFalse(self.granted("sonnet agents", m), m)
 
     def test_a_question_without_a_question_mark_refuses(self):  # finding 2
         self.assertFalse(self.granted("use paid agents", "why did it use paid agents"))
