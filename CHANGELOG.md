@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.38] — 2026-12-28 — The paid-agent check no longer grants on words that are not a request
+
 ### Fixed — the paid-agent permission check no longer grants on words that are not a request
 
 Arming paid subagents needs the user's own words, found in their transcript, asking for them. Several
