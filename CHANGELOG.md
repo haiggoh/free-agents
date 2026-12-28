@@ -9,6 +9,14 @@ stream failed in any other way after the headers were sent, the broker skipped t
 request's spend was never recorded. Every paid request now writes exactly one row, and a stream that
 breaks mid-body is recorded as `502` with whatever token counts arrived, never as a success.
 
+## [0.105.39] — 2026-12-28 — New Desktop chats start on a paid model again
+
+### Fixed — new Desktop chats start on a paid model again
+
+- The broker's model list (`GET /v1/models`) now puts the paid models first, in your Default
+  profile's order, then the free routes. Desktop makes the first listed model the default for
+  new chats, and since 0.105.35 that was a free route (GLM 5.3 Flash).
+
 ## [0.105.38] — 2026-12-28 — The paid-agent check no longer grants on words that are not a request
 
 ### Fixed — the paid-agent permission check no longer grants on words that are not a request
