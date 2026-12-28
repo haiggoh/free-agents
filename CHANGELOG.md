@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed — the swapped-wall watchdog no longer starts a takeover right after a continue landed
+
+When a budget wall was healed by a key switch, the watchdog counted its window from the wall itself.
+If the continue message reached the session late (the 75 s wait plus a slow free lane can outlast the
+window), the watchdog checked at once, saw no answer yet, and launched a takeover while the woken
+session was about to answer: two sessions driving the same task. After a delivered continue the
+window now starts at the delivery; with no continue sent it still counts from the wall.
+
 ## [0.105.42] — 2026-12-28 — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running
 
 ### Added — Qwen4 35B-A3B (local) on the dispatch ladder, served by the copy that is already running
