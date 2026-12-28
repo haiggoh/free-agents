@@ -68,6 +68,10 @@ def main(argv) -> int:
         return 2
     try:
         notice = ensure()
+        if not notice:  # a broker older than this plugin: restart it once idle (throttled to one look per 10 min)
+            sys.path.insert(0, str(BROKER.parent))
+            import fa_broker_auto
+            notice = fa_broker_auto.check(staleness_only=True)
     except Exception:  # fail-open: a prompt must never be blocked by this check
         return 0
     if notice:
