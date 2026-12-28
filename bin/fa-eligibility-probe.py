@@ -53,12 +53,19 @@ def cached() -> dict | None:
     return doc if isinstance(doc, dict) and doc.get("verdict") else None
 
 
-def _localhost(url: str | None) -> bool:
+def _localhost(url: str | None, env=None) -> bool:
     from urllib.parse import urlparse
     try:
-        return (urlparse(url or "").hostname or "") in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+        loopback = (urlparse(url or "").hostname or "") in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
     except ValueError:
         return False
+    if not loopback:
+        return False
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import fa_local_proxy  # sibling module
+    return fa_local_proxy.paid_proxy(url, env) is None  # 0.105.36: the broker forwards to a paid (cloud) setup
 
 
 def _merged_allow(cfg_dir: Path) -> list:
@@ -132,7 +139,7 @@ def probe(run_child, env: dict | None = None, cfg_dir: Path | None = None,
         if hit:
             return hit
     base = env.get("ANTHROPIC_BASE_URL")
-    if _localhost(base):
+    if _localhost(base, env):
         return {"verdict": "refused", "evidence": f"this shell is a free lane ({base}) — "
                 "the probe only measures a cloud setup", "at": now}
     if bash_blanket_allowed(cfg_dir):
@@ -151,7 +158,7 @@ def probe(run_child, env: dict | None = None, cfg_dir: Path | None = None,
         for k, v in injected.items():
             if k.startswith("ANTHROPIC_"):
                 child_env[k] = v
-    if _localhost(child_env.get("ANTHROPIC_BASE_URL")):
+    if _localhost(child_env.get("ANTHROPIC_BASE_URL"), child_env):
         return {"verdict": "refused", "evidence": "the resolved base URL is a free lane — "
                 "the probe only measures a cloud setup", "at": now}
 

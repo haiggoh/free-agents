@@ -79,7 +79,7 @@
     ".claude-plugin/plugin.json": "1ee6f6a51d89ca0b9256d1378a1d0aba73da6e0ba21371a447216890baa4d9ba",
     "door/fa-door": "7fc8a11dc110d035707b43531f0baa1204d5f02a32684592944b4df3c1c28dd0",
     "hooks/broker-ensure-running.py": "d5b98c955095c2dadba0133c3c50c557ef207b086f200690a1bc0a359ac4253b",
-    "hooks/cloud-agent-intercept.py": "dcbbfdb15d840c5578b9cf7d7c386a895c1e5b4d2bfb8fac26ac7ce9c72c025f",
+    "hooks/cloud-agent-intercept.py": "9bd61954aa959af7dcc8d5089a39bc4457b200816252fd5aefd2311caab8d8b8",
     "hooks/ensure-path-wrappers.sh": "596c9bd8dd44d57e337eb36ec819c009aab736339d1d09343c152cac6fe771cf",
     "hooks/guard-own-endpoint.py": "dd392b0d879a7b4895474009f21eb5ec1ca49ae2cc360c54ba68d1ce8a6d0e7a",
     "hooks/guard-tool-owned-state.py": "c0b58f48a89dd252701cbe1e34da5f64d191f08a44ccbb12ec3dd899d0b2abbd",
@@ -88,8 +88,8 @@
     "hooks/knowledge-primer.py": "d0a787b447601144a781a663393fe7bc868163a84ae05e223da535bd00d06dec",
     "hooks/lineage-message-log.py": "e1afb899fc01e7f4e58dbc7dd1a79d76ff3b4bd456a4350082d1a49ef7e0e1d7",
     "hooks/midstream-nudge.py": "6f4bbba6fa61c1bdb863f6a6ee7e4586e487479a661abe1cbc4bef51af0b7f6b",
-    "hooks/offload-nudge.py": "5fa582082deb3fe71f0072600282975f0bb8763e054eeb984a9e64fb52203928",
-    "hooks/plan-route-guard.py": "0daf12ef55acf11e23a89e415dc0598bfd71e8513d3ff29a7c3e64a52e07e4e7",
+    "hooks/offload-nudge.py": "cd005f22dcf698853ef7c040a26e1495504d4f95773067c750aaf861d3364e6e",
+    "hooks/plan-route-guard.py": "a0892ae9ca5c71720eb74c2868c33f000a645ac77295c76632d4ce65f8a607ef",
     "hooks/read-pages-guard.py": "b83026eba0f623c87ca2cd0ff844f159629f5be4424414c2ce66459861ddd267",
     "hooks/reap-holders.sh": "5bd1c9eeb240fed21898517e62e9a243fbcc2869d18ace2bf69fe545de540542",
     "hooks/release-run-holders.py": "1c81b639aafc39ce7e2eda3ba84a6efb28792869177da86bf83d2c08e7089813",
@@ -111,7 +111,7 @@
     "skills/verify-delegated-work/SKILL.md": "84a75f05b51f8979639232afc153108a210470d2b2f8f6fdd687e7b8c031970e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "21b96717f897b953ef8a808036b2199ed9bc621d",
+  "source_commit": "3adc2d54dd4f2e7980f91760c7cad42b1b7079c5",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "2"
 }

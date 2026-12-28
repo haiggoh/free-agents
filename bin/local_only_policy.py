@@ -45,6 +45,12 @@ def session_kind(env) -> str:
         return "cloud"
     if host not in LOCAL_HOSTS:
         return "cloud"
+    here = os.path.dirname(os.path.realpath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import fa_local_proxy  # sibling module
+    if fa_local_proxy.paid_proxy(env.get("ANTHROPIC_BASE_URL", ""), env) is not None:
+        return "cloud"  # 0.105.36: a loopback proxy to a paid gateway (the broker) is a cloud session
     lo, hi = proxy_band(env)
     return "remote" if port is not None and lo <= port <= hi else "local"
 
