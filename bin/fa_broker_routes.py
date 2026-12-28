@@ -36,6 +36,36 @@ class Route:
     window: Optional[int]  # context window in tokens; None = unknown (admission fails closed)
 
 
+# Paid rows in Desktop's discovered picker: (display name, Desktop family tier). Mirrors the Default entry's rows.
+_PAID_META = {"claude-sonnet": ("Claude Sonnet", "sonnet"), "claude-haiku": ("Claude Haiku", "haiku"),
+              "claude-opus-5-5": ("Claude Opus 5.5", "opus")}
+
+
+def offered_routes(routes: list[Route]) -> list[Route]:
+    """What Desktop may pick: every paid route, and free routes with a known window (one with none
+    refuses every request, since admission fails closed). The ONE selection for both the entry and /v1/models."""
+    return [r for r in routes if r.kind == "paid" or r.window]
+
+
+def models_payload(routes: list[Route]) -> dict:
+    """GET /v1/models body in the shape Desktop's gateway discovery parses (id, display_name, supports_1m,
+    max_input_tokens, anthropic_family_tier, is_family_default, has_more/last_id)."""
+    data = []
+    for r in offered_routes(routes):
+        row: dict[str, Any] = {"type": "model", "id": r.name, "created_at": "1970-01-01T00:00:00Z"}
+        if r.kind == "paid":
+            label, tier = _PAID_META.get(r.name, (r.label, None))
+            row.update(display_name=label, supports_1m=True)
+            if tier:
+                row.update(anthropic_family_tier=tier, is_family_default=True)
+        else:
+            # supports_1m=false outranks max_input_tokens in Desktop: never a "[1m]" variant on a free route
+            row.update(display_name=r.label, max_input_tokens=r.window, supports_1m=False)
+        data.append(row)
+    return {"data": data, "has_more": False,
+            "first_id": data[0]["id"] if data else None, "last_id": data[-1]["id"] if data else None}
+
+
 def route_name(alias: str) -> str:
     """Wire name for a free route: claude-free-<8 hex of the alias slug>.
 

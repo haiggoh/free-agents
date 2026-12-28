@@ -40,8 +40,8 @@ from fa_broker_ledger import record  # noqa: E402
 import fa_broker_paid as fbp  # noqa: E402  (usage_from for the ledger tap)
 import fa_broker_local  # noqa: E402  (local routes: loaded on first use, served here, never by LiteLLM)
 from fa_broker_paid import PaidKey, PaidKeyError, forward_paid, paid_count_or_none  # noqa: E402
-from fa_broker_routes import Route, load_routes  # noqa: E402
-from fa_broker_security import scrub_upstream_headers  # noqa: E402
+from fa_broker_routes import Route, load_routes, models_payload  # noqa: E402
+from fa_broker_security import check_inbound, scrub_upstream_headers  # noqa: E402
 import fa_tls  # noqa: E402  (one TLS client context for every remote HTTPS caller)
 
 DEFAULT_PORT = 4135
@@ -49,6 +49,7 @@ MAX_BODY = 64 * 1024 * 1024
 _HEALTH = "/health"
 _MESSAGES = "/v1/messages"
 _COUNT_TOKENS = "/v1/messages/count_tokens"
+_MODELS = "/v1/models"
 
 # How long the front waits for LiteLLM to answer a free-route request before 503-ing.
 # Measured live 2026-12-27: a saturated NVIDIA lane completes through LiteLLM after ~90-150 s, and the old 8 s
@@ -328,8 +329,16 @@ class FrontHandler(BaseHTTPRequestHandler):
     # -- GET /health (also /health/liveliness: start's readiness probe and any external check) --
 
     def do_GET(self) -> None:  # noqa: N802
-        if self.path.split("?")[0] in (_HEALTH, "/health/liveliness"):
+        path = self.path.split("?")[0]
+        if path in (_HEALTH, "/health/liveliness"):
             self._send_json(200, {"status": "ok"})
+        elif path == _MODELS:  # Desktop's model discovery: same loopback/origin/key checks as /v1/messages
+            app: FrontApp = self.server.app  # type: ignore[attr-defined]
+            refused = check_inbound(self._lower_headers(), app.broker_key, 0, MAX_BODY)
+            if refused is not None:
+                self._send_json(refused[0], {"error": {"message": refused[1]}})
+            else:
+                self._send_json(200, models_payload(list(app.routes.values())))
         else:
             self._send_json(404, {"error": {"message": "not found"}})
 
@@ -445,7 +454,7 @@ class PaidFront:
         self.lock = asyncio.Lock()
         self.internal_port = int(runtime["internal_port"])
         routes = runtime.get("routes") or []
-        self.routes = {r["name"]: Route(name=r["name"], label=r["name"], kind=r["kind"],
+        self.routes = {r["name"]: Route(name=r["name"], label=r.get("label") or r["name"], kind=r["kind"],
                                         upstream=r.get("upstream", r["name"]),
                                         window=r.get("window"))
                        for r in routes}

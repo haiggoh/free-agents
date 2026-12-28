@@ -1096,6 +1096,7 @@ def cmd_render_entry(args: argparse.Namespace) -> int:
         "--key-file", str(key_file),
         "--cred-kind", args.cred_kind,
         "--out", args.out,
+        *(["--with-model-list"] if args.with_model_list else []),
     ])
 
 
@@ -1398,6 +1399,8 @@ def main(argv: list[str] | None = None) -> int:
     p_re.add_argument("--catalog", default=None)
     p_re.add_argument("--default", default=None, help="Desktop's Default entry file; default: FA_BROKER_DEFAULT_ENTRY, else the entry named Default in the configLibrary")
     p_re.add_argument("--key-file", default=None)
+    p_re.add_argument("--with-model-list", action="store_true",
+                      help="write a static model list (old behaviour); default: none, Desktop discovers it from GET /v1/models")
     args = ap.parse_args(argv)
     if args.command == "start":
         return cmd_start(args)

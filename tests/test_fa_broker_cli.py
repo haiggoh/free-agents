@@ -218,13 +218,23 @@ def test_no_hardcoded_checkout_or_cache_version_literals():
 def test_render_entry_subcommand(tmp_path):
     env = base_env(tmp_path)
     out = tmp_path / "entry.json"
-    proc = run_cli(["render-entry", "--out", str(out), "--base-url", "http://127.0.0.1:4170", "--cred-kind", "static"], env)
+    proc = run_cli(["render-entry", "--out", str(out), "--base-url", "http://127.0.0.1:4170", "--cred-kind", "static", "--with-model-list"], env)
     assert proc.returncode == 0, proc.stderr
     entry = json.loads(out.read_text())
     assert entry["inferenceGatewayBaseUrl"] == "http://127.0.0.1:4170"
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     names = [m["name"] for m in entry["inferenceModels"]]
     assert _route_name("glm-5-3-flash") in names and "claude-opus-5-5" in names
+
+
+def test_render_entry_default_lets_desktop_discover_the_models(tmp_path):
+    env = base_env(tmp_path)
+    out = tmp_path / "entry.json"
+    proc = run_cli(["render-entry", "--out", str(out), "--base-url", "http://127.0.0.1:4170", "--cred-kind", "static"], env)
+    assert proc.returncode == 0, proc.stderr
+    entry = json.loads(out.read_text())
+    assert "inferenceModels" not in entry, "a static list replaces Desktop's discovery from GET /v1/models"
+    assert entry["inferenceGatewayBaseUrl"] == "http://127.0.0.1:4170"
 
 
 def alive(pid: int) -> bool:
