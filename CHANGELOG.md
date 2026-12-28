@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed — a paid answer that times out mid-stream is still written to the broker ledger
+
+When the paid gateway went silent partway through a streamed answer (the upstream read timeout) or the
+stream failed in any other way after the headers were sent, the broker skipped the ledger row, so that
+request's spend was never recorded. Every paid request now writes exactly one row, and a stream that
+breaks mid-body is recorded as `502` with whatever token counts arrived, never as a success.
+
 ## [0.105.38] — 2026-12-28 — The paid-agent check no longer grants on words that are not a request
 
 ### Fixed — the paid-agent permission check no longer grants on words that are not a request
