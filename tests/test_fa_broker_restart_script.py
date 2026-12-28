@@ -444,3 +444,13 @@ def test_the_session_hook_argv_restarts_an_older_broker(broker, tmp_path, monkey
     assert res.returncode == 0, res.stdout + res.stderr
     assert len(broker.kickstarts()) == 1, broker.calls()
     assert broker.version() == NEW_VERSION
+
+
+def test_a_broker_that_comes_back_on_the_old_version_is_a_failed_restart(broker):
+    broker.set_version(OLD_VERSION)
+    broker.set_inflight(0)
+    # kickstart is called, but the broker never reports the installed version (e.g. the runner resolved an old copy)
+    res = broker.run(extra_env={"FA_TEST_NEW_VERSION": "", "FA_BROKER_RESTART_READY_S": "2"})
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert len(broker.kickstarts()) == 1
+    assert "did not report " + NEW_VERSION in res.stderr
