@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.34] — 2026-12-28 — Broker publishes a local-proxy descriptor
+
 ### Added — the broker publishes a local-proxy descriptor
 
 A cost tracker looking at a session whose `ANTHROPIC_BASE_URL` is `http://127.0.0.1:4135` could not
