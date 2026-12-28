@@ -153,3 +153,88 @@ def test_cli_install_profile_refuses_while_desktop_runs(tmp_path):
         sleeper.kill()
     assert proc.returncode == 3 and "running" in proc.stderr
     assert _shas(lib) == before
+
+
+# -- M2 review (GLM 5.3 Flash, 2026-12-28) -------------------------------------------------------------------------
+
+@pytest.mark.parametrize("bad_id", ["Default", "../escape", "./x", "", "a/b", ".hidden"])
+def test_an_unusable_broker_row_id_is_refused_before_any_write(tmp_path, bad_id):
+    lib = _lib(tmp_path)
+    meta = json.loads((lib / "_meta.json").read_text())
+    meta["entries"].append({"id": bad_id, "name": fp.PROFILE_NAME})
+    (lib / "_meta.json").write_text(json.dumps(meta))
+    before = _shas(lib)
+    with pytest.raises(fp.ProfileError, match="unusable id"):
+        fp.install(lib, ENTRY, running=_off, lock_dir=tmp_path)
+    assert _shas(lib) == before and not (tmp_path / "escape.json").exists()
+
+
+def test_a_broker_row_without_an_id_is_a_clean_refusal(tmp_path):
+    lib = _lib(tmp_path)
+    meta = json.loads((lib / "_meta.json").read_text())
+    meta["entries"].append({"name": fp.PROFILE_NAME})
+    (lib / "_meta.json").write_text(json.dumps(meta))
+    with pytest.raises(fp.ProfileError):
+        fp.install(lib, ENTRY, running=_off, lock_dir=tmp_path)
+
+
+def test_a_symlinked_broker_file_is_refused(tmp_path):
+    lib = _lib(tmp_path, with_broker=True)
+    (lib / "b-1.json").unlink()
+    (lib / "b-1.json").symlink_to(lib / f"{DEFAULT_ID}.json")
+    before = _shas(lib)
+    with pytest.raises(fp.ProfileError, match="plain file"):
+        fp.install(lib, ENTRY, running=_off, lock_dir=tmp_path)
+    assert _shas(lib) == before
+
+
+def test_a_second_backup_in_the_same_second_keeps_the_first(tmp_path):
+    lib = _lib(tmp_path, with_broker=True)
+    fp.install(lib, {"v": 1}, running=_off, stamp="S", lock_dir=tmp_path)
+    fp.install(lib, {"v": 2}, running=_off, stamp="S", lock_dir=tmp_path)
+    assert (lib / "b-1.json.bak-S").read_text() == "{}"
+    assert json.loads((lib / "b-1.json.bak-S-2").read_text()) == {"v": 1}
+
+
+def test_desktop_starting_mid_install_stops_before_the_next_write(tmp_path):
+    lib = _lib(tmp_path)
+    calls = iter([False, True])  # free at the start, running before the first write
+    before = _shas(lib)
+    with pytest.raises(fp.ProfileError, match="started during the install"):
+        fp.install(lib, ENTRY, running=lambda: next(calls), lock_dir=tmp_path)
+    assert _shas(lib) == before
+
+
+def test_a_failed_write_leaves_no_temp_file(tmp_path, monkeypatch):
+    lib = _lib(tmp_path)
+    monkeypatch.setattr(fp.os, "fsync", lambda fd: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        fp.install(lib, ENTRY, running=_off, lock_dir=tmp_path)
+    assert not [p for p in lib.iterdir() if ".tmp-" in p.name], "a temp file holding the key was left behind"
+
+
+def test_desktop_running_sees_a_live_process_by_executable_path(tmp_path):
+    import subprocess
+    sleeper = subprocess.Popen(["sleep", "30"])
+    try:
+        assert fp.desktop_running("sleep") is True
+    finally:
+        sleeper.kill()
+    assert fp.desktop_running("fa-no-such-desktop-process") is False
+
+
+def test_the_payload_reads_the_real_default_fixtures_keys():
+    # finding 8: tie models_payload's assumed keys to the Default fixture, not to hand-written rows
+    from fa_broker_routes import Route, models_payload
+    fixture = json.loads((REPO / "tests" / "fixtures" / "default_entry.sample.json").read_text())
+    rows = fixture["inferenceModels"]
+    routes = [Route(name=m["name"], label=m["name"], kind="paid", upstream=m["name"], window=None) for m in rows]
+    out = {m["id"]: m for m in models_payload(routes, rows)["data"]}
+    for m in rows:
+        if m.get("labelOverride"):
+            assert out[m["name"]]["display_name"] == m["labelOverride"]
+        if isinstance(m.get("supports1m"), bool):
+            assert out[m["name"]]["supports_1m"] is m["supports1m"]
+        if m.get("anthropicFamilyTier"):
+            assert out[m["name"]]["anthropic_family_tier"] == m["anthropicFamilyTier"]
+    assert any(m.get("anthropicFamilyTier") for m in rows), "the fixture must exercise the tier key"

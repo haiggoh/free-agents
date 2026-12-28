@@ -10,7 +10,8 @@ install-profile [--dry-run].
 install-profile writes the broker as its OWN Desktop profile, "Free routes (broker)": the entry's
 own <id>.json plus, when new, one row in _meta.json. Default and appliedId are never touched, so
 switching back to Default always restores the unaltered paid setup. It refuses while Desktop runs
-(FA_BROKER_DESKTOP_PROCESS names the process to look for, default Claude), backs every changed
+(FA_BROKER_DESKTOP_PROCESS: the executable path suffix to look for, default
+Claude.app/Contents/MacOS/Claude), backs every changed
 file up as <file>.bak-<UTC>, and prints no credential. The entry has no model list: Desktop
 discovers the models from the broker's GET /v1/models at launch, so it is written once.
 
@@ -1120,7 +1121,7 @@ def cmd_install_profile(args: argparse.Namespace) -> int:
             print(f"fa-broker: install-profile --dry-run: profile {plan['id']} ({'new' if plan['new'] else 'existing'}); "
                   f"would write: {', '.join(str(w) for w in plan['writes']) or 'nothing (already current)'}")
             return 0
-        res = fp.install(library, entry)
+        res = fp.install(library, entry, lock_dir=state)
     except fp.ProfileError as exc:
         print(f"fa-broker: install-profile: {exc}", file=sys.stderr)
         return 3
