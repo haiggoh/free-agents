@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.51] — 2026-12-29 — The CUDA engine build survives WSL2's Windows PATH and installs ninja itself
+
 ### Fixed — the CUDA engine build no longer crashes on WSL2 when ninja is missing
 
 On WSL2 the Windows PATH is appended to Linux's, so a `ninja` that is not a runnable Linux program
