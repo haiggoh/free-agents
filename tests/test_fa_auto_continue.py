@@ -304,8 +304,11 @@ def test_watchdog_counts_from_a_late_continue_not_from_the_wall(tmp_path):
     tr, wall_id, env = _setup(tmp_path)
     (tmp_path / "launcher").write_text(SLOW_STUB)
     _watch(tmp_path, tr, wall_id, env)
-    env.update({"FA_AUTO_CONTINUE": "1", "FA_SWAP_WATCHDOG_S": "2", "STUB_SLEEP": "3",
-                "STUB_REPLY_AFTER": "1", "STUB_REPLY_JSON": json.dumps(REPLY)})
+    # margins load cannot erase (0.105.44 gate: 1 s margins flaked when python startup took >1 s):
+    # delivery at 7 s is past the 6 s window; the reply lands 2 s after it. Old code checks AT delivery
+    # (reply 2 s away -> takeover, RED); fixed code checks 6 s after delivery (reply 4 s in, GREEN).
+    env.update({"FA_AUTO_CONTINUE": "1", "FA_SWAP_WATCHDOG_S": "6", "STUB_SLEEP": "7",
+                "STUB_REPLY_AFTER": "2", "STUB_REPLY_JSON": json.dumps(REPLY)})
     r = _run(tmp_path, wall_id, tr, env)
     assert r.returncode == 0, r.stderr
     assert _lines(tmp_path / "lanes.log") == ["lane-a"]

@@ -10,6 +10,10 @@ already started (and the broker itself) kept running at PID 1, holding their por
 piled up over nine days. Cleanup now runs on every exit, and the fake upstream also exits by itself
 as soon as the test run that started it is gone, which covers a killed run too.
 
+The 0.105.43 watchdog test also no longer fails at random on a busy machine. Its timing left
+one second either way, less than a Python process can take to start during a full gate; it now leaves
+two seconds on the failing side and four on the passing side, and still fails on the old bug.
+
 ## [0.105.43] — 2026-12-28 — Watchdog window, revival-delta dedupe, proxy-free local probe
 
 ### Fixed — the swapped-wall watchdog no longer starts a takeover right after a continue landed
