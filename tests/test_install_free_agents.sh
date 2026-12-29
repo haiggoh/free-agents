@@ -269,6 +269,17 @@ else
   bad "install-backend.sh on Linux: $(grep -E 'Homebrew|Hardware' <<<"$out9" | head -2 | tr '\n' ' ')"
 fi
 
+# --- Phase 10 (QC 2026-12-29): claude already in ~/.local/bin but that dir not on PATH yet
+# (a re-run in the same WSL terminal) -> reuse it, never re-download Claude Code ---
+H10="$SB/home10"; mkdir -p "$H10/.local/bin"; cp "$SHIM3/claude" "$H10/.local/bin/claude"
+env HOME="$H10" SHELL=/bin/bash PATH="$SHIM:/usr/bin:/bin" CURL_LOG="$SB/curl10.log" CLAUDE_LOG="$SB/claude10.log" \
+  RUNTIME_LOG="$SB/runtime10.log" FA_INSTALLER_REPLY=n FA_TEST_REPO="$REPO" \
+  /bin/bash "$REPO/scripts/install-free-agents.sh" --no-wrappers >/dev/null 2>&1
+if ! grep -q "claude.ai/install.sh" "$SB/curl10.log" 2>/dev/null; then
+  ok "an existing ~/.local/bin/claude off PATH is reused, not re-downloaded"
+else
+  bad "Claude Code was re-downloaded although ~/.local/bin/claude exists"
+fi
+
 echo "$PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ]
 [ "$FAIL" -eq 0 ]

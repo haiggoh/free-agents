@@ -278,7 +278,8 @@ def cmd_install(args: argparse.Namespace) -> int:
             if not sys.stdin.isatty():
                 # No terminal (e.g. `curl … | bash`): the documented default, latest stable.
                 version = available[0]
-                print(f"No terminal to choose from: installing the latest {mgr.BACKEND_NAME} release, {version}")
+                print(f"No terminal to choose from: installing the latest {mgr.BACKEND_NAME} release, {version}",
+                      file=sys.stderr)   # stdout stays machine-readable (--dry-run JSON)
             else:
                 installed_set = {v for v, _, _ in mgr.installed_versions()}
                 print(f"Available {mgr.BACKEND_NAME} releases:")

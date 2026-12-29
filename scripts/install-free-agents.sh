@@ -136,6 +136,10 @@ check_prereqs() {
     local distro distro_id
     distro=$(. /etc/os-release 2>/dev/null; printf '%s' "${PRETTY_NAME:-${NAME:-the system}}")
     distro_id=$(. /etc/os-release 2>/dev/null; printf '%s' "${ID:-unknown}")
+    # a re-run in the same terminal: the native installer's ~/.local/bin is not on PATH yet
+    if ! command -v claude >/dev/null 2>&1 && [ -x "$HOME/.local/bin/claude" ]; then
+        export PATH="$HOME/.local/bin:$PATH"
+    fi
     if ! command -v claude >/dev/null 2>&1; then
         # claude.com/download has no Linux answer and `apt-get install claude` does not
         # exist — the official install route on Linux/WSL2 is the native installer, which
@@ -221,7 +225,7 @@ wire_path() {
             # shellcheck disable=SC2016  # $PATH is written literally into the rc file
             printf '\n# free-agents PATH: %s\ncase ":$PATH:" in *":%s:"*) ;; *) export PATH="%s:$PATH" ;; esac\n' \
                 "$d" "$d" "$d" >> "$rc" || { fail_step "PATH line in $rc" "echo 'export PATH=\"$d:\$PATH\"' >> $rc"; continue; }
-            PATH_RC="${PATH_RC:+$PATH_RC }$rc"
+            case " ${PATH_RC:-} " in *" $rc "*) ;; *) PATH_RC="${PATH_RC:+$PATH_RC }$rc" ;; esac
         done
     done
     [ -n "${PATH_RC:-}" ] && ok "added the free-agents PATH line to: $PATH_RC"

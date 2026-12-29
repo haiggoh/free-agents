@@ -153,7 +153,7 @@ case "$LA_HARDWARE" in
 esac
 command -v "$PYTHON" >/dev/null || { echo "❌ Python not found: $PYTHON"; exit 1; }
 # Homebrew only serves the macOS backends (oMLX, MoEspresso); Linux/WSL never needs it.
-if [[ "$LA_OS" = "mac" ]]; then
+if [[ "${LA_OS:-}" = "mac" ]]; then
     command -v brew >/dev/null || { echo "⚠ Homebrew not found — oMLX/llama.cpp may not install."; }
 fi
 

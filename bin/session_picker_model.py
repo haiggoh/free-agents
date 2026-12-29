@@ -1090,7 +1090,13 @@ def open_url(url: str) -> None:
     import os
     opener = _KEY_MODULE.url_opener() if _KEY_MODULE is not None else None
     if opener is None:
-        opener = [os.environ.get("LA_URL_OPENER") or "open"]
+        override = os.environ.get("LA_URL_OPENER")
+        if override:
+            opener = [override]
+        elif sys.platform == "darwin":
+            opener = ["open"]
+        else:
+            return   # Linux /usr/bin/open is openvt, not a browser opener
     try:
         subprocess.Popen(opener + [url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:

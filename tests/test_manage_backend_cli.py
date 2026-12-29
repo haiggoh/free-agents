@@ -123,5 +123,6 @@ def test_install_without_version_and_without_tty_takes_latest_stable(monkeypatch
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))   # a pipe, not a TTY
     args = argparse.Namespace(version=None, pre=False, dry_run=True, refresh_deps=False)
     assert mb.cmd_install(args) == 0
-    out = capsys.readouterr().out
-    assert json.loads(out[out.index("{"):])["version"] == "0.9.1"
+    cap = capsys.readouterr()
+    assert json.loads(cap.out)["version"] == "0.9.1", "stdout stays pure JSON (QC 2026-12-29)"
+    assert "latest cuda-extensa release, 0.9.1" in cap.err

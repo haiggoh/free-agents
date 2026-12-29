@@ -555,6 +555,17 @@ class WslDogfoodTests(unittest.TestCase):
             found["wslview"] = "/usr/bin/wslview"
             self.assertEqual(setup.url_opener(), ["/usr/bin/wslview"])
 
+    def test_picker_open_url_on_linux_without_an_opener_spawns_nothing(self):
+        # Linux /usr/bin/open is openvt (kbd): falling back to "open" there starts the wrong tool.
+        sys.path.insert(0, str(ROOT / "bin"))
+        import session_picker_model as m
+        env = {k: v for k, v in os.environ.items() if k != "LA_URL_OPENER"}
+        with patch.dict(os.environ, env, clear=True), patch.object(sys, "platform", "linux"), \
+                patch.object(m._KEY_MODULE, "url_opener", return_value=None), \
+                patch("subprocess.Popen") as popen:
+            m.open_url("https://example.invalid/")
+        popen.assert_not_called()
+
     def test_wizard_open_page_without_an_opener_prints_the_url_hint(self):
         nv = next(p for p in setup.PROVIDERS if p.slug == "nvidia")
         answers = iter(["o", ""])
