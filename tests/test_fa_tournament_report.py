@@ -63,3 +63,32 @@ def test_effort_mismatch_marked(tmp_path):
     (run_dirs[0] / "settings.json").write_text(json.dumps({"effort": "low", "model_used": "x"}))
     text, rep = fr.build_report("1", "invoicer", run_dirs, anchor)
     assert any("effort" in f.lower() for f in rep["rows"][0]["honesty_flags"]) or "effort" in text.lower()
+
+
+def test_real_grade_shape_hidden_and_qc(tmp_path):
+    # the REAL grade_run shape: correctness from hidden [p,t], qc_kill from qc.killed/total —
+    # the first implementation read visible->correctness and hidden->qc_kill, printing the
+    # model's own test pass-rate as its kill score
+    anchor = _anchor(tmp_path)
+    a = fr.load_anchor("1", tmp_path / "anchors")
+    rd = tmp_path / "r1"; rd.mkdir()
+    (rd / "grade.json").write_text(json.dumps({
+        "visible": [18, 18], "hidden": [7, 8],
+        "qc": {"killed": 13, "total": 14, "false_alarms": 0, "flags": []}}))
+    (rd / "settings.json").write_text(json.dumps({"effort": "high", "model_used": "m", "rc": 0}))
+    text, rep = fr.build_report("1", "invoicer", [rd], a)
+    row = rep["rows"][0]
+    assert row["correctness_raw"] == 0.875, row          # 7/8 hidden, NOT visible 18/18
+    assert row["qc_kill_raw"] == 13 / 14, row            # 13/14 mutants, NOT hidden ratio
+
+
+def test_spawn_refused_runs_excluded_from_rows(tmp_path):
+    anchor = _anchor(tmp_path)
+    a = fr.load_anchor("1", tmp_path / "anchors")
+    rd = tmp_path / "r1"; rd.mkdir()
+    (rd / "grade.json").write_text(json.dumps({"visible": [5, 5], "hidden": [2, 8],
+                                               "qc": {"killed": 4, "total": 14}}))
+    (rd / "settings.json").write_text(json.dumps({"effort": "high", "model_used": "", "rc": 2}))
+    text, rep = fr.build_report("1", "invoicer", [rd], a)
+    assert rep["rows"] == [] and len(rep["excluded"]) == 1
+    assert "excluded 1 run" in text

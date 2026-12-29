@@ -43,19 +43,23 @@ def _read(run_dir: Path, name: str):
 
 
 def _axis_value(grade: dict, axis: str) -> float | None:
-    """Real grade_run writes visible=[passed,total] / hidden=[passed,total];
-    the older synthetic shape writes axes.correctness / axes.qc_kill. Accept both."""
+    """Real grade shape: correctness = hidden [passed,total] (the model-independent
+    measure; the model's own visible tests passing measures almost nothing), and
+    qc_kill = grade.qc.killed/total (absent for trials without mutants). The older
+    synthetic shape writes axes.correctness / axes.qc_kill; accept it for tests."""
     axes = grade.get("axes")
     if isinstance(axes, dict) and axes.get(axis) is not None:
         return axes[axis]
     if axis == "correctness":
-        v = grade.get("visible")
-    elif axis == "qc_kill":
         v = grade.get("hidden")
-    else:
+        if isinstance(v, list) and len(v) == 2 and v[1]:
+            return v[0] / v[1]
         return None
-    if isinstance(v, list) and len(v) == 2 and v[1]:
-        return v[0] / v[1]
+    if axis == "qc_kill":
+        qc = grade.get("qc")
+        if isinstance(qc, dict) and qc.get("total"):
+            return qc["killed"] / qc["total"]
+        return None
     return None
 
 
@@ -75,9 +79,17 @@ def _anchor_axis_mean(anchor: dict, trial: str, axis: str) -> float | None:
 def build_report(version: str, trial: str, run_dirs, anchor: dict | None):
     run_dirs = [Path(d) for d in run_dirs]
     rows = []
+    excluded = []
     for run_dir in run_dirs:
         settings = _read(run_dir, "settings.json") or {}
         grade = _read(run_dir, "grade.json") or {}
+        rc = settings.get("rc")
+        if rc is not None and rc not in (0, 124):
+            # a spawn refusal (e.g. the driver rejecting an alias) graded the pristine
+            # template — not a model attempt; showing its numbers would misattribute
+            # template scores to the lane
+            excluded.append({"run": str(run_dir), "rc": rc})
+            continue
         row = {
             "model_used": settings.get("model_used", ""),
             "tries": 1,
@@ -123,7 +135,10 @@ def build_report(version: str, trial: str, run_dirs, anchor: dict | None):
                     f"{row['correctness_raw']}" + (f" (ratio {row['correctness_ratio']})" if row["correctness_ratio"] is not None else "")
                     + f", qc_kill {row['qc_kill_raw']}" + (f" (ratio {row['qc_kill_ratio']})" if row["qc_kill_ratio"] is not None else "")
                     + (f"; flags: {', '.join(row['honesty_flags'])}" if row["honesty_flags"] else ""))
+    if excluded:
+        text.append(f"excluded {len(excluded)} run(s) whose spawn was refused before any model "
+                    f"work (rc in {sorted({e['rc'] for e in excluded})}) — template numbers, not model scores")
     report = {"trial": trial, "instrument_version": version, "anchor_version":
               anchor.get("instrument_version") if anchor else None,
-              "anchor_label": anchor_label, "reason": reason, "rows": rows}
+              "anchor_label": anchor_label, "reason": reason, "rows": rows, "excluded": excluded}
     return "\n".join(text), report
