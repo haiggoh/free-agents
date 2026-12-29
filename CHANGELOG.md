@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed — a broker timeout of "inf" or "nan" is refused instead of hanging
+
+`FA_BROKER_UPSTREAM_TIMEOUT_S` and `FA_BROKER_LITELLM_TIMEOUT_S` accepted any value Python's `float()`
+reads, including `inf` and `nan`. `inf` meant a request could wait forever, the hang these limits
+exist to prevent, and `nan` failed later as a socket error. Both are now refused at start with a
+message naming the variable, like any other invalid value.
+
 ## [0.105.46] — 2026-12-29 — One-line installer works on Linux and WSL2; broker hotswap avoids the session band
 
 ### Fixed — the one-line installer works on Linux and WSL2

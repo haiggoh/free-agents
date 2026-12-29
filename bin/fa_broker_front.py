@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import signal
 import socket
@@ -68,8 +69,8 @@ def _litellm_timeout() -> float:
         t = float(raw)
     except ValueError:
         raise ConfigError(f"FA_BROKER_LITELLM_TIMEOUT_S must be a number of seconds, got {raw!r}")
-    if t <= 0:
-        raise ConfigError(f"FA_BROKER_LITELLM_TIMEOUT_S must be positive, got {raw!r}")
+    if not math.isfinite(t) or t <= 0:  # float() takes nan/inf: inf = wait forever, nan breaks settimeout
+        raise ConfigError(f"FA_BROKER_LITELLM_TIMEOUT_S must be a positive, finite number of seconds, got {raw!r}")
     return t
 
 LITELLM_NOT_RUNNING = "litellm-not-running"
@@ -435,8 +436,8 @@ def _upstream_timeout() -> float:
         t = float(raw)
     except ValueError:
         raise ConfigError(f"FA_BROKER_UPSTREAM_TIMEOUT_S must be a number of seconds, got {raw!r}")
-    if t <= 0:
-        raise ConfigError(f"FA_BROKER_UPSTREAM_TIMEOUT_S must be positive, got {raw!r}")
+    if not math.isfinite(t) or t <= 0:  # float() takes nan/inf: inf = wait forever, nan breaks settimeout
+        raise ConfigError(f"FA_BROKER_UPSTREAM_TIMEOUT_S must be a positive, finite number of seconds, got {raw!r}")
     return t
 
 
