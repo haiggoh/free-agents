@@ -27,6 +27,10 @@
   before any model work (rc not in 0/124) are excluded from rows so template numbers can never
   be attributed to a lane.
 
+## [0.105.47] — 2026-12-29 — free-agents model tournament battery
+
+- (release notes go here)
+
 ## [0.105.46] — 2026-12-29 — One-line installer works on Linux and WSL2; broker hotswap avoids the session band
 
 ### Fixed — the one-line installer works on Linux and WSL2
