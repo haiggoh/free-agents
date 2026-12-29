@@ -110,8 +110,61 @@ class Ladder(Base):
         prefs = json.loads((ROOT / "config" / "dispatch-preferences.json").read_text())
         ids = [e["id"] for e in prefs["order"]]
         self.assertIn("google-agy-hydrogen", ids)
-        self.assertEqual(ids.index("google-agy-hydrogen"),
-                         ids.index("gemini-3.8-flash") + 1)
+        self.assertEqual(ids.index("google-agy-hydrogen") + 1,
+                         ids.index("gemini-3.8-flash"))
+
+    def test_unpinned_attempts(self):
+        import agy_client
+        import contextlib
+        import io
+
+        login, key = ENTRY["id"], "gemini-3.8-flash"
+        # Exercise the real shipped order, limiter-independent and offline.
+        prefs = json.loads((ROOT / "config/dispatch-preferences.json").read_text())
+        prefs["order"] = [e for e in prefs["order"] if e["id"] in (login, key)]
+        prefs["order"].insert(0, dict(prefs["order"][1], id="paid-sentinel", paid=True))
+        env = self.base_env
+        original = fat.dispatch_entry
+        for role, state, pct, fail, expected in [
+            (None, "ready", 10, False, [login]),
+            ("reasoner", "ready", 11, False, [login]),
+            ("operator", "ready", 11, False, [login]),
+            ("utility", "ready", 99, False, [key]),
+            ("validator", "ready", None, False, [key]),
+            ("validator", "ready", 9, False, [key]),
+            ("validator", "not_signed_in", None, False, [key]),
+            ("validator", "unreachable", None, False, [key]),
+            ("validator", "ready", 80, True, [login, key]),
+        ]:
+            tried = []
+
+            def send(entry, prompt, env, *args, **kwargs):
+                tried.append(entry["id"])
+                self.assertFalse(entry.get("paid"))
+                if entry["id"] == key:
+                    return "fake API"
+                if fail:
+                    raise fat.DispatchFailed("synthetic login failure")
+                return original(entry, prompt, env, *args, **kwargs)
+
+            out = io.StringIO()
+            with self.subTest(role=role, state=state, pct=pct), contextlib.ExitStack() as stack:
+                for obj, name, value in [
+                    (fat, "load_preferences", prefs), (fat, "_has_key", True),
+                    (fat, "local_fallback_entries", []), (fat, "_dispatch_local_only", False),
+                    (agy_client, "usage_cached", agy_client.UsageStatus(state, pct, None, "")),
+                ]:
+                    stack.enter_context(mock.patch.object(obj, name, return_value=value))
+                stack.enter_context(mock.patch.object(fat, "dispatch_entry", send))
+                stack.enter_context(contextlib.redirect_stdout(out))
+                payload = {"prompt": "Synthetic request"}
+                if role:
+                    payload["role"] = role
+                self.assertEqual(fat.run(payload, env), 0)
+                self.assertEqual(tried, expected)
+                result = json.loads(out.getvalue())
+                self.assertFalse(result["paid"])
+                self.assertEqual(result["model_used"], expected[-1])
 
 
 

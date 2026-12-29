@@ -57,13 +57,8 @@ class LoadingTests(Base):
         order = [e["id"] for e in fat.load_preferences({})["order"]]
         # 2026-12-08 dispatch guards: nvidia-nemotron-3-ultra moved to exclusions (ri-picked-up-92
         # QC incident; user decision 2026-12-07) — the runtime ladder no longer contains it.
-        # 2026-12-21 Plan A: the agy login lane (google-agy-hydrogen) sits DIRECTLY after
-        # gemini-3.8-flash (user-approved design): the login's weekly quota takes over when the
-        # key's daily quota is gone, before GLM and Step 5.
-        # 2026-12-21 main (user, verified c84ce18f L3339): qwen4 won the dispatch head-to-head
-        # (stageB/*.log, 2026-12-21) and holds the slot behind agy — both rulings describe the
-        # merged ladder: agy stays adjacent to Gemini, qwen4 keeps its head-to-head win behind it.
-        self.assertEqual(order[:4], ["gemini-3.8-flash", "google-agy-hydrogen",
+        # Prefer eligible Gemini sign-in before the API key. Session order is independent.
+        self.assertEqual(order[:4], ["google-agy-hydrogen", "gemini-3.8-flash",
                                      "nvidia-qwen4-35b", "nvidia-glm-5.3-flash"])
         # nvidia-mistral-large4 left the ladder 2026-12-18: NVIDIA retired mistral-large-4
         # (410 EOL 2026-12-15T09:00:00Z, broken-nvidia-models.json) — a retired id never
