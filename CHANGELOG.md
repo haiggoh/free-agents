@@ -39,6 +39,18 @@
 - Local broker requests no longer go through an environment proxy (`http_proxy` and friends) and
   never follow a redirect: a request to a local model stays on this machine.
 
+### Fixed — the broker end-to-end tests no longer leave fake servers running for days
+
+When the broker failed to start in `test_broker_e2e.py`, for example on a loaded machine where the
+readiness wait ran out, the fixture never reached its cleanup: the three fake upstream servers it had
+already started (and the broker itself) kept running at PID 1, holding their ports. 22 of them had
+piled up over nine days. Cleanup now runs on every exit, and the fake upstream also exits by itself
+as soon as the test run that started it is gone, which covers a killed run too.
+
+The 0.105.43 watchdog test also no longer fails at random on a busy machine. Its timing left
+one second either way, less than a Python process can take to start during a full gate; it now leaves
+two seconds on the failing side and four on the passing side, and still fails on the old bug.
+
 ## [0.105.43] — 2026-12-28 — Watchdog window, revival-delta dedupe, proxy-free local probe
 
 ### Fixed — the swapped-wall watchdog no longer starts a takeover right after a continue landed
