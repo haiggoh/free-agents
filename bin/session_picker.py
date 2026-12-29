@@ -2137,6 +2137,8 @@ class Picker(PointerShapeMixin, App):
             self.screen_model = sm
         elif nav.target == "remote_filters":
             self.screen_model = m.RemoteFiltersScreen(s, nav.owner)
+        elif nav.target == "tool:tournament":
+            self.screen_model = m.TournamentScreen(s, nav.owner)
         elif nav.target == "cloud_config":
             self.screen_model = m.CloudConfigScreen(s, nav.owner)
         elif nav.target == "theme_config":
@@ -3256,11 +3258,15 @@ class Picker(PointerShapeMixin, App):
             slug = target.split(":", 3)[3] if target.count(":") >= 3 else target.split(":", 2)[2]
             self.run_child(TOOLS["tool:keys:add"](slug), pause=True)
             return
+        if target == "tool:tournament-results":
+            self._show_tournament_results()
+            return
         self.run_child(TOOLS[target](), pause=True)
 
     # --- inline prompts (text entry, confirmations) ------------------------------------------
     PROMPTS = {"prompt:session": "Set session name (letters, digits, - _; empty = ephemeral):",
                "prompt:oneshot": "One-shot prompt:",
+               "prompt:tournament-model": "Model id for the battery exam (e.g. claude-sonnet on the fa-broker):",
                "prompt:keys:add": "Provider slug to add key for (gemini, groq, nvidia, etc.):",
                "prompt:keys:key": "API key/token for {provider} (hidden; paste advances automatically, or type it and press Enter; empty Enter skips):",
                "prompt:keys:secondary": "Additional key label for {provider} — saved as <provider>-<label>, the primary key stays active (empty Enter cancels):"}
@@ -3468,6 +3474,16 @@ class Picker(PointerShapeMixin, App):
             req = sm.one_shot(value)
             if req:
                 self.run_child(command_for(req), pause=True)
+        elif kind == "prompt:tournament-model":
+            if value:
+                from datetime import datetime, timezone
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+                out = Path.home() / ".claude" / "logs" / f"tournament-{stamp}"
+                self.run_child(["python3", str(BIN / "harness/tournament/run_battery.py"),
+                                "--model", value, "--out", str(out)], pause=True)
+            else:
+                self.state_warnings.append("model id required")
+                self.render_model()
         elif kind == "prompt:keys:add":
             if value:
                 self.run_child(TOOLS["tool:keys:add"](value), pause=True)
@@ -3598,6 +3614,35 @@ class Picker(PointerShapeMixin, App):
         self.render_model()
 
     # --- children ------------------------------------------------------------------------------
+    def _show_tournament_results(self):
+        """Print the latest battery receipt summary line."""
+        import json as _json
+        root = Path.home() / ".claude" / "logs"
+        if not root.is_dir():
+            self.state_warnings.append("no tournament receipts yet")
+            self.render_model()
+            return
+        receipts = sorted(root.glob("tournament-*/results-*.json") +
+                          root.glob("tournament-*/results.json"),
+                          key=lambda p: p.stat().st_mtime, reverse=True)
+        if not receipts:
+            self.state_warnings.append("no tournament receipts yet")
+            self.render_model()
+            return
+        try:
+            res = _json.loads(receipts[0].read_text())
+        except (OSError, _json.JSONDecodeError):
+            self.state_warnings.append(f"unreadable receipt: {receipts[0]}")
+            self.render_model()
+            return
+        parts = []
+        for r in res.get("tasks", []):
+            if r.get("score") is not None:
+                parts.append(f"{r['id']}={r['score']}")
+        self.state_warnings.append(f"{receipts[0].parent.name}: " + " ".join(parts)
+                                   + f"  sha {res.get('suite_sha','?')[:8]}")
+        self.render_model()
+
     def run_child(self, cmd, env=None, pause=False, cwd=None, pause_on_error=False):
         """Hand the real terminal to `cmd`, then resume this exact screen."""
         full_env = dict(os.environ)

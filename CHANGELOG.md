@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added — model tournament battery exam as a first-class instrument
+
+`harness/tournament/run_battery.py` runs the frozen Stage B task set (sha c816c7cb) against any OpenAI-compatible lane (model id + api base + key file), counts NVIDIA-bound requests against the shared machine-wide limiter, prints per-task score/status/latency/out_tokens, and writes timestamped receipts that are never clobbered. `docs/tournament-battery.md` is the how-to (run identity = tasks-file sha, lane conventions, reading results).
+
+### Added — csl model tournament row
+
+Remote picker row `z` (`🏆 Model tournament — battery exams, results, how-to`) with three actions: run battery exam on a model, show latest results, open the how-to doc. Receipts stay machine-local in `~/.claude/logs/tournament-*/`.
+
 ## [0.105.51] — 2026-12-29 — The CUDA engine build survives WSL2's Windows PATH and installs ninja itself
 
 ### Fixed — the CUDA engine build no longer crashes on WSL2 when ninja is missing

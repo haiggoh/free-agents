@@ -2629,6 +2629,8 @@ class RemoteScreen(Screen):
             setting("m", f"{ec.gap(ec.EMOJI_MCP_STR)}Load MCPs in session: {'ENABLED' if s.enable_mcp else 'DISABLED'}",
                     *_toggle(s, "enable_mcp"), labels=("DISABLED", "ENABLED")),
         ]
+        acts.append(Action("z", f"{ec.EMOJI_TOURNAMENT_STR} Model tournament — battery exams, results, how-to",
+                   lambda: Nav("tool:tournament"), section="settings"))
         # Add "Launch last model" if we have a saved last model
         last_remote = s.last_launched_model.get("remote_api_session") if s.last_launched_model else None
         # No visible-row check: the agent list is lazy. The tier needed for --include-trials is
@@ -2893,10 +2895,52 @@ class RemoteFiltersScreen(Screen):
         return []
 
 
+class TournamentScreen(Screen):
+    """Model tournament — battery exams, results, how-to.
+
+    Three actions: run the Stage B battery on a model, show the latest receipt,
+    open the how-to doc. Runs route through harness/tournament/run_battery.py.
+    Receipts stay machine-local in ~/.claude/logs/tournament-*/.
+    """
+    title = f"{ec.SESSION_EMOJI_FREE_API_STR}{ec.EMOJI_TOURNAMENT_STR} Model tournament"
+
+    def __init__(self, settings: Settings, owner: str = DIRECT_ROOT):
+        super().__init__(settings, owner)
+        self.accordion = None   # action-only screen
+
+    def actions(self):
+        s = self.settings
+        run_label = (f"Run battery exam on {s.tournament_model}"
+                     if getattr(s, "tournament_model", None)
+                     else "Run battery exam on a model…")
+        acts = [
+            Action("r", run_label,
+                   lambda: Nav("prompt:tournament-model"), section="tools"),
+            Action("l", "Show latest results", lambda: Nav("tool:tournament-results"), section="tools"),
+            Action("h", "Open how-to doc", lambda: self._open_docs(), section="tools"),
+            Action("b", f"{ec.EMOJI_BACK_STR}  Back", lambda: BACK, section="nav"),  # narrow + VS16 = 2 cols, 2 spaces
+        ]
+        acts += self.nav_actions()
+        check_action_table(acts)
+        return acts
+
+    def groups(self):
+        """No accordion — action-only screen."""
+        return []
+
+    def _open_docs(self):
+        """Open docs/tournament-battery.md in the default viewer."""
+        import subprocess as _sp
+        docs = Path(__file__).resolve().parents[1] / "docs" / "tournament-battery.md"
+        if not docs.is_file():
+            self.state_warnings.append(f"docs not found: {docs}")
+            self.render_model()
+            return
+        self.run_child(["open", str(docs)], pause=False)
+
+
 class CloudConfigScreen(Screen):
     """Cloud session configuration settings.
-
-    Reaches EVERY cloud session — native Anthropic login or an LLM gateway, any launcher — because
     it is kept in Claude Code's own ~/.claude/settings.json `env` (bin/cloud_session_env.py):
     - Security Review: security-guidance plugin reviews — default / sonnet-4-6 / off. Listed only
       when that plugin is installed and enabled (or an override is still set, so it can be cleared).
