@@ -22,6 +22,12 @@ The cached Antigravity quota check was timestamped before the check ran, and bef
 another process holding the cache, so each entry could expire up to about 20 seconds early. It is
 now timestamped when the check answers.
 
+### Fixed — the tournament grader checks for pytest once, not once per task
+
+Before grading each code task, the tournament grader ran `pytest --version` to find a working
+pytest. That check can take up to a minute when a broken pytest is first on the PATH. It now runs
+once per PATH and Python interpreter, and the answer is reused for every task.
+
 ## [0.105.47] — 2026-12-29 — free-agents model tournament battery
 
 ### Added — fa-tournament, the free-agents model tournament battery
