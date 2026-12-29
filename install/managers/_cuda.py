@@ -437,15 +437,44 @@ class CudaExtensaManager(CudaBackendManager):
                 f"this host is {platform.system()}")
         return super().install_version(version, **kwargs)
 
+    @staticmethod
+    def _ok(runner, argv) -> bool:
+        """True when argv runs and exits 0. Any OSError means "not usable": on WSL the appended Windows
+        PATH can hold a non-executable match, which raises PermissionError, not FileNotFoundError."""
+        try:
+            return runner(argv, capture_output=True, text=True, timeout=15).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    @staticmethod
+    def _uv_path():
+        """uv on PATH, else the copy the one-line installer puts in ~/.local/bin, else None."""
+        import shutil
+        local = Path.home() / ".local" / "bin" / "uv"
+        return shutil.which("uv") or (str(local) if os.access(local, os.X_OK) else None)
+
+    def _install_ninja(self, runner) -> None:
+        """ninja ships as a Python wheel: `uv tool install ninja` puts it in ~/.local/bin, no sudo.
+        That dir joins this process's PATH so the probe and the build find it."""
+        uv = self._uv_path()
+        if uv is None:
+            return
+        if self._ok(runner, [uv, "tool", "install", "ninja"]):
+            local = str(Path.home() / ".local" / "bin")
+            if local not in os.environ.get("PATH", "").split(os.pathsep):
+                os.environ["PATH"] = local + os.pathsep + os.environ.get("PATH", "")
+
     def _check_prereqs(self, runner) -> None:
         missing: list[str] = []
         for cmd, pkg in self.PREREQ_CHECKS:
-            r = runner([cmd, "--version"], capture_output=True, text=True, timeout=15)
-            if r.returncode != 0:
+            ok = self._ok(runner, [cmd, "--version"])
+            if not ok and cmd == "ninja":
+                self._install_ninja(runner)
+                ok = self._ok(runner, [cmd, "--version"])
+            if not ok:
                 missing.append(pkg)
         for lib, pkg in self.PREREQ_LIBS:
-            r = runner(["pkg-config", "--exists", lib], capture_output=True, text=True, timeout=15)
-            if r.returncode != 0:
+            if not self._ok(runner, ["pkg-config", "--exists", lib]):
                 missing.append(pkg)
         if missing:
             raise ManagerError(

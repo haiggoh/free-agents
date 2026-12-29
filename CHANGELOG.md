@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed — the CUDA engine build no longer crashes on WSL2 when ninja is missing
+
+On WSL2 the Windows PATH is appended to Linux's, so a `ninja` that is not a runnable Linux program
+can turn up there. The build's prerequisite check then crashed with `PermissionError` and a
+traceback. A tool that cannot run now counts as missing. ninja itself is installed for the user
+when missing (`uv tool install ninja` into `~/.local/bin`, no `sudo`), so only g++, pkg-config and
+the two system libraries still need `apt`, and the message says exactly which.
+
 ## [0.105.50] — 2026-12-29 — The paid Sonnet anchor ships; the tournament's paid lane runs a model
 
 ### Added — the paid Sonnet anchor for the tournament (instrument v1)
