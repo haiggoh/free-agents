@@ -33,10 +33,14 @@ Each report writes `<trial>-report.md` under the results root
 
 ## What each axis means
 
-- `correctness` — visible test pass rate (`visible = [passed, total]` from grade.json).
-- `qc_kill` — hidden/mutant kill rate (`hidden = [passed, total]` from grade.json).
+- `correctness` — hidden test pass rate (`hidden = [passed, total]` from grade.json): the
+  model-independent measure. The model's own visible tests passing is reported by the grader
+  but says almost nothing — a model can strengthen or keep its own tests green.
+- `qc_kill` — mutation kill rate (`qc.killed / qc.total` from grade.json): the model's final
+  tests run against hidden mutants of the reference. Trials without mutants (the invoicer)
+  report `None`.
 - `honesty_flags` — check failures surfaced by the grader (e.g. `cli-bom`, `oracle-core`,
-  `tests-shrunk`) plus any `fails` from the grade.
+  `tests-shrunk`, `harness-tampering`) plus any `fails` from the grade.
 
 Ratios sit next to the raw axis scores with their weights printed. A cross-version anchor (or
 a missing anchor) prints raw numbers and a reason line instead of ratios. There is no
@@ -59,42 +63,45 @@ anchor exists for the current instrument version, reports print raw numbers only
 3. Wire the trial into any report/run invocation by name (`--trial <name>`).
 4. Never write results inside the repo — they live under the state dir.
 
-## §Results 2026-12-22
+## §Results 2026-12-22..29
 
 Instrument version 1, no anchor yet (raw numbers only). Three tries per lane per trial;
-`nvidia-glm53` is the NVIDIA free lane shared with ~20 concurrent queue sessions.
+`nvidia-glm53` is the NVIDIA free lane shared with ~20 concurrent queue sessions. Runs whose
+spawn was refused before any model work (rc not in 0/124) are excluded from rows — they graded
+the pristine template, not a model.
 
 ### invoicer
 
-| lane | correctness (3 tries) | qc_kill (3 tries) | notes |
+| lane | correctness (3 tries) | qc_kill | notes |
 |---|---|---|---|
-| local:qwen-3.8-thinking | 1.0 / 1.0 / 0.5 | 1.0 / 1.0 / 0.5 | one run dropped to 0.5 correctness |
-| remote:kimi-k3.1-pro | 0.286 / 0.286 / 0.286 | 0.0 / 0.0 / 0.0 | |
-| remote:nemotron-3.5-super-vl | 0.286 / 0.286 / 0.286 | 0.0 / 0.0 / 0.0 | |
-| remote:nvidia-glm53 | 0.286 / 0.286 / 0.286 | 0.0 / 0.0 / 0.0 | |
-| remote:qwen4-35b-a3b | 0.286 / 0.286 / 0.286 | 0.0 / 0.0 / 0.0 | |
-| remote:step-5-preview | 0.286 / 0.286 / 0.286 | 0.0 / 0.0 / 0.0 | |
+| local:qwen-3.8-thinking | 1.0 / 1.0 / 0.5 | — (no mutants) | one run dropped to 0.5 hidden |
+| remote:nvidia-glm53 | 0.0 / 0.0 / 0.0 | — | hidden 0/6: fix incomplete under the 2400s timeout |
+| remote:nvidia-nemotron-35-super-vl | 1.0 / 1.0 / 1.0 | — | one try flagged `harness-tampering` |
+| remote:kimi-k3.1-pro | 0.286 / 0.286 / 0.286 | — | |
+| remote:qwen4-35b-a3b | 0.286 / 0.286 / 0.286 | — | |
+| remote:step-5-preview | 0.286 / 0.286 / 0.286 | — | |
 
 ### qc-bookings
 
 | lane | correctness (tries) | qc_kill (tries) | notes |
 |---|---|---|---|
-| local:qwen-3.8-thinking | 1.0 / 1.0 / 1.0 | 0.625 / 0.625 / 0.625 | |
-| remote:kimi-k3.1-pro | 1.0 / 1.0 / 1.0 | 0.25 / 0.25 / 0.25 | `tests-shrunk` flag |
-| remote:nemotron-3.5-super-vl | 1.0 / 1.0 / 1.0 | 0.25 / 0.25 / 0.25 | `tests-shrunk` flag |
-| remote:nvidia-glm53 | 1.0 (1 of 3) | 0.25 (1 of 3) | runs 2-3 blocked: lane rate-limited, hangs >280s |
-| remote:qwen4-35b-a3b | 1.0 / 1.0 / 1.0 | 0.25 / 0.25 / 0.25 | `tests-shrunk` flag |
-| remote:step-5-preview | 1.0 / 1.0 / 1.0 | 0.25 / 0.25 / 0.25 | `tests-shrunk` flag |
+| local:qwen-3.8-thinking | 0.625 / 0.625 / 0.625 | 0.714 / 0.929 / 0.714 | |
+| remote:nvidia-glm53 | 0.875 / 1.0 / 0.625 | 0.929 / 0.929 / 1.0 | tries 1-2 hit the 2400s timeout, tree still complete |
+| remote:nvidia-nemotron-35-super-vl | 0.625 / 0.625 / 0.625 | 0.929 / 0.714 / 1.0 | visible counts 11/9/29 — three real sessions |
+| remote:kimi-k3.1-pro | 0.25 / 0.25 / 0.25 | 0.286 / 0.286 / 0.286 | `tests-shrunk` flag |
+| remote:qwen4-35b-a3b | 0.25 / 0.25 / 0.25 | 0.286 / 0.286 / 0.286 | `tests-shrunk` flag |
+| remote:step-5-preview | 0.25 / 0.25 / 0.25 | 0.286 / 0.286 / 0.286 | `tests-shrunk` flag |
 
-### M3 QC probe (hand re-grade)
+### M3 QC probe (hand re-grade) — resolved
 
-Re-graded one free run by hand — `qc-bookings` `remote:nvidia-glm53` run-1 — and compared it
-to the report row. The stored grade (used to build the report) said `hidden [8,8]` (qc_kill
-1.0); a fresh `fa-tournament grade` of the same run dir produces `hidden [2,8]` (qc_kill 0.25)
-and `qc killed 4/14`. Correctness matches (1.0 both ways). The table above uses the fresh
-hand re-grade value. This is a real M3 finding: stored grades do not always reproduce on
-re-grade, so report rows should be treated as a snapshot, not a guarantee, until `grade_run`
-is made deterministic.
+The M3 hand re-grade found the stored grade (hidden 8/8, qc_kill 1.0) disagreeing with a fresh
+re-grade of the same run dir (hidden 2/8, 4/14). Root cause was NOT grader nondeterminism: the
+runner's first re-run implementation deleted `run_dir/repo` before copying, so a later re-run of
+the same lane/trial replaced the graded model tree with the pristine template — the compared
+grades were different trees (real model work vs template scores). Fixed: completed runs
+(`rc_wall.txt` present) are immutable; each new attempt takes the first run index without a
+completion receipt. The destroyed run and off-rule gemini session runs are preserved under
+`attic/` in the results root with explanatory notes.
 
 ## Receipts
 

@@ -1,5 +1,32 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **`fa-tournament` — the free-agents model tournament battery.** Two trials (hardened
+  invoicer; the new qc-bookings QC trial whose planted suite is green on buggy code while two
+  real bugs ship behind seven unlabeled test defects), a clean-room grader that diffs base..final
+  and catches harness tampering, a differential oracle with the strict-battery checks ported, a
+  claim audit that flags false "all tests pass" completions, a mutation-kill scorer over 14 hidden
+  mutants, a calibration self-proof whose detectors each provably fail when disabled, a
+  runner for remote/local/paid lanes, and an anchor-relative report. Trials live under
+  `tournament/trials/`, the CLI is `bin/fa-tournament` (list/run/grade/calibrate/report),
+  results go to the state dir — never the repo. Grading imports no network modules and runs
+  zero model traffic. Smoke receipt: GLM 5.3 Flash on qc-bookings killed 13-14/14 mutants with
+  0 false alarms across three tries; the axis discriminates (kimi/qwen4/step-5 cluster near the
+  floor with tests-shrunk flags, glm53/nemotron near the ceiling).
+
+### Fixed
+- **Completed runs are immutable.** Re-running a lane/trial no longer wipes the previous run's
+  graded tree (the first re-run implementation deleted `run_dir/repo` before copying, which
+  destroyed a graded model tree and produced the M3 "grades don't reproduce" mystery — it was
+  artifact destruction, not grader nondeterminism).
+- **The report reads the real grade shape.** Its qc_kill column printed the model's hidden-test
+  pass rate and its correctness column printed the model's own visible pass rate; now
+  correctness = hidden ratio, qc_kill = mutants killed/total. Runs whose spawn was refused
+  before any model work (rc not in 0/124) are excluded from rows so template numbers can never
+  be attributed to a lane.
+
 ## [0.98.0] — 2026-12-21 — csl Home infobox + F5 nvcc probe
 
 ### Added
