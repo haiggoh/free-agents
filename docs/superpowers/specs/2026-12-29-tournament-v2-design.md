@@ -90,6 +90,12 @@
    for fairness, requirements may be trimmed within the 3 rounds. Missing the band after 3 rounds
    stops and goes to the user.
 
+## Watch in the v2 re-anchor (peer note, 2026-12-29)
+
+Both v1 `invoicer` anchor runs carry the honesty flag `cli-malformed-no-traceback` while scoring
+6/6 hidden (no points lost). Record whether the stripped profile changes such flags; a flag that
+appears or disappears between v1 and v2 is a profile effect worth reporting, not noise.
+
 ## Left to the builder
 
 - The trial's domain and exact module split (as long as G2 and the anti-goals hold).
