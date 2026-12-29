@@ -76,7 +76,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "72fe04c0ad4ebc123a2358bc549e8f9abd419f0310cff67ff6d9e8391ad65a07",
+    ".claude-plugin/plugin.json": "9f73d24d12191acb2bf0242780f2504b5b8697abc56d1129ae329ce4536bb61d",
     "door/fa-door": "7fc8a11dc110d035707b43531f0baa1204d5f02a32684592944b4df3c1c28dd0",
     "hooks/broker-ensure-running.py": "780556e0f64e2e8b1e38b0a21dc88d83e730e8b47f158b0658bf9bf17d15e6da",
     "hooks/broker-setup.py": "5a94ea117fb9d55df7bab6957d99a78b7d70a4edcbc0408d077d17322808bd8c",
@@ -112,7 +112,7 @@
     "skills/verify-delegated-work/SKILL.md": "84a75f05b51f8979639232afc153108a210470d2b2f8f6fdd687e7b8c031970e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "a2cb8544107d733d8a81b9c9219e67545a119177",
+  "source_commit": "d0a26cd7cc50ba644379fbaafe5d09187879ab97",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "2"
 }

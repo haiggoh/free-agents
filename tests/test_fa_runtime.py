@@ -305,7 +305,7 @@ def test_litellm_uv_tool_fallback_without_pipx_or_brew(rt_nobrew):
     r = run(["ensure", "--yes", "--only", "litellm"])
     assert r.returncode == 0, r.stderr
     out = log()
-    assert "uv tool install litellm[proxy]" in out
+    assert "uv tool install --python 3.12 litellm[proxy]" in out  # never a distro 3.15 venv
     assert "pipx install" not in out
     rc = run(["check"])  # QC R10: outcome, not just the log line
     assert "litellm" not in rc.stdout.split()
@@ -344,3 +344,40 @@ def test_fa_auto_install_env_skips_prompt(rt):
     r = run(["ensure"], extra={"FA_AUTO_INSTALL": "1"})  # non-TTY, but env says yes
     assert r.returncode == 0, r.stderr
     assert log() != ""
+
+
+def _linux_uname(tmp_path, machine="x86_64"):
+    """A `uname` stub reporting Linux, first on PATH (the WSL2/Ubuntu dogfood host)."""
+    d = tmp_path / "linux-uname"
+    d.mkdir(exist_ok=True)
+    (d / "uname").write_text(
+        f'#!/bin/sh\ncase "$1" in -m) echo {machine} ;; *) echo Linux ;; esac\n')
+    (d / "uname").chmod(0o755)
+    return str(d)
+
+
+@pytest.mark.parametrize("machine,platform", [("x86_64", "linux-64"), ("aarch64", "linux-aarch64")])
+def test_no_brew_micromamba_url_is_linux_on_linux(tmp_path, machine, platform):
+    # WSL2 dogfood 2026-12-29: the no-brew bash route fetched an osx- micromamba on Linux.
+    run, log, env = make_env(tmp_path, with_brew=False, with_uv=False)
+    r = run(["ensure", "--yes", "--only", "bash"],
+            extra={"PATH": _linux_uname(tmp_path, machine) + ":" + env["PATH"]})
+    assert r.returncode == 0, r.stderr
+    assert f"micro.mamba.pm/api/micromamba/{platform}/latest" in log(), log()
+    assert "osx-" not in log()
+
+
+def test_picker_without_ensurepip_bootstraps_uv(tmp_path):
+    # Ubuntu ships ensurepip in a separate python3.X-venv package: `python3 -m venv` cannot
+    # build the picker venv, and the fix must not need sudo -> fetch the user-level uv first.
+    run, log, env = make_env(tmp_path, with_brew=False, with_uv=False)
+    nopip = tmp_path / "no-ensurepip"
+    nopip.mkdir()
+    (nopip / "python3").write_text(
+        '#!/bin/sh\ncase "$*" in *ensurepip*) echo "No module named ensurepip" >&2; exit 1;; '
+        '*"-m venv"*) echo "ensurepip is not available" >&2; exit 1;; esac\nexec "$REAL_PY" "$@"\n')
+    (nopip / "python3").chmod(0o755)
+    r = run(["ensure", "--yes", "--only", "picker"], extra={"PATH": f"{nopip}:{env['PATH']}"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "astral.sh/uv/install.sh" in log(), log()
+    assert re.search(r"^uv venv .*--python 3\.12", log(), re.M), log()
