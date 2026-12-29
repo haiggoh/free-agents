@@ -2,6 +2,7 @@
 
 Every driver is faked FIRST on PATH and the real parser is fed the EXACTLY built argv
 (spawn-seam rule: never retype the command line a spawn constructs)."""
+import json
 import os
 import stat
 import sys
@@ -106,3 +107,36 @@ def test_rc_wall_written_after_exit(tmp_path, monkeypatch):
     root = Path(os.environ["FA_TOURNAMENT_DIR"])
     walls = list(root.rglob("rc_wall.txt"))
     assert walls, f"no rc_wall.txt written under {root}"
+
+
+def test_the_paid_lane_hands_claude_the_brief_and_records_its_result(tmp_path, monkeypatch):
+    """2026-12-29 anchor attempt: the paid command ended `--mcp-config '{...}' <repo>`. --mcp-config
+    takes SEVERAL values, so it swallowed the repo path and claude exited 1 at once; the brief in
+    prompt.txt was never passed at all; stdout/stderr were discarded. Seam test: a fake `claude`
+    records exactly what it received."""
+    monkeypatch.setenv("FA_TOURNAMENT_DIR", str(tmp_path / "results"))
+    bindir = tmp_path / "bin"; bindir.mkdir()
+    got = tmp_path / "got"
+    fake = bindir / "claude"
+    fake.write_text("#!/usr/bin/env python3\nimport json,os,sys\n"
+                    f"open({str(got)!r}+'.argv','w').write(json.dumps(sys.argv[1:]))\n"
+                    f"open({str(got)!r}+'.stdin','w').write(sys.stdin.read())\n"
+                    f"open({str(got)!r}+'.cwd','w').write(os.getcwd())\n"
+                    "print(json.dumps({'type':'result','result':'done',"
+                    "'modelUsage':{'claude-sonnet-5-5':{'outputTokens':5}}}))\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bindir) + os.pathsep + os.environ["PATH"])
+    repo = tmp_path / "repo"; repo.mkdir()
+    trial = Trial(name="smoke", brief="PAID-BRIEF-7f3", max_turns=80, timeout_s=20,
+                  allowed_paths=["src/**"], test_affecting=["tests/**"],
+                  repo_dir=repo, hidden_dir=tmp_path / "hidden",
+                  extra={"package": "x", "visible_tests": "tests", "oracle": None})
+    fr.run_trial(fr.parse_lane("paid:claude-sonnet-5-5"), trial, 1, allow_paid=True)
+    run = Path(os.environ["FA_TOURNAMENT_DIR"]) / "smoke" / "paid-claude-sonnet-5-5" / "run-1"
+    argv = json.loads((tmp_path / "got.argv").read_text())
+    assert "PAID-BRIEF-7f3" in (tmp_path / "got.stdin").read_text(), "the brief never reached claude"
+    assert str(run / "repo") not in argv, f"a positional path after --mcp-config: {argv}"
+    assert Path((tmp_path / "got.cwd").read_text()).resolve() == (run / "repo").resolve()
+    assert json.loads((run / "result.json").read_text())["result"] == "done"
+    settings = json.loads((run / "settings.json").read_text())
+    assert settings["rc"] == 0 and settings["model_used"] == "claude-sonnet-5-5", settings

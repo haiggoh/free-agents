@@ -83,7 +83,11 @@ def run_trial(lane: Lane, trial, tries: int, allow_paid: bool) -> list:
         settings = {"lane": f"{lane.kind}:{lane.target}", "effort": "high",
                     "thinking": "high", "max_turns": trial.max_turns, "model": lane.target}
         cmd = _build_cmd(lane, trial, run_dir, settings, allow_paid)
-        rc = _spawn(cmd, trial.timeout_s, run_dir)
+        # paid: the brief goes on stdin, and claude's JSON result is the run's result.json
+        paid = lane.kind == "paid"
+        rc = _spawn(cmd, trial.timeout_s, run_dir,
+                    stdin_text=(run_dir / "prompt.txt").read_text() if paid else None,
+                    result_from_stdout=paid)
         # rc_wall.txt is written for EVERY exit, even when grading can't run
         # (missing transcript, fake driver) — the receipt is the contract.
         (run_dir / "rc_wall.txt").write_text(f"{rc}\n")
@@ -106,8 +110,9 @@ def _build_cmd(lane, trial, run_dir, settings, allow_paid):
             raise ValueError(f"paid lane {lane.target!r} needs --allow-paid")
         return ["claude", "-p", "--model", lane.target, "--effort", "high",
                 "--output-format", "json", "--max-turns", str(trial.max_turns),
-                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-                str(run_dir / "repo")]
+                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+        # no positional: --mcp-config takes SEVERAL values and swallowed the repo path (claude exit 1,
+        # 2026-12-29); the run already happens IN run_dir/repo (_spawn cwd), the brief comes on stdin
     if lane.kind == "local":
         plan = subprocess.run(["bin/local-session.sh", "--dry-run-skip-preflight", lane.target],
                               cwd=REPO, capture_output=True, text=True, check=False)
@@ -121,13 +126,16 @@ def _build_cmd(lane, trial, run_dir, settings, allow_paid):
             str(run_dir / "repo")]
 
 
-def _spawn(cmd, timeout_s, run_dir):
+def _spawn(cmd, timeout_s, run_dir, stdin_text=None, result_from_stdout=False):
     env = dict(os.environ)
     env["LA_REMOTE_FALLBACKS"] = "off"
     timeouted = _timeout_cmd(timeout_s)
     try:
         r = subprocess.run(timeouted + cmd, cwd=str(run_dir / "repo"), capture_output=True,
-                           text=True, timeout=timeout_s + 60, env=env)
+                           text=True, timeout=timeout_s + 60, env=env, input=stdin_text)
+        (run_dir / "stderr.txt").write_text(r.stderr or "")  # a failed spawn must leave its reason
+        if result_from_stdout:
+            (run_dir / "result.json").write_text(r.stdout or "")
         return r.returncode
     except subprocess.TimeoutExpired:
         return 124
@@ -136,7 +144,11 @@ def _spawn(cmd, timeout_s, run_dir):
 def _model_used(run_dir: Path) -> str:
     tp = run_dir / "transcript.jsonl"
     if not tp.exists():
-        return ""
+        try:  # paid lane: claude -p --output-format json names the models it used
+            usage = json.loads((run_dir / "result.json").read_text()).get("modelUsage") or {}
+            return next(iter(usage), "")
+        except (OSError, ValueError, AttributeError):
+            return ""
     model = ""
     for line in reversed(list(tp.read_text(encoding="utf-8", errors="replace").splitlines())):
         try:
