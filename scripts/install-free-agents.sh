@@ -23,9 +23,14 @@
 #   FA_INSTALLER_REPLY  y|n: a scripted answer for EVERY prompt (beats --yes; tests and CI)
 #   FREE_AGENTS_ROOT    honoured by the wrappers: run that checkout instead of the plugin cache
 #
-# Prompts are read from /dev/tty, so they work under `curl … | bash`. With no terminal at all the
-# installer takes the defaults and skips the optional heavy steps. Existing commands named csl,
-# lowkey or lk that this installer did not write are left alone.
+# Essentials install WITHOUT asking — free-agents does not work without them: Claude Code, the
+# runtime (bash 4+, Python 3.10-3.14, the picker venv, LiteLLM — bin/fa-runtime.sh: Homebrew when
+# present, else user-level uv / micromamba, never sudo) and the PATH line in your shell rc files.
+# Only heavy or optional steps ask: local inference (tens of GB) and model downloads. Prompts are
+# read from /dev/tty, so they work under `curl … | bash`. With no terminal the installer takes the
+# defaults and skips the heavy steps. Every failed step is listed at the end with its re-run
+# command, and the exit status is then 1. Existing commands named csl, lowkey or lk that this
+# installer did not write are left alone.
 
 # Everything runs inside main(), called on the last line, so a truncated download executes nothing.
 
@@ -40,6 +45,10 @@ MODE_LOCAL=ask
 ASSUME_YES=0
 BIN_DIR="$HOME/.local/bin"
 WRAPPERS=1
+FAILED=""      # newline-separated "what|re-run command" for the closing summary
+
+fail_step() { FAILED="${FAILED}$1|$2
+"; warn "$1 failed — re-run: $2"; }
 
 if [ -t 1 ]; then
     C_B=$'\033[1m'; C_OK=$'\033[0;32m'; C_WARN=$'\033[1;33m'; C_ERR=$'\033[0;31m'; C_DIM=$'\033[0;36m'; C_0=$'\033[0m'
@@ -61,6 +70,9 @@ install-free-agents.sh — standalone installer for free-agents (macOS, Linux, W
 Installs the plugin through Claude Code's own CLI (the haiggoh marketplace), puts csl, lowkey and lk
 on your PATH as wrappers that always run the newest installed plugin copy, then optionally sets up the
 remote lane (LiteLLM, picker UI, API keys) and local inference.
+
+Essentials install without asking (Claude Code, runtime, PATH). It asks only about heavy optional
+steps: local inference and model downloads. Failed steps are listed at the end; exit status 1.
 
 Usage:
   curl -fsSL https://github.com/haiggoh/free-agents/releases/latest/download/install-free-agents.sh | bash
@@ -128,20 +140,16 @@ check_prereqs() {
         # claude.com/download has no Linux answer and `apt-get install claude` does not
         # exist — the official install route on Linux/WSL2 is the native installer, which
         # lands in ~/.local/bin (home-dir install, refuses sudo).
-        if ask "Claude Code is not yet detected in this installation of ${distro}. Install it now?" y; then
-            step "Installing Claude Code (official installer — lands in ~/.local/bin)"
-            curl -fsSL https://claude.ai/install.sh | bash || {
-                err "the Claude Code installer failed — run it yourself: curl -fsSL https://claude.ai/install.sh | bash"
-                return 1
-            }
-            command -v claude >/dev/null 2>&1 || {
-                [ -x "$HOME/.local/bin/claude" ] || { err "installed, but 'claude' is still not on PATH — open a new shell and re-run"; return 1; }
-                export PATH="$HOME/.local/bin:$PATH"
-            }
-        else
-            err "Claude Code is required for the plugin — install later with: curl -fsSL https://claude.ai/install.sh | bash, then re-run"
+        # essential: free-agents is a Claude Code plugin, so this never asks
+        step "Installing Claude Code on ${distro} (official installer — lands in ~/.local/bin)"
+        curl -fsSL https://claude.ai/install.sh | bash || {
+            err "the Claude Code installer failed — run it yourself: curl -fsSL https://claude.ai/install.sh | bash"
             return 1
-        fi
+        }
+        command -v claude >/dev/null 2>&1 || {
+            [ -x "$HOME/.local/bin/claude" ] || { err "installed, but 'claude' is still not on PATH — open a new shell and re-run"; return 1; }
+            export PATH="$HOME/.local/bin:$PATH"
+        }
     fi
     ok "Claude Code $(claude --version 2>/dev/null | head -1)"
     if ! command -v python3 >/dev/null 2>&1; then
@@ -166,7 +174,9 @@ check_prereqs() {
 
 install_plugin() {
     step "Installing the plugin through Claude Code"
-    if claude plugin marketplace list 2>/dev/null | grep -q '❯ haiggoh$\|haiggoh/get-haiggoh'; then
+    local markets
+    markets=$(claude plugin marketplace list 2>/dev/null)   # buffered: pipefail + grep -q races (SC2337)
+    if grep -q '❯ haiggoh$\|haiggoh/get-haiggoh' <<<"$markets"; then
         claude plugin marketplace update haiggoh >/dev/null 2>&1 || true
         ok "haiggoh marketplace already added (refreshed)"
     elif claude plugin marketplace add "$MARKETPLACE_SRC" >/dev/null 2>&1; then
@@ -188,6 +198,34 @@ install_plugin() {
     fi
     FA=$(plugin_root) || { err "The plugin was installed but its directory was not found."; return 1; }
     ok "plugin $(cat "$FA/VERSION" 2>/dev/null) at $FA"
+    # LA_OS (mac|linux|windows-wsl…), LA_DISTRO, LA_HARDWARE (mlx|cuda|cpu-only…) drive the
+    # platform choices below — one detector for the installer, install-backend.sh and csl.
+    # shellcheck source=/dev/null
+    . "$FA/bin/la-hw-detect.sh" >/dev/null 2>&1 || true
+    ok "platform: ${LA_OS:-unknown}${LA_DISTRO:+ ($LA_DISTRO)}, hardware: ${LA_HARDWARE:-unknown}"
+}
+
+# The PATH line in the shell rc files, written once (marker-guarded). `curl … | bash` cannot change
+# the PATH of the shell it runs in, so the closing summary says how to pick it up now.
+wire_path() {
+    local d rc shell_rc wired=""
+    shell_rc="$HOME/.$(basename "${SHELL:-bash}")rc"
+    for d in "$BIN_DIR" "$HOME/.local/bin"; do
+        case " $wired " in *" $d "*) continue ;; esac
+        wired="$wired $d"
+        case ":$PATH:" in *":$d:"*) ;; *) export PATH="$d:$PATH" ;; esac
+        for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$shell_rc"; do
+            case "$rc" in */.bashrc|*/.zshrc) ;; *) continue ;; esac   # bash/zsh syntax only
+            [ -f "$rc" ] || [ "$rc" = "$shell_rc" ] || continue
+            grep -qF "# free-agents PATH: $d" "$rc" 2>/dev/null && continue
+            # shellcheck disable=SC2016  # $PATH is written literally into the rc file
+            printf '\n# free-agents PATH: %s\ncase ":$PATH:" in *":%s:"*) ;; *) export PATH="%s:$PATH" ;; esac\n' \
+                "$d" "$d" "$d" >> "$rc" || { fail_step "PATH line in $rc" "echo 'export PATH=\"$d:\$PATH\"' >> $rc"; continue; }
+            PATH_RC="${PATH_RC:+$PATH_RC }$rc"
+        done
+    done
+    [ -n "${PATH_RC:-}" ] && ok "added the free-agents PATH line to: $PATH_RC"
+    return 0
 }
 
 write_wrappers() {
@@ -196,36 +234,21 @@ write_wrappers() {
     # the wrapper template lives in bin/fa-write-wrappers.sh — one writer shared by this
     # installer and the SessionStart hook (hooks/ensure-path-wrappers.sh)
     if ! "$FA/bin/fa-write-wrappers.sh" --bin-dir "$BIN_DIR" --names "csl free-agents free-agent lowkey lk"; then
-        warn "could not write the PATH wrappers; later: $FA/bin/fa-write-wrappers.sh --bin-dir $BIN_DIR"
+        fail_step "csl/lowkey/lk PATH wrappers" "$FA/bin/fa-write-wrappers.sh --bin-dir $BIN_DIR --names 'csl free-agents free-agent lowkey lk'"
     fi
-    case ":$PATH:" in
-        *":$BIN_DIR:"*) ;;
-        *) warn "$BIN_DIR is not on your PATH. Add this line to your shell rc file:"
-           info "export PATH=\"$BIN_DIR:\$PATH\"" ;;
-    esac
 }
 
 setup_remote() {
     step "Remote lane (free cloud APIs)"
-    if command -v litellm >/dev/null 2>&1; then
-        ok "litellm found"
-    elif command -v pipx >/dev/null 2>&1; then
-        if ask "Install LiteLLM (the proxy remote sessions run through) with pipx?" y; then
-            if pipx install 'litellm[proxy]' >/dev/null 2>&1; then ok "litellm installed"
-            else warn "pipx install failed; run: pipx install 'litellm[proxy]'"; fi
-        fi
-    else
-        warn "litellm not found, and pipx is not available to install it"
-        info "macOS: brew install pipx && pipx install 'litellm[proxy]'"
-    fi
-    if "$FA/install/setup-session-picker.sh" --check >/dev/null 2>&1; then
-        ok "session picker UI ready"
-    elif ask "Set up the session picker UI (a small private Python venv)?" y; then
-        if "$FA/install/setup-session-picker.sh"; then ok "session picker UI ready"
-        else warn "picker setup failed; re-run: $FA/install/setup-session-picker.sh"; fi
-    fi
-    if [ "$HAVE_TTY" = 1 ] && [ "$ASSUME_YES" = 0 ] && ask "Store a free-tier API key now (no API calls are made)?" y; then
-        python3 "$FA/install/setup-api-keys.py" </dev/tty || warn "key setup did not finish; later: csl setup-remote"
+    # essential, never asked: bash 4+, Python 3.10-3.14, the picker venv and litellm[proxy], via
+    # the same find-or-install chain csl uses (Homebrew when present; else pipx / user-level uv).
+    if "$FA/bin/fa-runtime.sh" ensure --yes; then ok "runtime ready (bash, Python, session picker, LiteLLM)"
+    else fail_step "runtime (bash / Python / session picker / LiteLLM)" "$FA/bin/fa-runtime.sh ensure --yes"; fi
+    if [ "$HAVE_TTY" = 1 ] && [ "$ASSUME_YES" = 0 ]; then
+        # NVIDIA, Antigravity, Google Gemini — one pass, each skippable; nothing is sent anywhere
+        python3 "$FA/install/setup-api-keys.py" --recommended </dev/tty \
+            || warn "key setup did not finish; later: csl setup-remote"
+        info "Other providers (optional, any time): csl setup-remote"
     else
         info "Add provider keys later with:  csl setup-remote"
     fi
@@ -238,38 +261,32 @@ setup_local() {
                  info "Skipped. Later: $FA/install/install-backend.sh, then csl download-models"; return 0; } ;;
     esac
     step "Local inference"
-    # CUDA engine build — required to run locally on a GPU machine;
-    # the build is small (~100 MB toolchain work) and runs from the installed copy.
-    if [ "$(uname -s)" = Linux ] && command -v nvidia-smi >/dev/null 2>&1; then
-        if ask "Build the CUDA engine? required to run locally" y; then
-            "$FA/install/install-backend.sh" --backend cuda-extensa || {
-                warn "engine build failed; re-run: $FA/install/install-backend.sh --backend cuda-extensa"; return 0; }
-            ok "CUDA engine installed"
-        else
-            info "Skipped. Later: $FA/install/install-backend.sh --backend cuda-extensa"
-        fi
-    else
-        # Non-CUDA machine (macOS or Linux without NVIDIA GPU): still install backends
-        # via install-backend.sh (no --backend = all backends).
-        if ask "Install backends? required to run locally" y; then
-            "$FA/install/install-backend.sh" || {
-                warn "backend install failed; re-run: $FA/install/install-backend.sh"; return 0; }
-            ok "backends installed"
-        else
-            info "Skipped. Later: $FA/install/install-backend.sh"
-        fi
-    fi
+    # Saying yes to local inference IS the go-ahead for its engine; only model downloads ask again.
+    local cuda=0
+    case "${LA_HARDWARE:-}" in
+        cuda)
+            cuda=1
+            if "$FA/install/install-backend.sh" --backend cuda-extensa; then ok "CUDA engine installed"
+            else fail_step "CUDA engine build" "$FA/install/install-backend.sh --backend cuda-extensa"; return 0; fi ;;
+        mlx)
+            if "$FA/install/install-backend.sh"; then ok "backends installed"
+            else fail_step "local backend install" "$FA/install/install-backend.sh"; return 0; fi ;;
+        *)
+            warn "no local backend for this machine (hardware: ${LA_HARDWARE:-unknown}; local runs need Apple Silicon or an NVIDIA GPU) — the remote lane works"
+            return 0 ;;
+    esac
     # Model downloads — heavy opt-in (~50 GB for the default CUDA models);
     # runs on CUDA hardware only; generic download on other platforms.
-    if [ "$(uname -s)" = Linux ] && command -v nvidia-smi >/dev/null 2>&1; then
+    if [ "$cuda" = 1 ]; then
         if ask "Download CUDA models? (~50 GB for extensa-qwen4-35b + dflash2 drafter)" n; then
-            "$FA/install/download-models.sh" --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2 </dev/null || { warn "model download did not finish; later: csl download-models"; return 0; }
+            "$FA/install/download-models.sh" --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2 </dev/null || {
+                fail_step "model download" "$FA/install/download-models.sh --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2"; return 0; }
             ok "models downloaded"
         else
             info "Skipped. Later: $FA/install/download-models.sh --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2"
         fi
     elif ask "Download models? (~50 GB for default set)" n; then
-        "$FA/install/download-models.sh" </dev/null || { warn "model download did not finish; later: csl download-models"; return 0; }
+        "$FA/install/download-models.sh" </dev/null || { fail_step "model download" "$FA/install/download-models.sh"; return 0; }
         ok "models downloaded"
     else
         info "Skipped. Later: $FA/install/download-models.sh"
@@ -298,12 +315,24 @@ main() {
     printf '%sfree-agents installer%s — Claude Code on free inference\n' "$C_B" "$C_0"
     check_prereqs || exit 1
     install_plugin || exit 1
+    wire_path
     write_wrappers
     setup_remote
     setup_local
 
+    if [ -n "$FAILED" ]; then
+        step "INCOMPLETE — free-agents is installed, but these steps failed:"
+        printf '%s' "$FAILED" | while IFS='|' read -r what cmd; do
+            [ -n "$what" ] || continue
+            err "$what"
+            info "re-run: $cmd"
+        done
+        info "Fix what the messages above name, run those commands, or re-run this installer."
+        exit 1
+    fi
     step "Done"
     ok "Restart Claude Code (or run /reload-plugins) to load the skills and hooks."
+    [ -n "${PATH_RC:-}" ] && info "new terminals find csl; in THIS one run:  export PATH=\"$BIN_DIR:\$PATH\""
     info "csl                 open the session picker"
     info "csl remote          launch a free remote session"
     info "README: https://github.com/$REPO#readme"

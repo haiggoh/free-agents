@@ -152,7 +152,10 @@ case "$LA_HARDWARE" in
     rocm|opencl) echo "⚠ $LA_HARDWARE GPU detected: no backend in this installer targets it; only CPU-capable ones will work"; ;;
 esac
 command -v "$PYTHON" >/dev/null || { echo "❌ Python not found: $PYTHON"; exit 1; }
-command -v brew >/dev/null || { echo "⚠ Homebrew not found — oMLX/llama.cpp may not install."; }
+# Homebrew only serves the macOS backends (oMLX, MoEspresso); Linux/WSL never needs it.
+if [[ "$LA_OS" = "mac" ]]; then
+    command -v brew >/dev/null || { echo "⚠ Homebrew not found — oMLX/llama.cpp may not install."; }
+fi
 
 # Ensure manage scripts are executable — but NOT during a dry run: `--dry-run` means nothing
 # changes, and this chmod left manage-cuda-backend.py dirty in the working tree (100644 ->

@@ -146,9 +146,15 @@ fa_install_bash() {
         fa_find_bash >/dev/null 2>&1 && return 0
     fi
     echo "free-agents: installing bash via micromamba…"
+    # micromamba platform names: osx-arm64, osx-64, linux-64, linux-aarch64
     arch="$(uname -m)"
-    [ "$arch" = "arm64" ] || arch="64"
-    curl -fsSL "https://micro.mamba.pm/api/micromamba/osx-$arch/latest" | tar -xj -C "$FA_RUNTIME_DIR" bin/micromamba || true
+    case "$(uname -s)-$arch" in
+        Darwin-arm64) arch="osx-arm64" ;;
+        Darwin-*)     arch="osx-64" ;;
+        *-aarch64|*-arm64) arch="linux-aarch64" ;;
+        *)            arch="linux-64" ;;
+    esac
+    curl -fsSL "https://micro.mamba.pm/api/micromamba/$arch/latest" | tar -xj -C "$FA_RUNTIME_DIR" bin/micromamba || true
     [ -x "$FA_RUNTIME_DIR/bin/micromamba" ] || return 1
     "$FA_RUNTIME_DIR/bin/micromamba" create -y -p "$FA_RUNTIME_DIR/env" -c conda-forge bash || true
     fa_find_bash >/dev/null 2>&1

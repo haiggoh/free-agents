@@ -144,11 +144,16 @@ command of the same name earlier on your PATH (for example `~/.local/bin/csl`) s
 curl -fsSL https://github.com/haiggoh/free-agents/releases/latest/download/install-free-agents.sh | bash
 ```
 
-Run it in Terminal. Nothing is saved to disk first, so macOS Gatekeeper never sees a downloaded file.
-It needs only Claude Code and Python 3. It installs the plugin through `claude plugin install` (so it
-lands exactly where option A puts it), writes `csl`, `lowkey` and `lk` wrappers to `~/.local/bin` that
-always run the newest installed copy, then offers LiteLLM, the picker UI and an API key. Local
-inference is offered last and is off unless you say yes. `--remote-only`, `--local`, `--yes`,
+Run it in a terminal (macOS, Linux or WSL2). Nothing is saved to disk first, so macOS Gatekeeper
+never sees a downloaded file. It needs only Python 3 and installs Claude Code itself when missing. It
+installs the plugin through `claude plugin install` (so it lands exactly where option A puts it),
+writes `csl`, `lowkey` and `lk` wrappers to `~/.local/bin` that always run the newest installed copy,
+and adds `~/.local/bin` to your shell rc file. The runtime (bash 4+, Python 3.10-3.14, the picker venv
+and LiteLLM) installs without asking — through Homebrew when present, otherwise user-level pipx or uv,
+never sudo. Then it walks you through the three recommended free accounts: NVIDIA, Antigravity and
+Google Gemini; every other provider is optional, later, via `csl setup-remote`. Local inference is
+offered last and is off unless you say yes. A failed step is listed at the end with its re-run
+command, and the installer then exits 1. `--remote-only`, `--local`, `--yes`,
 `--bin-dir DIR` and `--help` work through the pipe: `curl … | bash -s -- --remote-only --yes`. It
 never replaces a `csl`, `lowkey` or `lk` that it did not write.
 

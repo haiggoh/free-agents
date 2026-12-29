@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+### Fixed — the one-line installer works on Linux and WSL2
+
+A dogfood run on WSL2 Ubuntu (no Homebrew, no pipx, no python3-venv) failed in five places and then
+printed `Done`. The installer now:
+
+- installs the essentials without asking, since free-agents cannot run without them: Claude Code, and
+  the runtime (bash 4+, Python 3.10-3.14, the session-picker venv, LiteLLM) through `bin/fa-runtime.sh`,
+  the find-or-install chain `csl` already uses. That chain tries Homebrew when present, otherwise pipx
+  or the user-level `uv` binary, and never sudo. The macOS-only `brew install pipx` hint is gone.
+- builds the picker venv with `uv` when Python has no `ensurepip` (Ubuntu ships that separately), and
+  fetches a Linux micromamba, not a macOS one, when it has to provide bash.
+- adds `~/.local/bin` to `~/.bashrc` / `~/.zshrc` once, so `csl` is found in new terminals.
+- reads `bin/la-hw-detect.sh` (OS, distro, GPU) to decide what to offer. It no longer offers a Rapid-MLX
+  install on a Linux box without CUDA, and `install-backend.sh` no longer warns about Homebrew on Linux.
+- asks only about the heavy optional parts: local inference and model downloads. Saying yes to local
+  inference is the go-ahead for its engine build.
+- walks the three recommended accounts in order, NVIDIA, then Antigravity, then Google Gemini, in one
+  pass (`setup-api-keys.py --recommended`). It no longer shows the full provider menu again after each one.
+- ends `INCOMPLETE` with every failed step and its exact re-run command, and exits 1 instead of `Done`.
+
+Also fixed on the way:
+- `manage-backend.py install` with no version and no terminal (as under `curl … | bash`) installs the
+  latest stable release, the documented default. It used to stop with "interactive selection needs a TTY".
+- the Antigravity sign-in runs only an executable `agy`. A non-executable one on WSL's Windows PATH
+  failed with "Permission denied". When agy is missing, the wizard prints a hint for your platform.
+- "Open page" in the key wizard and in csl uses `wslview` or `explorer.exe` on WSL, `xdg-open` on
+  Linux and `open` on macOS, and prints the URL when none works. It used to call `gio`, which failed
+  with "Operation not supported".
+
 ## [0.105.43] — 2026-12-28 — Watchdog window, revival-delta dedupe, proxy-free local probe
 
 ### Fixed — the swapped-wall watchdog no longer starts a takeover right after a continue landed
