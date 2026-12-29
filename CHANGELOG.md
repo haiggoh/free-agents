@@ -13,6 +13,8 @@ printed `Done`. The installer now:
   or the user-level `uv` binary, and never sudo. The macOS-only `brew install pipx` hint is gone.
 - builds the picker venv with `uv` when Python has no `ensurepip` (Ubuntu ships that separately), and
   fetches a Linux micromamba, not a macOS one, when it has to provide bash.
+- installs LiteLLM through `uv tool` on a pinned Python 3.12, so a newer distro Python (3.15) can never
+  become its interpreter.
 - adds `~/.local/bin` to `~/.bashrc` / `~/.zshrc` once, so `csl` is found in new terminals.
 - reads `bin/la-hw-detect.sh` (OS, distro, GPU) to decide what to offer. It no longer offers a Rapid-MLX
   install on a Linux box without CUDA, and `install-backend.sh` no longer warns about Homebrew on Linux.

@@ -305,7 +305,7 @@ def test_litellm_uv_tool_fallback_without_pipx_or_brew(rt_nobrew):
     r = run(["ensure", "--yes", "--only", "litellm"])
     assert r.returncode == 0, r.stderr
     out = log()
-    assert "uv tool install litellm[proxy]" in out
+    assert "uv tool install --python 3.12 litellm[proxy]" in out  # never a distro 3.15 venv
     assert "pipx install" not in out
     rc = run(["check"])  # QC R10: outcome, not just the log line
     assert "litellm" not in rc.stdout.split()

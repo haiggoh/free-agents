@@ -190,7 +190,8 @@ fa_install_litellm() {
     else
         fa_install_uv || return 1
         echo "free-agents: installing litellm[proxy] via uv tool…"
-        uv tool install 'litellm[proxy]' || true
+        # pinned: uv would otherwise take the first python on PATH (a distro 3.15 breaks remote sessions)
+        uv tool install --python 3.12 'litellm[proxy]' || true
     fi
     command -v litellm >/dev/null 2>&1
 }
