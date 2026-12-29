@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed — the broker end-to-end tests no longer leave fake servers running for days
+
+When the broker failed to start in `test_broker_e2e.py`, for example on a loaded machine where the
+readiness wait ran out, the fixture never reached its cleanup: the three fake upstream servers it had
+already started (and the broker itself) kept running at PID 1, holding their ports. 22 of them had
+piled up over nine days. Cleanup now runs on every exit, and the fake upstream also exits by itself
+as soon as the test run that started it is gone, which covers a killed run too.
+
 ## [0.105.43] — 2026-12-28 — Watchdog window, revival-delta dedupe, proxy-free local probe
 
 ### Fixed — the swapped-wall watchdog no longer starts a takeover right after a continue landed
