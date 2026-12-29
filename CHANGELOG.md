@@ -22,6 +22,35 @@ The cached Antigravity quota check was timestamped before the check ran, and bef
 another process holding the cache, so each entry could expire up to about 20 seconds early. It is
 now timestamped when the check answers.
 
+## [0.105.47] — 2026-12-29 — free-agents model tournament battery
+
+### Added — fa-tournament, the free-agents model tournament battery
+
+The tournament battery turns model runs into graded, tamper-checked evidence. Two trials ship
+with it — the hardened invoicer and the new qc-bookings QC trial, whose planted test suite is
+green on buggy code while two real bugs ship behind seven unlabeled test defects. Around them:
+a clean-room grader that diffs base..final and catches harness tampering, a differential oracle
+with the strict-battery checks ported, a claim audit that flags false "all tests pass"
+completions, a mutation-kill scorer over 14 hidden mutants, a calibration self-proof whose
+detectors each provably fail when disabled, a runner for remote/local/paid lanes, and an
+anchor-relative report. Trials live under `tournament/trials/`, the CLI is `bin/fa-tournament`
+(list/run/grade/calibrate/report), and results go to the state dir — never the repo. Grading
+imports no network modules and runs zero model traffic. Smoke receipt: GLM 5.3 Flash on
+qc-bookings killed 13-14/14 mutants with 0 false alarms across three tries, and the axis
+discriminates — kimi/qwen4/step-5 cluster near the floor with tests-shrunk flags, glm53 and
+nemotron near the ceiling.
+
+### Fixed — completed runs are immutable; the report reads the real grade shape
+
+Re-running a lane/trial no longer wipes the previous run's graded tree: the first re-run
+implementation deleted `run_dir/repo` before copying, which destroyed a graded model tree and
+produced the M3 "grades don't reproduce" mystery — artifact destruction, not grader
+nondeterminism. The report also reads the real grade shape now: its qc_kill column printed the
+model's hidden-test pass rate and its correctness column printed the model's own visible pass
+rate; correctness is the hidden ratio and qc_kill is mutants killed/total. Runs whose spawn was
+refused before any model work (rc not in 0/124) are excluded from rows so template numbers can
+never be attributed to a lane.
+
 ## [0.105.46] — 2026-12-29 — One-line installer works on Linux and WSL2; broker hotswap avoids the session band
 
 ### Fixed — the one-line installer works on Linux and WSL2
