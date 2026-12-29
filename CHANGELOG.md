@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.48] — 2026-12-29 — Four review fixes: finite broker timeouts, one reload per failed load, true cache times, one pytest probe
+
 ### Fixed — a broker timeout of "inf" or "nan" is refused instead of hanging
 
 `FA_BROKER_UPSTREAM_TIMEOUT_S` and `FA_BROKER_LITELLM_TIMEOUT_S` accepted any value Python's `float()`
