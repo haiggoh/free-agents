@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Fixed — two more ways a key-switched session could end up with two drivers
+
+After a budget wall was healed by a key switch, the watchdog could still start a takeover on top of a
+session that had just woken up:
+
+- **A continue message that landed late.** If the message reached the session after the confirm
+  window, the attempt counted as missed and the watchdog measured its window from the wall, so it
+  could fire at once. It now measures from the last delivery attempt.
+- **A second wall.** The watchdog for one wall looked for a reply after the latest wall instead of
+  its own. A session that recovered from the first wall and then hit a second one looked
+  unanswered, and the first watchdog started a takeover while the second wall's continue was on
+  its way. Each watchdog now judges its own wall.
+
 ## [0.105.48] — 2026-12-29 — Four review fixes: finite broker timeouts, one reload per failed load, true cache times, one pytest probe
 
 ### Fixed — a broker timeout of "inf" or "nan" is refused instead of hanging

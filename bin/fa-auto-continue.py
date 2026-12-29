@@ -146,9 +146,10 @@ def _address(sid: str):
     return None
 
 
-def _answered(transcript: str) -> bool:
+def _answered(transcript: str, wall_id: str = "") -> bool:
     import fa_transcript
-    return bool(fa_transcript.recovered_after_wall(transcript)[0])
+    tail = wall_id.rsplit("-", 1)[-1]  # wall ids are <session>-<wall line> (or -stop): judge OUR wall
+    return bool(fa_transcript.recovered_after_wall(transcript, int(tail) if tail.isdigit() else None)[0])
 
 
 def _delivered(transcript: str, nonce: str) -> bool:
@@ -211,14 +212,17 @@ def run(sid: str, wall_id: str, transcript: str) -> int:
 
 
 def _continue(st: dict, root: Path, sid: str, wall_id: str, transcript: str, key: str) -> tuple[int, float | None]:
-    """(exit code, monotonic time the continue was delivered, or None when none was)."""
+    """(exit code, monotonic time of the last delivery attempt, or None when no lane ran). A MISSED
+    attempt counts too: its message can land after the confirm window and wake the session, which
+    then needs the full watchdog window (QC 2026-12-28)."""
+    tried_at = None
     # Loop guard (2026-12-24): a continue that reached a process still holding the OLD key walls
     # again under a new wall id but the same verdict key — one attempt per session per new key.
     if not _claim(root, f"key-{sid}-{key}"):
         _log(root, f"{wall_id}: a continue for key {key} was already sent to session {sid[:8]} — nothing sent")
         return 0, None
     for lane in st["lanes"]:
-        if _answered(transcript):
+        if _answered(transcript, wall_id):
             _log(root, f"{wall_id}: the session answered after its wall — nothing sent")
             return 0, None
         to = _address(sid)
@@ -228,13 +232,14 @@ def _continue(st: dict, root: Path, sid: str, wall_id: str, transcript: str, key
         if _send_once(st, lane, to, key, transcript):
             _log(root, f"{wall_id}: SENT continue via {lane}")
             return 0, time.monotonic()
+        tried_at = time.monotonic()
         _log(root, f"{wall_id}: lane {lane} did not deliver")
     _log(root, f"{wall_id}: MISSED — no lane delivered the continue message")
     import fa_notify
     fa_notify.notify("free-agents: auto-continue missed",
                      f"Key switched, but no free lane could wake session {sid[:8]} — send it any "
                      f"message to continue.", caller="fa-auto-continue")
-    return 1, None
+    return 1, tried_at
 
 
 def _watchdog(st: dict, root: Path, sid: str, wall_id: str, transcript: str, key: str, t0: float) -> int:
@@ -247,7 +252,7 @@ def _watchdog(st: dict, root: Path, sid: str, wall_id: str, transcript: str, key
         time.sleep(left)
     kept = root / "watch" / f"{wall_id}.json"
     why = None
-    if _answered(transcript):
+    if _answered(transcript, wall_id):
         why = "the session recovered, no takeover"
     elif _address(sid) is None:
         why = f"session {sid[:8]} is gone, no takeover"

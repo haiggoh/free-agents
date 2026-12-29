@@ -326,3 +326,48 @@ def test_watchdog_still_fires_after_a_late_continue_that_got_no_reply(tmp_path):
     r = _run(tmp_path, wall_id, tr, env)
     assert r.returncode == 0, r.stderr
     assert (tmp_path / "replay.log").read_text().split() == [str(kept)]
+
+
+LATE_STUB = STUB.replace('''with open(os.environ["STUB_TRANSCRIPT"], "a") as fh:''', '''import subprocess
+# the lane hands the message over, but it lands only after the confirm window, then the woken session replies
+subprocess.Popen([sys.executable, "-c", "import json,sys,time; time.sleep(5);"
+                  "open(sys.argv[1],'a').write(json.dumps({'type':'user','message':{'role':'user','content':"
+                  "'Another Claude session sent a message: continue [auto-continue '+sys.argv[2]+']'}})+'\\\\n');"
+                  "time.sleep(3); open(sys.argv[1],'a').write(json.dumps(json.loads(sys.argv[3]))+'\\\\n')",
+                  os.environ["STUB_TRANSCRIPT"], nonce, os.environ["STUB_REPLY_JSON"]],
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+sys.exit(0)
+with open(os.environ["STUB_TRANSCRIPT"], "a") as fh:''')
+
+
+def test_a_continue_confirmed_too_late_still_gets_the_full_window(tmp_path):
+    """QC 2026-12-28 (waypoint fa-auto-continue-double-drive, 1): a lane whose message lands after the
+    confirm window reads as MISSED, so the watchdog counted from the wall and replayed on top of the
+    session that message just woke. The window now starts at the last delivery attempt.
+    Margins (timing-tests-two-sided): attempt ends ~4.2 s, reply at ~8 s, window 6 s -> old check at
+    6 s (2 s before the reply: takeover, RED), fixed check at ~10.2 s (2.2 s after it: GREEN)."""
+    tr, wall_id, env = _setup(tmp_path)
+    (tmp_path / "launcher").write_text(LATE_STUB)
+    _watch(tmp_path, tr, wall_id, env)
+    env.update({"FA_AUTO_CONTINUE": "1", "FA_AUTO_CONTINUE_LANES": "lane-a", "FA_AUTO_CONTINUE_CONFIRM_S": "4",
+                "FA_SWAP_WATCHDOG_S": "6", "STUB_REPLY_JSON": json.dumps(REPLY)})
+    _run(tmp_path, wall_id, tr, env)
+    assert not (tmp_path / "replay.log").exists(), "a takeover fired on top of a late-delivered continue"
+    log = (tmp_path / "takeovers" / "auto-continue" / "auto-continue.log").read_text()
+    assert "MISSED" in log and "the session recovered" in log, log
+
+
+def test_the_watchdog_judges_its_own_wall_not_a_later_one(tmp_path):
+    """QC 2026-12-28 (waypoint fa-auto-continue-double-drive, 2): the watchdog checked for a reply after
+    the LAST wall. A session that recovered from wall 1 and then hit wall 2 looked unanswered to wall 1's
+    watchdog, which replayed on top of wall 2's own continue."""
+    wall2 = dict(WALL, timestamp="2026-12-24T00:40:00Z")
+    tr, _w3, env = _setup(tmp_path, recs=(WALL, REPLY, wall2))
+    wall1 = f"{SID}-1"
+    (tmp_path / "ks" / "verdicts" / wall1).write_text(json.dumps(
+        {"verdict": "swapped", "key": "Joyia-CodeA", "app": "desktop", "wall_id": wall1}))
+    _watch(tmp_path, tr, wall1, env)
+    _run(tmp_path, wall1, tr, env)
+    assert not (tmp_path / "replay.log").exists(), "wall 1's watchdog replayed after wall 2"
+    log = (tmp_path / "takeovers" / "auto-continue" / "auto-continue.log").read_text()
+    assert "the session recovered" in log, log
