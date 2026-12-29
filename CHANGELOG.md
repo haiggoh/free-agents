@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased] — gate health: every module-wide load_sensitive mark split onto evidenced tests
+## [Unreleased]
+
+## [0.105.52] — 2026-12-29 — gate health: every module-wide load_sensitive mark split onto evidenced tests
 
 ### Changed
 
@@ -18,6 +20,10 @@
 - Vendored `lib/watch/watch-until` re-taken from run-to-completion main (byte-identical to the rtc
   live checkout; an older re-vendor on this branch differed from rtc and would have failed the
   door-kit gate).
+
+## [0.105.52] — 2026-12-29 — Gate health: every module-wide load_sensitive mark split onto evidenced tests
+
+- (release notes go here)
 
 ## [0.105.51] — 2026-12-29 — The CUDA engine build survives WSL2's Windows PATH and installs ninja itself
 
