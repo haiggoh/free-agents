@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed — a broker-loaded local model never lands on a live session's port
+
+When the broker loads a local model itself, it now refuses a port in 8000–8010, where live local sessions
+are served, as well as the proxy ports 4141–4190. Before, it checked only the proxy ports, so a model
+reported on a session's port would have been sent broker traffic. Both ways the broker reaches a local model
+now use the same check.
+
 ## [0.105.45] — 2026-12-29 — The broker's automatic restart finds the installed version
 
 ### Fixed — the broker's automatic restart now finds the installed version

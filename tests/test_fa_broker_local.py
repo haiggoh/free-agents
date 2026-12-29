@@ -172,6 +172,17 @@ def test_a_port_in_the_proxy_band_is_refused(tmp_path):
         loc.LocalPool(str(hs), load_s=5, meta_dir=tmp_path).port_for("qwen-x")
 
 
+@pytest.mark.parametrize("port", [8000, 8005, 8010])
+def test_a_port_in_the_live_session_band_is_refused(tmp_path, port):
+    # waypoint fa-broker-hotswap-session-band: live local sessions are served on 8000-8010 too, so a hotswap that
+    # answers one of those ports must never get broker traffic (the shared-server path refuses it since 54c7e5ea)
+    hs = tmp_path / "hs.sh"
+    hs.write_text(f"#!/bin/sh\necho SUCCESS_PORT={port}\n")
+    hs.chmod(0o755)
+    with pytest.raises(loc.LocalLoadError, match=str(port)):
+        loc.LocalPool(str(hs), load_s=5, meta_dir=tmp_path).port_for("qwen-x")
+
+
 def test_forward_rewrites_model_and_never_sends_the_client_credential(env):
     tmp, meta, ports, add_fake = env
     fake = add_fake()
