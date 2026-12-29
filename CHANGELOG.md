@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Added — the paid Sonnet anchor for the tournament (instrument v1)
+
+`tournament/anchors/1.json` records Sonnet 5.5's scores on both trials, 2 tries each, through the
+broker. Reports now show every model as a ratio of Sonnet's score instead of raw numbers only.
+Sonnet scored perfectly on all 4 runs (hidden tests 6/6 and 8/8, 14 of 14 planted bugs caught), for
+about $3.15 in total. Both trials are therefore at their ceiling; a harder trial is planned.
+
+### Fixed — the tournament's paid lane never ran a model
+
+- `claude -p` exited at once: `--mcp-config` takes several values and swallowed the repository
+  path after it. The task brief was never passed either. The brief now goes on stdin.
+- The run kept nothing of what `claude` printed. Each run now saves `result.json` and `stderr.txt`,
+  and the model used is read from the result.
+- `fa-tournament report` looked for anchors only under the results folder, so an anchor shipped
+  with the plugin was never found. A local anchor still wins; the shipped one is now the fallback.
+
 ## [0.105.49] — 2026-12-29 — No double drive after a late continue or a second budget wall
 
 ### Fixed — two more ways a key-switched session could end up with two drivers

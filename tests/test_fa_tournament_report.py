@@ -1,5 +1,6 @@
 """Report + anchors tests for bin/fa_tournament_report.py (plan Task 10)."""
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -92,3 +93,26 @@ def test_spawn_refused_runs_excluded_from_rows(tmp_path):
     text, rep = fr.build_report("1", "invoicer", [rd], a)
     assert rep["rows"] == [] and len(rep["excluded"]) == 1
     assert "excluded 1 run" in text
+
+
+def test_the_cli_report_finds_the_anchor_shipped_with_the_plugin(tmp_path):
+    """2026-12-29: `fa-tournament report` looked only in <results_root>/anchors, so the anchor shipped in
+    the repo's tournament/anchors/<version>.json was never found ("anchor none") — the paid anchor
+    run could never reach a report. A local anchor still wins; the shipped one is the fallback."""
+    import shutil
+    import subprocess
+    import sys
+    repo = Path(__file__).resolve().parent.parent
+    version = (repo / "tournament" / "VERSION").read_text().strip()
+    assert (repo / "tournament" / "anchors" / f"{version}.json").exists(), "no shipped anchor to find"
+    run = tmp_path / "results" / "invoicer" / "paid-x" / "run-1"
+    run.mkdir(parents=True)
+    (run / "grade.json").write_text(json.dumps({"trial": "invoicer", "instrument_version": version,
+                                                "visible": [1, 1], "hidden": [1, 1]}))
+    (run / "settings.json").write_text(json.dumps({"lane": "paid:x", "rc": 0, "model_used": "x"}))
+    (run / "rc_wall.txt").write_text("0\n")
+    r = subprocess.run([sys.executable, str(repo / "bin" / "fa-tournament"), "report", "--trial", "invoicer"],
+                       env={**os.environ, "FA_TOURNAMENT_DIR": str(tmp_path / "results")},
+                       capture_output=True, text=True, timeout=60)
+    head = r.stdout.splitlines()[0] if r.stdout else r.stderr
+    assert "anchor none" not in head and "shipped" in head, head

@@ -85,7 +85,8 @@ def cmd_report(args):
     trial_root = root / trial.name
     run_dirs = sorted(run for lane in trial_root.iterdir() if lane.is_dir()
                       for run in lane.iterdir() if run.is_dir())
-    anchor = repmod.load_anchor(version, root / "anchors")
+    # a local anchor run (results root) wins; else the anchor shipped with the plugin (tournament/anchors)
+    anchor = repmod.load_anchor(version, root / "anchors") or repmod.load_anchor(version, tp.TOURNAMENT_DIR / "anchors")
     text, _report = repmod.build_report(version, trial.name, run_dirs, anchor)
     print(text)
     out = root / f"{trial.name}-report.md"
