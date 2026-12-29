@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.46] — 2026-12-29 — One-line installer works on Linux and WSL2; broker hotswap avoids the session band
+
 ### Fixed — the one-line installer works on Linux and WSL2
 
 A dogfood run on WSL2 Ubuntu (no Homebrew, no pipx, no python3-venv) failed in five places and then
