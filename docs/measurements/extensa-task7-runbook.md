@@ -5,6 +5,18 @@ WSL terminal, save the printed outputs into a text file, and bring that file bac
 gets written from it afterwards — here or by any session). Everything downloads from the internet
 (GitHub, Ubuntu apt, NVIDIA, HuggingFace) — **nothing is transferred from another machine.**
 
+**Shortcut — steps 0–4 in one script.** Once WSL2 + Ubuntu exist (Step -1) and the Windows NVIDIA
+driver is current, run this INSIDE Ubuntu; it installs the CUDA toolkit + prerequisites, builds,
+downloads, launches, probes, and writes everything into one receipt file to bring back:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/haiggoh/free-agents/main/install/setup-wsl-extensa.sh
+bash setup-wsl-extensa.sh            # add --dry-run first to see the plan
+```
+
+(Download, then run — never `curl | bash`: a step that reads stdin would swallow the rest of the script.)
+Step 5 (`bench_ab.py`) stays manual.
+
 ## Step -1 — one-time Windows setup (skip what already answers)
 
 In an **admin** PowerShell on Windows — the easy path is the repo's bootstrap script (detects

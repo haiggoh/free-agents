@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import subprocess
 import sys
 import termios
 import warnings
@@ -25,6 +26,9 @@ class Provider:
     note: str = "session available; choose model"
     optional: bool = False
     paid: bool = False   # 0.69.0: = registry tier paid (refused free use when re-probed 2026-12-02)
+    legacy_files: tuple = ()   # harmonica T1: pre-PAT credential files a provider outgrew (Kilo)
+    auth: str = "key"    # Plan A Task 4: "key" (paste files) | "login" (run login_cmd; no files)
+    login_cmd: tuple = ()
 
 
 def _paid_emoji() -> str:
@@ -46,6 +50,11 @@ PROVIDERS = (
     Provider("gemini", "Google Gemini", "https://aistudio.google.com/apikey",
              "Sign in, choose Create API key, and select a project with free-tier access.",
              ("gemini",), "session available"),
+    Provider("agy", "Antigravity (Google sign-in)", "https://antigravity.google/product/antigravity-cli",
+             "Install with: brew install --cask antigravity-cli. Then choose Sign in: agy opens your "
+             "browser for your Google account. A new account may first need verifying in the browser. "
+             "This is separate from the Gemini API key above and has its own weekly quota.",
+             (), "dispatch only; its own weekly quota", auth="login", login_cmd=("agy", "login")),
     Provider("groq", "Groq", "https://console.groq.com/keys",
              "Create an account, then Create API Key. Name it Local Agents. Free-tier tokens-per-"
              "minute limits are per model, and some (gpt-oss-120b: 8000 TPM) are smaller than Claude "
@@ -76,7 +85,7 @@ PROVIDERS = (
              "quota (429 \"Daily token quota exceeded\").", ("llm7",), paid=True),
     Provider("kilo", "Kilo", "https://app.kilo.ai",
              "Sign in to your personal account. Open Your Profile; copy the API key at the bottom.",
-             ("kilo",)),
+             ("kilo",), legacy_files=("kilo-legacy-api-key",)),
     Provider("vercel", "Vercel AI Gateway",
              "https://vercel.com/d?title=AI+Gateway+API+Keys&to=%2F%5Bteam%5D%2F~%2Fai-gateway%2Fapi-keys",
              "Vercel requires a CREDIT CARD ON FILE before the gateway serves ANY request, "
@@ -100,6 +109,10 @@ PROVIDERS = (
              "Create a fine-grained token with \"Make calls to Inference Providers\". Free accounts get "
              "no monthly credits (PRO: $2/month); calls fail with 402 once credits run out.",
              ("huggingface",), "paid credits; choose model", True, paid=True),
+    Provider("meta", "Meta Model API (Muse)", "https://dev.meta.ai",
+             "Sign in at dev.meta.ai with a Meta account, open the Model API dashboard, add a "
+             "payment method (pay-as-you-go), then Create API key; keys start with LLM_.",
+             ("meta",), "dispatch only; pay-as-you-go, billed per token", paid=True),
 )
 
 
@@ -178,6 +191,145 @@ class Store:
             os.unlink(temp, dir_fd=self.fd)
         os.fsync(self.fd)
 
+    # --- harmonica T1 primitives (plan 2026-12-21-api-keys-harmonica-ux) ---
+
+    # Secondary keys THIS wizard created. A NAME pattern never makes a file deletable: QC 2026-12-22
+    # showed `<slug>-<anything>` also matches foreign credentials (nvidia-2, cloudflare-workers-ai).
+    MANAGED = ".wizard-secondaries"
+
+    @staticmethod
+    def _secondary_shape(name):
+        """`<known-slug>-<label>` with a clean label and not a primary file. Shape alone grants nothing."""
+        primaries = {n for q in PROVIDERS for n in q.files}
+        return name not in primaries and any(
+            name.startswith(p.slug + "-") and re.fullmatch(r"[a-z0-9-]{1,40}", name[len(p.slug) + 1:])
+            for p in PROVIDERS)
+
+    def _managed(self):
+        """Secondary names recorded by save_secondary. Fails closed: a missing, foreign-owned,
+        group/other-accessible or unreadable manifest means 'the wizard created nothing'."""
+        if self.fd is None:
+            return set()
+        try:
+            fd = os.open(self.MANAGED, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.fd)
+        except OSError:
+            return set()
+        with os.fdopen(fd, "r", encoding="ascii", errors="replace") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) & 0o077):
+                return set()
+            return {line.strip() for line in stream if self._secondary_shape(line.strip())}
+
+    def _write_managed(self, names):
+        temp = ".setup-" + secrets.token_hex(12)
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=self.fd)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write("".join(n + "\n" for n in sorted(names)).encode("ascii"))
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, self.MANAGED, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+        except OSError:
+            try:
+                os.unlink(temp, dir_fd=self.fd)
+            except FileNotFoundError:
+                pass
+            raise
+        os.fsync(self.fd)
+
+    def delete(self, name):
+        """Remove one saved credential file: a primary, a declared legacy file, or a secondary
+        this wizard recorded. Anything else (including foreign `<slug>-x` files) raises; the
+        file is only unlinked after the same state() guard the UI shows."""
+        primary = {n for p in PROVIDERS for n in p.files}
+        legacy = {n for p in PROVIDERS for n in p.legacy_files}
+        managed = self._managed()
+        if name not in primary | legacy | managed:
+            raise StoreError("Unknown credential filename.")
+        if self.state(name) not in ("saved", "empty (kept)"):
+            raise StoreError("Nothing deletable: the file is missing or protected.")
+        if name in managed:
+            # Forget it BEFORE unlinking: a failed unlink leaves the file unmanaged (safe),
+            # never a stale entry that would later adopt a foreign file reusing the name.
+            self._write_managed(managed - {name})
+        os.unlink(name, dir_fd=self.fd)
+        os.fsync(self.fd)
+
+    def save_replace(self, name, value):
+        """Overwrite one PRIMARY credential atomically (temp + os.replace, 0600).
+        Reachable only from the double-confirmed dialog — never from the wizard."""
+        if name not in {n for p in PROVIDERS for n in p.files}:
+            raise StoreError("Unknown credential filename.")
+        validate_value(name, value)
+        if self.state(name) not in ("saved", "empty (kept)"):
+            raise StoreError("Refusing to replace: the file is missing or protected.")
+        temp = ".setup-" + secrets.token_hex(12)
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=self.fd)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(value.encode("ascii") + b"\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+        except OSError:
+            try:
+                os.unlink(temp, dir_fd=self.fd)
+            except FileNotFoundError:
+                pass
+            raise
+        os.fsync(self.fd)
+
+    def save_secondary(self, provider, label, value):
+        """Save an ADDITIONAL key as <provider>-<label>; the primary file is never
+        touched. No-replace (os.link): replacing a secondary goes delete -> re-add."""
+        if not re.fullmatch(r"[a-z0-9-]{1,40}", label):
+            raise StoreError("Key label: 1-40 characters, lowercase letters, digits, dashes.")
+        if provider not in {p.slug for p in PROVIDERS}:
+            raise StoreError("Unknown provider.")
+        name = f"{provider}-{label}"
+        validate_value(name, value)
+        if self.fd is None:
+            try:
+                self.path.mkdir(mode=0o700)
+            except FileExistsError:
+                pass
+            self.__enter__()
+        temp = ".setup-" + secrets.token_hex(12)
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=self.fd)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(value.encode("ascii") + b"\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Atomic publish without replacement, same as save_new.
+            os.link(temp, name, src_dir_fd=self.fd, dst_dir_fd=self.fd,
+                    follow_symlinks=False)
+        except FileExistsError:
+            raise StoreError("A file already exists; it was kept.") from None
+        finally:
+            os.unlink(temp, dir_fd=self.fd)
+        try:
+            # Record ONLY after our own link succeeded, so a refused save never adopts a foreign file.
+            # (A distrusted manifest reads as empty and is replaced: names it held become unmanaged, the safe side.)
+            self._write_managed(self._managed() | {name})
+        except OSError:
+            raise StoreError("Saved, but the key could not be registered; it will not be listed or deletable here.") from None
+        os.fsync(self.fd)
+
+    def secondary_names(self, provider):
+        """Existing `<provider>-<label>` files THIS wizard created, sorted. Foreign files that merely
+        share the prefix (nvidia-2, cloudflare-workers-ai) and primary files never appear."""
+        if provider not in {p.slug for p in PROVIDERS}:
+            raise StoreError("Unknown provider.")
+        if self.fd is None:
+            return []
+        prefix = provider + "-"
+        present = set(os.listdir(self.fd))
+        return sorted(n for n in self._managed() if n.startswith(prefix) and n in present)
 
 def validate_value(name, value):
     if not value or len(value) > 8192 or any(ord(c) < 33 or ord(c) > 126 for c in value):
@@ -335,7 +487,8 @@ def show(store):
         if provider.optional and not PROVIDERS[i - 2].optional:
             print("\nOptional accounts (select individually):")
         note = f"{PAID_LABEL}; {provider.note}" if provider.paid else provider.note
-        print(f" {i:2}) {provider.name:23} {store.status(provider):21} {note}")
+        status = "sign-in row" if provider.auth == "login" else store.status(provider)
+        print(f" {i:2}) {provider.name:23} {status:21} {note}")
 
 
 def wizard(store, providers, terminal=None):
@@ -343,8 +496,27 @@ def wizard(store, providers, terminal=None):
     ask = terminal.read if terminal else input
     try:
         for i, provider in enumerate(providers, 1):
-            missing = [n for n in provider.files if store.state(n) == "missing"]
             print(f"\n[{i}/{len(providers)}] {provider.name}")
+            if provider.auth == "login":
+                # Plan A Task 4: a sign-in provider has no key files — run its login command
+                # interactively (agy opens the browser itself); nothing is stored here.
+                print(provider.url)
+                print(provider.steps)
+                argv = list(provider.login_cmd)
+                # M2 review: the same agy the status checks — AGY_BIN when set (a set but
+                # missing one is refused, never PATH's agy), else the bare name from PATH.
+                override = os.environ.get("AGY_BIN") if provider.slug == "agy" else None
+                if override:
+                    if not os.path.isfile(os.path.expanduser(override)):
+                        print(f"Not signing in: AGY_BIN={override!r} is not a file.")
+                        continue
+                    argv[0] = os.path.expanduser(override)
+                try:
+                    subprocess.run(argv, check=False)
+                except OSError as exc:
+                    print(f"Could not run {' '.join(argv)}: {exc}")
+                continue
+            missing = [n for n in provider.files if store.state(n) == "missing"]
             if not missing:
                 print("Existing files kept; nothing to add.")
                 continue

@@ -169,7 +169,9 @@ def test_auto_launch_from_herdr_manifest_spawns_herdr(tmp_path, monkeypatch):
     kit = kit_lines(sink)
     assert len(kit) == 1, records(sink)
     assert kit[0]["surface"] == "herdr"
-    assert "herdr.space=spTEST1" in shlex.split(kit[0]["command"])  # the kit shell-quotes label values
+    # the space routing (route 1 phase 2): a FREE takeover opens in the `free` space even when
+    # its source manifest lived in another herdr space; the surface itself stays herdr.
+    assert "herdr.space=free" in shlex.split(kit[0]["command"])  # the kit shell-quotes label values
     wins = [r for r in records(sink) if r.get("kind") == "window"]
     assert len(wins) == 1 and wins[0]["argv"][1] == pkg.manifest["dest"]["route"]
     assert (root / pkg.takeover_id / "launch.json").exists()
@@ -328,6 +330,16 @@ def test_local_watch_open_opens_through_kit(tmp_path):
     stub.chmod(0o755)
     proc = subprocess.Popen(["bash", str(stub), "k5aalias"], env=env, cwd=str(sb),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # local-watch discovers launchers machine-wide (pgrep), so a concurrent gate on this Mac
+    # runs the same stub alias (measured 2026-12-27: 2 records, two gates at load ~20). The
+    # decoy reproduces that every run: only OUR launcher's pid may identify our watcher.
+    decoy_dir = tmp_path / "decoy" / "bin"
+    decoy_dir.mkdir(parents=True)
+    decoy_stub = decoy_dir / "launch-claude-agent.sh"
+    decoy_stub.write_text("#!/usr/bin/env bash\nsleep 60\n")
+    decoy_stub.chmod(0o755)
+    decoy = subprocess.Popen(["bash", str(decoy_stub), "k5aalias"], env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(50):
             if subprocess.run(["pgrep", "-f", "launch-claude-agent.sh"],
@@ -338,9 +350,11 @@ def test_local_watch_open_opens_through_kit(tmp_path):
                            capture_output=True, text=True, env=env, cwd=str(sb), timeout=120)
     finally:
         proc.terminate()
+        decoy.terminate()
     assert r.returncode == 0, r.stderr + r.stdout
-    # a real local session on this Mac may also be listed: keep only the stub alias's watcher
-    mine = [rec for rec in kit_lines(sink) if any("k5aalias" in a for a in rec["argv"])]
+    # real sessions and other gates' stubs may also be listed: keep only OUR launcher's watcher,
+    # by pid (unique machine-wide; the watcher command embeds "(pid N, port P)")
+    mine = [rec for rec in kit_lines(sink) if any(f"(pid {proc.pid}," in a for a in rec["argv"])]
     assert len(mine) == 1, kit_lines(sink)
     assert mine[0]["surface"] in ("terminal", "herdr")
     assert mine[0]["cwd"] == str(sb)
@@ -489,7 +503,8 @@ assert socket.getaddrinfo is not orig_gai        # the IPv4-first wrapper still 
 print("OK")
 """
     r = subprocess.run([sys.executable, "-c", code, str(REPO / "install" / "hf-ipv4" / "sitecustomize.py")],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True,
+                       env={**os.environ, "FA_TLS_INJECT": "1", "FA_HF_IPV4": "1"})  # patches are opt-in
     assert r.returncode == 0 and "OK" in r.stdout, r.stderr
 
 

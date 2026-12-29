@@ -181,8 +181,8 @@ double-driving one branch — the same incident the handoff already lived throug
 Plain `joyia agent claude` reuses the CURRENT key for the session's life, so a successor started
 that way can be budget-killed on a near-capped key. Launch with a key picker instead:
 `joyia agent claude --select-key --resume ...`. Two launcher traps (measured 2026-12-10):
-`launch-claude-session -- --select-key` puts the flag AFTER joyia's `--`, so it reaches claude,
-not joyia — pass `--select-key` BEFORE the `--`; and `joyia agent claude --select-key --setup-only`
+`launch-claude-session -- --select-key` puts the flag AFTER keyswitch's `--`, so it reaches claude,
+not keyswitch — pass `--select-key` BEFORE the `--`; and `joyia agent claude --select-key --setup-only`
 prints the exports but does not persist a folder link. When a launcher verdict is a bare
 NOT_STARTED, say whether it was waiting at a key picker; the caller's key spend is readable via
 cost-tracker's gateway_spend.py. For Mistral Large / GLM sessions, put "Do NOT invoke any Skill"
@@ -223,3 +223,19 @@ check a ROUTINE step is a later decision, once the dispatch has proven cheap (us
 recommended, not required — the check must not make the handover expensive enough to risk a budget
 kill before it). Note the format matters: open-ended bug-hunt dispatches from weak models return
 mostly false positives; the value is the questions-only format aimed at the real executor.
+
+
+## Launch-verify predicates (obs 0304)
+
+- **A `--verify` predicate must prove the EFFECT, not an artifact's existence.** The launcher
+  creates the transcript even when the session dies seconds later at a trust prompt — bare
+  existence (`test -f`, `find -name`, `grep -rl`) passes on a corpse. Assert growth or a
+  downstream artifact: the shipped recipe filters with `find -size +4000c` — a first-stage
+  corpse filter only. Trust-prompt deaths stay tiny under it; a session that connects but
+  refuses every payload still grows its transcript and clears it (measured 2026-12-21 box 2).
+  `bin/handover-verify.sh --expect` remains the started-work proof.
+- **A lane/catalog check is not generation.** A model can be catalog-listed yet refuse every
+  real payload (measured 2026-12-21: a free-tier 402 "too large for this model's free
+  per-minute token limit" on a full-stack prompt while `--verify <alias>` passed).
+- **run-in-terminal re-evaluates the `--verify` value each poll** in the invoking user's
+  context — the `\$` escapes in the recipe are what make it sample live.

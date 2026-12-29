@@ -237,6 +237,8 @@ class CudaExtensaTest(unittest.TestCase):
 
     def test_build_argv_pins_tag_and_models_flag(self):
         def recorder(cmd, **kw):
+            if cmd[0] == "git" and cmd[1] == "rev-parse":
+                return FakeResult(0, self.mgr.TAG_COMMITS["0.7.0"] + "\n", "")
             if cmd[0] == "git":
                 src = Path(cmd[-1])
                 (src / "build").mkdir(parents=True, exist_ok=True)
@@ -301,6 +303,8 @@ class CudaExtensaTest(unittest.TestCase):
         # 0.87.0 QC: nothing asserted the configure.py call's cwd — dropping it left the
         # suite green while a real build would run configure.py in the wrong directory.
         def recorder(cmd, **kw):
+            if cmd[0] == "git" and cmd[1] == "rev-parse":
+                return FakeResult(0, self.mgr.TAG_COMMITS["0.7.0"] + "\n", "")
             if cmd[0] == "git":
                 src = Path(cmd[-1])
                 (src / "build").mkdir(parents=True, exist_ok=True)
@@ -355,6 +359,32 @@ class CudaExtensaTest(unittest.TestCase):
                         return_value=[{"name": "v0.7.0"}, {"name": "v0.5.0"},
                                       {"name": "not-a-tag"}, {"name": "v0.6.0"}]):
             self.assertEqual(self.mgr.get_available_versions(), ["0.7.0", "0.6.0", "0.5.0"])
+
+    def test_clone_head_must_match_the_pinned_commit(self):
+        # Review finding F7 (0.93.1): upstream tags are movable — a moved v0.7.0 would
+        # silently change the binary users run. The clone's HEAD is verified against the
+        # pinned commit; a mismatch refuses and cleans up.
+        def recorder(cmd, **kw):
+            if cmd[0] == "git" and cmd[1] == "clone":
+                src = Path(cmd[-1])
+                (src / "build").mkdir(parents=True, exist_ok=True)
+                for name in ("extensa", "extensa-test"):
+                    (src / "build" / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                return FakeResult(0, "", "")
+            if cmd[0] == "git" and cmd[1] == "rev-parse":
+                return FakeResult(0, "0000000000000000000000000000000000000000\n", "")
+            if cmd[0] == "nvcc":
+                return FakeResult(0, "release 13.0", "")
+            return FakeResult(0, "ok", "")
+        runner = FakeRunner(recorder)
+        self.mgr.gpu_smoke = lambda *a, **k: None
+        with self._linux():
+            with self.assertRaises(ManagerError) as cm:
+                self.mgr.install_version("0.7.0", runner=runner)
+        msg = str(cm.exception)
+        self.assertIn("92f6e3e16e8af6758cc07abcc4ee8c4be9af86ac", msg)
+        self.assertIn("moved", msg)
+        self.assertFalse((self.root / "cuda-extensa-0.7.0").exists())
 
 
 if __name__ == "__main__":

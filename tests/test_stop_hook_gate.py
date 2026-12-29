@@ -76,7 +76,7 @@ class StopHookGateTests(unittest.TestCase):
     def test_never_engages_for_an_ordinary_cloud_session(self):
         """THE CRITICAL DIRECTION: a plain gateway `claude` must be untouched."""
         self.assertSilent(self.run_hook(), 'no marker at all (plain `claude`)')
-        self.assertSilent(self.run_hook(ANTHROPIC_BASE_URL='https://llmgw.joyia.p7s1.io'),
+        self.assertSilent(self.run_hook(ANTHROPIC_BASE_URL='https://gateway.example.com'),
                           'a gateway endpoint with no launcher marker')
         # An inherited-but-empty marker is the leak shape: a launcher exported it, a later
         # gateway claude in the same shell inherits it. Empty must NOT open the gate.

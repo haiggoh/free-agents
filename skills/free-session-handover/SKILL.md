@@ -67,7 +67,7 @@ for the whole session, then continue autonomously from its Next action."*
      `csl remote` — refuses headless from an agent Bash tool;
    - when the agent shell has no TTY, drive a REAL window via
      `~/.claude/scripts/sudo-in-terminal.sh --command "launch-remote-window.sh <alias>
-     --prompt 'Read <handoff.md> first…' --effort <level> -- --session-id $sid" --verify "grep -rlF $sid ~/.claude/sessions" --label '<t>'`
+     --prompt 'Read <handoff.md> first…' --effort <level> -- --session-id $sid" --verify "test -n \"\$(find \"\$HOME/.claude/projects\" -name \"$sid.jsonl\" -size +4000c)\"" --label '<t>'`
      (never a listener listing);
    - omitting `--effort` uses the saved lane default — never an unset default when the
      saved one is higher;

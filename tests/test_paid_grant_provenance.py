@@ -166,6 +166,99 @@ class Provenance(unittest.TestCase):
             assert why is not None, sent
             self.assertIn("negat", why, sent)
 
+    def test_compaction_summary_is_not_the_users_text(self):
+        # 2026-12-21 false positive: the harness writes the compaction summary as a user-role record
+        # (isCompactSummary) that re-quotes the user's old messages; it is model-authored, so it must
+        # never prove a quote, even a clean one (a summary could forge "use opus agents")
+        t = self.transcript([user_str("This session is being continued. The user said: " + Q,
+                                      isCompactSummary=True)])
+        self.assertIn("not found", pg.check_quote(Q, t) or "")
+
+    def test_negation_filled_summary_does_not_hide_the_typed_message(self):
+        summary = user_str("This session is being continued. Never kill X; do not Y. User: " + Q,
+                           isCompactSummary=True)
+        t = self.transcript([summary, user_str("yes, " + Q)])
+        self.assertIsNone(pg.check_quote(Q, t))
+
+    def test_a_later_clean_message_beats_an_earlier_negated_one(self):
+        # one negated mention must not end the scan when another typed message proves the quote
+        t = self.transcript([user_str("don't " + Q), user_str("ok, " + Q)])
+        self.assertIsNone(pg.check_quote(Q, t))
+
+    # 2026-12-27 QC: queue-operation records also carry harness/peer text (71 task-notifications and
+    # 37 cross-session messages in one real session) — those tags are stripped like a prompt's
+    def test_queued_task_notification_refused(self):
+        t = self.transcript([{"type": "queue-operation", "operation": "enqueue",
+                              "content": "<task-notification>\n" + Q + "\n</task-notification>"}])
+        self.assertIn("not found", pg.check_quote(Q, t) or "")
+
+    def test_queued_cross_session_message_refused(self):
+        # a PEER session's words are not the user's — a relay must never grant paid agents
+        t = self.transcript([{"type": "queue-operation", "operation": "enqueue",
+                              "content": '<cross-session-message from="uds:/tmp/x.sock">\n' + Q
+                                         + "\n</cross-session-message>"}])
+        self.assertIn("not found", pg.check_quote(Q, t) or "")
+
+    def test_queued_typed_text_beside_reminder_passes(self):
+        t = self.transcript([{"type": "queue-operation", "operation": "remove",
+                              "content": "<system-reminder>\nnoise\n</system-reminder>\n" + Q}])
+        self.assertIsNone(pg.check_quote(Q, t))
+
+    def test_nested_tag_inside_an_injection_does_not_leak_its_tail(self):
+        # the strip must end at the SAME tag's close, not at the first inner </note>
+        t = self.transcript([user_blocks("<system-reminder><note>hi</note> " + Q + "</system-reminder>")])
+        self.assertIn("not found", pg.check_quote(Q, t) or "")
+
+    # 2026-12-27 review findings 4-7 (waypoint fa-paid-grant-provenance-gaps): fail closed
+    def test_compact_summary_flag_on_the_message_is_refused(self):  # finding 4
+        t = self.transcript([{"type": "user", "message": {"role": "user", "content": Q,
+                                                          "isCompactSummary": True}}])
+        self.assertIn("not found", pg.check_quote(Q, t) or "")
+
+    def test_negation_in_another_block_of_the_same_message_refuses(self):  # finding 5
+        t = self.transcript([user_blocks("don't do this:", Q)])
+        self.assertIn("negation", pg.check_quote(Q, t) or "")
+
+    # finding 6 (a later refusal revoking an earlier ask) is NOT here: revocation semantics are an
+    # open user decision (a false revoke permanently breaks a plan row's closed source session)
+
+    def test_more_negation_words_refuse(self):  # finding 7 + review 3/5
+        for neg in ("i cannot", "you can't", "we won't", "stop", "instead of", "we shouldn't",
+                    "it doesn't matter, neither", "cancel that,"):
+            with self.subTest(neg=neg):
+                t = self.transcript([user_str(f"{neg} {Q}")])
+                self.assertIn("negation", pg.check_quote(Q, t) or "")
+
+    def test_quote_match_is_anchored_at_word_boundaries(self):  # finding 7
+        q = "sonnet agents for the review please"
+        t = self.transcript([user_str("use non-sonnet agents for the review please")])
+        self.assertIn("not found", pg.check_quote(q, t) or "")
+
+    def test_unclosed_injected_tag_is_stripped_to_the_end(self):
+        t = self.transcript([user_str("hi <system-reminder>\n" + Q)])
+        self.assertIn("not found", pg.check_quote(Q, t) or "")
+
+    # independent review 2026-12-27 (google-agy-hydrogen) on the first cut of this fix
+    def test_users_own_angle_brackets_do_not_hide_a_negation(self):  # review 1
+        for tail in (" of Vec<u8> — actually no, don't", " for <plan.md> — don't"):
+            with self.subTest(tail=tail):
+                t = self.transcript([user_str(Q + tail)])
+                self.assertIn("negation", pg.check_quote(Q, t) or "")
+
+    def test_nested_same_name_injection_does_not_leak_its_tail(self):  # review 2A
+        t = self.transcript([user_str('<cross-session-message from="x"><cross-session-message>hi'
+                                      "</cross-session-message> " + Q + "</cross-session-message>")])
+        self.assertIn("not found", pg.check_quote(Q, t) or "")
+
+    def test_injection_split_across_blocks_is_stripped(self):  # review 2B
+        t = self.transcript([user_blocks("<system-reminder>", Q + "</system-reminder>")])
+        self.assertIn("not found", pg.check_quote(Q, t) or "")
+
+    def test_non_prefixed_paid_agents_refuse(self):  # review 5
+        q = "please use non-paid agents for the review"
+        t = self.transcript([user_str(q)])
+        self.assertIn("negation", pg.check_quote(q, t) or "")
+
     def test_default_transcripts_root(self):
         # QC gap 13: with FA_TRANSCRIPTS_DIR unset the root is ~/.claude/projects
         os.environ.pop("FA_TRANSCRIPTS_DIR", None)

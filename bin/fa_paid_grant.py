@@ -120,12 +120,41 @@ def use_grant(session_id: str, tool_name: str, model: str | None,
         return ("allow", f"paid-agent grant ({doc.get('source')})")
 
 
-def revoke(session_id: str) -> bool:
+def revoked_path(session_id: str) -> Path:
+    return grant_path(session_id).with_suffix(".revoked")
+
+
+def revoke(session_id: str, now: float | None = None) -> bool:
+    """End the grant AND leave a watermark: only the user's words typed after it can re-arm
+    (second pass 2026-12-28: the old quote used to re-arm an uncapped grant)."""
+    p = revoked_path(session_id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"revoked_at": time.time() if now is None else now}) + "\n", encoding="utf-8")
     try:
         grant_path(session_id).unlink()
         return True
     except OSError:
         return False
+
+
+def revoked_at(session_id: str) -> float | None:
+    """The last revoke's time; an unreadable watermark is the newest possible (refuses every quote)."""
+    p = revoked_path(session_id)
+    if not p.exists():
+        return None
+    try:
+        v = json.loads(p.read_text(encoding="utf-8"))["revoked_at"]
+        return float(v)
+    except (OSError, ValueError, KeyError, TypeError):
+        return float("inf")
+
+
+def _within(models: dict | None, bound: dict | None) -> bool:
+    """True when `models` asks for no more than `bound` (None = any model, uncapped)."""
+    if bound is None:
+        return True
+    return models is not None and all(
+        m in bound and (bound[m] is None or (c is not None and c <= bound[m])) for m, c in models.items())
 
 
 # --- provenance: the quote must be the USER's own words in a transcript ------------------------
@@ -137,17 +166,79 @@ MIN_QUOTE = 12
 PAID_RE = re.compile(r"\b(paid (sub)?agents?|native agents?|claude subagents?"
                      r"|(sonnet|opus|haiku|fable)\s+(agents?|subagents?|models?))\b")
 # shortcut: keyword + negation regex, not intent parsing — upgrade if it misfires on real quotes.
-NEGATION_RE = re.compile(r"\b(no|not|don't|dont|never|without|avoid)\b")
-# ANY hook/plugin-injected <tag>…</tag> span is stripped, not just <system-reminder>
-INJECTED_RE = re.compile(r"<[a-zA-Z][^>]*>.*?</[a-zA-Z][^>]*>", re.S)
+# \w+n't covers every contraction (don't, shouldn't, won't …); "non" catches "non-paid agents"
+NEGATION_RE = re.compile(r"\b(no|not|non|none|never|without|cannot|dont|cant|wont|\w+n't"
+                         r"|didnt|doesnt|isnt|arent|wasnt|werent|shouldnt|wouldnt|couldnt|havent|hasnt"
+                         r"|instead|neither|nor|off|zero|ban|banned|deny|denied|veto(?:es|ed|ing)?|refrain(?:s|ed|ing)?|forbid(?:s|den|ding)?|forbade"
+                         r"|aborts?|aborted|aborting|avoids?|avoided|avoiding|avoidance|stops?|stopped|stopping"
+                         r"|cancels?|cancell?ed|cancell?ing|cancellation|revoke[sd]?|revoking|disabled?|disables|disabling"
+                         r"|skips?|skipped|skipping|quits?|quitting)\b"  # inflections, not stems: "quite" is no "quit"
+                         r"|\?")  # review 2026-12-28: inflections count, and a question is never a request
+# a removal verb aimed at the paid subject ("ignore/block/remove/drop the sonnet agents"); bare "block" or
+# "ignore lint warnings" is no negation (QC 2026-12-28)
+NEG_OBJ_RE = re.compile(r"\b(?:ignor\w*|block\w*|remov\w*|drop\w*|delet\w*|replac\w*|kill\w*|reject\w*"
+                        r"|prohibit\w*|refus\w*|uninstall\w*|hold off|turn off|switch off)\s+(?:\w+\s+){0,2}?"
+                        r"(?:paid|sonnet|opus|haiku|fable|native|claude|agents?|subagents?)\b")
+FREE_ONLY_RE = re.compile(r"\b(?:stick|stuck|keep|kept|stay|stayed|only|just)\w*\s+(?:to\s+|with\s+|on\s+|use\s+)?"
+                          r"(?:the\s+)?free\b")
+
+
+def _negated(s: str) -> bool:
+    return bool(NEGATION_RE.search(s) or NEG_OBJ_RE.search(s) or FREE_ONLY_RE.search(s))
+
+
+# second pass 2026-12-28, user ruling "request verb needed": the SENTENCE holding the quote must ask
+REQUEST_RE = re.compile(r"\b(use|using|run|running|spawn|spawning|launch|launching|try|allow|enable"
+                        r"|go ahead|go with|please|start|dispatch|delegate|employ|switch to|bring in|fire up)\b")
+# a question, "?" or not: opening with a question word, a wh-word before the quote, or an inverted
+# auxiliary ("can we", "did it") before it (QC 2026-12-28: "btw how do i use …", "— can we use …")
+QUESTION_START_RE = re.compile(r"(why|how|what|when|where|who|which|whose|did|does|do|is|are|was|were"
+                               r"|can|could|would|should|will|shall|has|have|had|may|might)\b")
+QUESTION_IN_RE = re.compile(r"\b(?:why|how|what|when|where|who|which|whose)\b"
+                            r"|\b(?:did|does|do|is|are|was|were|can|could|would|should|will|shall|has|have|had|may|might)"
+                            r"\s+(?:i|you|we|it|they|he|she|this|that|there|anyone|someone)\b")
+_BOUNDARY = re.compile(r"[.!?](?=\s|$)")  # "foo.py" and "v0.5" are no sentence ends
+# what a LATER negated message must mention to revoke (wider than PAID_RE: "stop, no more sonnet")
+REVOKE_SUBJECT_RE = re.compile(r"\b(sonnet|opus|haiku|fable|paid|agents?|subagents?|sub-agents?|grant)\b")
+# Tags are removed by ONE linear scan (review 2026-12-28 QC: the regex strippers backtracked
+# cubically — 24 s on a 60 KB message — and mishandled nested, unclosed, prefixed and namespaced
+# tags). Two views, both erring towards REFUSING:
+#   negation view (_strip): only BALANCED harness spans go; everything else, the user's own
+#     "<note>never</note>" included, stays — stripping can only ever remove a negation;
+#   match view (_match_view): every tag span goes, an unclosed tag drops the rest of the message,
+#     a stray close drops everything before it, and each gap becomes a separator so removed text
+#     can never glue two words into the quote.
+_HARNESS = r"(?:system-reminder|task-notification|cross-session-message|user-prompt-submit-hook|local-command-[\w-]+|command-[\w-]+)"
+_HARNESS_NAME = re.compile(_HARNESS + r"\Z")
+# the lookahead ends the name, and [^<>]* stops at the next "<": every scan from a "<" is bounded
+TAG_TOKEN_RE = re.compile(r"<(/?)([A-Za-z][\w:.-]*)(?=[\s/>])[^<>]*>")
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"))
 PLAN_ROW_RE = re.compile(
     r"paid-subagents:\s*allowed(?P<opts>.*?)\s*[—–-]+\s*source-session:\s*(?P<sid>[\w-]+)"
     r"\s*[—–-]+\s*[\"“](?P<q>[^\"”]+)[\"”]")
 
 
-def _norm(s: str) -> str:
-    s = s.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'}))
+def _norm(s: str, underscore: bool = True) -> str:
+    """underscore=True (negation view) reads "not_allowed" as words; the MATCH view keeps "_" so an
+    identifier (test_sonnet_agents) can never prove a quote (second pass 2026-12-28, finding 4)."""
+    import unicodedata
+    s = unicodedata.normalize("NFKC", s).translate(_ZERO_WIDTH)  # fullwidth "？" -> "?", no hidden chars
+    s = s.translate(str.maketrans({"’": "'", "‘": "'", "`": "'", "´": "'", "ʼ": "'", "ʻ": "'", "′": "'", "“": '"', "”": '"',
+                                   **({"_": " "} if underscore else {})}))
     return " ".join(s.lower().split())
+
+
+def _sentence(text: str, start: int, end: int) -> tuple[str, str]:
+    """(the sentence around [start, end), its part before start); a sentence ends at . ! ? + space/end."""
+    lo = max((m.end() for m in _BOUNDARY.finditer(text, 0, start)), default=0)
+    hi = next((m.start() for m in _BOUNDARY.finditer(text, end)), len(text))
+    return re.sub(r"^\W+", "", text[lo:hi]), text[lo:start]
+
+
+def _asks(text: str, start: int, end: int) -> bool:
+    """True when the sentence holding [start, end) is a request and not a question."""
+    s, before = _sentence(text, start, end)
+    return bool(REQUEST_RE.search(s)) and not QUESTION_START_RE.match(s) and not QUESTION_IN_RE.search(before)
 
 
 def transcripts_root() -> Path:
@@ -166,53 +257,156 @@ def find_transcript(session_id: str) -> Path | None:
     return hits[0] if hits else None
 
 
-def user_texts(transcript: Path):
-    """Yield the USER's own typed text: prompt records (minus hook-injected <tag> spans) and
-    mid-turn queued messages. Never assistant text, tool output, AskUserQuestion answers
+def _remove_tags(text: str, eligible, strict: bool, sep: str) -> str:
+    """One pass over the tag tokens; a per-name open count keeps every close O(1) amortised."""
+    cut, stack, opened = [], [], {}
+    for m in TAG_TOKEN_RE.finditer(text):
+        name = m.group(2).lower()
+        if not eligible(name):
+            continue
+        if not m.group(1):                      # an opening tag
+            if m.group(0).endswith("/>"):
+                cut.append((m.start(), m.end()))
+            else:
+                stack.append((name, m.start()))
+                opened[name] = opened.get(name, 0) + 1
+        elif opened.get(name):                  # closes the innermost open tag of that name
+            while True:
+                n, start = stack.pop()
+                opened[n] -= 1
+                if n == name:
+                    cut.append((start, m.end()))
+                    break
+        elif strict:                            # a stray close: the message began inside a block
+            cut.append((0, m.end()))
+    if strict and stack:                        # an unclosed tag: its block runs to the end
+        cut.append((stack[0][1], len(text)))
+    if not cut:
+        return text
+    out, pos = [], 0
+    for start, end in sorted(cut):
+        if end <= pos:
+            continue
+        out.append(text[pos:max(pos, start)])
+        out.append(sep)
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _match_view(text: str) -> str:
+    """Text inside ANY tag never proves a request; a removed span leaves a separator token."""
+    return _remove_tags(text, lambda n: True, True, " \x00 ")
+
+
+def _strip(text: str) -> str:
+    """The negation view: only balanced harness spans are removed."""
+    return _remove_tags(text, lambda n: bool(_HARNESS_NAME.match(n)), False, " ")
+
+
+def _ts(r: dict) -> float | None:
+    """A record's UTC time; missing, unparsable or naive (no zone: would read as local time) -> None."""
+    from datetime import datetime
+    try:
+        dt = datetime.fromisoformat(str(r["timestamp"]).replace("Z", "+00:00"))
+    except (KeyError, ValueError, TypeError):
+        return None
+    return None if dt.tzinfo is None else dt.timestamp()
+
+
+def user_texts(transcript: Path, after: float | None = None):
+    """Yield the USER's own typed text, RAW (check_quote builds its two tag-stripped views from it,
+    so a removed span always leaves a separator): prompt records and mid-turn queued messages. Never assistant text, tool output, AskUserQuestion answers
     (their option labels are model-authored), or isMeta records (skill bodies)."""
     with open(transcript, encoding="utf-8", errors="replace") as fh:
         for line in fh:
+            if not line.strip():
+                continue  # a blank line is no record (QC: a trailing newline refused every grant)
             try:
                 r = json.loads(line)
             except ValueError:
+                yield None  # unreadable (e.g. truncated): check_quote fails closed if it follows the request
                 continue
             if not isinstance(r, dict):
                 continue
+            if after is not None:
+                ts = _ts(r)
+                if ts is None:
+                    if r.get("type") in ("user", "queue-operation"):
+                        yield None  # undated after a revoke: cannot place it, so it fails closed after a match
+                    continue
+                if ts <= after:
+                    continue  # typed before the last revoke: spent consent
             if r.get("type") == "queue-operation":
+                # queued records also carry harness/peer text (<task-notification>,
+                # <cross-session-message>, <system-reminder>): strip it like a prompt's
                 if isinstance(r.get("content"), str):
                     yield r["content"]
                 continue
             msg = r.get("message")
-            if r.get("type") != "user" or r.get("isMeta") \
-                    or (isinstance(msg, dict) and msg.get("isMeta")):
+            # isCompactSummary: the harness's model-written recap of the session (it re-quotes the
+            # user's old words and is full of "never"/"not") — never the user's own typing
+            if r.get("type") != "user" or r.get("isMeta") or r.get("isCompactSummary") \
+                    or (isinstance(msg, dict) and (msg.get("isMeta") or msg.get("isCompactSummary"))):
                 continue
             content = msg.get("content") if isinstance(msg, dict) else None
             if isinstance(content, str):
-                yield INJECTED_RE.sub("", content)
+                yield content
             elif isinstance(content, list):
-                for b in content:
-                    if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
-                        yield INJECTED_RE.sub("", b["text"])
+                # ONE text per message: a negation in another block of the same message counts
+                # (joined BEFORE stripping, so an injection split across blocks is still removed)
+                yield ("\n".join(b["text"] for b in content
+                                        if isinstance(b, dict) and b.get("type") == "text"
+                                        and isinstance(b.get("text"), str)))
 
 
-def check_quote(quote: str, transcript: Path) -> str | None:
+def check_quote(quote: str, transcript: Path, after: float | None = None) -> str | None:
     """None when the quote is proven to be the user's request for paid agents; else the refusal."""
-    q = _norm(quote or "")
+    q = _norm(quote or "", underscore=False).rstrip(" .!")
+    if _BOUNDARY.search(q):
+        return "quote spans more than one sentence — pass the one sentence that asks"
     if len(q) < MIN_QUOTE:
         return f"quote too short (< {MIN_QUOTE} chars) — pass the user's exact sentence"
     if not PAID_RE.search(q):
         return "quote does not ask for paid agents (sonnet/opus/haiku/fable/paid agents)"
-    if NEGATION_RE.search(q):
-        return "quote contains a negation (no/not/don't/never/without/avoid) — not a request"
-    for text in user_texts(transcript):
-        nt = _norm(text)
-        if q in nt:
+    if _negated(_norm(quote or "")):
+        return "quote contains a negation (no/not/never/without/avoid/stop/instead/…n't) — not a request"
+    # word-anchored: "sonnet agents" must not match inside "non-sonnet agents"
+    q_re = re.compile(r"(?<![\w-])" + re.escape(q) + r"(?![\w-])")
+    negated = found = mention = False
+    for text in user_texts(transcript, after):
+        if text is None:
+            if found:
+                return "the transcript has an unreadable line after the request — cannot rule out a revocation"
+            continue
+        # both views from the RAW text; a line break ends a sentence in the match view
+        nt, mt = _norm(_strip(text)), _norm(_match_view(text).replace("\n", " . "), underscore=False)
+        if found:
+            # review 2026-12-28: a LATER message that talks about paid agents with a negation
+            # ("stop, no more sonnet agents") revokes the earlier request
+            if REVOKE_SUBJECT_RE.search(nt) and _negated(nt):
+                return "the user later revoked it (a later message negates paid agents) — not a request"
+            continue
+        hits = list(q_re.finditer(mt))
+        if hits:
+            if not any(_asks(mt, h.start(), h.end()) for h in hits):  # QC: any occurrence may be the request
+                mention = True  # a bare mention or a question asks nothing; another message may
+                continue
             # a negated sentence must not donate a non-negated substring ("don't use sonnet
-            # agents" must not prove "use sonnet agents") — check the containing message too
-            if NEGATION_RE.search(nt):
-                return ("the user's message containing the quote contains a negation "
-                        "(no/not/don't/never/without/avoid) — not a request")
-            return None
+            # agents" must not prove "use sonnet agents") — check the containing message too,
+            # but keep scanning: another typed message may state the request cleanly
+            if _negated(nt):
+                negated = True
+                continue
+            found = True
+    if found:
+        return None
+    if negated:
+        return ("the user's message containing the quote contains a negation "
+                "(no/not/never/without/avoid/stop/instead/…n't) — not a request")
+    if mention:
+        return ("the user's sentence containing the quote does not ask for anything (no use/run/spawn/"
+                "launch/try/allow/please/go ahead, or it is a question) — not a request")
     return f"quote not found in the user's own messages of {transcript.name}"
 
 
@@ -220,8 +414,12 @@ def parse_plan_row(text: str) -> dict | None:
     m = PLAN_ROW_RE.search(text or "")
     if not m:
         return None
-    models = re.findall(r"model:\s*([a-z]+)", m.group("opts")) or None
-    calls = re.search(r"calls:\s*(\d+)", m.group("opts"))
+    opts = m.group("opts")
+    if not re.fullmatch(r"(?:[\s,;]*(?:model:\s*(?:sonnet|opus|haiku|fable)\b|calls:\s*[1-9]\d*\b))*[\s,;]*", opts):
+        raise ValueError(f"unparsable paid-subagents options {opts.strip()!r} — use model: <sonnet|opus|haiku|fable> "
+                         "and calls: <N >= 1>")  # QC 2026-12-28: an unread token silently widened to any model
+    models = re.findall(r"model:\s*([a-z]+)", opts) or None
+    calls = re.search(r"calls:\s*(\d+)", opts)
     return {"models": models, "calls": int(calls.group(1)) if calls else None,
             "source_session": m.group("sid"), "quote": m.group("q").strip()}
 
@@ -312,25 +510,32 @@ def main(argv=None) -> int:
         return 0
     if not (a.quote or a.plan):
         ap.error("one of --quote, --plan, --show, --revoke is required")
-    if int(a.idle_hours * 3600) < 1:
+    import math
+    if not math.isfinite(a.idle_hours) or int(a.idle_hours * 3600) < 1:
         ap.error("--idle-hours too small (idle_s must be >= 1)")
     try:
         if a.plan:
             try:
                 row = parse_plan_row(Path(a.plan).read_text(encoding="utf-8"))
-            except OSError as exc:
+            except (OSError, ValueError) as exc:  # ValueError: not UTF-8, or unparsable row options
                 ap.error(f"cannot read plan {a.plan}: {exc}")
             if row is None:
                 ap.error(f"{a.plan} has no `paid-subagents: allowed … source-session: … \"…\"` row")
-            names = a.model or (row["models"] or [])
-            est = a.calls or ([row["calls"]] * len(names) if row["calls"] and names else [])
-            if row["calls"] and not names:
+            row_names = row["models"] or []
+            if row["calls"] and not row_names:
                 ap.error("the plan row sets calls: without model:")
-            bad = [m for m in names if m not in MODELS]
+            bad = [m for m in row_names if m not in MODELS]
             if bad:
                 ap.error(f"unknown model in plan row: {bad}")
+            bound, row_est = _models(ap, row_names, [row["calls"]] * len(row_names) if row["calls"] else [], [])
+            names = a.model or row_names
+            if a.calls or a.calls_exact:
+                models, estimate = _models(ap, names, a.calls, a.calls_exact)
+            else:
+                models, estimate = _models(ap, names, [row["calls"]] * len(names) if row["calls"] else [], [])
+            if not _within(models, bound):  # second pass 2026-12-28: flags may narrow the row, never widen it
+                ap.error("--model/--calls cannot widen the plan row's paid-subagents bounds")
             quote, src_sid, source = row["quote"], row["source_session"], f"plan:{a.plan}"
-            models, estimate = _models(ap, names, est, a.calls_exact)
         else:
             quote, src_sid, source = a.quote, sid, "chat"
             models, estimate = _models(ap, a.model, a.calls, a.calls_exact)
@@ -343,7 +548,8 @@ def main(argv=None) -> int:
     if transcript is None:
         print(f"fa_paid_grant: refused — no transcript for session {src_sid}", file=sys.stderr)
         return 1
-    why = check_quote(quote, transcript)
+    marks = [w for w in (revoked_at(sid), revoked_at(src_sid)) if w is not None]  # QC: the source session's revoke counts
+    why = check_quote(quote, transcript, after=max(marks) if marks else None)
     if why:
         print(f"fa_paid_grant: refused — {why}", file=sys.stderr)
         return 1
@@ -352,9 +558,7 @@ def main(argv=None) -> int:
     if armed is not None:
         # a re-arm may reset a SPENT cap (checkpoint, not wall) but never raise or remove the
         # bounds the first arm set — those numbers are model-passed, not user-verified
-        if models is None or any(m not in armed
-                                 or (armed[m] is not None and (c is None or c > armed[m]))
-                                 for m, c in models.items()):
+        if not _within(models, armed):
             ap.error("re-arm cannot raise or remove the armed cap — keep the same bounds or "
                      "revoke first")
     rearm = grant_path(sid).exists()

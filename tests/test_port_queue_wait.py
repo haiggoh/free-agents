@@ -14,6 +14,7 @@ production defaults pinned in config/remote-agents.sh (43200/300/5).
 """
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -32,10 +33,10 @@ pytestmark = pytest.mark.load_sensitive
 
 ROOT = Path(__file__).resolve().parent.parent
 
-FUNCS = ("_proc_start", "_owner_alive", "_alloc_lock", "_alloc_unlock", "_alloc_unlock_ours",
-         "_scan_free_port", "_band_held_summary", "_band_full_report",
+FUNCS = ("_proc_start", "_start_key", "_owner_alive", "_alloc_lock", "_alloc_unlock",
+         "_alloc_unlock_ours", "_scan_free_port", "_band_held_summary", "_band_full_report",
          "_port_wait_record_path", "_port_wait_record_write", "_port_wait_record_rm",
-         "free_port")
+         "_is_our_proxy", "_port_attached", "_tombstone", "free_port")
 
 
 def _library():
@@ -45,7 +46,19 @@ def _library():
         i = src.index(f"\n{name}() {{")
         j = src.index("\n}\n", i)
         parts.append(src[i + 1 : j + 2])
-    return "\n".join(parts)
+    lib = "\n".join(parts)
+    # An extracted body calling an in-script helper that was NOT extracted runs "command not
+    # found" silently (2026-12-22: missing _start_key made the pid-reuse guard compare
+    # empty == empty and read a recycled pid as alive). Fail loudly instead.
+    missing = _uncopied_helpers(src, lib, FUNCS)
+    assert not missing, f"_library(): extract these helpers too: {missing}"
+    return lib
+
+
+def _uncopied_helpers(src, lib, names):
+    defined = set(re.findall(r"^(_?[A-Za-z][A-Za-z0-9_]*)\(\) \{", src, re.M)) - set(names)
+    code = "\n".join(ln.split("#", 1)[0] for ln in lib.splitlines())   # comments don't call
+    return sorted(f for f in defined if re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", code))
 
 
 WORKER = r'''

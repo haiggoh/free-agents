@@ -208,8 +208,8 @@ def _kit_lines(sink):
             if ln.strip() and '"surface"' in ln]
 
 
-@pytest.mark.parametrize("verdict", ["switch", "handover"])
-def test_herdr_source_opens_a_herdr_tab(tmp_path, monkeypatch, verdict):
+@pytest.mark.parametrize("verdict,space", [("switch", "spTEST1"), ("handover", "free")])
+def test_herdr_source_opens_a_herdr_tab(tmp_path, monkeypatch, verdict, space):
     pkg, root, sid, lineage, sink = _paid_pkg(tmp_path, monkeypatch, verdict=verdict,
                                               key="Joyia-Code3" if verdict == "switch" else None)
     _with_herdr(root, pkg)
@@ -219,7 +219,9 @@ def test_herdr_source_opens_a_herdr_tab(tmp_path, monkeypatch, verdict):
     assert k["surface"] == "herdr"
     cmd = k["command"]
     toks = shlex.split(cmd)                       # the kit shell-quotes label values
-    assert "run" in toks and "herdr.space=spTEST1" in toks and any(x.startswith("herdr.tab=tb") for x in toks)
+    # the space routing (route 1 phase 2): a PAID takeover inherits the source's space; a FREE
+    # takeover (the handover verdict rides the free path) opens in the `free` space instead.
+    assert "run" in toks and f"herdr.space={space}" in toks and any(x.startswith("herdr.tab=tb") for x in toks)
     assert "/bin/zsh -lic" in cmd
     (w,) = _windows(sink)
     assert w["argv"][0] in cmd                    # the successor command runs inside the tab

@@ -32,7 +32,23 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
 os.environ.setdefault("LA_NVIDIA_THROTTLE_STATE", os.path.join(tempfile.mkdtemp(), "state"))
-os.environ.setdefault("LA_BROKEN_MODELS_FILE", os.path.join(tempfile.mkdtemp(), "none.json"))
+
+# Scoped to this module: set at import, it leaked into every later test on the same xdist
+# worker (test_remote_session's broken-list tests then saw an empty list and failed).
+_ENV_SAVED = None
+
+
+def setUpModule():
+    global _ENV_SAVED
+    _ENV_SAVED = os.environ.get("LA_BROKEN_MODELS_FILE")
+    os.environ.setdefault("LA_BROKEN_MODELS_FILE", os.path.join(tempfile.mkdtemp(), "none.json"))
+
+
+def tearDownModule():
+    if _ENV_SAVED is None:
+        os.environ.pop("LA_BROKEN_MODELS_FILE", None)
+    else:
+        os.environ["LA_BROKEN_MODELS_FILE"] = _ENV_SAVED
 
 try:
     import litellm  # noqa: F401

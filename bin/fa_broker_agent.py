@@ -50,6 +50,8 @@ if [ -z "$resolve" ]; then
   exit 1
 fi
 plugin="$(bash "$resolve")"
+# at login Desktop is usually still closed: write a pending broker profile now (a no-op when it is open or current)
+python3 "$plugin/bin/fa_broker.py" install-profile --when-closed >/dev/null 2>&1 || true
 exec python3 "$plugin/bin/fa_broker.py" run
 """
 

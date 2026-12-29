@@ -201,6 +201,7 @@ ALLOW_LOOPBACK = {
     "direct-route-acceptance.py": "localhost",
     "lowkey-cli.py": "localhost",
     "fa_broker.py": "127.0.0.1",  # the broker's own readiness probe: plain http to its own loopback port
+    "local-fallback-config.py": "_LOOPBACK",  # shared_server_for: plain http, loopback hosts only
 }
 
 

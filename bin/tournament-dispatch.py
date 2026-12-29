@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fa_tls  # 0.54.0: one TLS choke point for every remote caller
+import tournament_suite  # Stage B (--suite): frozen graded tasks + perf probe
 
 HOME = os.path.expanduser("~")
 VENV = f"{HOME}/.local-llm/bin"
@@ -59,6 +60,10 @@ HEADROOM_GB = 10.0  # required free RAM above a model's on-disk size before we l
 # --- Model registry (dir, parsers, thinking, role hypothesis). serve: "vllm" | "mlx_lm" -------
 # tool_parser / reasoning_parser choices come from Part 3's parser research; they are TEST
 # CANDIDATES to confirm against raw output, not settled facts.
+# The launcher's own MTP registration for Qwen3.8 (config.example.sh), so its tok/s is comparable
+QWEN38_MTP = {"method": "mtp", "model": f"{HOME}/.models/Qwen3.8-27B-MTP-4bit", "num_speculative_tokens": 3,
+              "disable_auto_k": False, "continuous_batching": False, "allow_dynamic_membership": False}
+
 MODELS = [
     dict(alias="qwen-3.6-operator", dir="Qwen3.6-27B-UD-MLX-4bit", serve="vllm",
          tool_parser="qwen", reasoning_parser=None, thinking="false", role="operator (incumbent)"),
@@ -85,16 +90,83 @@ MODELS = [
          role="same weights on Rapid-MLX — the oQ4e quant is oMLX-flavoured, so whether rapid "
               "loads it at all is an OPEN question; a failed load is a finding (runtime "
               "doctrine: rapid-first for MLX unless proven incompatible)"),
-    dict(alias="qwen-3.6-operator-rapid", dir="Qwen3.6-27B-UD-MLX-4bit", serve="rapid",
+    dict(alias="qwen-3.6-operator-rapid", dir="Qwen3.6-27B-UD-MLX-4bit", serve="rapid", field="qwen",
          tool_parser=None, rapid_parser="qwen3_coder_xml", reasoning_parser=None,
          thinking="false",
          role="the incumbent operator's weights on the Rapid-MLX backend — the vllm-vs-rapid "
               "backend A/B (rapid is the primary session backend); rapid_parser is a TEST "
               "CANDIDATE, not a settled fact"),
+    dict(alias="qwen4-35b-a3b-ad4", dir="Qwen4-35B-A3B-MLX-AD-4bit", serve="rapid", field="qwen",
+         tool_parser=None, rapid_parser="qwen3_coder_xml", reasoning_parser=None,
+         thinking="false",
+         role="Qwen4 MoE challenger (35B / 3B active, 35.6G mixed-precision AD-4bit, vision "
+              "tower off under --no-mllm) — loads on rapid and passed Stage A 2026-12-11 "
+              "(structured tool call via qwen3_coder_xml)"),
+    # --- Qwen-family tournament field (2026-12, plan docs/superpowers/plans/2026-12-11-qwen-
+    # family-tournament.md). Every model runs NON-thinking once, and every model whose template
+    # has an enable_thinking switch ALSO runs thinking (see NO_TOGGLE in tests/test_tournament_models.py). rapid_parser qwen3_coder_xml is a TEST CANDIDATE for all of them.
+    *[dict(serve="rapid", field="qwen", tool_parser=None, reasoning_parser=None,
+           **{"rapid_parser": "qwen3_coder_xml", **e}) for e in (
+        dict(alias="qwen-3.6-27b-think", dir="Qwen3.6-27B-UD-MLX-4bit", thinking="true",
+             role="Qwen3.6 27B dense, thinking mode (registered as qwen-3.6-thinking)"),
+        dict(alias="qwen36-35b-a3b", dir="Qwen3.6-35B-A3B-4bit", thinking="false",
+             role="Qwen3.6 35B-A3B MoE (3B active) — direct predecessor of Qwen4-35B-A3B"),
+        dict(alias="qwen36-35b-a3b-text", dir="qwen36-35b-a3b-mlx4-text", thinking="false",
+             role="Qwen3.6 35B-A3B text-only tower extraction — control vs the full checkpoint"),
+        dict(alias="qwen38-27b", dir="Qwen3.8-27B-4bit", thinking="false", rapid_spec=QWEN38_MTP,
+             role="Qwen3.8 27B dense + MTP draft — current operator (qwen-3.8-operator)"),
+        dict(alias="qwen38-27b-think", dir="Qwen3.8-27B-4bit", thinking="true", rapid_spec=QWEN38_MTP,
+             role="Qwen3.8 27B dense + MTP, thinking — current reasoner (qwen-3.8-thinking)"),
+        dict(alias="qwen4-35b-a3b-ad4-think", dir="Qwen4-35B-A3B-MLX-AD-4bit", thinking="true",
+             role="Qwen4 35B-A3B, thinking mode — reasoner challenger"),
+        dict(alias="qwen-agentworld", dir="qwen-agentworld-4bit", thinking="false",
+             role="Qwen AgentWorld 35B-A3B fine-tune (agentic/world-model)"),
+        dict(alias="kat-coder-rapid", dir="KAT-Coder-V2.5-Dev-OptiQ-4bit", thinking="false",
+             role="KAT-Coder V2.5 OptiQ-4bit (Qwen3.5-MoE coding fine-tune) — preferred session model"),
+        dict(alias="kat-6bit-xl", dir="kat-v2.5-6bit-xl", thinking="false",
+             role="KAT-Coder V2.5 6-bit XL — precision rung above the OptiQ-4bit"),
+        dict(alias="ornith-1.5", dir="Ornith-1.5-35B-A3B-MLX-4bit", thinking="false",
+             role="Ornith 1.5 35B-A3B (Qwen3.5-MoE fine-tune)"),
+        dict(alias="agents-a1-kimi", dir="agents-a1-kimi-bf16", thinking="false",
+             role="agents-a1 ~8B dense bf16 (Qwen3.5-text fine-tune) — small/fast control"),
+        dict(alias="ternary-bonsai-27b", dir="Ternary-Bonsai-27B-mlx-2bit", thinking="false",
+             role="Ternary Bonsai 27B 2-bit (Qwen3.5 dense) — extreme-quant control; a load "
+                  "failure on rapid is a finding"),
+        # thinking variants of every remaining toggleable model (template has enable_thinking): whether a
+        # model does better with or without reasoning is measured per model, never assumed
+        dict(alias="qwen36-35b-a3b-think", dir="Qwen3.6-35B-A3B-4bit", thinking="true",
+             role="Qwen3.6 35B-A3B MoE, thinking mode"),
+        dict(alias="qwen36-35b-a3b-text-think", dir="qwen36-35b-a3b-mlx4-text", thinking="true",
+             role="Qwen3.6 35B-A3B text-only extraction, thinking mode"),
+        dict(alias="qwen-agentworld-think", dir="qwen-agentworld-4bit", thinking="true",
+             role="Qwen AgentWorld 35B-A3B fine-tune, thinking mode"),
+        dict(alias="kat-coder-rapid-think", dir="KAT-Coder-V2.5-Dev-OptiQ-4bit", thinking="true",
+             role="KAT-Coder V2.5 OptiQ-4bit, thinking mode"),
+        dict(alias="kat-6bit-xl-think", dir="kat-v2.5-6bit-xl", thinking="true",
+             role="KAT-Coder V2.5 6-bit XL, thinking mode"),
+        dict(alias="ornith-1.5-think", dir="Ornith-1.5-35B-A3B-MLX-4bit", thinking="true",
+             role="Ornith 1.5 35B-A3B, thinking mode"),
+        dict(alias="agents-a1-kimi-think", dir="agents-a1-kimi-bf16", thinking="true",
+             role="agents-a1 ~8B dense bf16, thinking mode (Rapid refuses this checkpoint: a load failure is the finding)"),
+        dict(alias="ternary-bonsai-27b-think", dir="Ternary-Bonsai-27B-mlx-2bit", thinking="true",
+             role="Ternary Bonsai 27B 2-bit, thinking mode"),
+        dict(alias="qwen3-coder-next", dir="Qwen3-Coder-Next-4bit", thinking="false", large=True,
+             rapid_mem_gb=72, role="Qwen3-Coder-Next 80B-A3B (2026-02) coding-agent specialist"),
+        dict(alias="qwen3-next-80b-think", dir="Qwen3-Next-80B-A3B-Thinking-4bit", thinking="true",
+             large=True, rapid_mem_gb=72,
+             rapid_parser="qwen3",  # it writes <tool_call>{json}</tool_call>; qwen3_coder_xml recorded 0 calls (2026-12-17)
+             role="Qwen3-Next 80B-A3B Thinking (2025-09) — the large, older reasoner"),
+    )],
 ]
 
 def now(): return time.monotonic()
 def utcstamp(): return datetime.now(timezone.utc).strftime("%Y%m%d")
+def runstamp(): return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+
+
+def results_dirname(suite: bool) -> str:
+    """Time-carrying (a second same-day run must not overwrite the first run's results.json)."""
+    return f"{HOME}/.claude/logs/tournament-{runstamp()}" + ("-suite" if suite else "")
 
 def _machine_rapid_bin():
     """The machine's Rapid binary exactly as the launchers resolve it (live-config pin, else the
@@ -158,12 +230,16 @@ def models_up(port):
         return [m.get("id") for m in d["data"]]
     return None
 
-def wait_ready(port, timeout, logf=None):
+def wait_ready(port, timeout, logf=None, proc=None):
+    """Poll /v1/models until it answers. A launched server that has already EXITED (Rapid refuses
+    a model with no loader within seconds) is not waited out: one last probe, then give up."""
     deadline = now() + timeout
     while now() < deadline:
         ids = models_up(port)
         if ids:
             return ids
+        if proc is not None and proc.poll() is not None:
+            return models_up(port) or None
         time.sleep(2)
     return None
 
@@ -198,7 +274,9 @@ def launch_mlx_lm(m, port):
         p = subprocess.Popen(args, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
     return p, logf
 
-def launch_rapid(m, port):
+RAPID_DEFAULT_TIMEOUT_S = 1800   # `rapid-mlx serve --timeout` default (verified in its --help, 1.1.8)
+
+def launch_rapid(m, port, request_timeout_s=None):
     """Rapid-MLX (the primary session backend). OWN serve CLI — positional model ID
     resolved under an env-isolated HOME with a symlinked view, NOT --model-dir (the oMLX
     flags do not exist here). Mirrors launch-claude-agent-rapid-auto.sh's invocation with
@@ -232,14 +310,22 @@ def launch_rapid(m, port):
             "--cache-memory-mb", "16384",
             "--hybrid-cache-entries", "8",
             "--idle-cache-clear-seconds", "0", "--response-cache-entries", "0",
-            "--resident-memory-limit-gb", "48",
-            "--no-mllm", "--no-spec-decode", "--pflash", "off",
+            # per-entry overrides: an 80B (44.9G weights) does not fit a 48G resident budget,
+            # and an MTP-drafted model must be timed WITH its draft, as the launcher serves it
+            "--resident-memory-limit-gb", str(m.get("rapid_mem_gb", 48)),
+            "--no-mllm", "--pflash", "off",
             "--pin-system-prompt", "--relocate-mid-conversation-system"]
+    args += (["--speculative-config", json.dumps(m["rapid_spec"])] if m.get("rapid_spec")
+             else ["--no-spec-decode"])
     if m.get("rapid_parser"):
         args += ["--enable-auto-tool-choice", "--tool-call-parser", m["rapid_parser"]]
     if m.get("thinking") != "true":
         args += ["--no-thinking"]
     args += ["--no-reasoning-parser"]
+    # Rapid answers HTTP 504 at ITS OWN request timeout whatever the client allows (3 long-thinking tasks died at
+    # exactly 1800 s with a 3600 s client timeout): a caller that needs longer asks for it; never shorten the default.
+    if request_timeout_s and request_timeout_s > RAPID_DEFAULT_TIMEOUT_S:
+        args += ["--timeout", str(int(request_timeout_s))]
     env = dict(os.environ, HOME=runtime, XDG_CACHE_HOME=f"{runtime}/.cache",
                HF_HOME=f"{runtime}/hf", TMPDIR=f"{runtime}/tmp",
                PYTHONUNBUFFERED="1", RAPID_MLX_TELEMETRY="0",
@@ -366,7 +452,11 @@ def probe_model(alias, port, model_id, is_reasoner=False):
         r["turn2"] = {"error": d}
     return r
 
-def run_one(m, operator_port, scratch_port):
+SUITE_TASKS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "config",
+                           "tournament-suite", "tasks.json")
+
+
+def run_one(m, operator_port, scratch_port, suite=False, perf_runs=3, rerun=None, tasks_path=SUITE_TASKS):
     res = {"alias": m["alias"], "dir": m["dir"], "role": m["role"],
            "tool_parser": m["tool_parser"], "reasoning_parser": m.get("reasoning_parser")}
     mdir = f"{MODELS_DIR}/{m['dir']}"
@@ -394,7 +484,8 @@ def run_one(m, operator_port, scratch_port):
             p, logf = launch_mlx_lm(m, scratch_port)
             expect_id = mdir
         elif m["serve"] == "rapid":
-            p, logf = launch_rapid(m, scratch_port)
+            p, logf = (launch_rapid(m, scratch_port, request_timeout_s=rerun["timeout_s"]) if rerun
+                       else launch_rapid(m, scratch_port))
             expect_id = m["alias"]
         elif m["serve"] == "omlx":
             p, logf = launch_omlx(m, scratch_port)
@@ -403,7 +494,7 @@ def run_one(m, operator_port, scratch_port):
             p, logf = launch_vllm(m, scratch_port)
             expect_id = m["alias"]
         write_server_meta(scratch_port, p.pid)   # R3.6: reclaimable by recorded pid after a crash
-        ids = wait_ready(scratch_port, READY_TIMEOUT, logf)
+        ids = wait_ready(scratch_port, READY_TIMEOUT, logf, p)
         res["load_time_s"] = round(now() - t0, 1)
         if not ids:
             res["status"] = "FAILED_to_start"
@@ -414,6 +505,16 @@ def run_one(m, operator_port, scratch_port):
         model_id = expect_id if expect_id in ids else ids[0]
         res.update(probe_model(m["alias"], scratch_port, model_id,
                                is_reasoner=bool(m.get("reasoning_parser"))))
+        if suite and rerun:  # targeted re-run of budget cut-offs: named tasks only, the bigger budget, no perf
+            res["suite"] = tournament_suite.run_suite(scratch_port, model_id, tasks_path, max_tokens=rerun["max_tokens"],
+                                                      timeout_s=rerun["timeout_s"], only=rerun["tasks"])
+            res["rerun_budget"] = {"max_tokens": rerun["max_tokens"], "timeout_s": rerun["timeout_s"]}
+        elif suite:  # Stage B while the server is still up; a thinking run needs room to finish thinking
+            res["suite"] = tournament_suite.run_suite(
+                scratch_port, model_id, tasks_path,
+                max_tokens=16384 if m.get("thinking") == "true" else 4096,
+                timeout_s=1200 if m.get("thinking") == "true" else 300)  # 16K tokens at ~15 tok/s must fit
+            res["perf"] = tournament_suite.perf_probe_repeated(scratch_port, model_id, p.pid, runs=perf_runs)
     finally:
         kill_port(scratch_port); time.sleep(2)
     return res
@@ -428,15 +529,47 @@ def verdict(res):
     hv = res.get("hello", {})
     hl = f'{hv.get("latency_s","?")}s/{hv.get("out_tokens","?")}tok' if "latency_s" in hv else "hello:err"
     sv = "stream:OK" if res.get("streaming", {}).get("ok") else "stream:?"
-    return f'{tv}  {hl}  {sv}  load {res.get("load_time_s","reuse")}s'
+    line = f'{tv}  {hl}  {sv}  load {res.get("load_time_s","reuse")}s'
+    if "suite" in res:
+        cats = res["suite"]["by_category"]
+        line += "  suite:" + " ".join(f"{c}={v:.2f}" for c, v in cats.items())
+        ok = [r for r in res.get("perf", []) if r.get("decode_tok_s")]
+        if ok:
+            line += f"  {ok[0]['decode_tok_s']}tok/s@{ok[0]['ctx'] // 1024}K"
+    return line
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", help="alias to run alone")
+    ap.add_argument("--field", help="run only entries tagged with this field (e.g. qwen)")
     ap.add_argument("--include-large", action="store_true", help="also run >%.0fG models (supervised)" % LARGE_GB)
     ap.add_argument("--operator-port", type=int, default=8000)
     ap.add_argument("--scratch-port", type=int, default=8001)
+    ap.add_argument("--suite", action="store_true",
+                    help="also run Stage B: the frozen graded task set + perf probe (results dir gets -suite)")
+    ap.add_argument("--perf-runs", type=int, default=3,
+                    help="with --suite: repeat the perf probe N times per model, report median + range (default 3)")
+    ap.add_argument("--tasks", help="with --suite: re-run ONLY these comma-separated task ids (budget cut-offs); "
+                    "needs --rerun-max-tokens and --rerun-timeout, skips the perf probe")
+    ap.add_argument("--rerun-max-tokens", type=int, help="max_tokens for a --tasks re-run (the original cut-off was 16384)")
+    ap.add_argument("--rerun-timeout", type=int, help="per-request timeout seconds for a --tasks re-run")
+    ap.add_argument("--tasks-file", help="run the suite from THIS frozen tasks file instead of the default "
+                    "config/tournament-suite/tasks.json (e.g. suite v2); its sha256 becomes the run's suite identity")
     a = ap.parse_args()
+    tasks_path = SUITE_TASKS
+    if a.tasks_file:
+        if not os.path.isfile(a.tasks_file):
+            sys.exit(f"tournament-dispatch: --tasks-file does not exist: {a.tasks_file}")
+        tasks_path = a.tasks_file
+    rerun = None
+    if a.tasks is not None:
+        if not (a.suite and a.rerun_max_tokens and a.rerun_timeout):
+            sys.exit("tournament-dispatch: --tasks needs --suite, --rerun-max-tokens and --rerun-timeout "
+                     "(without a bigger budget it would just repeat the same cut-off)")
+        ids = [t.strip() for t in a.tasks.split(",") if t.strip()]
+        if not ids:
+            sys.exit(f"tournament-dispatch: --tasks has no task ids ({a.tasks!r})")
+        rerun = dict(tasks=set(ids), max_tokens=a.rerun_max_tokens, timeout_s=a.rerun_timeout)
 
     # R3.6: the tournament holds the scratch port for its whole run (`run`); a SIGKILLed
     # tournament leaves a dead holder that the next reclaim drops, stopping the server via
@@ -448,9 +581,11 @@ def main():
     _hold = _sh.add(a.scratch_port, "run", os.getpid())
     _atexit.register(_sh.release, a.scratch_port, _hold)
 
-    outdir = f"{HOME}/.claude/logs/tournament-{utcstamp()}"
+    outdir = results_dirname(a.suite)
     os.makedirs(outdir, exist_ok=True)
     sel = [m for m in MODELS if (not a.only or m["alias"] == a.only)]
+    if a.field:
+        sel = [m for m in sel if m.get("field") == a.field]
     if not a.include_large:
         sel = [m for m in sel if not m.get("large")]
 
@@ -460,7 +595,8 @@ def main():
     results = []
     for m in sel:
         print(f"\n--- {m['alias']} ({m['role']}) ---", flush=True)
-        r = run_one(m, a.operator_port, a.scratch_port)
+        r = run_one(m, a.operator_port, a.scratch_port, suite=a.suite, perf_runs=a.perf_runs, rerun=rerun,
+                    tasks_path=tasks_path)
         r["verdict"] = verdict(r)
         print(f"  => {r['verdict']}", flush=True)
         results.append(r)

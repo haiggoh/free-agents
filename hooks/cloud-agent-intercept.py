@@ -39,16 +39,30 @@ except ImportError:                                   # no grant module: no gran
     pg = None
 
 
-def is_free_session(base_url: Optional[str]) -> bool:
+def _behind_paid_proxy(base_url, env=None) -> bool:
+    """0.105.36: a loopback URL served by a LIVE local proxy to a paid gateway (the broker's
+    llm-proxies/<port>.json) is not free. Fail-open: no reader beside us = the old loopback rule."""
+    try:
+        bin_dir = str(Path(__file__).resolve().parent.parent / "bin")
+        if bin_dir not in sys.path:
+            sys.path.insert(0, bin_dir)
+        import fa_local_proxy
+        return fa_local_proxy.paid_proxy(base_url, env) is not None
+    except Exception:
+        return False
+
+
+def is_free_session(base_url: Optional[str], env=None) -> bool:
     """Return True if base_url points to localhost (free/local session)."""
     if not base_url:
         return False  # unset = cloud (native Anthropic)
     try:
         parsed = urllib.parse.urlparse(base_url)
         host = parsed.hostname or ""
-        return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+        loopback = host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
     except Exception:
         return False
+    return loopback and not _behind_paid_proxy(base_url, env)
 
 
 def _plugin_root(env: Dict[str, str]) -> str:
@@ -145,7 +159,7 @@ def decide(payload: Dict[str, Any], env: Dict[str, str]) -> Optional[Dict[str, A
     if tool_name not in ("Agent", "Workflow"):
         return None
 
-    if is_free_session(env.get("ANTHROPIC_BASE_URL")):
+    if is_free_session(env.get("ANTHROPIC_BASE_URL"), env):
         return None
 
     # Resolve the mode; an unreadable settings layer never blocks the user (fail open).

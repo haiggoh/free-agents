@@ -43,7 +43,7 @@ FREE_ROUTE = next(r for r in ROUTES if r.kind == "free")
 
 def render():
     return fa_broker_entry.render_entry(
-        DEFAULT_ENTRY, ROUTES, "http://127.0.0.1:4170", "BROKER-KEY-XYZ", "static"
+        DEFAULT_ENTRY, ROUTES, "http://127.0.0.1:4170", "BROKER-KEY-XYZ", "static", with_model_list=True
     )
 
 
@@ -170,3 +170,27 @@ def test_cli_output_file_is_mode_600(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert out.exists()
     assert out.stat().st_mode & 0o777 == 0o600
+
+def test_a_free_route_with_no_known_window_is_not_offered():
+    # it would refuse every request (admission fails closed), so a picker entry for it is a trap
+    routes = [
+        fa_broker_routes.Route(name="claude-free-aaaaaaaa", label="Known", kind="free", upstream="x/y", window=4096),
+        fa_broker_routes.Route(name="claude-free-bbbbbbbb", label="Unknown", kind="free", upstream="x/z", window=None),
+    ]
+    entry = fa_broker_entry.render_entry({"inferenceModels": []}, routes, "http://127.0.0.1:4135", "k", "static", with_model_list=True)
+    names = [m["name"] for m in entry["inferenceModels"]]
+    assert "claude-free-aaaaaaaa" in names and "claude-free-bbbbbbbb" not in names
+
+
+def test_render_entry_cli_reads_provider_limits_so_real_routes_are_offered(tmp_path):
+    import json, os
+
+    key = tmp_path / "k"; key.write_text("x"); os.chmod(key, 0o600)
+    default = tmp_path / "d.json"; default.write_text(json.dumps({"inferenceModels": []}))
+    out = tmp_path / "e.json"
+    root = Path(__file__).resolve().parent.parent
+    rc = fa_broker_entry.main(["--catalog", str(root / "config" / "dispatch-preferences.json"), "--default", str(default),
+                               "--base-url", "http://127.0.0.1:4135", "--key-file", str(key), "--cred-kind", "static", "--out", str(out), "--with-model-list"])
+    assert rc == 0
+    free = [m for m in json.loads(out.read_text())["inferenceModels"] if m["name"].startswith("claude-free-")]
+    assert len(free) >= 3, free

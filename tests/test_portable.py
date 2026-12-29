@@ -80,7 +80,7 @@ def test_handover_skill_verify_predicate_is_the_chosen_session_id():
     handover-verify.sh --session-id)."""
     text = (ROOT / "skills" / "free-session-handover" / "SKILL.md").read_text(encoding="utf-8")
     assert "-- --session-id $sid" in text
-    assert '--verify "grep -rlF $sid ~/.claude/sessions"' in text
+    assert '--verify "test -n \\"\\$(find \\"\\$HOME/.claude/projects\\" -name \\"$sid.jsonl\\" -size +4000c)\\""' in text
     assert "--session-id\n   $sid --timeout 120" in text
     assert "NEW port" not in text
     assert "LISTEN on 4141-4151" not in text

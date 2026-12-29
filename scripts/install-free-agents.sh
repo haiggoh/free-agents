@@ -20,6 +20,7 @@
 #
 # Environment:
 #   CLAUDE_CONFIG_DIR   Claude Code config dir (default ~/.claude); the plugin cache is read from it
+#   FA_INSTALLER_REPLY  y|n: a scripted answer for EVERY prompt (beats --yes; tests and CI)
 #   FREE_AGENTS_ROOT    honoured by the wrappers: run that checkout instead of the plugin cache
 #
 # Prompts are read from /dev/tty, so they work under `curl … | bash`. With no terminal at all the
@@ -87,7 +88,10 @@ if [ -r /dev/tty ] && { : </dev/tty; } 2>/dev/null; then HAVE_TTY=1; fi
 ask() {
     local q=$1 def=$2 reply hint="[Y/n]"
     [ "$def" = n ] && hint="[y/N]"
-    if [ "$ASSUME_YES" = 1 ] || [ "$HAVE_TTY" = 0 ]; then
+    if [ -n "${FA_INSTALLER_REPLY:-}" ]; then   # per-prompt scripted answer (tests, CI); beats --yes
+        [ "$FA_INSTALLER_REPLY" = y ]; return
+    fi
+    if [ "$ASSUME_YES" = 1 ] || [ "$HAVE_TTY" = 0 ]; then   # no terminal -> use default
         [ "$def" = y ]; return
     fi
     printf '%s%s %s %s' "$C_WARN" "$q" "$hint" "$C_0" >/dev/tty
@@ -117,13 +121,46 @@ check_prereqs() {
         Linux)  if grep -qi microsoft /proc/version 2>/dev/null; then ok "Linux (WSL2)"; else ok "Linux"; fi ;;
         *) err "Unsupported platform: $(uname -s). Native Windows needs WSL2."; return 1 ;;
     esac
-    command -v claude >/dev/null 2>&1 || {
-        err "Claude Code (the 'claude' command) is not on PATH."
-        info "Install it first: https://claude.com/download, then re-run this installer."
-        return 1
-    }
+    local distro distro_id
+    distro=$(. /etc/os-release 2>/dev/null; printf '%s' "${PRETTY_NAME:-${NAME:-the system}}")
+    distro_id=$(. /etc/os-release 2>/dev/null; printf '%s' "${ID:-unknown}")
+    if ! command -v claude >/dev/null 2>&1; then
+        # claude.com/download has no Linux answer and `apt-get install claude` does not
+        # exist — the official install route on Linux/WSL2 is the native installer, which
+        # lands in ~/.local/bin (home-dir install, refuses sudo).
+        if ask "Claude Code is not yet detected in this installation of ${distro}. Install it now?" y; then
+            step "Installing Claude Code (official installer — lands in ~/.local/bin)"
+            curl -fsSL https://claude.ai/install.sh | bash || {
+                err "the Claude Code installer failed — run it yourself: curl -fsSL https://claude.ai/install.sh | bash"
+                return 1
+            }
+            command -v claude >/dev/null 2>&1 || {
+                [ -x "$HOME/.local/bin/claude" ] || { err "installed, but 'claude' is still not on PATH — open a new shell and re-run"; return 1; }
+                export PATH="$HOME/.local/bin:$PATH"
+            }
+        else
+            err "Claude Code is required for the plugin — install later with: curl -fsSL https://claude.ai/install.sh | bash, then re-run"
+            return 1
+        fi
+    fi
     ok "Claude Code $(claude --version 2>/dev/null | head -1)"
-    command -v python3 >/dev/null 2>&1 || { err "python3 not found (macOS: brew install python)"; return 1; }
+    if ! command -v python3 >/dev/null 2>&1; then
+        local py_install=""
+        case "$distro_id" in
+            ubuntu|debian)            py_install="sudo apt-get update && sudo apt-get install -y python3" ;;
+            fedora|rhel|rocky|alma)   py_install="sudo dnf install -y python3" ;;
+        esac
+        if [ -n "$py_install" ] && ask "python3 is not yet detected in this installation of ${distro}. Install it now?" y; then
+            step "Installing python3"
+            bash -c "$py_install" || { err "python3 install failed — run it yourself: $py_install"; return 1; }
+        elif [ -z "$py_install" ]; then
+            err "python3 not found (macOS: brew install python; otherwise use your distribution's package manager), then re-run"
+            return 1
+        else
+            err "python3 is required — install it with: $py_install, then re-run"
+            return 1
+        fi
+    fi
     ok "Python $(python3 --version 2>&1 | cut -d' ' -f2)"
 }
 
@@ -198,18 +235,44 @@ setup_local() {
     case "$MODE_LOCAL" in
         no) return 0 ;;
         ask) ask "Set up LOCAL inference too (backends + model downloads, tens of GB)?" n || {
-                 info "Skipped. Later: $FA/install/install-backend.sh, then csl → d"; return 0; } ;;
+                 info "Skipped. Later: $FA/install/install-backend.sh, then csl download-models"; return 0; } ;;
     esac
     step "Local inference"
-    local args=()
-    [ "$(uname -s)" = Linux ] && command -v nvidia-smi >/dev/null 2>&1 && args=(--all)
-    "$FA/install/install-backend.sh" ${args[@]+"${args[@]}"} || { warn "backend install failed; re-run: $FA/install/install-backend.sh"; return 0; }
-    ok "backends installed"
-    if [ "$HAVE_TTY" = 1 ]; then
-        info "You do not need every model. --group default fetches the recommended set (~36 GB)."
-        "$FA/install/download-models.sh" </dev/tty || warn "model download did not finish; later: csl download-models"
+    # CUDA engine build — required to run locally on a GPU machine;
+    # the build is small (~100 MB toolchain work) and runs from the installed copy.
+    if [ "$(uname -s)" = Linux ] && command -v nvidia-smi >/dev/null 2>&1; then
+        if ask "Build the CUDA engine? required to run locally" y; then
+            "$FA/install/install-backend.sh" --backend cuda-extensa || {
+                warn "engine build failed; re-run: $FA/install/install-backend.sh --backend cuda-extensa"; return 0; }
+            ok "CUDA engine installed"
+        else
+            info "Skipped. Later: $FA/install/install-backend.sh --backend cuda-extensa"
+        fi
     else
-        info "Download models later: csl download-models"
+        # Non-CUDA machine (macOS or Linux without NVIDIA GPU): still install backends
+        # via install-backend.sh (no --backend = all backends).
+        if ask "Install backends? required to run locally" y; then
+            "$FA/install/install-backend.sh" || {
+                warn "backend install failed; re-run: $FA/install/install-backend.sh"; return 0; }
+            ok "backends installed"
+        else
+            info "Skipped. Later: $FA/install/install-backend.sh"
+        fi
+    fi
+    # Model downloads — heavy opt-in (~50 GB for the default CUDA models);
+    # runs on CUDA hardware only; generic download on other platforms.
+    if [ "$(uname -s)" = Linux ] && command -v nvidia-smi >/dev/null 2>&1; then
+        if ask "Download CUDA models? (~50 GB for extensa-qwen4-35b + dflash2 drafter)" n; then
+            "$FA/install/download-models.sh" --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2 </dev/null || { warn "model download did not finish; later: csl download-models"; return 0; }
+            ok "models downloaded"
+        else
+            info "Skipped. Later: $FA/install/download-models.sh --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2"
+        fi
+    elif ask "Download models? (~50 GB for default set)" n; then
+        "$FA/install/download-models.sh" </dev/null || { warn "model download did not finish; later: csl download-models"; return 0; }
+        ok "models downloaded"
+    else
+        info "Skipped. Later: $FA/install/download-models.sh"
     fi
 }
 
@@ -226,7 +289,11 @@ main() {
         esac
         shift
     done
+    [ -z "$MODE_LOCAL" ] && MODE_LOCAL=ask
+    # --yes means "take defaults" but --local explicitly asks for local inference;
+    # --local takes precedence.
     [ "$ASSUME_YES" = 1 ] && [ "$MODE_LOCAL" = ask ] && MODE_LOCAL=no
+    # --local forces MODE_LOCAL=yes even under --yes; --remote-only forces no.
 
     printf '%sfree-agents installer%s — Claude Code on free inference\n' "$C_B" "$C_0"
     check_prereqs || exit 1

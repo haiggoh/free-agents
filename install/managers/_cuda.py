@@ -413,6 +413,9 @@ class CudaExtensaManager(CudaBackendManager):
     BINARY = "extensa"
     GIT_REPO = "https://github.com/dialectmaterial/extensa.git"
     DEFAULT_VERSION = "0.7.0"
+    # Upstream tags are movable; a moved tag would silently change the binary users run.
+    # The clone's HEAD is verified against the pinned commit (review finding F7, 0.93.1).
+    TAG_COMMITS = {"0.7.0": "92f6e3e16e8af6758cc07abcc4ee8c4be9af86ac"}
 
     # (probe command, apt package name) — the refusal message lists the apt line
     PREREQ_CHECKS = (
@@ -460,6 +463,17 @@ class CudaExtensaManager(CudaBackendManager):
         if r.returncode != 0:
             shutil.rmtree(target, ignore_errors=True)
             raise ManagerError(f"clone of extensa v{version} failed: {(r.stderr or '').strip()[-200:]}")
+        expected = self.TAG_COMMITS.get(version)
+        if expected:
+            r = runner(["git", "rev-parse", "HEAD"], capture_output=True, text=True, timeout=15,
+                       cwd=str(src))
+            got = (r.stdout or "").strip()
+            if r.returncode != 0 or got != expected:
+                shutil.rmtree(target, ignore_errors=True)
+                raise ManagerError(
+                    f"extensa v{version} clone does not match the pinned commit: expected "
+                    f"{expected}, got {got[:40] or (r.stderr or '').strip()[-80:]} — the upstream "
+                    f"tag moved; re-verify and re-pin TAG_COMMITS before installing")
         r = runner(["python3", "configure.py", "--models=qwen4_moe"],
                    capture_output=True, text=True, timeout=600, cwd=str(src))
         if r.returncode != 0:
