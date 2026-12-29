@@ -273,7 +273,7 @@ class LocalPool:
             with self._cond:
                 self._cache[alias] = result
             return result
-        except Exception as exc:
+        except BaseException as exc:  # every failed load overwrites it, so a waiter never sees a stale one
             with self._cond:
                 self._failed[alias] = exc
             raise

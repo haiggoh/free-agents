@@ -485,3 +485,37 @@ def test_a_failed_load_fails_its_waiters_once_and_a_later_request_retries(tmp_pa
     with pytest.raises(loc.LocalLoadError):
         pool.port_for("qwen-x")  # arrives after the failure: a fresh attempt
     assert calls.read_text().count("x") == 2
+
+
+def test_a_waiter_never_gets_a_stale_error_from_an_earlier_failed_load(tmp_path):
+    """QC 2026-12-29 on P1-8: with `except Exception`, a later load ending in a BaseException left the
+    earlier load's error in place, and that load's waiters raised the stale error."""
+    import time as _t
+    pool = loc.LocalPool(str(tmp_path / "unused"), load_s=5, meta_dir=tmp_path)
+
+    class Halt(BaseException):
+        pass
+    loads = iter([loc.LocalLoadError("FIRST load failed"), Halt("second load halted")])
+
+    def fake_load(alias):
+        exc = next(loads)
+        if isinstance(exc, Halt):
+            _t.sleep(0.5)  # the waiter queues up behind this load
+        raise exc
+    pool._load = fake_load
+    with pytest.raises(loc.LocalLoadError, match="FIRST"):
+        pool.port_for("qwen-x")
+    got: list = []
+
+    def waiter():
+        _t.sleep(0.1)
+        try:
+            pool.port_for("qwen-x")
+        except BaseException as exc:  # noqa: BLE001 — the test inspects what the waiter saw
+            got.append(exc)
+    w = threading.Thread(target=waiter)
+    w.start()
+    with pytest.raises(Halt):
+        pool.port_for("qwen-x")
+    w.join(timeout=10)
+    assert got and "FIRST" not in str(got[0]), got
