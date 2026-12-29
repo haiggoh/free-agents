@@ -172,10 +172,22 @@ if grep -q "^DOWNLOAD " "$SB/backend.log" 2>/dev/null; then
 else
   bad "the model download step did not chain"
 fi
-if grep -q "la_register extensa" "$FA_TEST_REPO/config/config.example.sh" 2>/dev/null; then
-  ok "the live config received the extensa registrations from the shipped example"
+# Fresh-install alias proof: every alias the installer hands download-models.sh --select must
+# resolve through the shipped config, with no live config.local.sh (an empty HOME). An empty
+# extraction is a failure, never a pass.
+sel_aliases="$(grep -o -- '--select [A-Za-z0-9._-]*' "$REPO/scripts/install-free-agents.sh" | awk '{print $2}' | sort -u)"
+if [ -z "$sel_aliases" ]; then
+  bad "no --select aliases found in the installer (extraction broke)"
 else
-  bad "the live config was not seeded with the extensa registrations"
+  FRESH="$SB/fresh-home"; mkdir -p "$FRESH"
+  for a in $sel_aliases; do
+    if env -u LA_CONFIG_DIR -u LA_LIVE_CONFIG_DIR -u LA_USER_STATE_DIR HOME="$FRESH" \
+        bash -c '. "$1/config/config-lib.sh" && la_load_config >/dev/null 2>&1 && la_lookup "$2"' _ "$REPO" "$a" </dev/null; then
+      ok "a fresh install resolves the downloaded alias '$a' from the shipped config"
+    else
+      bad "a fresh install cannot resolve '$a' (the installer downloads an alias the shipped config does not register)"
+    fi
+  done
 fi
 
 # --- Phase 4: the offer DECLINED (default n) -> no backend chain at all ---
