@@ -225,6 +225,11 @@ if [ "$rc5" -eq 0 ] && grep -q "▶ Done" <<<"$out5"; then
 else
   bad "clean run did not end Done/rc0 (rc=$rc5): $(tail -3 <<<"$out5" | tr '\n' ' ')"
 fi
+if grep -q "not on your PATH in this terminal" <<<"$out5" && grep -q 'export PATH="'"$H5"'/.local/bin:$PATH"' <<<"$out5"; then
+  ok "the run says THIS terminal still lacks ~/.local/bin and prints the export line"
+else
+  bad "no current-terminal PATH hint: $(grep -i path <<<"$out5" | tail -2 | tr '\n' ' ')"
+fi
 run5 >/dev/null
 n5="$(grep -c "free-agents PATH: $H5/.local/bin" "$H5/.bashrc")"
 if [ "$n5" = 1 ] && grep -q 'export PATH="'"$H5"'/.local/bin:$PATH"' "$H5/.bashrc"; then

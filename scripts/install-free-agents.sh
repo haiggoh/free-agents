@@ -214,6 +214,7 @@ install_plugin() {
 wire_path() {
     local d rc shell_rc wired=""
     shell_rc="$HOME/.$(basename "${SHELL:-bash}")rc"
+    case ":$PATH:" in *":$BIN_DIR:"*) ;; *) PATH_HINT=1 ;; esac   # the caller's terminal lacks it
     for d in "$BIN_DIR" "$HOME/.local/bin"; do
         case " $wired " in *" $d "*) continue ;; esac
         wired="$wired $d"
@@ -324,6 +325,10 @@ main() {
     setup_remote
     setup_local
 
+    if [ "${PATH_HINT:-0}" = 1 ]; then
+        warn "$BIN_DIR is not on your PATH in this terminal yet (new terminals have it). Here, run:"
+        info "export PATH=\"$BIN_DIR:\$PATH\""
+    fi
     if [ -n "$FAILED" ]; then
         step "INCOMPLETE — free-agents is installed, but these steps failed:"
         printf '%s' "$FAILED" | while IFS='|' read -r what cmd; do
@@ -336,7 +341,6 @@ main() {
     fi
     step "Done"
     ok "Restart Claude Code (or run /reload-plugins) to load the skills and hooks."
-    [ -n "${PATH_RC:-}" ] && info "new terminals find csl; in THIS one run:  export PATH=\"$BIN_DIR:\$PATH\""
     info "csl                 open the session picker"
     info "csl remote          launch a free remote session"
     info "README: https://github.com/$REPO#readme"
