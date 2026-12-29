@@ -16,6 +16,12 @@ for it ran the same failing load again, one after another. With several requests
 meant several slow failures in a row. The requests that waited now get the first failure's error
 straight away. A request that arrives later still gets a fresh attempt.
 
+### Fixed — the Antigravity quota cache lasts as long as it should
+
+The cached Antigravity quota check was timestamped before the check ran, and before waiting for
+another process holding the cache, so each entry could expire up to about 20 seconds early. It is
+now timestamped when the check answers.
+
 ## [0.105.46] — 2026-12-29 — One-line installer works on Linux and WSL2; broker hotswap avoids the session band
 
 ### Fixed — the one-line installer works on Linux and WSL2

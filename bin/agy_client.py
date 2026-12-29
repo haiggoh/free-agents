@@ -120,12 +120,12 @@ def usage_cached(env: Mapping[str, str], ttl_s: float = 600.0,
     quota_ledger pattern). Ready results live ttl_s; not-ready results negative_ttl_s, so a
     hung or failing check does not re-probe on every ladder call. The re-probe runs INSIDE
     the lock, so concurrent ladders serialise on one live check."""
-    now = time.time()
     path = _state_path(env)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
+        now = time.time()  # after the lock wait: another process's probe may have held it (P3-12)
         os.lseek(fd, 0, os.SEEK_SET)
         chunks = []
         while True:
@@ -145,7 +145,7 @@ def usage_cached(env: Mapping[str, str], ttl_s: float = 600.0,
                 return UsageStatus(cached["state"], cached["remaining_pct"],
                                    cached["reset"], cached["detail"])
         fresh = usage(env)
-        blob = {"cached_at": now, "status": {"state": fresh.state,
+        blob = {"cached_at": time.time(), "status": {"state": fresh.state,
                                              "remaining_pct": fresh.remaining_pct,
                                              "reset": fresh.reset, "detail": fresh.detail}}
         os.lseek(fd, 0, os.SEEK_SET)
