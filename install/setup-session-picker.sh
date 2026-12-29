@@ -32,6 +32,13 @@ if [ "$CHECK" -eq 1 ]; then
 fi
 
 mkdir -p "$(dirname "$VENV")"
+# No uv and a python without ensurepip (Ubuntu ships it in a separate python3.X-venv package):
+# `-m venv` cannot work, so fetch the user-level uv binary instead of asking for sudo apt.
+if ! command -v uv >/dev/null 2>&1 && ! "${LA_PICKER_PYTHON:-python3}" -c 'import ensurepip' >/dev/null 2>&1; then
+  # shellcheck source=../bin/fa-runtime.sh
+  . "$HERE/../bin/fa-runtime.sh"
+  fa_install_uv || { echo "setup-session-picker: no ensurepip and uv could not be installed (https://docs.astral.sh/uv/)" >&2; exit 1; }
+fi
 if command -v uv >/dev/null 2>&1; then
   uv venv -q --allow-existing --python "${LA_PICKER_PYTHON:-3.12}" "$VENV"
   uv pip install -q --python "$VENV/bin/python" -r "$REQ"

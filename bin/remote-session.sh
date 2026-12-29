@@ -780,7 +780,14 @@ _port_attached() { # _port_attached <port> -> 0 if a LIVE claude process has ANT
     # (ps -Eww exposes a same-user process's environment; only the port is ever matched, never printed)
     local cpid p="$1" env_lines
     for cpid in $(pgrep -x claude 2>/dev/null); do
-        env_lines="$(ps -Eww -p "$cpid" 2>/dev/null | tr ' ' '\n')"
+        if ! env_lines="$(ps -Eww -p "$cpid" 2>/dev/null)"; then
+            # Exited between pgrep and ps = gone, not a blind spot (2026-12-22 review F1).
+            kill -0 "$cpid" 2>/dev/null || continue
+            return 0
+        fi
+        # A FAILED ps read (load, sandbox) is a blind spot, not an absence: assume attached —
+        # the reclaim path must never act on one (2026-12-21 outage: pidless corpses).
+        env_lines="$(printf '%s\n' "$env_lines" | tr ' ' '\n')"
         if grep -qxE "ANTHROPIC_BASE_URL=https?://(localhost|127\.0\.0\.1|\[::1\]):$p(/.*)?" <<<"$env_lines"; then
             return 0
         fi
@@ -816,6 +823,7 @@ _scan_free_port() { # called UNDER the alloc lock: echo a free port (claimed) or
                 waited=0
                 while lsof -ti tcp:"$p" >/dev/null 2>&1 && (( waited < 50 )); do sleep 0.1; waited=$((waited + 1)); done
                 echo "remote-session: reclaimed :$p — dead launcher, no session attached (proxy pid $pid)" >&2
+                _tombstone "$p" "alloc-reclaim"
                 rm -f "$pf" "$RUNDIR/proxy-$p.owner"
                 echo "$$ $(_proc_start $$)" > "$RUNDIR/proxy-$p.owner"   # the CLAIM, still inside the lock
                 echo "$p"; return 0
@@ -1015,18 +1023,39 @@ _band_full_report() {
 # started from OUR config path before signalling it.
 _is_our_proxy() { # _is_our_proxy <"pid [start]"> <port> — 0.50.0 F5: a stored start time
     # must match the live process; a recycled pid (same number, different start) is refused.
-    local content="${1:-}" port="${2:-}" pid start cmd
+    # rc 0 = ours, 1 = not ours (gone / recycled / foreign), 2 = UNKNOWN: the pid runs but ps
+    # could not be read (load, sandbox) — callers must never clear records or kill on 2.
+    local content="${1:-}" port="${2:-}" pid start cmd now
     pid="${content%% *}"; start="${content#* }"
     [[ -n "$pid" && -n "$port" ]] || return 1
     kill -0 "$pid" 2>/dev/null || return 1
-    if [[ "$start" != "$content" && -n "$start" ]] \
-            && [[ "$(_start_key "$(_proc_start "$pid")")" != "$(_start_key "$start")" ]]; then
-        return 1
+    if [[ "$start" != "$content" && -n "$start" ]]; then
+        now="$(_proc_start "$pid")"
+        if [[ -z "$now" ]]; then kill -0 "$pid" 2>/dev/null && return 2; return 1; fi
+        [[ "$(_start_key "$now")" == "$(_start_key "$start")" ]] || return 1
     fi
-    cmd="$(ps -o command= -p "$pid" 2>/dev/null)" || return 1
+    cmd="$(ps -o command= -p "$pid" 2>/dev/null)" || { kill -0 "$pid" 2>/dev/null && return 2; return 1; }
     # Match either the wrapper or a bare litellm (older running proxies predate the
     # wrapper). The config path is what actually identifies OUR proxy on THIS port.
     [[ ( "$cmd" == *litellm* || "$cmd" == *litellm-with-trust* ) && "$cmd" == *"proxy-$port.yaml"* ]]
+}
+
+_is_our_proxy_cmd() { # _is_our_proxy_cmd <pid> <port> — cmdline-only identity, for a proxy whose
+    # pid record is GONE (a flap leftover): the pidfile checks of _is_our_proxy cannot apply.
+    local cmd
+    cmd="$(ps -o command= -p "$1" 2>/dev/null)" || return 1
+    [[ "$cmd" == *litellm* && "$cmd" == *"proxy-$2.yaml"* ]]
+}
+
+_tombstone() { # _tombstone <port> <reason> — dated audit line for every proxy kill / record clear
+    # 2026-12-21 outage: 15 proxies died leaving NO trace anywhere (stop output dies with the
+    # session, the reaper pipes to /dev/null, the kernel logged nothing) and the pidless corpses
+    # cost an afternoon plus 9 stranded sessions. Every kill leaves one grep-able line here.
+    local port="${1:-}" reason="${2:-}" owner
+    [[ -n "$port" && -n "$RUNDIR" ]] || return 0
+    owner="$(head -1 "$RUNDIR/proxy-$port.owner" 2>/dev/null)"
+    printf '%s port=%s killer_pid=%s owner=%s reason=%s\n' \
+        "$(date -u +%FT%TZ)" "$port" "$$" "${owner:-none}" "$reason" >> "$RUNDIR/stops.log" 2>/dev/null || true
 }
 
 stop_one_proxy() { # stop_one_proxy <port> — the EXIT-trap teardown: only the proxy THIS run owns
@@ -1041,9 +1070,19 @@ stop_one_proxy() { # stop_one_proxy <port> — the EXIT-trap teardown: only the 
     fi
     pf="$RUNDIR/proxy-$port.pid"
     pid="$(awk '{print $1}' "$pf" 2>/dev/null)"
-    if _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port"; then
+    local ident_rc=0
+    _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port" || ident_rc=$?
+    if [[ $ident_rc -eq 2 ]]; then
+        # 2026-12-22 review: a blind read (pid alive, ps unreadable) is UNKNOWN — deleting the
+        # records here manufactured the pidless corpses of the 2026-12-21 outage. Keep them;
+        # the next stop attempt (or the pidless rescue) re-decides with a readable ps.
+        echo "   proxy    : left running on port $port — the process read was blind (rc 2, pid $pid); records kept"
+        return 0
+    fi
+    if [[ $ident_rc -eq 0 ]]; then
         kill "$pid" 2>/dev/null && echo "   proxy    : stopped (pid $pid, port $port)"
     fi
+    _tombstone "$port" "exit-trap"
     rm -f "$pf" "$RUNDIR/proxy-$port.owner" "$RUNDIR/proxy-$port.keep"
     return 0
 }
@@ -1077,7 +1116,12 @@ _owner_alive() { # _owner_alive "<pid> <start>" -> 0 only if THAT process (not a
     # the C locale, but an owner record can come from a German-locale launcher ("Fr._18_Dez_…").
     # A byte compare there read a LIVE owner as dead, and the allocator then reclaimed its port
     # (tests/remote/test_dead_launcher_reclaim.py, red on the 0.88.2 base).
-    [[ "$(_start_key "$(_proc_start "$pid")")" == "$(_start_key "$start")" ]]
+    local now; now="$(_proc_start "$pid")"
+    # A FAILED start read (ps under load / sandbox) is a blind spot, not a mismatch: kill -0
+    # says the pid runs and it is no zombie, so keep it alive — reclaim must never act on a
+    # blind read (same rule as _port_attached since the 2026-12-21 outage).
+    [[ -z "$now" ]] && return 0
+    [[ "$(_start_key "$now")" == "$(_start_key "$start")" ]]
 }
 
 stop_proxy() { # stop_proxy [<port>] [--force]
@@ -1090,7 +1134,7 @@ stop_proxy() { # stop_proxy [<port>] [--force]
     #   --stop <port>       that one proxy, and it too refuses while its owner is alive
     #   --stop <port> --force   the explicit override
     # A proxy with NO owner record (started by an older launcher) is kept: unknown is not orphaned.
-    local want="" force=0 a killed=0 kept=0 pf port pid owner
+    local want="" force=0 a killed=0 kept=0 pf port pid owner rc stopped_want=0
     for a in "$@"; do
         case "$a" in --force) force=1 ;; *) want="$a" ;; esac
     done
@@ -1101,7 +1145,14 @@ stop_proxy() { # stop_proxy [<port>] [--force]
         [[ -n "$want" && "$port" != "$want" ]] && continue
         pid="$(awk '{print $1}' "$pf" 2>/dev/null)"
         owner="$(cat "$RUNDIR/proxy-$port.owner" 2>/dev/null)"
-        if ! _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port"; then
+        _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port"; rc=$?
+        if [[ $rc -eq 2 ]]; then
+            # A blind read is not "not ours": clearing here manufactured pidless corpses (2026-12-22).
+            echo "remote-session: kept proxy on port $port: its process (pid $pid) could not be read" \
+                 "(ps failed — load?); records kept, retry shortly" >&2
+            kept=$((kept+1)); continue
+        elif [[ $rc -ne 0 ]]; then
+            _tombstone "$port" "stale-records-cleared"
             rm -f "$pf" "$RUNDIR/proxy-$port.owner"; continue
         fi
         if [[ $force -eq 0 ]]; then
@@ -1117,10 +1168,40 @@ stop_proxy() { # stop_proxy [<port>] [--force]
             fi
         fi
         kill "$pid" 2>/dev/null && killed=$((killed+1))
+        [[ "$port" == "$want" ]] && stopped_want=1
         echo "remote-session: stopped proxy pid $pid (port $port)"
+        if [[ $force -eq 1 ]]; then _tombstone "$port" "force"
+        elif [[ -n "$want" ]]; then _tombstone "$port" "explicit-stop"
+        else _tombstone "$port" "orphan-sweep"; fi
         rm -f "$pf" "$RUNDIR/proxy-$port.owner" "$RUNDIR/proxy-$port.keep"
     done
     shopt -u nullglob
+    # 2026-12-21: a flap can leave a LISTENING proxy with no pid record (an earlier kill
+    # removed its pidfile) — the loop above iterates pidfiles and cannot see the port at
+    # all. An explicit --stop <port> still reaches it: kept without --force (unknown is
+    # not orphaned — it may serve a live session), stopped with --force after its command
+    # line identifies it as one of ours.
+    # stopped_want: the loop just killed this port's tracked proxy (and removed its pidfile) —
+    # a SIGTERM-slow proxy still listening is NOT pidless (2026-12-22 review F2).
+    if [[ -n "$want" && $stopped_want -eq 0 ]] && [[ ! -e "$RUNDIR/proxy-$want.pid" ]]; then
+        local listener="" cand
+        # LISTEN only: plain `lsof -ti tcp:<port>` also lists CLIENT sockets of the port (F3).
+        for cand in $(lsof -ti tcp:"$want" -sTCP:LISTEN 2>/dev/null); do
+            listener="$cand"; _is_our_proxy_cmd "$cand" "$want" && break
+        done
+        if [[ -n "$listener" ]]; then
+            if [[ $force -eq 1 ]] && _is_our_proxy_cmd "$listener" "$want"; then
+                kill "$listener" 2>/dev/null && killed=$((killed+1))
+                echo "remote-session: stopped pidless proxy listener pid $listener (port $want)"
+                _tombstone "$want" "force-pidless"
+                rm -f "$RUNDIR/proxy-$want.keep"
+            else
+                echo "remote-session: kept proxy on port $want: LISTENING with no pid record" \
+                     "— it may serve a live session; verify, then retry with --force" >&2
+                kept=$((kept+1))
+            fi
+        fi
+    fi
     [[ $killed -eq 0 && $kept -eq 0 ]] && echo "remote-session: no proxy of ours was running"
     return 0
 }
@@ -1726,17 +1807,26 @@ _ready_is_ours() { # _ready_is_ours <port> <pid>
     return 1
 }
 
-_wait_proxy_ready() { # _wait_proxy_ready <port> <pid> <secs> [progress]
-    # progress mode (0.62.0 C5): <secs> is the NO-PROGRESS window (default 60); the hard cap
-    # is LA_PROXY_READY_CAP (default 420 — cold LiteLLM starts measured ~180-200 s). Progress =
-    # the health endpoint answers, OR the log grew, OR the child burned CPU (a silent loaded
-    # import can outlast the window while working hard — measured 2026-11-22).
-    local port="$1" pid="$2" secs="$3" mode="${4:-}"
+_wait_proxy_ready() { # _wait_proxy_ready <port> <pid> <secs> [progress] [probe-cfg]
+    # progress mode (0.62.0 C5): <secs> is the NO-PROGRESS window (the swap pre-flight passes
+    # 120; the hard cap is LA_PROXY_READY_CAP (default 420 — cold LiteLLM starts measured
+    # ~180-200 s). Progress = the health endpoint answers, OR the log grew, OR the child
+    # burned CPU (a silent loaded import can outlast the window while working hard —
+    # measured 2026-11-22).
+    # E4: when [probe-cfg] is given, an answered (HTTP 200) minimal /v1/messages probe to
+    # THIS port also counts as ready — a scratch proxy whose /health stays silent but serves
+    # requests is reachable. The probe runs at most once per 10 s and only ever targets the
+    # port passed in (the pre-flight passes its SCRATCH port, never a live-band one).
+    local port="$1" pid="$2" secs="$3" mode="${4:-}" probe_cfg="${5:-}"
     if [[ "$mode" == "progress" ]]; then
         local cap start now size cpu last_size=-1 last_cpu="" window_end i
+        local msgkey="" last_msg msgcode
         cap="${LA_PROXY_READY_CAP:-420}"
         start=$(date +%s); now=$start
         window_end=$(( start + secs ))
+        [[ -n "$probe_cfg" ]] && msgkey="$(_swap_master_key "$probe_cfg")"
+        last_msg="$start"   # cadence >= 10 s: the first probe fires at ~10 s, giving the
+                            # health endpoint the first 10 s of startup before any probe
         for i in $(seq 1 "$cap"); do
             if curl -s -m 2 "http://127.0.0.1:$port/health/liveliness" >/dev/null 2>&1; then
                 _ready_is_ours "$port" "$pid"; return $?
@@ -1745,6 +1835,13 @@ _wait_proxy_ready() { # _wait_proxy_ready <port> <pid> <secs> [progress]
                 echo "remote-session: proxy died during startup; inspect the private log locally: $RUNDIR/proxy-$port.log" >&2
                 return 1; }
             now=$(date +%s)
+            if [[ -n "$msgkey" && $(( now - last_msg )) -ge 10 ]]; then
+                last_msg="$now"
+                msgcode="$(_swap_messages_code "$port" "$msgkey" 5)"
+                if [[ "$msgcode" == "200" ]]; then
+                    _ready_is_ours "$port" "$pid"; return $?
+                fi
+            fi
             # the scratch pre-flight logs to swap-scratch-$port.log, the live proxy to
             # proxy-$port.log — progress = either grew
             size=$(stat -f %z "$RUNDIR/proxy-$port.log" 2>/dev/null || echo 0)
@@ -1844,18 +1941,26 @@ print(m.group(1) if m else "")
 PY
 }
 
-_swap_probe() { # _swap_probe <port> <cfg> <timeout> -> echoes "PREFLIGHT ok|refused <code>|throttled|timeout"
-    # 0.62.0 C5: ONE STREAMING request (also exercises the bridge path). The verdict line is
-    # what callers parse: ok / refused <code> / throttled / timeout.
-    local port="$1" cfg="$2" tmo="$3" key out code
-    key="$(_swap_master_key "$cfg")"
-    [[ -n "$key" ]] || { echo "PREFLIGHT refused 000-no-key"; return 1; }
-    out="$RUNDIR/swap-probe-$port.out"
+_swap_messages_code() { # _swap_messages_code <port> <key> <timeout> [outfile] -> echoes the HTTP code (000 on transport error)
+    # ONE minimal /v1/messages request — the shared body for the pre-flight verdict
+    # (_swap_probe) and the E4 readiness probe (_wait_proxy_ready). It always targets the
+    # port it is given; the pre-flight passes its SCRATCH port, never a live-band one.
+    local port="$1" key="$2" tmo="$3" out="${4:-/dev/null}" code
     code="$(curl -s -m "$tmo" -o "$out" -w '%{http_code}' \
         -H "x-api-key: $key" -H 'content-type: application/json' \
         -H 'anthropic-version: 2023-06-01' \
         -d '{"model":"claude-opus-5-5","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"ping"}]}' \
         "http://127.0.0.1:$port/v1/messages" 2>/dev/null)" || code="000"
+    echo "$code"
+}
+
+_swap_probe() { # _swap_probe <port> <cfg> <timeout> -> echoes "PREFLIGHT ok|refused <code>|throttled|timeout"
+    # 0.62.0 C5: ONE STREAMING request (also exercises the bridge path). The verdict line is
+    # what callers parse: ok / refused <code> / throttled / timeout.
+    local port="$1" cfg="$2" tmo="$3" key code
+    key="$(_swap_master_key "$cfg")"
+    [[ -n "$key" ]] || { echo "PREFLIGHT refused 000-no-key"; return 1; }
+    code="$(_swap_messages_code "$port" "$key" "$tmo" "$RUNDIR/swap-probe-$port.out")"
     case "$code" in
         200) echo "PREFLIGHT ok"; return 0 ;;
         429) echo "PREFLIGHT throttled"; return 1 ;;
@@ -1969,11 +2074,14 @@ swap_model() { # swap_model <port> <alias> [force]
     # NO fallback chain + num_retries 0 (LA_CFG_TARGET_ONLY=1), so a 200 can only come from
     # the target model. Readiness is progress-based (a cold start ~3 min is not an abort).
     local scratch scratch_cfg scratch_log scratch_pid scratch_pidf probe verdict
-    local fast=0 ready_window=60
+    local fast=0 ready_window=120
+    # E4 (b): the non-fast no-progress window for the scratch proxy is 120 s (was 60) —
+    # a cold target under load can outlast 60 s of silence; the swap then aborted a
+    # reachable model ("did not become ready"). The test knob stays 45 s.
     # 0.62.3: under the test knob the stub sleeps 15 s while logging — the no-progress window
     # was also 15 s, so one scheduling hiccup on a loaded box aborted a healthy slow start
     # (flaked twice in the 0.62.3 ship gate, passed serial). Give it cadence headroom: 45 s is
-    # still well under the real 60 s default and 4x faster than the 150 s stub sleep.
+    # still well under the real 120 s default and 4x faster than the 150 s stub sleep.
     [[ -n "${LA_SWAP_TEST_FAST:-}" ]] && { fast=1; ready_window=45; }
     # Dead-route rule (waypoint point 3): when the CURRENT route is dead (402/410/long 429),
     # a paid_only target is allowed, labelled as such.
@@ -1995,7 +2103,7 @@ swap_model() { # swap_model <port> <alias> [force]
     LA_CFG_TARGET_ONLY=1 write_proxy_config "$scratch_cfg" "$prov" "$model" "$thinking" "$effort" "$temperature" || return 2
     scratch_pid="$(_spawn_proxy_on "$scratch" "$scratch_cfg" "$scratch_log" "$prov")" || return 2
     _write_pidf "$scratch_pidf" "$scratch_pid"
-    if ! _wait_proxy_ready "$scratch" "$scratch_pid" "$ready_window" progress; then
+    if ! _wait_proxy_ready "$scratch" "$scratch_pid" "$ready_window" progress "$scratch_cfg"; then
         echo "remote-session: --swap-model: pre-flight proxy did not become ready -> ABORT, nothing changed." >&2
         kill "$scratch_pid" 2>/dev/null; rm -f "$scratch_pidf" "$scratch_cfg" "$scratch_log"
         return 1
@@ -2556,8 +2664,8 @@ if [[ "$MODE" == "launch" ]]; then
             --master "$MASTER_ALLOWLIST_FILE" \
             --profile "$PROFILE_ALLOWLIST_FILE" \
             --out "$BLIND_TRUST_SETTINGS_FILE" \
-            "${MCP_FLAG[@]}" \
-            "${EXTRA_BT_FLAGS[@]}" \
+            ${MCP_FLAG[@]+"${MCP_FLAG[@]}"} \
+            ${EXTRA_BT_FLAGS[@]+"${EXTRA_BT_FLAGS[@]}"} \
             --mechanism bypass || {
             echo "remote-session: failed to generate blind-trust settings" >&2; exit 1; }
     fi
@@ -2628,18 +2736,6 @@ elif [[ "$MODEL" == SELECT ]]; then
     MODEL="$(choose_model "$PROV")" || exit $?
 fi
 _valid_model "$MODEL" || exit 2
-
-# 2026-12-22 (retirement ADDENDUM): refuse a retired (410 EOL) id on the LAUNCH path too.
-# --swap-model has refused since 0.49.3 and --verify reports rc 3, but a plain launch (and
-# --dry-run) printed a full plan and only 410'd at runtime — silently served by the fallback
-# chain (measured 2026-12-22: --dry-run nvidia-mistral-large4 exited 0; the 13:4x mistaken
-# coordinator-successor launch on that alias spawned exactly so). Fail-open on an unreadable
-# list, same contract as _eol_reason.
-eol="$(_eol_reason "$MODEL")"
-[[ -z "$eol" ]] || {
-    echo "remote-session: '$ALIAS' ($MODEL) is $eol — a discontinued id only ever 410s; pick a live alias (--list)." >&2
-    exit 2
-}
 
 # 0.49.3: when --effort is omitted, default to the effort stored from this alias's LAST launch
 # (user 2026-10-31, revised 2026-11-22 C6: omitting --effort resolves through the ONE choke

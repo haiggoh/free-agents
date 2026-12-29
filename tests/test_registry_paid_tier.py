@@ -15,7 +15,10 @@ sys.path.insert(0, str(REPO / "bin"))
 import remote_provider_registry as reg  # noqa: E402
 
 CLI = REPO / "bin" / "remote_provider_registry.py"
-PAID = {"cerebras", "huggingface", "llm7", "mistral", "siliconflow", "vercel"}
+PAID = {"cerebras", "huggingface", "llm7", "mistral", "siliconflow", "vercel",
+        # meta: NOT a probe verdict — Meta Model API is pay-as-you-go by design (user-approved
+        # 2026-12-21, Plan A Task 5). No key exists on this machine, so it can never be probed.
+        "meta"}
 
 
 def run(*args, env=None):
@@ -26,6 +29,15 @@ def run(*args, env=None):
 class PaidTier(unittest.TestCase):
     def test_measured_paid_set_is_the_registry_paid_tier(self):
         self.assertEqual({p for p, v in reg.PROVIDERS.items() if v.tier == "paid"}, PAID)
+
+    def test_meta_provider_is_paid_tier(self):
+        """Plan A Task 5: Meta Model API is paid by DESIGN (pay-as-you-go, user-approved
+        2026-12-21) — not a 402 verdict. No key exists on this machine, so it is never probed."""
+        meta = reg.PROVIDERS.get("meta")
+        self.assertIsNotNone(meta, "provider meta missing from the registry")
+        self.assertEqual(meta.tier, reg.PAID)
+        self.assertEqual(meta.base_url, "https://api.meta.ai/v1")
+        self.assertEqual(meta.key_env, "META_MODEL_API_KEY")
 
     def test_free_verdicts_that_were_wrong_are_not_paid(self):
         self.assertNotEqual(reg.PROVIDERS["zai"].tier, "paid")

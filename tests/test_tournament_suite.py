@@ -549,6 +549,25 @@ def test_fa_pytest_python_explicit_override_invalid_aborts_loudly(monkeypatch, t
         ts._pytest_cmd()
 
 
+
+def test_the_pytest_probe_runs_once_per_interpreter_not_once_per_graded_task(monkeypatch):
+    """Waypoint tournament-suite-pytest-cmd: grade() called _pytest_cmd() per task, and each call ran
+    `pytest --version` (up to 60 s if a PATH pytest hangs). The verified command is now cached on
+    (PATH pytest, interpreter); a changed PATH is a new key, so it is probed afresh."""
+    monkeypatch.delenv("FA_PYTEST_PYTHON", raising=False)
+    probes = []
+    real_run = ts.subprocess.run
+
+    def counting_run(argv, *a, **kw):
+        if "--version" in argv:
+            probes.append(list(argv))
+        return real_run(argv, *a, **kw)
+    monkeypatch.setattr(ts.subprocess, "run", counting_run)
+    first = ts._pytest_cmd()
+    for _ in range(4):
+        assert ts._pytest_cmd() == first
+    assert len(probes) <= 2, f"probed {len(probes)} times for 5 calls with the same PATH"
+
 # --- the FROZEN v2 suite (frozen 2026-12-19 by the takeover session; pinned here by the source session's review) ---
 TASKS_V2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "tournament-suite", "tasks-v2.json")
 FROZEN_SHA_V2 = "29a045af907f5e599c6c12554209ad3a604afad56be8b319ded812a6bccc007b"   # 2026-12-20: b95a7b17 -> 19d43bdb (task fixes) -> 981f9147 (code tests) -> this (extract-04 vocabulary)

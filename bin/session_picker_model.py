@@ -40,6 +40,7 @@ except ImportError:
 
 import session_menu_state as sms
 import emoji_constants as ec
+import paid_lane_policy
 import cloud_session_env as cse
 
 
@@ -719,7 +720,9 @@ PROVIDER_INFOS = {
     "nvidia": NVIDIA_GROUP_NOTE,
     "gemini": ("Gemini's free tier is recommended for offload dispatch only: its free daily "
                "quota is too small to carry a full session — a session's first prompt alone "
-               "eats much of it. Every Gemini model's info box says the same."),
+               "eats much of it. Every Gemini model's info box says the same. You can also "
+               "sign in with your Google account on the Antigravity row below: use the API key, "
+               "the sign-in, or both, since each has its own separate quota."),
     "google": ("Google AI Studio free tier: recommended for offload dispatch only — the free "
                "daily quota is too small for full sessions."),
 }
@@ -1020,9 +1023,12 @@ def _load_key_providers():
     assert spec is not None and spec.loader is not None   # our own file always loads
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    global _KEY_MODULE
+    _KEY_MODULE = mod
     return mod.PROVIDERS
 
 
+_KEY_MODULE = None   # set by _load_key_providers; T3 needs Store, not just PROVIDERS
 KEY_PROVIDERS = _load_key_providers()
 
 
@@ -1039,8 +1045,8 @@ def _registry_provider_note(slug: str) -> str:
 
 
 def _key_provider_order():
-    """NVIDIA, Gemini, Groq first (the proven and most-used), then the rest alphabetically."""
-    first = ("nvidia", "gemini", "groq")
+    """NVIDIA, Gemini, agy, Groq first (the proven and most-used), then the rest alphabetically."""
+    first = ("nvidia", "gemini", "agy", "groq")   # agy: the sign-in lane sits beside Gemini (Task 4)
     return sorted(KEY_PROVIDERS, key=lambda p: (first.index(p.slug) if p.slug in first else len(first),
                                                 p.name.lower()))
 PROVIDER_SIGNUP_URLS = {p.slug: p.url for p in KEY_PROVIDERS}
@@ -1060,12 +1066,41 @@ def provider_has_key(slug: str) -> bool:
     return all((d / f).exists() for f in files)
 
 
+def provider_deletable_files(slug: str) -> list:
+    """T3 (harmonica plan): the files a Delete-key row may offer — primaries in a deletable
+    state plus MANAGED secondary keys (the wizard's ownership manifest). Protected files and
+    files the wizard did not create are never listed; [] means the provider gets no row."""
+    prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+    if prov is None or _KEY_MODULE is None:
+        return []
+    try:
+        with _KEY_MODULE.Store(api_keys_dir()) as store:
+            out = [n for n in prov.files if store.state(n) in ("saved", "empty (kept)")]
+            out += [s for s in store.secondary_names(slug)
+                    if store.state(s) in ("saved", "empty (kept)")]
+    except Exception:
+        return []          # fail closed: an unreadable store offers nothing to delete
+    return out
+
+
 def open_url(url: str) -> None:
-    """Open url in the browser without blocking. LA_URL_OPENER overrides the macOS `open`
-    command (tests point it at a recorder so no real browser window appears)."""
+    """Open url in the browser without blocking. LA_URL_OPENER overrides the platform opener
+    (tests point it at a recorder so no real browser window appears); the platform choice
+    (macOS open, WSL wslview/explorer.exe, Linux xdg-open) is setup-api-keys.url_opener."""
     import os
-    opener = os.environ.get("LA_URL_OPENER") or "open"
-    subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    opener = _KEY_MODULE.url_opener() if _KEY_MODULE is not None else None
+    if opener is None:
+        override = os.environ.get("LA_URL_OPENER")
+        if override:
+            opener = [override]
+        elif sys.platform == "darwin":
+            opener = ["open"]
+        else:
+            return   # Linux /usr/bin/open is openvt, not a browser opener
+    try:
+        subprocess.Popen(opener + [url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass   # no opener on this host; the URL is shown beside the row
 
 
 def effort_choices(lane: str) -> tuple:
@@ -3860,13 +3895,48 @@ class APIKeysScreen(Screen):
 
     def _get_provider_status(self, slug: str, key_files: tuple) -> str:
         """Get status of a provider by checking actual key files in ~/.api_keys"""
+        prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+        if prov is not None and getattr(prov, "auth", "key") == "login":
+            return self._login_status()
         status = f"{ec.EMOJI_OK_STR} Saved" if provider_has_key(slug) else f"{ec.EMOJI_MISSING_STR} Missing"
+        # T5: a provider whose only credentials are legacy (pre-PAT) files is in a keyless-boot
+        # state — mark it with "!" and it offers no Delete row (provider_deletable_files
+        # excludes legacy files, so nothing is offered for deletion).
+        if not provider_has_key(slug):
+            prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+            if prov is not None and any(
+                    (api_keys_dir() / f).exists() for f in prov.legacy_files):
+                status += " !"
         warning = self.ACCOUNT_WARNINGS.get(slug)
         if warning:
             status = f"{status}  {warning}"
         # 0.56.5 (user): the keys list must NOT change when a provider is hidden from the
         # model list — the Hide/Show item inside the provider's group states the toggle.
         return status
+
+    def _login_status(self) -> str:
+        """Status label for an auth="login" provider (Plan A Task 4) — from the CLI's own
+        subcommand, never from key files. agy_client.usage_cached caches on disk (600 s),
+        so one screen build costs at most one live probe no matter how often it renders."""
+        import os
+        import agy_client
+        # every glyph from config/emoji.sh (the picker's single emoji source); ⚠️ is a narrow
+        # base + VS16 that draws 2 columns, so it takes two spaces (test_narrow_vs16_*)
+        if agy_client.agy_bin(dict(os.environ)) is None:
+            return f"{ec.EMOJI_INSTALL_STR} Not installed"
+        try:
+            st = agy_client.usage_cached(dict(os.environ))
+        except Exception:
+            return f"{ec.EMOJI_UNCHECKED_STR} Could not check"
+        if st.state == "ready" and st.remaining_pct is not None:
+            return f"{ec.EMOJI_OK_STR} Ready ({st.remaining_pct}% of the weekly quota left)"
+        if st.state == "not_signed_in":
+            return f"{ec.EMOJI_KEY_STR} Not signed in"
+        if st.state == "not_eligible":
+            return f"{ec.EMOJI_WARNING_STR}  Not eligible: verify your Google account in the browser"
+        if st.state == "not_installed":
+            return f"{ec.EMOJI_INSTALL_STR} Not installed"
+        return f"{ec.EMOJI_UNCHECKED_STR} Could not check"
 
     def _hide_item(self, slug: str) -> tuple:
         """(item_id, label) for the hide/show toggle — the id flips with the state so
@@ -3906,6 +3976,15 @@ class APIKeysScreen(Screen):
         if any(getattr(p, "paid", False) for p in KEY_PROVIDERS):
             # user 2026-12-04: a top-level ON/OFF row beside Back, outside the harmonica —
             # no longer a harmonica group with a "Show paid providers" sub-entry.
+            # Plan A Task 7: the paid-FALLBACK opt-in, a separate key from the display switch below
+            # (Review Focus 4). It sits directly ABOVE that
+            # switch so the 0.70.0 rule holds (user 2026-12-04: the display toggle sits right above
+            # Back) while both paid rows stay together. A plain Action, not setting(): setting() drops its setter's return
+            # value, and turning ON must open the consent panel instead of saving.
+            pf = paid_lane_policy.paid_fallback_enabled()
+            acts.append(Action("f", f"{ec.EMOJI_PAID_STR} Allow paid models as fallback when free "
+                                    f"lanes are blocked: {'ON' if pf else 'OFF'}", self._toggle_paid_fallback,
+                               section="nav"))
             on = getattr(self, "_show_paid_providers", False)
             acts.append(setting("p", f"{ec.EMOJI_PAID_STR} Paid providers (need credits): {'ON' if on else 'OFF'}",
                                 (False, True), lambda: getattr(self, "_show_paid_providers", False),
@@ -3920,6 +3999,14 @@ class APIKeysScreen(Screen):
     def _set_show_paid(self, value: bool) -> None:
         self._show_paid_providers = bool(value)
         self._rebuild_groups()
+
+    def _toggle_paid_fallback(self):
+        """Turning OFF saves at once; turning ON asks first (prompt:paid-fallback) and saves only
+        on Yes, so nothing is stored before the answer."""
+        if paid_lane_policy.paid_fallback_enabled():
+            paid_lane_policy.set_enabled(False)
+            return None
+        return Nav("prompt:paid-fallback", self.owner)
 
     def _rebuild_groups(self):
         """Rebuild accordion groups based on _show_all_providers flag."""
@@ -3941,12 +4028,27 @@ class APIKeysScreen(Screen):
                 groups.append(Group("__sep__", "", []))
             # Each provider group has three items: Open page, Add key, Hide/Show
             # (0.50.0 api-keys-provider-hide-toggle).
+            prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+            if prov is not None and getattr(prov, "auth", "key") == "login":
+                # Plan A Task 4: a sign-in provider signs in instead of saving keys. The
+                # Install item appears only while the binary is missing and runs nothing —
+                # its info box shows the brew command (the steps text carries it too).
+                import os
+                import agy_client
+                items = [Item(f"login:{slug}", f"Sign in with Google ({prov.login_cmd[0]} login)")]
+                if agy_client.agy_bin(dict(os.environ)) is None:
+                    items.append(Item(f"install:{slug}",
+                                      "Install Antigravity CLI (brew install --cask antigravity-cli)"))
+                groups.append(Group(slug, label, items))
+                continue
             groups.append(Group(
                 slug,
                 label,
                 [
                     Item(f"open:{slug}", f"Open {name} signup page"),
                     Item(f"add:{slug}", f"Add {name} key"),
+                    *([Item(f"delete:{slug}", f"{ec.gap(ec.EMOJI_REMOVE_STR)}Delete saved key")]
+                      if provider_deletable_files(slug) else []),
                     Item(*self._hide_item(slug)),
                 ]
             ))
@@ -3982,6 +4084,15 @@ class APIKeysScreen(Screen):
         elif sel.startswith("add:"):
             # Inline key entry in the picker (the app opens a hidden Input), not the old wizard
             return Nav(f"tool:keys:wizard:{sel[4:]}", self.owner)
+        elif sel.startswith("delete:"):
+            # T3: the app opens the double-confirmed delete question for this provider
+            return Nav(f"tool:keys:delete:{sel[7:]}", self.owner)
+        elif sel.startswith("login:"):
+            # Plan A Task 4: hand the terminal to the sign-in command via the app (D1: the
+            # app's run_child is the one suspend path; tests stub it, never the real login)
+            return Nav(f"tool:keys:login:{sel[6:]}", self.owner)
+        elif sel.startswith("install:"):
+            return None   # info-box only: the steps carry the brew command; runs nothing
         elif sel.startswith("more:"):
             # Toggle more providers visibility
             self._show_all_providers = not getattr(self, '_show_all_providers', False)

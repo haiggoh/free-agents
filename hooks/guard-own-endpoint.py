@@ -336,7 +336,7 @@ SELF_TESTS = [
     ("http://localhost:4141", "remote-session.sh --stop 4141", False),
     ("http://localhost:8000", "pkill -f 'rapid-mlx.*8000'", False),
     ("http://localhost:8000", "pkill -f 'rapid-mlx.*8001'", True),  # a different port
-    ("https://llmgw.joyia.p7s1.io", 'pkill -f "litellm.*4141"', True),  # cloud: nothing to kill
+    ("https://gateway.example.com", 'pkill -f "litellm.*4141"', True),  # cloud: nothing to kill
     ("", 'pkill -f "litellm.*4141"', True),  # unknown endpoint: fail open
     ("http://localhost:4141", "lsof -nP -iTCP:4141 -sTCP:LISTEN", True),  # inspection only
     ("http://localhost:4141", "grep -n 4141 notes.txt", True),

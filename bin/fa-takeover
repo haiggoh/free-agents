@@ -126,6 +126,9 @@ def source_sid_of(manifest: dict) -> str:
 # 0.75.0: a successor launched this recently has no registry file yet but IS the driver
 # (claude writes ~/.claude/sessions/<pid>.json only once it starts).
 STARTUP_GRACE_S = 300
+# A claim whose package wrote no launch.json this long after claiming is a dead launch (in-flight
+# launches write it within seconds); only then does the claim's mtime stand in for the launch time.
+CLAIM_STALE_S = 900
 
 
 def _lineage_of(root: Path, manifest: dict) -> str:
@@ -508,12 +511,17 @@ def _ts(s):
         return None
 
 
-def _resumed_since(prev_pkg: Path, transcript_path) -> bool:
+def _resumed_since(prev_pkg: Path, transcript_path, claimed_at=None) -> bool:
     """A NEW wall episode = the source session produced a real model reply after the previous
     successor launched (it was resumed). Retrying into the wall adds only API-error records.
-    Unknown launch time or unreadable transcript -> False (keep refusing)."""
+    No launch time in the previous package (claimed but never launched, e.g. SUPERSEDED) -> the
+    claim's own time `claimed_at` is the episode start (2026-12-24: such a claim refused every
+    later wall of 748a88f9). No time at all, or an unreadable transcript -> False (keep refusing)."""
     try:
         since = _ts(json.loads((prev_pkg / "launch.json").read_text(encoding="utf-8"))["launched_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        since = claimed_at
+    try:
         records, _malformed = fa_transcript.load_records(transcript_path)
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -528,6 +536,19 @@ def _resumed_since(prev_pkg: Path, transcript_path) -> bool:
         if t is not None and t > since:
             return True
     return False
+
+
+def _claim_time(claim: Path):
+    """The claim's mtime as an aware UTC datetime — only for a STALE claim (older than
+    CLAIM_STALE_S): a fresh claim without launch.json may be a launch still in flight, which
+    must keep refusing (test_concurrent_new_episode_launches_once)."""
+    try:
+        mtime = claim.stat().st_mtime
+    except OSError:
+        return None
+    if time.time() - mtime < CLAIM_STALE_S:
+        return None
+    return datetime.fromtimestamp(mtime, timezone.utc)
 
 
 def _source_recovered_after_wall(transcript_path) -> bool:
@@ -590,6 +611,21 @@ def cmd_auto(args) -> int:
     # 0.75.0: one driver per lineage — refuse while a live successor other than the walled
     # session drives (--released skips ONLY the hold, never this gate)
     lineage, events, decision, drv = _gate(root, manifest)
+    stranded = None   # (driver, delta_md, room) when a too-big delta falls through to a launch
+
+    def _strand_guard():
+        # 0.105.x: the fall-through launch was REFUSED (claim held / held / lock busy): the
+        # live driver stays the driver, so it gets the delta — truncated to its room — instead
+        # of nothing (12-26: two re-walls delivered nothing and launched nobody)
+        if stranded:
+            s_drv, s_md, s_room = stranded
+            md = fa_lineage.truncate_delta(s_md, s_room)
+            if not md:
+                return
+            did = fa_lineage.deliver(root, lineage, s_drv, "delta", md)
+            print(f"fa-takeover: delta {did[:8]} delivered truncated to live driver "
+                  f"{s_drv[:8]} (launch refused)")
+
     if decision == "deliver":
         # 0.75.0 Task 6: a live driver gets the source's DELTA on a plain auto (never a second
         # launch). --released skips ONLY the hold, NEVER this gate; --force-launch overrides.
@@ -604,10 +640,11 @@ def cmd_auto(args) -> int:
                 print(f"fa-takeover: delta {delta_id[:8]} ({delta_tokens} tok) delivered to live "
                       f"driver {drv[:8]} — no launch")
                 return EXIT_OK
-            fa_lineage.append(root, lineage, {"kind": "superseded", "sid": drv, "by": "pending"})
-            fa_lineage.ack_pending_deltas(root, lineage, drv)
+            # 0.105.x: `superseded` is journalled only once the claim is WON (below); a refused
+            # launch must not leave the driver marked superseded with nothing delivered
+            stranded = (drv, delta_md, int(max(window - ctx, 0) * 0.85))
             print(f"fa-takeover: live driver {drv[:8]}; delta {delta_tokens} tok does not fit "
-                  f"(window {window} - ctx {ctx}) — superseded, launching a fresh successor")
+                  f"(window {window} - ctx {ctx}) — launching a fresh successor")
             # fall through: the launch event below moves the driver
         else:
             print(f"fa-takeover: --force-launch: launching anyway; the journal's launch event "
@@ -621,6 +658,7 @@ def cmd_auto(args) -> int:
                              wall=ks.get("wall") or "unknown")
         if notice:
             print(f"fa-takeover: {notice}")
+            _strand_guard()
             return EXIT_HELD
     source_sid = (manifest.get("source") or {}).get("session_id") or "unknown"
     launched = root / ".launched"
@@ -646,6 +684,7 @@ def cmd_auto(args) -> int:
                     os.close(lock_fd)
                     print(f"fa-takeover: another `auto` for session {str(source_sid)[:8]} is in "
                           f"progress — not launching a second successor", file=sys.stderr)
+                    _strand_guard()
                     return EXIT_REFUSED
                 time.sleep(0.05)
     except OSError as e:
@@ -663,7 +702,8 @@ def cmd_auto(args) -> int:
             except FileExistsError:
                 prev = _claim_holder(claim)
                 if attempt == 1 and prev and prev != args.takeover_id and \
-                        _resumed_since(root / prev, manifest["source"].get("transcript_path")):
+                        _resumed_since(root / prev, manifest["source"].get("transcript_path"),
+                                       claimed_at=_claim_time(claim)):
                     if _claim_holder(claim) != prev:
                         continue  # M2 F2: the claim changed under us — re-evaluate, never steal
                     try:  # retire the old episode's claim (under the lock: no racer in between)
@@ -673,6 +713,7 @@ def cmd_auto(args) -> int:
                         pass
                 print(f"fa-takeover: already launched for session {str(source_sid)[:8]} "
                       f"— one successor per budget-wall episode", file=sys.stderr)
+                _strand_guard()
                 return EXIT_REFUSED
     finally:
         if lock_fd is not None:
@@ -757,7 +798,12 @@ def cmd_auto(args) -> int:
         except OSError:
             pass
         print(f"fa-takeover: window open failed: {e}", file=sys.stderr)
+        _strand_guard()
         return EXIT_REFUSED
+    if stranded:   # 0.105.x: journalled WITH the launch, never on a path that launches nobody
+        fa_lineage.append(root, lineage, {"kind": "superseded", "sid": stranded[0],
+                                          "by": "pending"})
+        fa_lineage.ack_pending_deltas(root, lineage, stranded[0])
     launch = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
               "route": route, "requested_route": route, "effort": effort, "window": "terminal",
               "verify": "pending", "successor_session_id": None, "actual_model": "unverified"}
@@ -931,6 +977,31 @@ def _successor_transcript(handoff_path: str, source_path: str):
     return best
 
 
+def _journal_launch_outcome(root: Path, manifest: dict, tk: str, started: bool) -> None:
+    """Tell the lineage journal what verify proved about package tk's launch (ghost successors,
+    2026-12-17): NOT_STARTED appends launch_failed, so fa_lineage.driver() stops naming a session
+    that never existed; a late start re-appends the launch, so it drives again. Idempotent (the
+    newest launch/launch_failed for tk already says so -> nothing written); a package with no
+    journalled launch (manual route) is left alone. A late start never re-asserts over a NEWER
+    launch (review F2: after the retraction auto may have launched another successor, which then
+    legitimately drives). Never raises: verify's verdict comes first."""
+    try:
+        lineage = _lineage_of(root, manifest)
+        events = fa_lineage.read(root, lineage)
+        mine = [i for i, e in enumerate(events)
+                if e.get("tk") == tk and e.get("kind") in ("launch", "launch_failed")
+                and e.get("successor")]
+        if not mine or (events[mine[-1]]["kind"] == "launch") == started:
+            return
+        if started and any(e.get("kind") == "launch" for e in events[mine[-1] + 1:]):
+            return
+        ev = dict(events[mine[-1]], kind="launch" if started else "launch_failed")
+        ev.pop("ts", None)
+        fa_lineage.append(root, lineage, ev)
+    except Exception as e:
+        print(f"fa-takeover: could not journal the launch outcome: {e}", file=sys.stderr)
+
+
 def cmd_verify(args) -> int:
     root = _root()
     pkg_dir = root / args.takeover_id
@@ -977,6 +1048,7 @@ def cmd_verify(args) -> int:
                 if lj2.get("outcome") == "NOT_STARTED":
                     lj2["outcome"] = "DELIVERED+READ"
                     fa_capture._write_file_durable(lp, json.dumps(lj2, indent=2, sort_keys=True) + "\n")
+                    _journal_launch_outcome(root, manifest, args.takeover_id, started=True)
         except Exception:
             pass
     if not succ:
@@ -992,6 +1064,7 @@ def cmd_verify(args) -> int:
                 if lj.get("verify") in (None, "pending", "timeout"):
                     lj["outcome"] = "NOT_STARTED"
                     fa_capture._write_file_durable(lp, json.dumps(lj, indent=2, sort_keys=True) + "\n")
+                    _journal_launch_outcome(root, manifest, args.takeover_id, started=False)
             except Exception:
                 pass
         claim = root / ".launched" / ((manifest.get("source") or {}).get("session_id") or "unknown")

@@ -2981,6 +2981,7 @@ class Picker(PointerShapeMixin, App):
         if prompt.display:
             if event.key == "escape":
                 self._close_prompt()
+                self._pending_secondary = None   # the pasted key dies with a cancelled flow
                 event.stop()
             return
         key = event.key
@@ -3224,6 +3225,32 @@ class Picker(PointerShapeMixin, App):
             # Find provider name for the prompt
             self._open_prompt("prompt:keys:key")
             return
+        if target.startswith("tool:keys:delete:"):
+            # T3 (harmonica plan): double-confirmed delete of a provider's saved keys
+            self._open_delete_panel(target.split(":", 3)[3])
+            return
+        if target.startswith("tool:keys:login:"):
+            # Plan A Task 4: hand the real terminal to the sign-in command (agy opens the
+            # browser itself), then rebuild the screen so the status label re-reads.
+            slug = target.split(":", 3)[3]
+            # M2 review: run the agy the status row checked (AGY_BIN, else PATH), then drop the
+            # cached usage answer — the pre-login render cached it, and a rebuild alone re-read it.
+            import agy_client
+            try:
+                argv = agy_client.login_argv(dict(os.environ))
+            except ValueError as exc:
+                self.state_warnings.append(f"cannot sign in: {exc}")
+                self.render_model()
+                return
+            self.run_child(argv)
+            agy_client.forget_cached(dict(os.environ))
+            if isinstance(self.screen_model, m.APIKeysScreen):
+                fresh = m.APIKeysScreen(self.settings, self.screen_model.owner)
+                fresh.back_label = self.screen_model.back_label
+                fresh.accordion.open_group = slug
+                self.screen_model = fresh
+            self.render_model()
+            return
         if target.startswith("tool:keys:"):
             # API keys with specific provider (tool:keys:add:<slug>)
             slug = target.split(":", 3)[3] if target.count(":") >= 3 else target.split(":", 2)[2]
@@ -3235,14 +3262,15 @@ class Picker(PointerShapeMixin, App):
     PROMPTS = {"prompt:session": "Set session name (letters, digits, - _; empty = ephemeral):",
                "prompt:oneshot": "One-shot prompt:",
                "prompt:keys:add": "Provider slug to add key for (gemini, groq, nvidia, etc.):",
-               "prompt:keys:key": "API key/token for {provider} (hidden; paste advances automatically, or type it and press Enter; empty Enter skips):"}
+               "prompt:keys:key": "API key/token for {provider} (hidden; paste advances automatically, or type it and press Enter; empty Enter skips):",
+               "prompt:keys:secondary": "Additional key label for {provider} — saved as <provider>-<label>, the primary key stays active (empty Enter cancels):"}
 
     # Yes/no questions are ConfirmPanels, never typed (user 2026-10-16: ONE confirmation idiom).
     # The FIRST choice is what Enter answers: the action for harmless ones, the safe answer for
     # anything that deletes. Escape is always the safe answer.
     CONFIRMS = ("prompt:download-review", "prompt:rl-reset", "prompt:rt-remove",
                 "prompt:rt-remove-sure", "prompt:rt-launchd-install",
-                "prompt:rt-launchd-uninstall", "prompt:register")
+                "prompt:rt-launchd-uninstall", "prompt:register", "prompt:paid-fallback")
 
     def _confirm(self, kind):
         sm = self.screen_model
@@ -3265,6 +3293,13 @@ class Picker(PointerShapeMixin, App):
             v = sm.accordion.selected_id
             q, d = (f"Are you sure? {v} is deleted permanently.", "This cannot be undone from the picker.")
             choices = [("no", "Cancel (Esc)"), ("yes", f"Yes, delete {v}")]
+        elif kind == "prompt:paid-fallback":
+            # Plan A Task 7: the consent copy has ONE source (paid_lane_policy.consent_text): its
+            # first line is the question, its last line the answer row, the middle the detail.
+            import paid_lane_policy
+            lines = paid_lane_policy.consent_text().split("\n")
+            q, d = lines[0], "\n".join(lines[1:-1]).strip("\n")
+            choices = [("no", "No"), ("yes", "Yes, allow paid fallback")]   # Enter = No: it spends
         elif kind in ("prompt:rt-launchd-install", "prompt:rt-launchd-uninstall"):
             verb = "Install" if kind.endswith("-install") else "Remove"
             q, d = (f"{verb} the weekly LaunchAgent update check?",
@@ -3310,6 +3345,14 @@ class Picker(PointerShapeMixin, App):
                 self._confirm("prompt:rt-remove-sure")
             else:
                 self.run_tool(f"tool:rt-op:remove:{v}")
+        elif kind == "prompt:paid-fallback":
+            import paid_lane_policy
+            err = paid_lane_policy.set_enabled(True) if yes else None
+            if not yes:
+                self.state_warnings.append("paid fallback stays OFF — nothing was saved")
+            elif err:
+                self.state_warnings.append(f"paid fallback NOT saved: {err}")
+            self.render_model()
         elif kind in ("prompt:rt-launchd-install", "prompt:rt-launchd-uninstall"):
             if yes:
                 self.run_child(TOOLS["tool:" + kind.split(":", 1)[1]](self.settings.runtime_backend), pause=True)
@@ -3343,17 +3386,17 @@ class Picker(PointerShapeMixin, App):
         self.pending_prompt = kind
         prompt = self.query_one("#prompt", Input)
         label = self.PROMPTS[kind]
-        if kind == "prompt:keys:key":
+        if kind in ("prompt:keys:key", "prompt:keys:secondary"):
             # Replace {provider} placeholder with actual provider name
             slug = getattr(self, '_pending_provider', 'unknown')
             label = label.format(provider=next((name for s_, name, *_ in m.APIKeysScreen.PROVIDERS if s_ == slug), slug))
             # The provider's setup steps sit right above the key field: account requirements such as
             # Vercel's credit card are only useful BEFORE the key is saved.
             steps = next((p.steps for p in m.KEY_PROVIDERS if p.slug == slug), "")
-            if steps:
+            if steps and kind == "prompt:keys:key":
                 label = steps + "\n  " + label
-            prompt.password = True  # Hidden input for API key
-            prompt.submit_on_paste = True
+            prompt.password = kind == "prompt:keys:key"  # hidden: the key, never the label
+            prompt.submit_on_paste = kind == "prompt:keys:key"
         prompt.placeholder = ""   # the label is shown once, in #status below the input
         prompt.value = ""
         prompt.display = True
@@ -3446,6 +3489,16 @@ class Picker(PointerShapeMixin, App):
             else:
                 self.state_warnings.append("skipped — no key saved")
                 self.render_model()
+        elif kind == "prompt:keys:secondary":
+            pending = getattr(self, '_pending_secondary', None)
+            self._pending_secondary = None
+            if not pending:
+                self.render_model()
+            elif not value:
+                self.state_warnings.append("skipped — an additional key needs a label")
+                self.render_model()
+            else:
+                self._save_secondary_key(pending[0], value, pending[1])
 
     # --- launches ------------------------------------------------------------------------------
     def launch(self, req):
@@ -3570,7 +3623,7 @@ class Picker(PointerShapeMixin, App):
             self.cache.pop("catalog", None)
         self.render_model(keep=(f"{'g' if keep[0] == 'group' else 'i'}:{keep[1]}" if keep else None))
 
-    def _save_api_key(self, provider: str, key: str) -> None:
+    def _save_api_key(self, provider: str, key: str, mode: str = "auto") -> None:
         """Save API key for a provider using the Store class."""
         import sys
         REPO = Path(__file__).resolve().parent.parent
@@ -3603,7 +3656,29 @@ class Picker(PointerShapeMixin, App):
 
                 missing = [n for n in provider_obj.files if store.state(n) == "missing"]
                 if not missing:
-                    self.state_warnings.append(f"{provider_obj.name}: key already saved")
+                    if mode != "auto":
+                        self.state_warnings.append(f"{provider_obj.name}: key already saved")
+                        return
+                    # T2 (harmonica plan): every file is saved — offer overwrite /
+                    # additional / cancel instead of the bare refusal. The old warning
+                    # text stays as the question's prefix so log-greps keep meaning.
+                    states = [(n, store.state(n)) for n in provider_obj.files]
+                    protected = [n for n, s in states if s == "protected"]
+                    detail = "\n".join(f"{n}: {s}" for n, s in states)
+                    if protected:
+                        choices = [("cancel", "Cancel")]
+                        detail += ("\n\nA protected file (wrong mode/owner, symlink) cannot "
+                                   "be overwritten or replaced from here.")
+                        # the question must not offer what the choices do not
+                        q = f"{provider_obj.name}: key already saved"
+                    else:
+                        choices = [("overwrite", "Overwrite (double-confirm; not reversible)"),
+                                   ("additional", "Add as additional key (old key stays primary)"),
+                                   ("cancel", "Cancel")]
+                        q = f"{provider_obj.name}: key already saved — overwrite, add as additional, or cancel?"
+                    self.push_screen(ConfirmPanel(q, detail, choices),
+                                     lambda ans, s=provider_obj.slug, n=provider_obj.name,
+                                     k=key, p=protected: self._on_add_key_choice(s, n, k, ans, p))
                     return
 
                 # One value per entry: a multi-file provider (Cloudflare: token + account id)
@@ -3623,6 +3698,190 @@ class Picker(PointerShapeMixin, App):
             self.state_warnings.append(f"Store error: {exc}")
         except Exception as exc:
             self.state_warnings.append(f"Error saving key: {exc}")
+
+    # --- harmonica T2: overwrite / additional-key flow (plan 2026-12-21-api-keys-harmonica-ux) ---
+
+    @staticmethod
+    def _keys_module():
+        """The credential store module, loaded fresh (same loader _save_api_key uses)."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("setup_api_keys", REPO / "install/setup-api-keys.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _on_add_key_choice(self, slug, name, key, ans, protected):
+        """Continuation of the overwrite/additional/cancel dialog (Escape = safe: nothing)."""
+        self.query_one("#rows", OptionList).focus()
+        if not ans or ans[0] == "cancel":
+            self.state_warnings.append(f"{name}: kept the saved key")
+            self.render_model()
+            return
+        if ans[0] == "overwrite":
+            if protected:
+                self.state_warnings.append(f"{name}: protected file — nothing changed")
+                self.render_model()
+                return
+            try:
+                target = next(p for p in self._keys_module().PROVIDERS if p.slug == slug).files[0]
+            except (ImportError, OSError, AttributeError, StopIteration):
+                self.state_warnings.append("Could not load install/setup-api-keys.py")
+                self.render_model()
+                return
+            second = ConfirmPanel(
+                f"{name}: overwrite {target}?",
+                f"This is NOT reversible: the current {target} content is replaced by the "
+                "newly pasted key. The wizard path (save_new) never replaces.",
+                [("cancel", "Cancel (Esc)"), ("confirm", "Overwrite now")])  # Enter = safe
+            self.push_screen(second,
+                             lambda a2, s=slug, t=target, k=key, n=name:
+                             self._on_overwrite_confirm(s, t, k, n, a2))
+            return
+        # additional: the label comes through the existing prompt modal (not a secret)
+        self._pending_secondary = (slug, key)
+        self._open_prompt("prompt:keys:secondary")
+
+    def _on_overwrite_confirm(self, slug, target, key, name, ans):
+        """Second confirm: only an explicit 'Overwrite now' touches the file."""
+        self.query_one("#rows", OptionList).focus()
+        if not ans or ans[0] != "confirm":
+            self.state_warnings.append(f"{name}: kept the saved key")
+            self.render_model()
+            return
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        try:
+            with self._keys_module().Store(api_keys_dir) as store:
+                store.save_replace(target, key)
+            self.state_warnings.append(f"Replaced {target} for {name} (double-confirmed)")
+        except Exception as exc:
+            self.state_warnings.append(f"Could not replace {target}: {exc}")
+        self.render_model()
+
+    def _save_secondary_key(self, slug, label, key):
+        """Save an ADDITIONAL key as <provider>-<label>; the primary key stays active."""
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        try:
+            with self._keys_module().Store(api_keys_dir) as store:
+                store.save_secondary(slug, label, key)
+            self.state_warnings.append(f"Saved additional key {slug}-{label} (primary kept)")
+        except Exception as exc:
+            self.state_warnings.append(f"Could not save additional key: {exc}")
+        sm = self.screen_model
+        if isinstance(sm, m.APIKeysScreen):   # refresh the Saved/Missing labels
+            fresh = m.APIKeysScreen(self.settings, sm.owner)
+            fresh.back_label, fresh.accordion.open_group = sm.back_label, slug
+            self.screen_model = fresh
+        self.render_model()
+
+    # --- harmonica T3: delete-key flow (plan 2026-12-21-api-keys-harmonica-ux) ---
+
+    def _open_delete_panel(self, slug):
+        """The Delete-key question. Deletable files only (protected files are never
+        offered); managed secondary keys appear as unticked checkboxes."""
+        try:
+            mod = self._keys_module()
+        except (ImportError, OSError, AttributeError):
+            self.state_warnings.append("Could not load install/setup-api-keys.py")
+            self.render_model()
+            return
+        prov = next((p for p in mod.PROVIDERS if p.slug == slug), None)
+        if prov is None:
+            self.state_warnings.append(f"Unknown provider: {slug}")
+            self.render_model()
+            return
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        try:
+            with mod.Store(api_keys_dir) as store:
+                primaries = [n for n in prov.files if store.state(n) in ("saved", "empty (kept)")]
+                secondaries = [s for s in store.secondary_names(slug)
+                               if store.state(s) in ("saved", "empty (kept)")]
+                protected = [n for n in prov.files if store.state(n) == "protected"]
+        except Exception as exc:
+            self.state_warnings.append(f"Could not inspect {slug} keys: {exc}")
+            self.render_model()
+            return
+        if not primaries and not secondaries:
+            self.state_warnings.append(f"{prov.name}: nothing deletable")
+            self.render_model()
+            return
+        detail = "\n".join([f"{n} (primary)" for n in primaries]
+                           + [f"{s} (additional)" for s in secondaries])
+        if protected:
+            detail += ("\n\nProtected files are never deleted from here: "
+                       + ", ".join(protected))
+        # Checkboxes only where there is a real choice: one primary confirms as-is;
+        # anything with a secondary (or secondary-only) lists every file to tick.
+        items = primaries + secondaries if (len(primaries) + len(secondaries)) > 1 or not primaries else []
+        panel = ConfirmPanel(
+            f"Delete the saved key for {prov.name}? This is not reversible.",
+            detail, [("delete", "Delete"), ("cancel", "Cancel")],
+            items=items, ticked=primaries)
+        self.push_screen(panel, lambda ans, s=slug, n=prov.name, single=not items:
+                         self._on_delete_choice(s, n, ans, single))
+        return
+
+    def _on_delete_choice(self, slug, name, ans, single=False):
+        """First confirm: Delete pushes the SECOND confirm (same idiom as T2); Escape/cancel
+        changes nothing."""
+        self.query_one("#rows", OptionList).focus()
+        if not ans or ans[0] != "delete":
+            self.state_warnings.append(f"{name}: kept the saved key")
+            self.render_model()
+            return
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        try:
+            with self._keys_module().Store(api_keys_dir) as store:
+                prov = next(p for p in self._keys_module().PROVIDERS if p.slug == slug)
+                # Only a no-checkbox panel (one primary) means "the primary"; with checkboxes,
+                # an empty tick list means nothing.
+                selected = [n for n in (prov.files if single else (ans[1] or []))
+                            if store.state(n) in ("saved", "empty (kept)")]
+        except Exception as exc:
+            self.state_warnings.append(f"Could not inspect {slug} keys: {exc}")
+            self.render_model()
+            return
+        if not selected:
+            self.state_warnings.append(f"{name}: nothing ticked — nothing deleted")
+            self.render_model()
+            return
+        panel = ConfirmPanel(
+            f"Delete {', '.join(selected)}? This is NOT reversible.",
+            "The file is removed from the credential directory. The wizard can create a "
+            "new key later, but the deleted value is gone.",
+            [("cancel", "Cancel (Esc)"), ("confirm", "Delete now")])  # Enter = safe
+        self.push_screen(panel, lambda a2, s=slug, n=name, sel=selected:
+                         self._on_delete_confirm(s, n, sel, a2))
+
+    def _on_delete_confirm(self, slug, name, selected, ans):
+        """Second confirm: only an explicit 'Delete now' removes files."""
+        self.query_one("#rows", OptionList).focus()
+        if not ans or ans[0] != "confirm":
+            self.state_warnings.append(f"{name}: kept the saved key")
+            self.render_model()
+            return
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        deleted, failed = [], []
+        try:
+            with self._keys_module().Store(api_keys_dir) as store:
+                for n in selected:
+                    try:
+                        store.delete(n)
+                        deleted.append(n)
+                    except Exception as exc:
+                        failed.append(f"{n} ({exc})")
+        except Exception as exc:
+            failed.append(f"store: {exc}")
+        if deleted:
+            self.state_warnings.append(f"Deleted {', '.join(deleted)} for {name} (double-confirmed)"
+                                       + (f"; failed: {', '.join(failed)}" if failed else ""))
+        elif failed:
+            self.state_warnings.append(f"Could not delete: {', '.join(failed)}")
+        sm = self.screen_model
+        if isinstance(sm, m.APIKeysScreen):   # refresh the Saved/Missing labels + rows
+            fresh = m.APIKeysScreen(self.settings, sm.owner)
+            fresh.back_label, fresh.accordion.open_group = sm.back_label, slug
+            self.screen_model = fresh
+        self.render_model()
 
     def copy_to_clipboard(self, text: str) -> bool:
         # Textual copies via OSC 52, which macOS Terminal.app ignores (Textual's own docs say

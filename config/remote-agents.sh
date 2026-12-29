@@ -71,7 +71,8 @@ LA_REMOTE_AGENTS=(
   # the Lowkey api chooser with OptionList DuplicateID).
   # 2026-10-31: z-ai/glm-5.3 (GLM full) retired by NVIDIA — 410 Gone, EOL 2026-10-28T08:00:00Z
   # (live catalog 2026-10-31 no longer lists it). Its rows moved to the hidden section below;
-  # Mistral Large 4 (Le Chonk) leads the visible order.
+  # 2026-12-15: Mistral Large 4 retired too (410 EOL, hidden via broken-nvidia-models.json);
+  # GLM 5.3 Flash leads the visible order.
   # Re-probe with: bin/remote-probe-log.py probe --all-nvidia ; report
   # Hand-curated nvidia order (user 2026-10-20; top pick updated 2026-10-29: Mistral Large 4
   # leads after GLM 5.3's retirement from the NVIDIA API).
@@ -93,7 +94,7 @@ LA_REMOTE_AGENTS=(
   "nvidia-kimi-k3-1-pro|nvidia|moonshotai/kimi-k3.1-pro|Moonshot Kimi K3.1 Pro|unknown|Listed 2026-12-19 for manual testing (user request). NVIDIA tags it model_type vlm with supports_tools true, 1M context. NOT qualified: two tool-call probes timed out at 100 s while the shared NVIDIA limiter was crowded, so the result is inconclusive, not a failure (the retired Kimi K3 also timed out before NVIDIA ended it).|-"
   "nvidia-inkling-2-small|nvidia|thinkingmachines/inkling-2-small|Thinking Machines Inkling 2 Small|unknown|Listed 2026-12-19 (594B, Apache-2.0, thinks). Probed 2026-12-19 through the shared limiter: HTTP 200 in 11.3 s with a correct structured tool_call. Session capability unverified until a real session test.|-"
   "nvidia-kimi-k3|nvidia|moonshotai/kimi-k3|Moonshot Kimi K3|unknown|⚠️ RETIRED: NVIDIA returns 410 Gone since 2026-10-15 (end of life). Earlier probes timed out (2026-10-10/13). Hidden via broken-nvidia-models.json.|-"
-  "nvidia-glm53-full|nvidia|z-ai/glm-5.3|Z.ai GLM 5.3|unknown|⚠️ RETIRED: NVIDIA returns 410 Gone — \"reached its end of life on 2026-10-28T08:00:00Z\" (session error, 2026-10-31). Live catalog check 2026-10-31 (remote-session.sh --models, GET only): z-ai/glm-5.3 no longer listed, only z-ai/glm-5.3-flash. Hidden via broken-nvidia-models.json. Was: SLOW LANE — ~1min NVIDIA-side door charge before first token + reasoning volume; excellent quality. Use nvidia-mistral-large4 (Le Chonk) or nvidia-glm53.|-"
+  "nvidia-glm53-full|nvidia|z-ai/glm-5.3|Z.ai GLM 5.3|unknown|⚠️ RETIRED: NVIDIA returns 410 Gone — \"reached its end of life on 2026-10-28T08:00:00Z\" (session error, 2026-10-31). Live catalog check 2026-10-31 (remote-session.sh --models, GET only): z-ai/glm-5.3 no longer listed, only z-ai/glm-5.3-flash. Hidden via broken-nvidia-models.json. Was: SLOW LANE — ~1min NVIDIA-side door charge before first token + reasoning volume; excellent quality. Use nvidia-glm53 (Flash) or nvidia-step5-preview; Mistral Large 4 was retired 2026-12-15, so do not use it.|-"
   "nvidia-gptoss|nvidia|openai/gpt-oss-20b|OpenAI GPT-OSS 20B|unknown|⚠️ BROKEN: connect/read timeouts — deployment unresponsive (re-audit 2026-10-13 with fixed probe; earlier 'empty' verdicts were partly the max_tokens=24 artifact). Hidden via broken-nvidia-models.json.|-"
   "nvidia-kimi-k26|nvidia|moonshotai/kimi-k2.6|Moonshot Kimi K2.6|unknown|⚠️ BROKEN: HTTP 404 on probes — not provisioned for account. Hidden via broken-nvidia-models.json.|-"
   "nvidia-nano3|nvidia|nvidia/nemotron-nano-3-30b-a3b|NVIDIA Nemotron Nano 3 30B-A3B|unknown|⚠️ BROKEN: HTTP 404 on probes — not provisioned. Hidden via broken-nvidia-models.json.|-"
@@ -127,6 +128,8 @@ LA_REMOTE_AGENTS=(
   "cerebras-qwen38|cerebras|qwen-3.8-27b|Alibaba Qwen 3.8 27B|trial|Catalog only. Use --include-trials; account billing not verified.|-"
   # Provider selections intentionally pin no speculative default model. General
   # account API endpoints; ZAI Coding Plan is a distinct endpoint, not this route.
+  "meta|meta|SELECT|Meta (choose model)|unknown|Provider-level pick-model row: Meta Model API ids vary by team access; no key here.|-"
+  "meta-muse-ember|meta|muse-ember-1.1|Meta Muse Ember 1.1|paid|PAID by design (Meta Model API, pay-as-you-go; user-approved 2026-12-21): reached only when a dispatch names it or the paid-fallback opt-in is on. Not probed — no key here.|1m"
   "mistral|mistral|SELECT|Mistral (choose model)|unknown|Select a catalog model; free experiment and paid plans differ. Tool session untested.|-"
   # Mistral: explicit working models (verified 2026-10-10)
   "mistral-codestral|mistral|codestral-2508|Mistral Codestral 2508|unknown|WORKING - coding specialist, 256K context, tools confirmed|256k"
@@ -147,7 +150,7 @@ LA_REMOTE_AGENTS=(
   "extensa|extensa|SELECT|Extensa (choose model)|unknown|Select the model your server was compiled for (upstream v0.7.0 builds one model: Qwen4-35B-A3B) via --remote-model, or use the lane alias extensa-qwen4-35b. Self-hosted CUDA box reachable at 127.0.0.1:8087 (SSH tunnel from a remote box). Tool session untested.|-"
   "extensa-qwen4-35b|extensa|extensa-qwen4|Qwen4 35B-A3B (your Extensa CUDA box)|unknown|Self-hosted: needs your own NVIDIA CUDA box running extensa v0.7.0 (Linux/WSL2) reachable at 127.0.0.1:8087, e.g. via ssh -L 8087:127.0.0.1:8087 HOST. Speed is per the upstream README (one RTX 5060 laptop), not measured here. Tool session untested.|-"
 )
-LA_PAID_PROVIDERS="cerebras huggingface llm7 mistral siliconflow vercel"
+LA_PAID_PROVIDERS="cerebras huggingface llm7 meta mistral siliconflow vercel"
 # <<< generated roster <<<
 
 # Which spoofed Claude ids the proxy should answer to. Claude Code asks for these

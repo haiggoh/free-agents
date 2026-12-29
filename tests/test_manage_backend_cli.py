@@ -92,3 +92,37 @@ def test_cli_promote_defaults_repo_to_script_repository():
 if __name__ == "__main__":
     import pytest
     pytest.main([__file__, "-v"])
+
+def test_install_without_version_and_without_tty_takes_latest_stable(monkeypatch, capsys):
+    """WSL2 dogfood 2026-12-29: `curl … | bash` gives install-backend.sh a pipe on stdin, so
+    `install --backend cuda-extensa` with no version died 'interactive selection needs a TTY'.
+    No TTY now means the documented default (latest stable), never an abort."""
+    import argparse
+    import importlib.util
+    import io
+    import json
+    spec = importlib.util.spec_from_file_location(
+        "manage_backend_cli", Path(__file__).parent.parent / "install" / "manage-backend.py")
+    mb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mb)
+
+    class FakeMgr:
+        BACKEND_NAME = "cuda-extensa"
+        def get_available_versions(self, include_prereleases=False):
+            return ["0.9.1", "0.9.0", "0.8.2"]
+        def installed_versions(self):
+            return []
+        def require_version(self, v):
+            pass
+        def locked_requirements(self, v):
+            return None
+        def target_for(self, v):
+            return Path("/nonexistent") / v
+
+    monkeypatch.setattr(mb, "_require_backend", lambda args: FakeMgr())
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))   # a pipe, not a TTY
+    args = argparse.Namespace(version=None, pre=False, dry_run=True, refresh_deps=False)
+    assert mb.cmd_install(args) == 0
+    cap = capsys.readouterr()
+    assert json.loads(cap.out)["version"] == "0.9.1", "stdout stays pure JSON (QC 2026-12-29)"
+    assert "latest cuda-extensa release, 0.9.1" in cap.err

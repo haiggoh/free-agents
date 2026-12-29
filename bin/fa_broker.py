@@ -4,7 +4,16 @@
 
 Subcommands: start [--port N] [--strict-free] [--default FILE], stop, status,
 render-entry --out FILE [--base-url URL] [--default FILE], run (same flags as start),
-install-agent [--dry-run], uninstall-agent [--dry-run], agent-status.
+install-agent [--dry-run], uninstall-agent [--dry-run], agent-status,
+install-profile [--dry-run].
+
+install-profile writes the broker as its OWN Desktop profile, "Free routes (broker)": the entry's
+own <id>.json plus, when new, one row in _meta.json. Default and appliedId are never touched, so
+switching back to Default always restores the unaltered paid setup. It refuses while Desktop runs
+(FA_BROKER_DESKTOP_PROCESS: the executable path suffix to look for, default
+Claude.app/Contents/MacOS/Claude), backs every changed
+file up as <file>.bak-<UTC>, and prints no credential. The entry has no model list: Desktop
+discovers the models from the broker's GET /v1/models at launch, so it is written once.
 
 run is start in the foreground: it starts the broker (or adopts one that is already running),
 then stays up while the broker lives. It exits 1 when the broker dies on its own, 0 after
@@ -70,7 +79,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import asdict
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, Optional
 
 BIN = Path(__file__).resolve().parent
 if __package__ in (None, ""):
@@ -81,7 +90,8 @@ from fa_broker_binding import Binder  # noqa: E402
 import fa_broker_paid as fbp  # noqa: E402
 import fa_tls  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
-from fa_broker_routes import Route, load_routes, route_name  # noqa: E402
+from fa_broker_routes import DEFAULT_PAID_NAMES, Route, build_routes, provider_limits, route_name  # noqa: E402
+import fa_broker_local  # noqa: E402
 from fa_broker_security import check_inbound  # noqa: E402
 
 FORBIDDEN_MIN = int(os.environ.get("FA_BROKER_PORT_MIN", "4141"))
@@ -107,6 +117,63 @@ def proc_start(pid: int) -> str:
     # never matched a `status`/`stop` run from a German shell (measured 2026-12-20: `status` said "stale" for a healthy broker)
     out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}).stdout
     return re.sub(r"\s+", "_", out.strip())
+
+
+# --- local-proxy descriptor (0.105.34) -----------------------------------------------------------
+# A neutral contract, not a free-agents API: any loopback proxy may write
+# ${XDG_STATE_HOME:-~/.local/state}/llm-proxies/<port>.json so a cost tracker can tell which gateway
+# and key a session on that port really pays with. Never a key value, never a helper path.
+# proc_start = `LC_ALL=C ps -o lstart= -p <pid>`, whitespace runs replaced by "_" (proc_start() above).
+
+def proxy_descriptor_dir() -> Path:
+    env = _env_explicit("FA_PROXY_DESCRIPTOR_DIR")  # set-but-empty aborts too
+    if env is not None:  # an explicit override that is set but invalid aborts, never falls through to the default
+        if not Path(env).is_dir():
+            raise ConfigError(f"FA_PROXY_DESCRIPTOR_DIR={env} is not a directory")
+        return Path(env)
+    return Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")) / "llm-proxies"
+
+
+def proxy_descriptor(port: int, pid: int, start: str, paid_base: str, helper_argv: list, free_models: list) -> dict:
+    profile = helper_argv[-1] if len(helper_argv) == 2 and re.fullmatch(r"[A-Za-z][\w-]*", str(helper_argv[-1])) else None
+    return {"schema": 1, "name": "free-agents broker", "port": int(port), "pid": int(pid), "proc_start": start,
+            "upstream": {"base_url": paid_base},
+            "credential": {"kind": "keyswitch", "profile": profile} if profile else {"kind": "unknown"},
+            "free_models": list(free_models)}
+
+
+def write_proxy_descriptor(desc: dict) -> Path:
+    d = proxy_descriptor_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{desc['port']}.json"
+    tmp = d / f".{desc['port']}.json.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(desc, indent=2) + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, f)  # atomic: a reader never sees half a file
+    return f
+
+
+def _publish_descriptor(state: Path, rec: Mapping) -> None:
+    """Write the descriptor for the RUNNING front (its pid/proc_start); a failure is a warning, never fatal:
+    the broker serves fine without it, only cost attribution degrades to "key unknown"."""
+    try:
+        rt = json.loads((state / "runtime.json").read_text(encoding="utf-8"))
+        free = [r["name"] for r in rt.get("routes", []) if r.get("kind") == "free"]
+        write_proxy_descriptor(proxy_descriptor(rec["port"], rec["pid"], rec["proc_start"],
+                                                rt.get("paid_base_url") or "", rt.get("helper") or [], free))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ConfigError) as exc:  # incl. non-object JSON
+        print(f"fa-broker: warning: local-proxy descriptor not written ({exc.__class__.__name__})", file=sys.stderr)
+
+
+def remove_proxy_descriptor(port: int, pid: int) -> None:
+    """Only OUR file: a newer broker on the same port may already have replaced it."""
+    try:
+        f = proxy_descriptor_dir() / f"{int(port)}.json"
+        d = json.loads(f.read_text())
+        if isinstance(d, dict) and d.get("pid") == int(pid):
+            f.unlink()
+    except (OSError, ValueError, ConfigError):
+        pass
 
 
 def pid_alive(pid: int) -> bool:
@@ -180,45 +247,117 @@ def _registry_providers() -> Mapping[str, Mapping]:
     return provs
 
 
-def _write_config(state: Path, routes: list[Route]) -> Path:
+def _free_timeout_lines() -> list[str]:
+    """The free-lane bounds a free session uses (remote-session.sh), per LiteLLM deployment:
+    stream_timeout = LA_STREAM_TIMEOUT (default 1200 s, 0 disables) is the upstream READ timeout,
+    timeout = LA_REMOTE_API_TIMEOUT_MS (default 1800000 ms) caps the whole call. Without them an upstream
+    call outlives its abandoned client for hours (live 12-27: 63 open NVIDIA calls after 8 h). An override
+    that is set but invalid aborts, naming it."""
+    out = []
+    raw = os.environ.get("LA_STREAM_TIMEOUT", "1200")
+    try:
+        stream = float(raw)
+        if stream < 0:
+            raise ValueError
+    except ValueError:
+        raise ConfigError(f"LA_STREAM_TIMEOUT must be a number of seconds (0 disables; default 1200), got {raw!r}")
+    if stream:
+        out.append(f"      stream_timeout: {stream:g}")
+    raw = os.environ.get("LA_REMOTE_API_TIMEOUT_MS", "1800000")
+    try:
+        total_ms = float(raw)
+        if total_ms <= 0:
+            raise ValueError
+    except ValueError:
+        raise ConfigError(f"LA_REMOTE_API_TIMEOUT_MS must be a positive number of milliseconds (default 1800000), got {raw!r}")
+    out.append(f"      timeout: {total_ms / 1000:g}")
+    return out
+
+
+def _deployment_lines(r: Route, registry: Mapping, timeouts: list, env: Mapping) -> list:
+    """One free route's LiteLLM deployment. Raises ConfigError when it cannot be written without sending a key
+    to the wrong host (no Cloudflare account id; an openai prefix with no api_base)."""
+    lines: list = []
+    lines.append(f"  - model_name: {r.name}")
+    lines.append("    litellm_params:")
+    lines += timeouts
+    if r.kind == "free" and r.upstream.startswith("http"):
+        # a hotswap-prepared local server: loopback Anthropic-Messages endpoint
+        lines.append("      model: anthropic/local")
+        lines.append(f"      api_base: {r.upstream}")
+        lines.append("      api_key: local-no-key")
+    elif r.kind == "free":
+        # the registry's litellm_prefix/key_env/base_url are the truth: a provider id is NOT always
+        # LiteLLM's provider name (nvidia -> nvidia_nim; extensa -> openai + a static api_base)
+        pid, _, model = r.upstream.partition("/")
+        prov = registry.get(pid, {})
+        if not isinstance(prov, dict):  # a provider entry that is not an object falls back per-provider
+            prov = {}
+        prefix = prov.get("litellm_prefix") or pid
+        if model:
+            lines.append(f"      model: {prefix}/{model}")
+        else:
+            # a slash-less upstream cannot be split: write it verbatim (old behaviour)
+            lines.append(f"      model: {r.upstream}")
+        lines.append(f"      api_key: os.environ/{prov.get('key_env') or pid.upper() + '_API_KEY'}")
+        mode = prov.get("api_base_mode")
+        if mode == "static" and prov.get("base_url"):
+            lines.append(f"      api_base: {prov['base_url']}")
+        elif mode == "cloudflare":
+            # Cloudflare's OpenAI-compatible endpoint is per-account and is NOT in the
+            # registry (it embeds {CLOUDFLARE_ACCOUNT_ID}). Fill it from the env; refuse
+            # to write a config that would send the Cloudflare token to api.openai.com.
+            account_id = env.get("CLOUDFLARE_ACCOUNT_ID", "")
+            # a plain id only: an inner newline would add a second api_base line to the YAML
+            # (last key wins) and send the token to another host
+            if not _ID_RE.fullmatch(account_id):
+                raise ConfigError(
+                    f"route {r.name}: cloudflare provider needs CLOUDFLARE_ACCOUNT_ID set to "
+                    f"your Cloudflare account id (letters, digits, - and _ only); refusing to "
+                    f"forward the Cloudflare token elsewhere")
+            lines.append(f"      api_base: https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1")
+        elif prefix == "openai":
+            # a generic openai prefix with no api_base sends the provider key to LiteLLM's
+            # default endpoint (api.openai.com). Every real registry row has a static
+            # base_url or a known mode, so this is a registry error: refuse, never warn.
+            # nvidia's nvidia_nim prefix is a real LiteLLM provider and never reaches here.
+            raise ConfigError(
+                f"route {r.name}: registry prefix 'openai' without an api_base "
+                f"(api_base_mode {mode!r}); refusing to send the {pid} key to api.openai.com")
+    return lines
+
+
+def _safe_routes(routes: list[Route], env: Optional[Mapping] = None) -> tuple:
+    """(kept, dropped): a free route whose deployment cannot be written safely is dropped with its reason, so one
+    provider's missing setting never takes the whole broker down (live 12-27: 0.105.28 looped under launchd)."""
+    env = os.environ if env is None else env
+    registry = _registry_providers()
+    kept, dropped = [], []
+    for r in routes:
+        if r.kind == "free" and not r.upstream.startswith("local:"):
+            try:
+                _deployment_lines(r, registry, [], env)
+            except ConfigError as exc:
+                dropped.append((r.name, str(exc)))
+                continue
+        kept.append(r)
+    return kept, dropped
+
+
+def _write_config(state: Path, routes: list[Route], env: Optional[Mapping] = None) -> Path:
     """LiteLLM's config carries the FREE routes only. Paid traffic goes through the broker's own passthrough
     (fa_broker_paid.py, 0.90.0): LiteLLM dropped Default's headers, fixed the JoyIA key at start (D8) and cannot
     retry, so a paid model name that reaches LiteLLM finds no deployment and fails closed — and the JoyIA key
     never enters the LiteLLM process at all."""
+    env = os.environ if env is None else env
     cfg = state / "config.yaml"
     lines = ["model_list:"]
     registry = _registry_providers()  # read ONCE per config: a torn re-read mid-loop could mix naming styles
+    timeouts = _free_timeout_lines()
     for r in routes:
-        if r.kind != "free":
+        if r.kind != "free" or r.upstream.startswith("local:"):  # local routes are served by the front itself
             continue
-        lines.append(f"  - model_name: {r.name}")
-        lines.append("    litellm_params:")
-        if r.kind == "free" and r.upstream.startswith("http"):
-            # a hotswap-prepared local server: loopback Anthropic-Messages endpoint
-            lines.append("      model: anthropic/local")
-            lines.append(f"      api_base: {r.upstream}")
-            lines.append("      api_key: local-no-key")
-        elif r.kind == "free":
-            # the registry's litellm_prefix/key_env/base_url are the truth: a provider id is NOT always
-            # LiteLLM's provider name (nvidia -> nvidia_nim; extensa -> openai + a static api_base)
-            pid, _, model = r.upstream.partition("/")
-            prov = registry.get(pid, {})
-            if not isinstance(prov, dict):  # a provider entry that is not an object falls back per-provider
-                prov = {}
-            prefix = prov.get("litellm_prefix") or pid
-            if model:
-                lines.append(f"      model: {prefix}/{model}")
-            else:
-                # a slash-less upstream cannot be split: write it verbatim (old behaviour)
-                lines.append(f"      model: {r.upstream}")
-            lines.append(f"      api_key: os.environ/{prov.get('key_env') or pid.upper() + '_API_KEY'}")
-            if prov.get("api_base_mode") == "static" and prov.get("base_url"):
-                lines.append(f"      api_base: {prov['base_url']}")
-            elif prefix != pid:
-                # a non-pid prefix without an api_base sends the model to LiteLLM's default
-                # endpoint with a foreign key - say so instead of failing silently
-                print(f"fa_broker: route {r.name}: registry prefix '{prefix}' without an api_base "
-                      f"- LiteLLM will use its own default endpoint", file=sys.stderr)
+        lines += _deployment_lines(r, registry, timeouts, env)
     lines += [
         "litellm_settings:",
         "  drop_params: true",
@@ -236,27 +375,54 @@ def _write_config(state: Path, routes: list[Route]) -> Path:
     return cfg
 
 
-def _provider_env() -> dict:
-    """Child env for LiteLLM: the FREE providers' keys. The JoyIA key is deliberately NOT here (0.90.0)."""
+def _provider_env(providers=()) -> dict:
+    """Child env for LiteLLM: the FREE providers' keys. The JoyIA key is deliberately NOT here (0.90.0).
+    Each provider a free route uses is resolved by remote-keys.sh --env, exactly as a free session resolves it
+    (key file aliases, extra variables such as CLOUDFLARE_ACCOUNT_ID). Values go into the env only: never printed."""
     env = dict(os.environ)
     keys_dir = Path(os.environ.get("LA_API_KEYS_DIR") or Path.home() / ".api_keys")  # the repo-wide override
     for r_provider in ("NVIDIA", "GEMINI", "GROQ", "MISTRAL"):
         keyfile = keys_dir / r_provider.lower()
         if keyfile.exists():
             env[f"{r_provider}_API_KEY"] = keyfile.read_text().strip()
+    for pid in providers:
+        if not _ID_RE.fullmatch(pid):
+            continue
+        try:
+            out = subprocess.run([str(BIN / "remote-keys.sh"), "--env", pid], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            continue  # no credentials resolvable: the route then fails at request time like a keyless session
+        if out.returncode != 0:
+            continue
+        for line in out.stdout.splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name.isidentifier() and name.isupper():
+                env.setdefault(name, value)  # an explicit variable in the broker's own env wins
     return env
 
 
-def _paid_helper_argv() -> list:
-    return [os.environ.get("FA_BROKER_HELPER", "joyia-keyswitch-helper"), "desktop"]
+def _paid_helper(entry: Mapping) -> tuple:
+    """(argv, source) of the paid lane's credential helper, first match wins: FA_BROKER_HELPER (explicit) >
+    the key-rotation helper `joyia-keyswitch-helper` on PATH > the Default entry's OWN inferenceCredentialHelper +
+    inferenceCredentialHelperArgs (exactly what Desktop runs, so a one-key install needs no extra tool)."""
+    explicit = _env_explicit("FA_BROKER_HELPER")
+    if explicit is not None:
+        return [explicit, "desktop"], "FA_BROKER_HELPER"
+    if shutil.which("joyia-keyswitch-helper"):
+        return ["joyia-keyswitch-helper", "desktop"], "key-rotation-helper"
+    own, args = entry.get("inferenceCredentialHelper"), entry.get("inferenceCredentialHelperArgs") or []
+    if isinstance(own, str) and own.strip() and isinstance(args, list) and all(isinstance(a, str) for a in args):
+        return [own, *args], "default-entry"
+    raise ConfigError("no credential helper for the paid lane: set FA_BROKER_HELPER, install the key-rotation helper, "
+                      "or give the Default entry an inferenceCredentialHelper")
 
 
-def _check_paid_helper() -> None:
-    """Fail BEFORE anything is prepared when the credential helper cannot answer (the value is dropped,
-    never printed). The paid lane asks it again per request (PaidKey, 60 s cache)."""
-    helper = _paid_helper_argv()[0]
+def _check_paid_helper(argv: list) -> None:
+    """Fail BEFORE anything is prepared when the credential helper cannot answer (its output is dropped, never
+    printed or logged). The paid lane asks it again per request (PaidKey, 60 s cache)."""
+    helper = argv[0]
     try:
-        proc = subprocess.run([helper, "desktop"], capture_output=True, text=True, timeout=60)
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError(f"credential helper {helper!r} could not run ({exc.__class__.__name__}); set FA_BROKER_HELPER") from exc
     if proc.returncode != 0 or not proc.stdout.strip():
@@ -409,6 +575,46 @@ def load_default_entry(flag):
     return path, entry
 
 
+def _own_version() -> Optional[str]:
+    try:
+        return (BIN.parent / "VERSION").read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def _paid_versions(helper_argv, paid_base: str, key_ttl: float):
+    """The gateway's tier alias -> version map, read once at start with the paid key (in-process only). None, with one
+    warning line, when it cannot be read; FA_BROKER_PAID_DISCOVERY=0 skips it (tests, or an offline gateway)."""
+    if os.environ.get("FA_BROKER_PAID_DISCOVERY", "1") == "0":
+        return None
+    try:
+        key = fbp.PaidKey(helper_argv, key_ttl).get()
+        versions = fbp.discover_paid_versions(key, fetch=fbp.make_fetch(paid_base))
+    except Exception as exc:  # the helper's own errors never carry its output
+        versions = None
+        print(f"fa-broker: paid model versions not read ({exc.__class__.__name__}); keeping Default's paid rows",
+              file=sys.stderr)
+    else:
+        if versions is None:
+            print("fa-broker: the paid gateway's model list could not be read; keeping Default's paid rows", file=sys.stderr)
+    try:
+        fbp.note_tier_moves(state_dir(), versions)
+    except OSError:
+        pass
+    return versions
+
+
+def paid_picker_rows(entry) -> list:
+    """Default's inferenceModels rows for the broker's paid names (dict rows only; a bare string row keeps its name)."""
+    rows = entry.get("inferenceModels") if isinstance(entry, dict) else None
+    out = []
+    for m in rows if isinstance(rows, list) else []:
+        row = {"name": m} if isinstance(m, str) else m
+        if isinstance(row, dict) and row.get("name") in DEFAULT_PAID_NAMES:
+            out.append(dict(row))
+    return out
+
+
 def paid_gateway_url(entry) -> str:
     """The paid routes' upstream. An empty api_base would default to api.anthropic.com WITH the JoyIA key, so insist."""
     url = entry.get("inferenceGatewayBaseUrl")
@@ -465,17 +671,116 @@ def _abort_child(proc, state_file: Path) -> None:
         pass  # gone or unreadable: nothing of ours to remove
 
 
+FRONT = Path(__file__).resolve().parent / "fa_broker_front.py"
+FRONT_READY_S = 30.0
+
+
+def _abort_front(front, state_file: Path) -> None:
+    """A start that fails after its front came up takes the front along, and hands the record back to LiteLLM's pid
+    so _abort_child can tell the record is its own."""
+    if front is None:
+        return
+    if front.poll() is None:
+        front.kill()
+    front.wait()
+    try:
+        rec = read_state(state_file)
+        if rec.get("pid") == front.pid and isinstance(rec.get("litellm"), dict):
+            rec.update(pid=rec["litellm"]["pid"], proc_start=rec["litellm"].get("proc_start"))
+            write_state(state_file, rec)
+    except StateError:
+        pass
+
+
+def _alive_as(rec) -> bool:
+    """True when a recorded {pid, proc_start} is still that same process (pid 0 would mean our own group)."""
+    return isinstance(rec, dict) and bool(rec.get("pid")) and pid_alive(int(rec["pid"])) \
+        and proc_start(int(rec["pid"])) == rec.get("proc_start")
+
+
+def _spawn_front(state: Path, port: int):
+    """Start the stdlib PAID front on `port`: (proc, None) once it answers, else (None, why) with its child gone."""
+    log_fd = os.open(state / "front.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.fchmod(log_fd, 0o600)
+    try:
+        proc = subprocess.Popen([sys.executable, str(FRONT), "--port", str(port), "--state-dir", str(state)],
+                                stdin=subprocess.DEVNULL, stdout=log_fd, stderr=log_fd)
+    finally:
+        os.close(log_fd)
+    try:
+        why = wait_ready(proc, port, FRONT_READY_S)
+    except BaseException:  # interrupted while it boots: never leave it orphaned
+        proc.kill()
+        proc.wait()
+        raise
+    if why:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        return None, f"front: {why}"
+    return proc, None
+
+
+def _front_back(state_file: Path, rec: dict):
+    """Only the front died: bring it back on the SAME port (Desktop's entry points at it), LiteLLM untouched.
+    Updates `rec` and state.json on success; returns why it failed, else None."""
+    port = int(rec["port"])
+    # no port_in_use() probe here: its plain bind fails on the TIME_WAIT sockets the dead front's health checks left,
+    # while the front binds with SO_REUSEADDR; a port really taken by someone else makes the front exit, reported below
+    proc, why = _spawn_front(state_file.parent, port)
+    if why or proc is None:
+        return f"{why}; see {state_file.parent / 'front.log'}"
+    try:  # QC a3: a `stop` may have finished while the front booted; never write its record back
+        now = read_state(state_file)
+    except StateError:
+        now = None
+    if now is None or now.get("stopping"):
+        proc.kill()
+        proc.wait()
+        return "the broker was stopped while the front was starting"
+    rec.update(pid=proc.pid, proc_start=proc_start(proc.pid), ready=True)
+    write_state(state_file, rec)
+    _publish_descriptor(state_file.parent, rec)  # the front's pid changed: the descriptor must follow it
+    return None
+
+
+def _reap(state_file: Path) -> None:
+    """`run` may be LiteLLM's parent (its first start spawned it): poll it so a killed LiteLLM is reaped, not left a
+    zombie that every other process still sees as alive."""
+    try:
+        lit = json.loads(state_file.read_text(encoding="utf-8")).get("litellm") or {}
+        if lit.get("pid"):
+            pid_alive(int(lit["pid"]))
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+
+
+def _stop_as(rec, grace: float) -> str:
+    """SIGTERM, then SIGKILL, a recorded process by identity: "gone" (nothing to stop), "stopped", "killed",
+    or "survived" (it outlived SIGKILL)."""
+    if not _alive_as(rec):
+        return "gone"
+    pid = int(rec["pid"])
+    os.kill(pid, signal.SIGTERM)
+    if _wait_dead(pid, grace):
+        return "stopped"
+    os.kill(pid, signal.SIGKILL)
+    return "killed" if _wait_dead(pid, 2) else "survived"
+
+
 def _catalog_path(flag) -> Path:
     if flag is not None:
         if not flag.strip():
             raise ConfigError("--catalog is empty; pass a catalog file or omit the flag")
         return Path(flag)
     value = _env_explicit("FA_BROKER_CATALOG")
-    return Path(value) if value is not None else BIN.parent / "config" / "dispatch-preferences.json"
+    return Path(value) if value is not None else None  # None = the session roster (fa_broker_routes.build_routes)
 
 
-def _load_catalog(flag) -> dict:
+def _load_catalog(flag):
     path = _catalog_path(flag)
+    if path is None:
+        return None
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -490,6 +795,11 @@ def cmd_start(args: argparse.Namespace) -> int:
     except ValueError:
         print(f"fa-broker: FA_BROKER_READY_S must be a positive number of seconds, got {os.environ['FA_BROKER_READY_S']!r}", file=sys.stderr)
         return 2
+    try:  # before the reuse-LiteLLM early return below: that path writes a descriptor too (M1 QC finding 2)
+        proxy_descriptor_dir()
+    except ConfigError as exc:
+        print(f"fa-broker: {exc}", file=sys.stderr)
+        return 2
     existing = state_dir() / "state.json"
     if existing.exists():  # M-B finding 1: a second start used to overwrite this and orphan the first proxy
         try:
@@ -500,6 +810,23 @@ def cmd_start(args: argparse.Namespace) -> int:
         if pid_alive(int(prev["pid"])) and proc_start(int(prev["pid"])) == prev.get("proc_start"):
             print(f"fa-broker: already running (pid {prev['pid']}, port {prev['port']}); run `fa-broker stop` first", file=sys.stderr)
             return 1
+        # QC a2: a front started now would be orphaned when that stop removes the record. Only while the stop can
+        # still finish, though: a marker whose front AND LiteLLM are both dead is stale (its `stop` was killed
+        # mid-way, live 12-27) and would block every start forever.
+        if prev.get("stopping") and (_alive_as(prev) or _alive_as(prev.get("litellm"))):
+            print("fa-broker: a stop is in progress; start again once it has finished", file=sys.stderr)
+            return 1
+        lit = prev.get("litellm")
+        if _alive_as(lit) and (existing.parent / "runtime.json").exists():  # only the front died: LiteLLM keeps running
+            why = _front_back(existing, prev)
+            if why:
+                print(f"fa-broker: start failed ({why})", file=sys.stderr)
+                return 1
+            print(json.dumps({"status": "started", "pid": prev["pid"], "port": prev["port"], "reused_litellm": lit["pid"]}))
+            return 0
+        if _stop_as(lit, 5) == "survived":  # its runtime is gone: a full start would orphan it
+            print(f"fa-broker: the recorded LiteLLM (pid {lit['pid']}) survived SIGKILL; state kept", file=sys.stderr)
+            return 1
     port = pick_port(args.port)
     if FORBIDDEN_MIN <= port <= FORBIDDEN_MAX:
         print(f"fa-broker: refusing port {port}: inside the live-session band {FORBIDDEN_MIN}-{FORBIDDEN_MAX}", file=sys.stderr)
@@ -509,38 +836,64 @@ def cmd_start(args: argparse.Namespace) -> int:
         return 1
     try:  # validate EVERYTHING before anything is prepared or written: no half-started broker, no leaked credential
         key_ttl = _key_ttl_s()
-        _check_paid_helper()
-        child_env = _provider_env()
-        keyswitch_bin = _keyswitch_bin()
         _, default_entry = load_default_entry(args.default)
+        helper_argv, helper_source = _paid_helper(default_entry)
+        _check_paid_helper(helper_argv)
+        keyswitch_bin = _keyswitch_bin()
         paid_base = paid_gateway_url(default_entry)
+        paid_versions = _paid_versions(helper_argv, paid_base, key_ttl)
         catalog = _load_catalog(args.catalog)
+        limits = provider_limits()
+        routes = build_routes(catalog, limits)  # the roster run and the policy read can fail: exit 2 like any bad input
+        child_env = _provider_env(sorted({r.upstream.partition("/")[0] for r in routes
+                                          if r.kind == "free" and not r.upstream.startswith(("local:", "http"))}))
+        local = None
+        if any(r.upstream.startswith("local:") for r in routes):  # set-but-invalid FA_BROKER_HOTSWAP / _LOCAL_LOAD_S exit 2
+            local = {"hotswap": fa_broker_local.hotswap_path(), "load_s": fa_broker_local.load_bound_s()}
+        _free_timeout_lines()  # validated here so a bad LA_STREAM_TIMEOUT / LA_REMOTE_API_TIMEOUT_MS exits 2, not a traceback
         state = ensure_state_dir()
         key_file, broker_key = load_or_create_key(state)
-    except RuntimeError as exc:  # includes ConfigError
+    except (RuntimeError, ValueError) as exc:  # ConfigError; LimitsError (a set-but-invalid FA_PROVIDER_LIMITS)
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
-    routes = load_routes(catalog)
-    warnings = _prepare_local_routes(catalog, routes)
-    cfg = _write_config(state, routes)
+    warnings = _prepare_local_routes(catalog or {}, routes)
+    routes, dropped = _safe_routes(routes, child_env)
+    warnings += [f"route {name} left out: {why}" for name, why in dropped]
+    try:
+        cfg = _write_config(state, routes, env=child_env)
+    except ConfigError as exc:  # cloudflare without CLOUDFLARE_ACCOUNT_ID
+        print(f"fa-broker: {exc}", file=sys.stderr)
+        return 2
     free_routes = [r for r in routes if r.kind == "free"]
     runtime = {
         "routes": [asdict(r) for r in routes],
         "strict_free": bool(args.strict_free),
-        "aux_free_route": free_routes[0].name if free_routes else None,
+        # never a local route: an aux request must not trigger a model load
+        "aux_free_route": next((r.name for r in free_routes if not r.upstream.startswith("local:")), None),
+        "local": local,
+        # Default's own paid picker rows (read-only copy): GET /v1/models offers exactly these, with their real flags
+        "paid_models": paid_picker_rows(default_entry),
+        # what each paid tier alias serves right now (gateway /model/info at start), None = not known
+        "paid_versions": paid_versions,
+        # the plugin version this broker runs (GET /health "version"): fa-broker-restart.sh --if-stale compares it
+        "version": _own_version(),
         "key_file": str(key_file),
         "ledger": str(state / "ledger.jsonl"),
         # the paid lane (fa_broker_paid.py): where paid requests go, how the key is fetched, who rotates it
         "paid_base_url": paid_base,
-        "helper": _paid_helper_argv(),
+        "helper": helper_argv,
+        "helper_source": helper_source,  # which source, never what it printed
         "key_ttl_s": key_ttl,
         "keyswitch_bin": keyswitch_bin,
+        # Q4 option 3: LiteLLM serves FREE routes only, on an internal loopback port behind the stdlib front
+        "internal_port": free_port_outside_band(),
     }
+    internal = runtime["internal_port"]
     fd = os.open(state / "runtime.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     os.write(fd, (json.dumps(runtime, indent=2) + "\n").encode())
     os.close(fd)
     litellm_cmd = os.environ.get("FA_BROKER_LITELLM_CMD", "litellm")
-    argv = [litellm_cmd, "--config", str(cfg), "--port", str(port), "--host", "127.0.0.1"]
+    argv = [litellm_cmd, "--config", str(cfg), "--port", str(internal), "--host", "127.0.0.1"]
     child_env["FA_BROKER_STATE_DIR"] = str(state)
     child_env["FA_BROKER_KEY"] = broker_key  # LiteLLM master_key: its own auth layer in front of the hook
     if port_in_use(port):  # again, right before the spawn: preparing local routes can take minutes
@@ -562,24 +915,38 @@ def cmd_start(args: argparse.Namespace) -> int:
         "strict_free": bool(args.strict_free),
         "warnings": warnings,
         "ready": False,  # `status` says "starting" until the proxy answers
+        # until the front is up, "pid" is LiteLLM's too, so a `stop` racing this start still finds it
+        "litellm": {"pid": proc.pid, "proc_start": proc_start(proc.pid), "port": internal},
     }
     write_state(state_file, record_)
+    front = front_why = None
     try:
-        why = wait_ready(proc, port, ready_s)
+        # the paid front FIRST (about a second): paid traffic must not wait out LiteLLM's boot, which can take minutes
+        front, front_why = _spawn_front(state, port)
+        if front is not None:
+            record_.update(pid=front.pid, proc_start=proc_start(front.pid))  # still ready=False: status says "starting"
+            write_state(state_file, record_)
+        why = front_why or wait_ready(proc, internal, ready_s)
     except KeyboardInterrupt:  # M-C F4: Ctrl-C is a clean abort, not a traceback
+        _abort_front(front, state_file)
         _abort_child(proc, state_file)
         print("fa-broker: interrupted while waiting for the proxy; the proxy this start spawned was stopped", file=sys.stderr)
         return 1
     except BaseException:
+        _abort_front(front, state_file)
         _abort_child(proc, state_file)
         raise
     if why:  # M-B finding 2 (verified with the real LiteLLM): never report a proxy that is dead or not serving as started
-        print(f"fa-broker: start failed ({why}); see {state / 'litellm.log'}", file=sys.stderr)
+        print(f"fa-broker: start failed ({why}); see {state / ('front.log' if front_why else 'litellm.log')}", file=sys.stderr)
+        _abort_front(front, state_file)
         _abort_child(proc, state_file)
         return 1
+    assert front is not None
     record_["ready"] = True
     write_state(state_file, record_)
-    print(json.dumps({"status": "started", "pid": proc.pid, "port": port, "strict_free": bool(args.strict_free)}))
+    _publish_descriptor(state, record_)
+    print(json.dumps({"status": "started", "pid": front.pid, "port": port, "internal_port": internal,
+                      "strict_free": bool(args.strict_free)}))
     return 0
 
 
@@ -608,11 +975,20 @@ def cmd_stop(args: argparse.Namespace) -> int:
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 1
     pid = int(state["pid"])
+    lit = state.get("litellm")
     if not pid_alive(pid) or proc_start(pid) != state.get("proc_start"):
-        # stale state: signal NOTHING (pid may have been recycled)
+        # stale front: signal NOTHING by its pid (it may have been recycled); a LiteLLM still running by identity goes too
+        state["stopping"] = True
+        write_state(state_file, state)
+        if _stop_as(lit, grace) == "survived":
+            print(f"fa-broker: LiteLLM pid {lit['pid']} survived SIGKILL; state kept so `stop` can be retried", file=sys.stderr)
+            return 1
         state_file.unlink()
+        remove_proxy_descriptor(state["port"], pid)
         print(json.dumps({"status": "stale", "pid": pid, "signalled": False}))
         return 0
+    state["stopping"] = True  # `run` reads this before respawning a front that just died
+    write_state(state_file, state)
     os.kill(pid, signal.SIGTERM)
     status = "stopped"
     if not _wait_dead(pid, grace):
@@ -622,7 +998,14 @@ def cmd_stop(args: argparse.Namespace) -> int:
         if not _wait_dead(pid, 2):
             print(f"fa-broker: pid {pid} survived SIGKILL; state kept so `stop` can be retried", file=sys.stderr)
             return 1
+    lit_end = _stop_as(lit, grace) if lit and lit.get("pid") != pid else "gone"
+    if lit_end == "survived":
+        print(f"fa-broker: LiteLLM pid {lit['pid']} survived SIGKILL; state kept so `stop` can be retried", file=sys.stderr)
+        return 1
+    if lit_end == "killed":  # report the worst of the two: a SIGTERM-deaf LiteLLM is news even when the front stopped cleanly
+        status = "killed"
     state_file.unlink()
+    remove_proxy_descriptor(state["port"], pid)
     print(json.dumps({"status": status, "pid": pid, "signalled": True}))
     return 0
 
@@ -640,7 +1023,10 @@ def cmd_status(args: argparse.Namespace) -> int:
         return 1
     pid = int(state["pid"])
     word = status_word(state, pid_alive(pid) and proc_start(pid) == state.get("proc_start"))
-    print(json.dumps({"status": word, "pid": pid, "port": state["port"]}))
+    out = {"status": word, "pid": pid, "port": state["port"]}
+    if "litellm" in state:  # free routes: a LiteLLM outage degrades them only, the paid front keeps serving
+        out["free"] = "up" if _alive_as(state["litellm"]) else "down"
+    print(json.dumps(out))
     return 0 if word == "running" else 1
 
 
@@ -709,7 +1095,25 @@ def cmd_run(args: argparse.Namespace) -> int:
         return rc
     while not asked:
         if not (pid_alive(pid) and proc_start(pid) == stamp):
-            break
+            try:
+                rec = read_state(state_file)
+            except StateError:
+                break  # removed by `stop` (or unreadable): decided below
+            if rec.get("stopping") or "litellm" not in rec:
+                break  # an intentional stop, or a pre-split record: decided below
+            if _alive_as(rec):  # `start` (or the prompt hook) already brought a front back: adopt it
+                pid, stamp = int(rec["pid"]), rec["proc_start"]
+                continue
+            why = _front_back(state_file, rec)  # LiteLLM keeps running, dead or alive: paid traffic needs only the front
+            if why and not state_file.exists():
+                break  # a stop finished meanwhile: decided below (exit 0)
+            if why:
+                print(json.dumps({"status": "run-ended", "reason": "front-died", "why": why}), file=sys.stderr)
+                return 1
+            pid, stamp = int(rec["pid"]), rec["proc_start"]
+            print(json.dumps({"status": "front-respawned", "pid": pid}), flush=True)
+            continue
+        _reap(state_file)
         time.sleep(0.5)
     if asked:  # launchd (or Ctrl-C) wants us down: take our broker with us, by recorded identity
         rc = cmd_stop(argparse.Namespace())
@@ -717,14 +1121,62 @@ def cmd_run(args: argparse.Namespace) -> int:
         return rc
     # `fa-broker stop` kills the broker FIRST and removes the record a moment later (up to its SIGTERM grace
     # plus the SIGKILL wait): give it that long before reading "dead but record present" as a crash.
-    settle = time.time() + grace + 3
+    settle = time.time() + 2 * grace + 5  # QC a5: stop now takes down two processes, each up to grace + 2 s
     while time.time() < settle and state_file.exists():
+        _reap(state_file)
         time.sleep(0.2)
     if not state_file.exists():  # an intentional stop: exit 0 so launchd (SuccessfulExit false) leaves it stopped
         print(json.dumps({"status": "run-ended", "reason": "stopped"}))
         return 0
     print(json.dumps({"status": "run-ended", "reason": "broker-died", "pid": pid}), file=sys.stderr)
     return 1
+
+
+def cmd_install_profile(args: argparse.Namespace) -> int:
+    import tempfile
+    import fa_broker_profile as fp
+
+    try:
+        library = config_library()
+        state = ensure_state_dir()
+    except RuntimeError as exc:
+        print(f"fa-broker: {exc}", file=sys.stderr)
+        return 2
+    fd, tmp = tempfile.mkstemp(prefix=".install-entry-", dir=state)  # state dir is mode 700; never inside configLibrary
+    os.close(fd)
+    try:
+        ns = argparse.Namespace(out=tmp, base_url=None, cred_kind="static", catalog=None, default=None, key_file=None,
+                                with_model_list=False)
+        if cmd_render_entry(ns) != 0:
+            return 2
+        entry = json.loads(Path(tmp).read_text(encoding="utf-8"))
+        if args.dry_run:
+            plan = fp.plan_install(library, entry, recorded=fp._read_record(state / "profile.json"))
+            print(f"fa-broker: install-profile --dry-run: profile {plan['id']} ({'new' if plan['new'] else 'existing'}); "
+                  f"would write: {', '.join(str(w) for w in plan['writes']) or 'nothing (already current)'}")
+            return 0
+        if args.when_closed:
+            res = fp.install_when_closed(library, entry, pending=state / "profile-pending", lock_dir=state,
+                                         record=state / "profile.json")
+            if res is None:
+                print(f"fa-broker: install-profile: Desktop is running; {fp.PROFILE_NAME!r} will be added the next time "
+                      "Desktop is closed (nothing written)")
+                return 0
+        else:
+            res = fp.install(library, entry, lock_dir=state, record=state / "profile.json")
+    except fp.ProfileError as exc:
+        print(f"fa-broker: install-profile: {exc}", file=sys.stderr)
+        return 3
+    except (OSError, ValueError) as exc:
+        print(f"fa-broker: install-profile: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    target = library / f"{res['id']}.json"
+    print(f"fa-broker: profile {fp.PROFILE_NAME!r} {'added' if res['new'] else 'updated'}: {target} "
+          f"({target.stat().st_size} bytes); {len(res['writes'])} file(s) written. Default and the applied profile are unchanged. "
+          f"Open Desktop and pick {fp.PROFILE_NAME!r} to use the broker; pick Default to go back.")
+    return 0
 
 
 def cmd_render_entry(args: argparse.Namespace) -> int:
@@ -735,16 +1187,19 @@ def cmd_render_entry(args: argparse.Namespace) -> int:
         state = ensure_state_dir()
         key_file = Path(args.key_file) if args.key_file else load_or_create_key(state)[0]
         catalog = _catalog_path(args.catalog)
+        runtime = state / "runtime.json"
     except RuntimeError as exc:  # includes ConfigError
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
     return entry_main([
-        "--catalog", str(catalog),
+        *(["--catalog", str(catalog)] if catalog is not None else
+          ["--runtime", str(runtime)] if runtime.exists() else []),  # the routes the broker serves, not a fresh roster run
         "--default", str(default_path),
         "--base-url", args.base_url or f"http://127.0.0.1:{recorded_port()}",
         "--key-file", str(key_file),
         "--cred-kind", args.cred_kind,
         "--out", args.out,
+        *(["--with-model-list"] if args.with_model_list else []),
     ])
 
 
@@ -1047,6 +1502,12 @@ def main(argv: list[str] | None = None) -> int:
     p_re.add_argument("--catalog", default=None)
     p_re.add_argument("--default", default=None, help="Desktop's Default entry file; default: FA_BROKER_DEFAULT_ENTRY, else the entry named Default in the configLibrary")
     p_re.add_argument("--key-file", default=None)
+    p_re.add_argument("--with-model-list", action="store_true",
+                      help="write a static model list (old behaviour); default: none, Desktop discovers it from GET /v1/models")
+    p_ip = sub.add_parser("install-profile", help="write the broker as its own Desktop profile (Default stays untouched)")
+    p_ip.add_argument("--dry-run", action="store_true", help="print the files it would write; change nothing")
+    p_ip.add_argument("--when-closed", action="store_true",
+                      help="while Desktop runs, leave a pending marker and exit 0 instead of refusing (automatic setup)")
     args = ap.parse_args(argv)
     if args.command == "start":
         return cmd_start(args)
@@ -1062,6 +1523,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_status(args)
     if args.command == "render-entry":
         return cmd_render_entry(args)
+    if args.command == "install-profile":
+        return cmd_install_profile(args)
     return 2
 
 

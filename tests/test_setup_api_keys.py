@@ -135,7 +135,7 @@ class SetupTests(unittest.TestCase):
     def test_selection_deduplicates_and_missing_excludes_optional_accounts(self):
         with setup.Store(self.keys) as store:
             store.save_new("groq", "fixture-value")
-            self.assertEqual([p.slug for p in setup.select("5,mistral 7", store)], ["mistral", "siliconflow"])
+            self.assertEqual([p.slug for p in setup.select("6,mistral 8", store)], ["mistral", "siliconflow"])
             missing = [p.slug for p in setup.select("missing", store)]
             self.assertNotIn("groq", missing)
             self.assertNotIn("github", missing)
@@ -337,7 +337,10 @@ class SetupTests(unittest.TestCase):
             self.assertNotIn(b"partial-fixture", output)
             self.assertFalse((self.keys / "mistral").exists())
 
-    PAID = {"cerebras", "huggingface", "llm7", "mistral", "siliconflow", "vercel"}   # 0.69.0 measured set
+    PAID = {"cerebras", "huggingface", "llm7", "mistral", "siliconflow", "vercel",
+            # meta: paid BY DESIGN (Meta Model API is pay-as-you-go, user-approved 2026-12-21,
+            # Plan A Task 5) — not a probe verdict; no key exists here, so it is never probed.
+            "meta"}   # 0.69.0 measured set + meta
 
     def test_paid_flag_matches_the_registry_paid_tier(self):
         import json
@@ -413,6 +416,166 @@ class SetupTests(unittest.TestCase):
             except ProcessLookupError:
                 pass
             os.waitpid(pid, 0)
+
+
+class AgyLoginRowTests(unittest.TestCase):
+    """Plan A Task 4: the "Antigravity (Google sign-in)" row beside the Gemini API-key row."""
+
+    def test_agy_row_follows_gemini(self):
+        slugs = [p.slug for p in setup.PROVIDERS]
+        self.assertEqual(slugs[slugs.index("gemini") + 1], "agy",
+                         f"agy must sit directly after gemini, got {slugs[:5]}")
+        # The order the user sees in csl (KEY_PROVIDERS sorted): nvidia, gemini, agy, groq.
+        sys.path.insert(0, str(ROOT / "bin"))
+        import session_picker_model as m
+        order = [p.slug for p in m._key_provider_order()]
+        self.assertEqual(order[:4], ["nvidia", "gemini", "agy", "groq"], order[:6])
+
+    def test_login_row_needs_no_key_file(self):
+        agy = next(p for p in setup.PROVIDERS if p.slug == "agy")
+        self.assertEqual(agy.auth, "login")
+        self.assertEqual(agy.files, ())
+        self.assertEqual(agy.login_cmd, ("agy", "login"))
+        # provider_has_key("agy") is vacuously True (empty files tuple) — proof the login
+        # row's status must never be derived from it. The pilot tests pin the real labels.
+        with tempfile.TemporaryDirectory() as d:
+            sys.path.insert(0, str(ROOT / "bin"))
+            import session_picker_model as m
+            with patch.dict(os.environ, {"LA_API_KEYS_DIR": d}):
+                self.assertTrue(m.provider_has_key("agy"))
+
+    def test_wizard_login_provider_prints_steps_runs_login_saves_nothing(self):
+        agy = next(p for p in setup.PROVIDERS if p.slug == "agy")
+        with tempfile.TemporaryDirectory() as d:
+            store = setup.Store(Path(d) / "keys")
+            env = {k: v for k, v in os.environ.items() if k != "AGY_BIN"}   # the PATH default
+            (Path(d) / "bin").mkdir()
+            fake = Path(d) / "bin" / "agy"
+            fake.write_text("#!/bin/sh\nexit 0\n")
+            fake.chmod(0o755)
+            env["PATH"] = str(fake.parent)
+            with patch.dict(os.environ, env, clear=True), patch("subprocess.run") as run, \
+                    patch.object(sys, "platform", "darwin"), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                setup.wizard(store, [agy])
+            run.assert_called_once()
+            self.assertEqual(tuple(run.call_args.args[0]), (str(fake), "login"))
+            keys = Path(d) / "keys"
+            self.assertEqual(list(keys.iterdir()) if keys.exists() else [], [],
+                             "the login row saves no key files")
+            self.assertIn(agy.steps, out.getvalue())
+
+    def test_agy_missing_on_macos_gets_the_brew_hint(self):
+        agy = next(p for p in setup.PROVIDERS if p.slug == "agy")
+        env = {k: v for k, v in os.environ.items() if k != "AGY_BIN"}
+        with tempfile.TemporaryDirectory() as d:
+            env["PATH"] = d
+            with patch.dict(os.environ, env, clear=True), patch.object(sys, "platform", "darwin"), \
+                    patch("subprocess.run") as run, contextlib.redirect_stdout(io.StringIO()) as out:
+                setup.wizard(setup.Store(Path(d) / "keys"), [agy])
+        run.assert_not_called()
+        self.assertIn("brew install --cask antigravity-cli", out.getvalue())
+
+
+    def test_wizard_login_uses_agy_bin_and_refuses_a_bad_one(self):
+        """M2 review F1: the wizard's sign-in runs the agy AGY_BIN names; a SET but missing
+        AGY_BIN is refused loudly (explicit overrides fail loudly), never PATH's agy."""
+        agy = next(p for p in setup.PROVIDERS if p.slug == "agy")
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / "my-agy"
+            fake.write_text("#!/bin/sh\nexit 0\n")
+            store = setup.Store(Path(d) / "keys")
+            with patch.dict(os.environ, {"AGY_BIN": str(fake)}), patch("subprocess.run") as run, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                setup.wizard(store, [agy])
+            self.assertEqual(tuple(run.call_args.args[0]), (str(fake), "login"))
+            with patch.dict(os.environ, {"AGY_BIN": str(Path(d) / "missing")}), \
+                    patch("subprocess.run") as run, contextlib.redirect_stdout(io.StringIO()) as out:
+                setup.wizard(store, [agy])
+            run.assert_not_called()
+            self.assertIn("AGY_BIN", out.getvalue())
+
+
+class WslDogfoodTests(unittest.TestCase):
+    """WSL2/Ubuntu one-line-installer dogfood, 2026-12-29."""
+
+    def test_recommended_is_nvidia_then_agy_then_gemini(self):
+        self.assertEqual([p.slug for p in setup.recommended_providers()], ["nvidia", "agy", "gemini"])
+
+    def test_main_recommended_runs_one_pass_over_the_three_without_the_full_menu(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as d, \
+                patch.object(setup, "wizard", side_effect=lambda st, prov, t=None: calls.append(
+                    [p.slug for p in prov]) or False), \
+                patch.object(setup, "TerminalInput", return_value=contextlib.nullcontext(None)), \
+                patch.object(sys.stdin, "isatty", return_value=True), \
+                patch.object(sys.stderr, "isatty", return_value=True), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = setup.main(["--recommended", "--keys-dir", os.path.realpath(d)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [["nvidia", "agy", "gemini"]], "exactly one pass, in that order")
+        self.assertNotIn("Optional accounts", out.getvalue(), "the full 19-row menu is not shown")
+
+    def _agy_wizard(self, path_dir, platform="linux"):
+        agy = next(p for p in setup.PROVIDERS if p.slug == "agy")
+        env = {k: v for k, v in os.environ.items() if k != "AGY_BIN"}
+        env["PATH"] = str(path_dir)
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, env, clear=True), \
+                patch.object(sys, "platform", platform), patch("subprocess.run") as run, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            setup.wizard(setup.Store(Path(d)), [agy])
+        return run, out.getvalue()
+
+    def test_agy_not_executable_on_path_is_skipped_with_a_hint_not_errno_13(self):
+        # WSL appends Windows PATH entries; a non-executable `agy` there gave
+        # "[Errno 13] Permission denied: 'agy'".
+        with tempfile.TemporaryDirectory() as bindir:
+            (Path(bindir) / "agy").write_text("not a program")   # mode 0644
+            run, out = self._agy_wizard(bindir)
+        run.assert_not_called()
+        self.assertIn("not installed", out)
+        self.assertNotIn("brew", out, "a Linux host gets no Homebrew hint")
+        self.assertIn("antigravity.google", out)
+
+    def test_agy_on_path_runs_the_resolved_binary(self):
+        with tempfile.TemporaryDirectory() as bindir:
+            fake = Path(bindir) / "agy"
+            fake.write_text("#!/bin/sh\nexit 0\n")
+            fake.chmod(0o755)
+            run, _ = self._agy_wizard(bindir, platform="darwin")
+        self.assertEqual(tuple(run.call_args.args[0]), (str(fake), "login"))
+
+    def test_url_opener_on_wsl_prefers_wslview_then_explorer(self):
+        found = {"wslview": None, "explorer.exe": "/mnt/c/Windows/explorer.exe", "xdg-open": "/usr/bin/xdg-open"}
+        env = {k: v for k, v in os.environ.items() if k != "LA_URL_OPENER"}
+        env["WSL_DISTRO_NAME"] = "Ubuntu"
+        with patch.dict(os.environ, env, clear=True), patch.object(sys, "platform", "linux"), \
+                patch("shutil.which", side_effect=found.get):
+            self.assertEqual(setup.url_opener(), ["/mnt/c/Windows/explorer.exe"])
+            found["wslview"] = "/usr/bin/wslview"
+            self.assertEqual(setup.url_opener(), ["/usr/bin/wslview"])
+
+    def test_picker_open_url_on_linux_without_an_opener_spawns_nothing(self):
+        # Linux /usr/bin/open is openvt (kbd): falling back to "open" there starts the wrong tool.
+        sys.path.insert(0, str(ROOT / "bin"))
+        import session_picker_model as m
+        env = {k: v for k, v in os.environ.items() if k != "LA_URL_OPENER"}
+        with patch.dict(os.environ, env, clear=True), patch.object(sys, "platform", "linux"), \
+                patch.object(m._KEY_MODULE, "url_opener", return_value=None), \
+                patch("subprocess.Popen") as popen:
+            m.open_url("https://example.invalid/")
+        popen.assert_not_called()
+
+    def test_wizard_open_page_without_an_opener_prints_the_url_hint(self):
+        nv = next(p for p in setup.PROVIDERS if p.slug == "nvidia")
+        answers = iter(["o", ""])
+        with tempfile.TemporaryDirectory() as d, patch.object(setup, "url_opener", return_value=None), \
+                patch.object(setup, "hidden_input", return_value=""), \
+                patch("builtins.input", side_effect=lambda *_: next(answers)), \
+                patch("subprocess.Popen") as popen, contextlib.redirect_stdout(io.StringIO()) as out:
+            setup.wizard(setup.Store(Path(d)), [nv])
+        popen.assert_not_called()
+        self.assertIn("Open the URL above in your browser", out.getvalue())
 
 
 if __name__ == "__main__":

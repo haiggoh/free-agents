@@ -4,6 +4,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 import fa_broker  # noqa: E402
 from fa_broker_routes import Route  # noqa: E402
@@ -111,11 +113,105 @@ def test_slashless_upstream_keeps_old_naming(monkeypatch, tmp_path):
     assert "os.environ/_API_KEY" not in cfg
 
 
-def test_openai_prefix_without_base_url_warns(monkeypatch, tmp_path, capsys):
+def test_openai_prefix_without_base_url_refuses(monkeypatch, tmp_path):
     # a non-pid prefix without an api_base silently routes to LiteLLM's default
-    # endpoint with a foreign key (GLM review F1) - the config must say so on stderr
+    # endpoint with a foreign key (GLM review F1). It used to warn on stderr and write the config
+    # anyway; since 2026-12-27 it refuses (a warning nobody reads still sent the key away)
     _write_registry(monkeypatch, tmp_path,
                     '{"providers": {"github": {"litellm_prefix": "openai", "key_env": "GITHUB_TOKEN",'
                     ' "api_base_mode": "static"}}}')
-    _cfg("github/test-model")
-    assert "without an api_base" in capsys.readouterr().err
+    with pytest.raises(fa_broker.ConfigError, match="without an api_base"):
+        _cfg("github/test-model")
+
+
+def test_free_deployments_carry_the_free_lane_timeouts(monkeypatch):
+    # live 12-27: with no LiteLLM timeout, 63 abandoned NVIDIA calls stayed open for 8 h and saturated the
+    # account; the broker now uses the same bounds as a free session (remote-session.sh)
+    monkeypatch.delenv("LA_STREAM_TIMEOUT", raising=False)
+    monkeypatch.delenv("LA_REMOTE_API_TIMEOUT_MS", raising=False)
+    for up in ("nvidia/z-ai/glm-5.3-flash", "http://127.0.0.1:9/v1"):
+        cfg = _cfg(up)
+        assert "      stream_timeout: 1200" in cfg and "      timeout: 1800" in cfg, cfg
+
+
+def test_free_lane_timeout_overrides_follow_the_session_variables(monkeypatch):
+    monkeypatch.setenv("LA_STREAM_TIMEOUT", "0")  # 0 disables, as in remote-session.sh
+    monkeypatch.setenv("LA_REMOTE_API_TIMEOUT_MS", "3600000")
+    cfg = _cfg("groq/openai/gpt-oss-120b")
+    assert "stream_timeout" not in cfg and "      timeout: 3600" in cfg, cfg
+
+
+def test_an_invalid_free_lane_timeout_override_aborts(monkeypatch):
+    import pytest
+
+    for var, bad in (("LA_STREAM_TIMEOUT", "soon"), ("LA_REMOTE_API_TIMEOUT_MS", "-5")):
+        monkeypatch.delenv("LA_STREAM_TIMEOUT", raising=False)
+        monkeypatch.delenv("LA_REMOTE_API_TIMEOUT_MS", raising=False)
+        monkeypatch.setenv(var, bad)
+        with pytest.raises(fa_broker.ConfigError, match=var):
+            _cfg("groq/openai/gpt-oss-120b")
+
+
+def test_every_real_catalog_route_sends_the_providers_own_model_id(monkeypatch, tmp_path):
+    # live 12-27: Nemotron's catalog model is "nvidia/nemotron-3.5-super-vl-120b-a12b" (NVIDIA's org is part of
+    # the id), but the broker sent "nemotron-3.5-…" and NVIDIA answered 404. A dispatch sends the id verbatim.
+    import json
+    from fa_broker_routes import load_routes
+
+    monkeypatch.setattr(fa_broker, "_registry_providers", lambda: {"nvidia": {"litellm_prefix": "nvidia_nim"}})
+    root = Path(__file__).resolve().parent.parent
+    catalog = json.loads((root / "config" / "dispatch-preferences.json").read_text())
+    routes = [r for r in load_routes(catalog) if r.kind == "free"]
+    cfg = fa_broker._write_config(tmp_path, routes).read_text()
+    nvidia = [e for e in catalog["order"] if e.get("kind") == "remote" and e.get("provider") == "nvidia" and not e.get("paid")]
+    assert any(str(e["model"]).startswith("nvidia/") for e in nvidia), "no org==provider row left to prove this"
+    for e in nvidia:
+        assert f"      model: nvidia_nim/{e['model']}\n" in cfg, (e["id"], e["model"])
+
+
+def test_cloudflare_writes_per_account_api_base(monkeypatch):
+    # cloudflare's endpoint embeds {CLOUDFLARE_ACCOUNT_ID}, filled from the env (real registry row)
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "cf-acct-123")
+    cfg = _cfg("cloudflare/llama-3.1-8b")
+    assert "api_base: https://api.cloudflare.com/client/v4/accounts/cf-acct-123/ai/v1" in cfg
+    assert "model: openai/llama-3.1-8b" in cfg
+    assert "os.environ/CLOUDFLARE_API_TOKEN" in cfg
+
+
+def test_cloudflare_refuses_without_account_id(monkeypatch):
+    # no CLOUDFLARE_ACCOUNT_ID -> abort loudly instead of sending the token to api.openai.com
+    monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
+    with pytest.raises(fa_broker.ConfigError):
+        _cfg("cloudflare/llama-3.1-8b")
+
+
+def test_cloudflare_account_id_cannot_inject_yaml(monkeypatch):
+    # review 2026-12-27 (nvidia-qwen4-35b): .strip() left an inner newline, so the id could add a
+    # second api_base line (last key wins) and send the Cloudflare token to another host
+    import yaml
+
+    for bad in ("x\n      api_base: http://evil.example/v1 #", "   ", "acct/../x", "acct id"):
+        monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", bad)
+        with pytest.raises(fa_broker.ConfigError, match="CLOUDFLARE_ACCOUNT_ID"):
+            _cfg("cloudflare/llama-3.1-8b")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "0123456789abcdef0123456789abcdef")
+    dep = yaml.safe_load(_cfg("cloudflare/llama-3.1-8b"))["model_list"][0]["litellm_params"]
+    assert dep["api_base"] == ("https://api.cloudflare.com/client/v4/accounts/"
+                               "0123456789abcdef0123456789abcdef/ai/v1"), dep
+
+
+def test_openai_prefix_without_api_base_aborts(monkeypatch, tmp_path):
+    # a registry typo (unknown api_base_mode) on an openai-prefix row used to print a warning and
+    # still write a config that sends the provider key to api.openai.com — now it refuses
+    _write_registry(monkeypatch, tmp_path,
+                    '{"providers": {"cloudflare": {"litellm_prefix": "openai", "key_env": "CLOUDFLARE_API_TOKEN",'
+                    ' "api_base_mode": "cloudflared"}}}')
+    with pytest.raises(fa_broker.ConfigError, match="api_base"):
+        _cfg("cloudflare/llama-3.1-8b")
+
+
+def test_nvidia_does_not_warn_about_registry_prefix(monkeypatch, capsys):
+    # nvidia's nvidia_nim prefix is a real LiteLLM provider: no false warning on every route
+    _cfg("nvidia/stepfun-ai/step-5-preview")
+    err = capsys.readouterr().err
+    assert "without an api_base" not in err

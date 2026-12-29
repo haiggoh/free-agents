@@ -272,19 +272,25 @@ def cmd_install(args: argparse.Namespace) -> int:
         if version is None:
             # Interactive selection
             available = mgr.get_available_versions(include_prereleases=args.pre)
-            installed_set = {v for v, _, _ in mgr.installed_versions()}
-            print(f"Available {mgr.BACKEND_NAME} releases:")
-            for idx, ver in enumerate(available[:30], 1):
-                marker = " (installed)" if ver in installed_set else ""
-                print(f"  {idx:2}. {ver:14}{marker}")
+            if not available:
+                print(f"ERROR: no {mgr.BACKEND_NAME} releases found; pass a version explicitly", file=sys.stderr)
+                return 2
             if not sys.stdin.isatty():
-                print("ERROR: interactive selection needs a TTY; pass a version explicitly", file=sys.stderr)
-                return 2
-            raw = input("Choose version number: ").strip()
-            if not raw.isdigit() or not 1 <= int(raw) <= len(available):
-                print("ERROR: invalid release selection", file=sys.stderr)
-                return 2
-            version = available[int(raw) - 1]
+                # No terminal (e.g. `curl … | bash`): the documented default, latest stable.
+                version = available[0]
+                print(f"No terminal to choose from: installing the latest {mgr.BACKEND_NAME} release, {version}",
+                      file=sys.stderr)   # stdout stays machine-readable (--dry-run JSON)
+            else:
+                installed_set = {v for v, _, _ in mgr.installed_versions()}
+                print(f"Available {mgr.BACKEND_NAME} releases:")
+                for idx, ver in enumerate(available[:30], 1):
+                    marker = " (installed)" if ver in installed_set else ""
+                    print(f"  {idx:2}. {ver:14}{marker}")
+                raw = input("Choose version number: ").strip()
+                if not raw.isdigit() or not 1 <= int(raw) <= len(available):
+                    print("ERROR: invalid release selection", file=sys.stderr)
+                    return 2
+                version = available[int(raw) - 1]
 
         mgr.require_version(version)
 

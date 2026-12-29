@@ -83,7 +83,7 @@ class GuardTests(unittest.TestCase):
     def test_cloud_endpoint_is_never_guarded(self):
         # A remote gateway cannot be killed from this machine, so guarding it
         # would only produce false denials.
-        _, parsed = run(INCIDENT_CMD, "https://llmgw.joyia.p7s1.io")
+        _, parsed = run(INCIDENT_CMD, "https://gateway.example.com")
         self.assertEqual(decision(parsed), "allow")
 
     def test_unset_endpoint_fails_open(self):

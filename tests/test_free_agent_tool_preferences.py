@@ -57,12 +57,14 @@ class LoadingTests(Base):
         order = [e["id"] for e in fat.load_preferences({})["order"]]
         # 2026-12-08 dispatch guards: nvidia-nemotron-3-ultra moved to exclusions (ri-picked-up-92
         # QC incident; user decision 2026-12-07) — the runtime ladder no longer contains it.
-        # 2026-12-21 (user, verified c84ce18f L3339): qwen4 vs GLM dispatch head-to-head, quiet
-        # window — qwen4 5×1.00 vs GLM 4.00 composite (stageB/*.log, 2026-12-21 04:18-04:27Z);
-        # the winner takes the slot right after Gemini 3.8 Flash (smoke-test caveat: the suite's
-        # ceiling scores order strong models only weakly — user ruling 2026-12-16).
-        self.assertEqual(order[:3], ["gemini-3.8-flash", "nvidia-qwen4-35b",
-                                     "nvidia-glm-5.3-flash"])
+        # 2026-12-21 Plan A: the agy login lane (google-agy-hydrogen) sits DIRECTLY after
+        # gemini-3.8-flash (user-approved design): the login's weekly quota takes over when the
+        # key's daily quota is gone, before GLM and Step 5.
+        # 2026-12-21 main (user, verified c84ce18f L3339): qwen4 won the dispatch head-to-head
+        # (stageB/*.log, 2026-12-21) and holds the slot behind agy — both rulings describe the
+        # merged ladder: agy stays adjacent to Gemini, qwen4 keeps its head-to-head win behind it.
+        self.assertEqual(order[:4], ["gemini-3.8-flash", "google-agy-hydrogen",
+                                     "nvidia-qwen4-35b", "nvidia-glm-5.3-flash"])
         # nvidia-mistral-large4 left the ladder 2026-12-18: NVIDIA retired mistral-large-4
         # (410 EOL 2026-12-15T09:00:00Z, broken-nvidia-models.json) — a retired id never
         # stays in the ladder (same rule that removed deepseek-v4.1-flash, fe5a58f3)
@@ -70,15 +72,12 @@ class LoadingTests(Base):
         self.assertNotIn("nvidia-nemotron-3-ultra", order)
         self.assertIn("nvidia-nemotron-3-ultra",
                       [x["id"] for x in fat.load_preferences({}).get("exclusions", [])])
-        # 2026-12-21: qwen4 holds dispatch #2 (head-to-head winner, user criterion) — the
-        # local block shifts to [4:7]; the remote-only tail rule below is unchanged.
-        self.assertEqual(order[4:7], ["local-deepseek-v4-flash", "local-laguna-s", "local-kat-coder"])
-        # 0.62.0 C7: cross-provider dispatch entries ride at the END — derived from the shipped
-        # file, never hardcoded, so removing a dead lane (openrouter-nemotron-lightning-free,
-        # OpenRouter HTTP 404 model_unavailable, re-tested 2026-11-29) cannot break this pin.
-        # 2026-12-21: the boundary derives from the LAST local entry — qwen4's head-to-head #2
-        # slot shifted the locals to [4:7], and a hardcoded index would re-break on every
-        # front-of-ladder change.
+        # 2026-12-21: the agy login lane joined ahead of qwen4 (Plan A Task 3), so the local
+        # block sits one slot further down — [5:8], not [4:7].
+        self.assertEqual(order[5:8], ["local-deepseek-v4-flash", "local-laguna-s", "local-kat-coder"])
+        # 0.62.0 C7 + 2026-12-21 (main): cross-provider dispatch entries ride at the END — the
+        # boundary DERIVES from the last local entry, never a hardcoded index, so a front-of-
+        # ladder change (agy, qwen4) or a dead lane's removal cannot silently break this pin.
         entries = fat.load_preferences({})["order"]
         last_local = max(i for i, e in enumerate(entries) if e.get("kind") == "local")
         tail = entries[last_local + 1:]

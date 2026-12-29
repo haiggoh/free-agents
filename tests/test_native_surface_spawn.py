@@ -330,6 +330,16 @@ def test_local_watch_open_opens_through_kit(tmp_path):
     stub.chmod(0o755)
     proc = subprocess.Popen(["bash", str(stub), "k5aalias"], env=env, cwd=str(sb),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # local-watch discovers launchers machine-wide (pgrep), so a concurrent gate on this Mac
+    # runs the same stub alias (measured 2026-12-27: 2 records, two gates at load ~20). The
+    # decoy reproduces that every run: only OUR launcher's pid may identify our watcher.
+    decoy_dir = tmp_path / "decoy" / "bin"
+    decoy_dir.mkdir(parents=True)
+    decoy_stub = decoy_dir / "launch-claude-agent.sh"
+    decoy_stub.write_text("#!/usr/bin/env bash\nsleep 60\n")
+    decoy_stub.chmod(0o755)
+    decoy = subprocess.Popen(["bash", str(decoy_stub), "k5aalias"], env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(50):
             if subprocess.run(["pgrep", "-f", "launch-claude-agent.sh"],
@@ -340,9 +350,11 @@ def test_local_watch_open_opens_through_kit(tmp_path):
                            capture_output=True, text=True, env=env, cwd=str(sb), timeout=120)
     finally:
         proc.terminate()
+        decoy.terminate()
     assert r.returncode == 0, r.stderr + r.stdout
-    # a real local session on this Mac may also be listed: keep only the stub alias's watcher
-    mine = [rec for rec in kit_lines(sink) if any("k5aalias" in a for a in rec["argv"])]
+    # real sessions and other gates' stubs may also be listed: keep only OUR launcher's watcher,
+    # by pid (unique machine-wide; the watcher command embeds "(pid N, port P)")
+    mine = [rec for rec in kit_lines(sink) if any(f"(pid {proc.pid}," in a for a in rec["argv"])]
     assert len(mine) == 1, kit_lines(sink)
     assert mine[0]["surface"] in ("terminal", "herdr")
     assert mine[0]["cwd"] == str(sb)

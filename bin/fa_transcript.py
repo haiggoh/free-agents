@@ -288,18 +288,25 @@ def _parse_ts(s):
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
-def recovered_after_wall(path: str):
+def recovered_after_wall(path: str, wall_line: int | None = None):
     """(recovered, wall_line): a real model reply AFTER the last budget-wall API error means the
     walled session was resumed and is answering again. wall_line is that wall record's 1-based
-    line (stable per wall episode). Never raises: missing/unreadable path -> (False, None)."""
+    line (stable per wall episode). Pass wall_line to judge THAT wall instead of the last one (a
+    watchdog owns one wall; a later wall must not hide a recovery from it). Never raises:
+    missing/unreadable path -> (False, None)."""
+    own = wall_line
     try:
         records, _m = load_records(path)
     except OSError:
         return False, None
     wall_line, wall_ts = None, None
     for ln, rec in records:
-        if rec.get("type") == "assistant" and (rec.get("isApiErrorMessage") or rec.get("apiErrorStatus")) \
-                and classify_api_error(message_text(rec)) == "budget_wall":
+        is_wall = rec.get("type") == "assistant" and (rec.get("isApiErrorMessage") or rec.get("apiErrorStatus")) \
+            and classify_api_error(message_text(rec)) == "budget_wall"
+        if is_wall and own is not None and ln == own:  # the caller's wall, when that line really is one
+            wall_line, wall_ts = ln, _parse_ts(rec.get("timestamp"))
+            break
+        if is_wall:
             wall_line = ln
             wall_ts = _parse_ts(rec.get("timestamp")) or wall_ts
     if wall_line is None:

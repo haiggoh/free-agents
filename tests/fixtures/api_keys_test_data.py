@@ -107,8 +107,8 @@ def _wizard_providers():
     return [(p.slug, p.name) for p in mod.PROVIDERS if not getattr(p, "paid", False)]
 
 
-_FIRST = ["nvidia", "gemini", "groq"]
-# NVIDIA, Gemini, Groq first; everything else alphabetical by display name.
+_FIRST = ["nvidia", "gemini", "agy", "groq"]
+# NVIDIA, Gemini, agy (sign-in lane, Plan A Task 4), Groq first; the rest alphabetical.
 EXPECTED_PROVIDER_ORDER = _FIRST + [slug for slug, name in sorted(_wizard_providers(), key=lambda p: p[1].lower())
                                     if slug not in _FIRST]
 
@@ -248,16 +248,34 @@ def validate_accordion_structure(api_keys_screen) -> List[str]:
     if provider_groups and provider_groups[0].id != "nvidia":
         errors.append(f"First group should be nvidia, got {provider_groups[0].id}")
 
-    # Check each provider group has 3 items (0.50.0: open, add, hide/show toggle)
+    # Login providers (Plan A Task 4) sign in instead of saving keys: their group carries
+    # login:<slug> (+ install:<slug> while the binary is missing), never open/add/hide.
+    try:
+        import session_picker_model as _m
+        login_slugs = {p.slug for p in _m.KEY_PROVIDERS if getattr(p, "auth", "key") == "login"}
+    except Exception:
+        login_slugs = set()
+    # Key groups have 3-4 items: open, add, optional delete (harmonica T3), hide/show toggle
     for g in provider_groups:
-        if len(g.items) != 3:
-            errors.append(f"Group {g.id} should have 3 items, got {len(g.items)}")
+        if g.id in login_slugs:
+            if not g.items or not g.items[0].id.startswith("login:"):
+                bad = g.items[0].id if g.items else "no items"
+                errors.append(f"Login group {g.id} first item should be 'login:', got {bad}")
+            if any(i.id.startswith(("open:", "add:")) for i in g.items):
+                errors.append(f"Login group {g.id} must not offer key items (open/add)")
+            continue
+        if len(g.items) < 3 or len(g.items) > 4:
+            errors.append(f"Group {g.id} should have 3 or 4 items, got {len(g.items)}")
         if not g.items[0].id.startswith("open:"):
             errors.append(f"Group {g.id} first item should be 'open:', got {g.items[0].id}")
         if not g.items[1].id.startswith("add:"):
             errors.append(f"Group {g.id} second item should be 'add:', got {g.items[1].id}")
-        if not (g.items[2].id.startswith("hide:") or g.items[2].id.startswith("show:")):
-            errors.append(f"Group {g.id} third item should be the hide/show toggle, got {g.items[2].id}")
+        # items[2] is delete:<slug> when present, items[-1] is always the hide/show toggle
+        last = g.items[-1]
+        if not (last.id.startswith("hide:") or last.id.startswith("show:")):
+            errors.append(f"Group {g.id} last item should be the hide/show toggle, got {last.id}")
+        if len(g.items) == 4 and not g.items[2].id.startswith("delete:"):
+            errors.append(f"Group {g.id} third item should be 'delete:', got {g.items[2].id}")
 
     # Verify separator exists
     sep_groups = [g for g in groups if g.id == "__sep__"]

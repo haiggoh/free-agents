@@ -16,6 +16,12 @@ from pathlib import Path
 
 import pytest
 
+def _route_name(alias: str) -> str:  # names come from the shipped function, never retyped
+    import importlib.util as _u
+    _s = _u.spec_from_file_location("_fa_broker_routes_t", Path(__file__).resolve().parent.parent / "bin" / "fa_broker_routes.py")
+    _m = _u.module_from_spec(_s); __import__("sys").modules[_s.name] = _m; _s.loader.exec_module(_m)
+    return _m.route_name(alias)
+
 REPO = Path(__file__).resolve().parent.parent
 BROKER = REPO / "bin" / "fa-broker"
 
@@ -42,7 +48,7 @@ def stub(tmp: Path, name: str, body: str) -> Path:
 
 _PROXY_STUB = '''#!/usr/bin/env python3
 # stand-in for `litellm --config C --port N --host H`: records argv, then behaves per MODE
-import http.server, signal, sys, time
+import http.server, os, signal, sys, time
 MODE = @MODE@
 open(@ARGV_OUT@, "w").write(" ".join(sys.argv[1:]) + "\\n")
 if MODE == "dies-now":
@@ -62,6 +68,15 @@ port = int(sys.argv[sys.argv.index("--port") + 1])
 
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def do_POST(self):  # slow-post only: healthy, accepting, answers after SLOW_POST_S seconds
+        if MODE != "slow-post":
+            self.send_error(501)
+            return
+        time.sleep(int(os.environ.get("SLOW_POST_S", "10")))
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"ok")
@@ -145,8 +160,8 @@ def test_start_writes_state_loopback_only_and_600_key(tmp_path):
     argv = wait_for(tmp_path / "litellm.argv")
     assert "127.0.0.1" in argv  # loopback bind only
     cfg = (tmp_path / "state" / "config.yaml").read_text()
-    assert "claude-free-glm-5-3-flash" in cfg
-    assert "claude-free-local-qwen" in cfg  # local route prepared via the hotswap stub
+    assert _route_name("glm-5-3-flash") in cfg
+    assert _route_name("local-qwen") in cfg  # local route prepared via the hotswap stub
     hs_args = wait_for(tmp_path / "hotswap.argv")
     assert "local/qwen38" in hs_args
     proc2 = run_cli(["status"], env)
@@ -203,13 +218,23 @@ def test_no_hardcoded_checkout_or_cache_version_literals():
 def test_render_entry_subcommand(tmp_path):
     env = base_env(tmp_path)
     out = tmp_path / "entry.json"
-    proc = run_cli(["render-entry", "--out", str(out), "--base-url", "http://127.0.0.1:4170", "--cred-kind", "static"], env)
+    proc = run_cli(["render-entry", "--out", str(out), "--base-url", "http://127.0.0.1:4170", "--cred-kind", "static", "--with-model-list"], env)
     assert proc.returncode == 0, proc.stderr
     entry = json.loads(out.read_text())
     assert entry["inferenceGatewayBaseUrl"] == "http://127.0.0.1:4170"
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     names = [m["name"] for m in entry["inferenceModels"]]
-    assert "claude-free-glm-5-3-flash" in names and "claude-opus-5-5" in names
+    assert _route_name("glm-5-3-flash") in names and "claude-opus-5-5" in names
+
+
+def test_render_entry_default_lets_desktop_discover_the_models(tmp_path):
+    env = base_env(tmp_path)
+    out = tmp_path / "entry.json"
+    proc = run_cli(["render-entry", "--out", str(out), "--base-url", "http://127.0.0.1:4170", "--cred-kind", "static"], env)
+    assert proc.returncode == 0, proc.stderr
+    entry = json.loads(out.read_text())
+    assert "inferenceModels" not in entry, "a static list replaces Desktop's discovery from GET /v1/models"
+    assert entry["inferenceGatewayBaseUrl"] == "http://127.0.0.1:4170"
 
 
 def alive(pid: int) -> bool:
@@ -367,6 +392,8 @@ def test_start_without_a_default_flag_discovers_the_configlibrary_default(tmp_pa
         # 0.90.0: paid traffic is carried by the broker's own passthrough, not by a LiteLLM deployment, so the paid
         # base URL lives in runtime.json and LiteLLM never holds the JoyIA key
         assert rt["paid_base_url"] == "https://gw.example.invalid"
+        # the restart script's --if-stale and the session hook compare against this
+        assert rt["version"] == (REPO / "VERSION").read_text().strip()
         assert "gw.example.invalid" not in cfg and "JOYIA_DESKTOP_KEY" not in cfg
         assert not re.search(r"api_base:\s*$", cfg, re.M), "an empty api_base would default to api.anthropic.com"
     finally:
@@ -685,6 +712,19 @@ def test_a_port_taken_while_local_routes_are_prepared_is_caught_before_the_spawn
         subprocess.run(["pkill", "-f", str(holder)], capture_output=True)  # only the holder this test started
     assert proc.returncode == 1 and "already in use" in proc.stderr, proc.stderr
     assert not (tmp_path / "litellm.argv").exists(), "a proxy was spawned onto a port taken during preparation"
+
+
+def test_start_records_defaults_paid_picker_rows_for_discovery(tmp_path):
+    env = base_env(tmp_path)  # FA_BROKER_DEFAULT_ENTRY = the fixture, which lists sonnet, haiku and opus
+    proc = run_cli(["start", "--port", "0"], env)
+    assert proc.returncode == 0, proc.stderr
+    try:
+        rt = json.loads((tmp_path / "state" / "runtime.json").read_text())
+        fixture = json.loads((REPO / "tests" / "fixtures" / "default_entry.sample.json").read_text())
+        assert [m["name"] for m in rt["paid_models"]] == ["claude-sonnet", "claude-haiku", "claude-opus-5-5"]
+        assert rt["paid_models"] == fixture["inferenceModels"], "copied verbatim: flags, tiers and labels are Default's own"
+    finally:
+        run_cli(["stop"], env)
 
 
 def test_runtime_carries_the_paid_lane_settings_and_never_a_key(tmp_path):

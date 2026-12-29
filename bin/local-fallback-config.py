@@ -16,6 +16,8 @@ Environment:
                             output, exit 0 (fail-open, same contract as
                             session-fallbacks.py's broken-models list).
 """
+from __future__ import annotations  # spawners run this under /usr/bin/python3 (3.9)
+
 import argparse
 import json
 import os
@@ -32,6 +34,51 @@ def config_path() -> Path:
     if override:
         return Path(override)
     return Path(__file__).resolve().parent.parent / "config" / "local-fallback.json"
+
+
+def load_config() -> dict | None:
+    """The parsed config; None when the default file is absent or unreadable (fail-open).
+    A set-but-unreadable LA_LOCAL_FALLBACK_CONFIG raises ValueError naming it."""
+    f = config_path()
+    try:
+        cfg = json.loads(f.read_text())
+    except (OSError, ValueError) as exc:
+        if os.environ.get("LA_LOCAL_FALLBACK_CONFIG"):
+            raise ValueError(f"LA_LOCAL_FALLBACK_CONFIG='{f}' is unreadable ({exc})") from exc
+        return None
+    return cfg if isinstance(cfg, dict) else None
+
+
+_LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def shared_server_for(alias: str, timeout: float = 2.0) -> tuple[int, str] | None:
+    """(port, model_id) of the LIVE shared local server when it already serves `alias`'s weights,
+    else None. Requests only: callers send work to it and never start, stop or reconfigure it
+    (user 2026-12-28: reuse the live server instead of loading a second copy). Only a loopback
+    host counts, so a private local prompt never leaves the machine."""
+    try:
+        cfg = load_config()
+    except ValueError:
+        return None
+    if not cfg or not alias or cfg.get("ram_alias") != alias:
+        return None
+    server = cfg.get("server")
+    if not isinstance(server, dict):
+        return None
+    host, port, model_id = server.get("host"), server.get("port"), cfg.get("model_id")
+    if not isinstance(host, str) or host not in _LOOPBACK or not isinstance(port, int) \
+            or not isinstance(model_id, str) or not model_id:
+        return None
+    import urllib.request
+    try:
+        # never the env/system proxy: a loopback probe sent to a proxy fails and the live server is missed
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://{host}:{port}/v1/models", timeout=timeout) as resp:
+            ids = {m.get("id") for m in json.load(resp).get("data", []) if isinstance(m, dict)}
+    except Exception:  # down, slow, not OpenAI-shaped: start nothing new here, the caller falls back
+        return None
+    return (port, model_id) if model_id in ids else None
 
 
 def field_value(cfg: dict, field: str):

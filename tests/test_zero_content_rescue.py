@@ -31,22 +31,24 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
-# Hermetic for THIS module only, via setUpModule + patch.dict (auto-restored): a module-level
-# os.environ write leaks into every later test of the same pytest process — measured
-# 2026-11-23 in test_la_proxy_hooks (8 picker/fallback tests) and 2026-12-22 HERE: the bare
-# write below hid the broken-models list from 13 catalog tests sharing an xdist worker
-# (LA_BROKEN_MODELS_FILE pointed at a never-created temp file; the CLI fails open, empty).
-_ENV_PATCH = unittest.mock.patch.dict(
-    os.environ, {"LA_NVIDIA_THROTTLE_STATE": os.path.join(tempfile.mkdtemp(), "state"),
-                 "LA_BROKEN_MODELS_FILE": os.path.join(tempfile.mkdtemp(), "none.json")})
+os.environ.setdefault("LA_NVIDIA_THROTTLE_STATE", os.path.join(tempfile.mkdtemp(), "state"))
+
+# Scoped to this module: set at import, it leaked into every later test on the same xdist
+# worker (test_remote_session's broken-list tests then saw an empty list and failed).
+_ENV_SAVED = None
 
 
 def setUpModule():
-    _ENV_PATCH.start()
+    global _ENV_SAVED
+    _ENV_SAVED = os.environ.get("LA_BROKEN_MODELS_FILE")
+    os.environ.setdefault("LA_BROKEN_MODELS_FILE", os.path.join(tempfile.mkdtemp(), "none.json"))
 
 
 def tearDownModule():
-    _ENV_PATCH.stop()
+    if _ENV_SAVED is None:
+        os.environ.pop("LA_BROKEN_MODELS_FILE", None)
+    else:
+        os.environ["LA_BROKEN_MODELS_FILE"] = _ENV_SAVED
 
 try:
     import litellm  # noqa: F401

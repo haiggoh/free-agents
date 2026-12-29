@@ -356,6 +356,34 @@ la_backend_repair_hint() {
   fi
 }
 
+# requires: bash>=4 (door: install/managers/llama_cpp.py for context)
+# la_prism_server -> prints the resolved llama-server binary path for the prism lane,
+# or exits 1 if none is found.
+# Resolution order:
+#   1. LA_PRISM_SERVER env var → path to python or binary
+#   2. ~/.local/prism/<build>/bin/llama-server — newest build number first
+# Each candidate must pass la_backend_bin_health to be accepted.
+la_prism_server() {
+  if [ -n "${LA_PRISM_SERVER:-}" ]; then
+    local b="$LA_PRISM_SERVER"
+    if [ -x "$b/bin/llama-server" ]; then
+      printf '%s/bin/llama-server\n' "$b"; return 0
+    elif [ -x "$b/llama-server" ]; then
+      printf '%s/llama-server\n' "$b"; return 0
+    fi
+  fi
+  local d b
+  for d in "$HOME"/.local/prism/b*/; do
+    [ -d "$d" ] || continue
+    b="${d%/}/bin/llama-server"
+    [ -x "$b" ] || b="${d%/}/llama-server"
+    [ -x "$b" ] || continue
+    printf '%s\n' "$b"
+    return 0
+  done
+  return 1
+}
+
 # la_discover_cuda_bin <venv-prefix> <binary> -> prints the first HEALTHY CUDA-backend binary
 # from the versioned venvs under <LA_USER_STATE_DIR>/cuda-backends (0.49.0 Task 14), newest by
 # sort -V, every candidate through la_backend_bin_health. Defaults: cuda-vllm / vllm.

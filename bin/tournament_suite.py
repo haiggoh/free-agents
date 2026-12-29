@@ -37,7 +37,16 @@ def _pytest_cmd():
             sys.exit(f"tournament_suite: FA_PYTEST_PYTHON is set but not an executable file: {env!r}")
         return [env, "-m", "pytest"]
     w = shutil.which("pytest")
-    cands = ([[w]] if w else []) + [[sys.executable, "-m", "pytest"]]
+    key = (w, sys.executable)  # a changed PATH or interpreter is a new key, probed afresh
+    if key not in _PYTEST_VERIFIED:  # probe once per key, not per graded task (each probe can take 60 s)
+        _PYTEST_VERIFIED[key] = _probe_pytest(([[w]] if w else []) + [[sys.executable, "-m", "pytest"]])
+    return list(_PYTEST_VERIFIED[key])
+
+
+_PYTEST_VERIFIED: dict = {}
+
+
+def _probe_pytest(cands):
     for c in cands:  # 2026-12-23: a PATH pytest can be dead in the caller's env — verify, don't trust the first
         try:
             if subprocess.run([*c, "--version"], capture_output=True, timeout=60).returncode == 0:

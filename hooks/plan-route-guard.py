@@ -158,7 +158,20 @@ def is_plan_path(path: str, home: str, plans: Optional[str] = None) -> bool:
     return ("docs" + os.sep + "superpowers" + os.sep + "plans" + os.sep) in p
 
 
-def _is_free(base_url) -> bool:
+def _behind_paid_proxy(base_url, env=None) -> bool:
+    """0.105.36: a loopback URL served by a LIVE local proxy to a paid gateway (the broker's
+    llm-proxies/<port>.json) is not free. Fail-open: no reader beside us = the old loopback rule."""
+    try:
+        bin_dir = str(Path(__file__).resolve().parent.parent / "bin")
+        if bin_dir not in sys.path:
+            sys.path.insert(0, bin_dir)
+        import fa_local_proxy
+        return fa_local_proxy.paid_proxy(base_url, env) is not None
+    except Exception:
+        return False
+
+
+def _is_free(base_url, env=None) -> bool:
     """Same rule as hooks/cloud-agent-intercept.py:is_free_session (the parity test pins both;
     hook files have dashes, so they are loaded by path, not imported)."""
     if not base_url:
@@ -166,9 +179,10 @@ def _is_free(base_url) -> bool:
     try:
         from urllib.parse import urlparse
         host = urlparse(str(base_url)).hostname or ""
-        return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+        loopback = host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
     except Exception:
         return False
+    return loopback and not _behind_paid_proxy(base_url, env)
 
 
 def _plugin_root(env) -> str:
@@ -211,7 +225,7 @@ def _deny(variant: str, offending: list, env) -> str:
 
 def decide(path: str, text: str, env) -> Optional[str]:
     """The deny reason for writing `text` to `path` in this session, or None to allow."""
-    if _is_free(env.get("ANTHROPIC_BASE_URL")):
+    if _is_free(env.get("ANTHROPIC_BASE_URL"), env):
         return None
     if not _plan_check_on(env):
         return None

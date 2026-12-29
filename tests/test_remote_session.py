@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Derived at test setup time so tests adapt when the list changes.
 NEW_ROUTES = {
     'mistral': ('MISTRAL_API_KEY', 'https://api.mistral.ai/v1'),
+    'meta': ('META_MODEL_API_KEY', 'https://api.meta.ai/v1'),
     'zai': ('ZAI_API_KEY', 'https://api.z.ai/api/paas/v4'),
     'siliconflow': ('SILICONFLOW_API_KEY', 'https://api.siliconflow.com/v1'),
     'llm7': ('LLM7_API_KEY', 'https://api.llm7.io/v1'),
@@ -37,14 +38,6 @@ NEW_ROUTES = {
 NATIVE_PREFIX = {'mistral': 'mistral/'}
 
 
-
-import pytest
-
-# load_sensitive (2026-12-18, waypoint gate-flakes-when-a-peer-runs): spawn-a-child tests
-# that intermittently lose sandboxed state under the -n 12 gate's own parallelism (6/6 gate
-# reds on 2026-12-17/18, all green serially, box quiet). COVERAGE NOTE: the gate runs
-# -m 'not load_sensitive', so these tests do NOT run at ship time - run them serially
-# before touching roster/launcher code.
 class RemoteSessionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -180,8 +173,6 @@ exit 0
                                 env=self.env, text=True, capture_output=True, check=True)
         return [row.split('|') for row in result.stdout.splitlines()]
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_roster_and_all_provider_dry_runs(self):
         rows = self.roster()
         # ROW 1 IS THE ENTER-DEFAULT in every picker that reads this roster in order, so the
@@ -234,8 +225,6 @@ exit 0
                 self.assertIn('no network call made', result.stdout)
         self.assertFalse((self.root / 'curl-argv').exists())
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_direct_remote_entry_without_local_config(self):
         # 0.69.0: cerebras (the shipped trial row) is registry-paid now, hidden unless paid rows
         # are asked for — --show-paid-only keeps this listing covering every provider's key column.
@@ -247,8 +236,6 @@ exit 0
             self.assertIn(text, result.stdout)
         self.assertFalse((self.root / 'local-agents-remote').exists())
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_help_unknown_flags_and_missing_key(self):
         self.assertEqual(self.run_cli('--help', csl=True).returncode, 0)
         for args in (('--help',), ('--bad-option',), ('--verify',)):
@@ -320,8 +307,6 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
     def _trust_state(self):
         return json.loads((self.root / 'claude-trust-state').read_text())
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_handover_launch_pre_trusts_before_claude_starts(self):
         self._stub_full_launch()
         target = self._target()
@@ -333,8 +318,6 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
         self.assertIn(os.path.realpath(str(target)), state['trusted'],
                       'the trust key was not set before claude started')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_launch_without_prompt_does_not_pre_trust(self):
         self._stub_full_launch()
         target = self._target()
@@ -345,8 +328,6 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
         self.assertNotIn(os.path.realpath(str(target)), state['trusted'],
                          'a launch without a first prompt must not pre-trust')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_pre_trust_opt_out(self):
         self._stub_full_launch()
         self.env['FA_PRE_TRUST'] = '0'
@@ -357,8 +338,6 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
         state = self._trust_state()
         self.assertNotIn(os.path.realpath(str(target)), state['trusted'])
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_pre_trust_failure_still_launches_and_flags_fallback(self):
         self._stub_full_launch()
         # unparseable config -> helper exits 4
@@ -382,8 +361,6 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
     def _claude_argv(self):
         return [json.loads(line) for line in (self.root / 'claude-argv').read_text().splitlines()]
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_mcp_toggle_loads_servers_even_in_blind_trust(self):
         self._stub_full_launch()
         self.env['LA_REMOTE_ENABLE_MCP'] = '1'
@@ -394,8 +371,6 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
                          'the toggle must survive blind-trust: ' + str(argv))
         self.assertNotIn('--mcp-config', argv, str(argv))
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_mcp_toggle_loads_servers_in_classifier_mode(self):
         self._stub_full_launch()
         self.env['LA_REMOTE_ENABLE_MCP'] = '1'
@@ -405,8 +380,6 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
         self.assertNotIn('--strict-mcp-config', argv, str(argv))
         self.assertNotIn('--mcp-config', argv, str(argv))
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_mcp_default_off_keeps_strict_config(self):
         # The stripped default is deliberate (measured: tool defs dominate prefill);
         # without the toggle the servers stay off in every auto-mode state.
@@ -419,8 +392,6 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
         self.assertIn('--mcp-config', argv, str(argv))
         self.assertEqual(argv[argv.index('--mcp-config') + 1], '{"mcpServers":{}}', str(argv))
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_dry_run_banner_matches_launch_gate_in_blind_trust(self):
         # The banner is the user-visible promise; it must agree with the argv behavior.
         self.env['LA_REMOTE_ENABLE_MCP'] = '1'
@@ -428,8 +399,6 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         self.assertRegex(result.stdout, r'mcps\s+: ENABLED')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_mcp_explicit_zero_keeps_strict_config(self):
         # The toggle is read as an integer: an explicit 0 must behave like unset
         # (a truthiness mutation would load servers for anyone who exported =0).
@@ -441,8 +410,6 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
         self.assertIn('--strict-mcp-config', argv, str(argv))
         self.assertIn('--mcp-config', argv, str(argv))
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_mcp_default_off_in_classifier_mode(self):
         # Default-off must hold outside blind-trust too (QC finding 1: the
         # `|| AUTO_MODE_STATE != 0` mutation previously stayed green).
@@ -454,8 +421,6 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
         self.assertIn('--strict-mcp-config', argv, str(argv))
         self.assertIn('--mcp-config', argv, str(argv))
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_dry_run_banner_disabled_without_toggle(self):
         # The other half of the banner contract: without the toggle the dry run
         # must NOT promise ENABLED (QC finding 4).
@@ -464,8 +429,6 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         self.assertRegex(result.stdout, r'mcps\s+: DISABLED')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_dry_run_reports_pre_trust_and_writes_nothing(self):
         target = self._target()
         cfg_before = (self.cfgdir / '.claude.json').read_bytes()
@@ -480,16 +443,12 @@ with open(os.environ['CLAUDE_TRUST_STATE'], 'w') as f:
                          'dry-run must not write the config')
         self.assertFalse((self.root / 'claude-argv').exists(), 'dry-run must not launch claude')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_trust_workspace_guard_unchanged(self):
         # Spec 4: the --help-guarded --trust-workspace form stays exactly as is.
         src = (ROOT / 'bin/remote-session.sh').read_text()
         self.assertIn("grep -qE '^[[:space:]]+--trust-workspace([[:space:],]|$)'", src)
         self.assertIn('claude_cmd+=(--trust-workspace)', src)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_proxy_receives_literal_credentials(self):
         marker = self.root / 'must-not-exist'
         secret = 'fixture$(touch ' + str(marker) + ') with spaces'
@@ -528,8 +487,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertEqual(received['CLOUDFLARE_ACCOUNT_ID'], 'a' * 32)
         self.assertFalse(marker.exists())
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_trial_opt_in_and_legacy_alias(self):
         self.assertNotIn('cerebras-oss120', self.run_cli('--list').stdout)
         self.assertEqual(self.run_cli('--dry-run', 'cerebras-oss120').returncode, 2)
@@ -540,8 +497,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertIn('old Llama id is unavailable', result.stderr)
         self.assertIn('do not assume free', self.run_cli('--dry-run', 'cloudflare-oss20').stdout)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_catalog_shapes_errors_and_no_key_in_argv(self):
         cases = [
             ('gemini-3.8-flash', {'data': [{'id': 'models/gemini-3.8-flash'}]}, 0),
@@ -566,8 +521,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.env['CATALOG'] = 'not json'
         self.assertEqual(self.run_cli('--verify', 'gemini-3.8-flash').returncode, 1)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_stream_timeout_on_every_deployment(self):
         # 0.63.2 hotfix: a hung model (NVIDIA glm-5.3-flash, 2026-11-24) must fail over instead
         # of waiting forever, so EVERY session/fallback deployment carries stream_timeout and a
@@ -614,8 +567,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertIn('LA_STREAM_TIMEOUT', r.stderr)
         self.assertIn('soon', r.stderr)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_proxy_config_all_models_and_thinking(self):
         prefixes = dict(gemini='gemini/', groq='groq/', nvidia='nvidia_nim/',
                         openrouter='openrouter/', cerebras='cerebras/', cloudflare='openai/',
@@ -699,8 +650,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         block = text.split('  fallbacks:', 1)[1].split('\n', 1)[0] if '  fallbacks:' in text else ''
         return models, block
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_session_fallback_chain_follows_the_maintainer_order(self):
         """0.40.0: an upstream throttle on the session model is answered by the next model, on
         the same port. Same provider only, own model skipped, order from dispatch-preferences."""
@@ -730,8 +679,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         # Cooldowns stay off: they would mask the real upstream error (contract test 2).
         self.assertIn('  disable_cooldowns: true\n', text)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_fallbacks_reuse_the_model_specific_params(self):
         text, _ = self._write_cfg(model='z-ai/glm-5.3-flash')
         # 2026-12-21: la-fallback-1 is nemotron-3.5-super-vl (nemotron family params),
@@ -744,8 +691,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertIn('      api_key: os.environ/NVIDIA_API_KEY\n', fb2)
         self.assertNotIn('mistral-large-4-1t-a52b', text)   # retired 2026-12-15
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_session_on_ultra_falls_back_to_the_others_in_order(self):
         text, _ = self._write_cfg()
         models, _ = self._fallbacks(text)
@@ -756,8 +701,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
                                   'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b',
                                   'nvidia_nim/stepfun-ai/step-5-preview'])
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_pid_record_matches_across_locales(self):
         """0.88.2: a proxy launched from a German-locale Terminal stored 'Fr._18_Dez._01:44:06_2026_';
         --swap-model from a C-locale shell compared it to 'Fri_Dec_18_01:44:06_2026' and refused
@@ -789,8 +732,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
                            env=dict(self.env, LC_ALL='de_DE.UTF-8'), text=True, capture_output=True)
         self.assertEqual(r.stdout.strip(), '_'.join(c_form.split()) + '_')   # ps's newline -> '_'
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_fallbacks_off_and_override_and_other_providers(self):
         text, _ = self._write_cfg({'LA_REMOTE_FALLBACKS': 'off'}, model='z-ai/glm-5.3-flash')
         self.assertEqual(self._fallbacks(text), ([], ''))
@@ -807,8 +748,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         text, _ = self._write_cfg(prov='gemini', model='gemini-3.8-flash')
         self.assertEqual(self._fallbacks(text), ([], ''))
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_fallbacks_need_the_providers_key(self):
         (self.root / 'keys' / 'nvidia').unlink()
         (self.root / 'keys' / 'nvidia-2').write_text('fixture-not-a-real-key') if False else None
@@ -828,8 +767,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
             'up_script': 'bin/la-local-fallback-up.sh'}))
         return str(cfg)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_local_member_passes_keyless_through_session_fallbacks(self):
         """0.93.0: the keyless local tail member survives _session_fallbacks' key gate."""
         cfg = self._local_cfg_fixture()
@@ -840,8 +777,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip().splitlines()[-1], 'local:Qwen4-35B-A3B-oQ4e-mtp')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_local_member_emits_openai_route_with_api_base(self):
         """0.93.0: _write_fallbacks emits the local member as an openai route + api_base,
         keyless, and after every remote member."""
@@ -855,8 +790,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
                            text.index('os.environ/'),
                            'the local member must come after the remote members')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_local_config_reader_refuses_explicit_bad_override(self):
         """An explicitly SET but unreadable LA_LOCAL_FALLBACK_CONFIG exits 3 naming the path
         (repo rule: explicit overrides fail loudly; the default path alone fails open)."""
@@ -870,8 +803,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
                             env=dict(self.env), text=True, capture_output=True)
         self.assertEqual(r2.returncode, 0)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_subagent_ids_are_routed_not_rejected(self):
         """Subagents ask for claude-haiku-5-5 / claude-sonnet-4-6 / ...; before 0.27.0 the proxy
         answered every such id with 400 Invalid model name. A claude-* group now catches them."""
@@ -884,8 +815,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         # The exact spoof ids stay first, so the session itself never routes through the pool.
         self.assertLess(text.index('model_name: claude-opus-5\n'), text.index('model_name: "claude-*"'))
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_hybrid_subagent_pool_mixes_models_and_skips_missing_keys(self):
         (self.root / 'keys' / 'groq').unlink()
         text, r = self._write_cfg({'LA_SUBAGENT_ROUTING': 'hybrid',
@@ -904,8 +833,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertIn('POOL=gemini', r.stdout)
         self.assertNotIn('fixture-not-a-real-key', text)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_classifier_routes_to_a_dedicated_model(self):
         text, r = self._write_cfg({'LA_CLASSIFIER_MODEL': 'gemini:gemini-3.8-flash'})
         head = text.split('litellm_settings:')[0]
@@ -918,8 +845,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertIn('      model: gemini/gemini-3.8-flash\n', head)
         self.assertIn('POOL=gemini', r.stdout, 'the classifier provider key reaches the proxy')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_classifier_without_dedicated_model_uses_session_route(self):
         text, _ = self._write_cfg()
         self.assertIn('  - model_name: claude-sonnet-5\n', text, 'session group still answers the classifier')
@@ -927,15 +852,11 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertIn('  - model_name: claude-sonnet-5\n', bad)
         self.assertIn("not provider:model; using the session model", r.stderr)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_same_routing_ignores_pool(self):
         text, r = self._write_cfg({'LA_SUBAGENT_POOL': 'gemini:gemini-3.8-flash'})
         self.assertEqual(text.count('model_name: "claude-*"'), 1)
         self.assertIn('POOL=\n', r.stdout)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_litellm_settings_are_keys_litellm_reads(self):
         """REGRESSION GUARD (0.38.1). `disable_responses_api: true` sat in litellm_settings for weeks
         while LiteLLM never read it, so every openai/ route (zai, siliconflow, llm7, kilo, ...) went to
@@ -968,8 +889,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
                            text=True, capture_output=True)
         self.assertEqual(r.stdout.strip(), '', 'router_settings keys Router does not take: ' + r.stdout)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_stop_never_touches_a_proxy_whose_session_is_alive(self):
         """INCIDENT 2026-10-20 00:38 UTC. A testing session ran `remote-session.sh --stop`, which
         stopped EVERY proxy of ours -- including the one serving a healthy all-night NVIDIA GLM
@@ -1005,6 +924,14 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertIn('4146', r.stdout + r.stderr, 'say which proxy was kept and why')
         self.assertIsNotNone(procs[4147].poll(), 'an orphan (owner gone) is stopped')
         self.assertIsNone(procs[4148].poll(), 'no owner record: unknown, so it is kept, not guessed')
+        # 2026-12-21 outage: band kills were audit-invisible (stop output dies with the
+        # session, the reaper pipes to /dev/null) and 15 pidless corpses took an afternoon
+        # to reconstruct. Every kill/record-clear leaves a dated tombstone in stops.log.
+        stops = (rundir / 'stops.log').read_text()
+        self.assertIn('port=4147', stops, 'the orphan kill is tombstoned')
+        self.assertIn('reason=orphan-sweep', stops)
+        self.assertNotIn('port=4146', stops, 'a kept proxy is not tombstoned')
+        self.assertNotIn('port=4148', stops, 'a kept unknown is not tombstoned')
 
         r = stop('4146')
         time.sleep(0.3)
@@ -1013,9 +940,179 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         stop('4146', '--force')
         time.sleep(0.3)
         self.assertIsNotNone(procs[4146].poll())
+        stops = (rundir / 'stops.log').read_text()
+        self.assertIn('port=4146', stops, 'the forced kill is tombstoned too')
+        self.assertIn('reason=force', stops)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
+    def test_port_attached_treats_a_failed_ps_read_as_attached(self):
+        """2026-12-21 outage: under load `ps -Eww` can fail; an empty read for a LIVE pid must
+        count as attached (fail-safe). The allocator's reclaim path reads 'no session attached'
+        from that blind spot and killed live sessions' proxies — pidless corpses, waypoint
+        free-agents-dead-proxy-rescue."""
+        live = subprocess.Popen(['sleep', '120'])
+        self.addCleanup(live.kill)
+        lib = str(self.root / 'bin/library.sh')
+
+        def attached():
+            r = subprocess.run(['bash', '-c', 'source "$1"; _port_attached 4199', 'x', lib],
+                               env=self.env, text=True, capture_output=True)
+            return r.returncode
+
+        self.stub('pgrep', f'#!/bin/sh\necho {live.pid}\n')
+        self.stub('ps', '#!/bin/sh\nexit 1\n')     # ps fails (load): a blind spot
+        self.assertEqual(attached(), 0, 'a failed ps read must count as attached, never reclaim on it')
+        self.stub('ps', '#!/bin/sh\necho "ANTHROPIC_BASE_URL=http://127.0.0.1:9999"\n')
+        self.assertEqual(attached(), 1, 'a live claude whose env names another port is not attached')
+
+    def test_stop_reaches_a_pidless_listener(self):
+        """2026-12-21: the flap left a LISTENING proxy with no pid record (an earlier kill
+        removed its pidfile); --stop <port> iterates pidfiles and could not see the port at
+        all — the orphan sat unstoppable for hours. Without --force a pidless listener is
+        kept (unknown is not orphaned); with --force the listener is stopped after its
+        command line identifies it as one of ours."""
+        rundir = self.root / 'local-agents-remote'
+        rundir.mkdir(exist_ok=True)
+        (rundir / 'proxy-4155.yaml').write_text('model_list: []\n')
+        # A listening proxy with NO pid file and NO owner record — the flap's signature.
+        # 2026-12-22 review: the fixture's REAL command line must carry litellm + the config
+        # path, and the real _is_our_proxy_cmd must run (an earlier version stubbed it away
+        # and spawned `litellm 120`, so the identity check was never exercised).
+        p = self._fake_litellm(rundir, 4155)
+        # The fixture stubs lsof to "no listeners anywhere"; this port's listener must be
+        # visible to the fallback, exactly as it is on the real box.
+        self._stub_lsof(4155, listeners=[p.pid])
+
+        r = self._stop('4155')
+        self.assertIn('no pid record', r.stdout + r.stderr, 'say WHY the pidless listener was kept')
+        self.assertIsNone(p.poll(), 'pidless listener is kept without --force')
+        r = self._stop('4155', '--force')
+        self.assertIn('4155', r.stdout + r.stderr)
+        time.sleep(0.3)
+        self.assertIsNotNone(p.poll(), 'forced stop reaches a pidless listener')
+        stops = (rundir / 'stops.log').read_text()
+        self.assertIn('port=4155', stops)
+        self.assertIn('pidless', stops)
+
+    def test_pidless_rescue_kills_the_listener_not_a_client(self):
+        """2026-12-22 review F3: `lsof -ti tcp:<port>` also lists CLIENT sockets (a live
+        session's connection to the proxy). The rescue must pick the LISTENER, never act on
+        whichever pid lsof happens to print first."""
+        rundir = self.root / 'local-agents-remote'
+        rundir.mkdir(exist_ok=True)
+        listener = self._fake_litellm(rundir, 4156)
+        client = subprocess.Popen(['sleep', '120'])
+        self.addCleanup(client.kill)
+        self._stub_lsof(4156, listeners=[listener.pid], clients=[client.pid])
+        self._stop('4156', '--force')
+        time.sleep(0.3)
+        self.assertIsNotNone(listener.poll(), 'the pidless listener is stopped')
+        self.assertIsNone(client.poll(), 'a client of the port is never killed')
+
+    def test_forced_stop_of_a_tracked_proxy_does_not_rerun_the_pidless_rescue(self):
+        """2026-12-22 review F2: the pidfile loop removes the pidfile on its kill; a SIGTERM-slow
+        proxy is still listening right after, so the pidless rescue fired a SECOND kill and wrote
+        a false 'force-pidless' tombstone for a proxy that had a record all along."""
+        rundir = self.root / 'local-agents-remote'
+        rundir.mkdir(exist_ok=True)
+        p = self._fake_litellm(rundir, 4157, ignore_term=True)
+        start = subprocess.run(['bash', '-c', 'source "$1"; _proc_start "$2"', 'x',
+                                str(self.root / 'bin/library.sh'), str(p.pid)],
+                               env=self.env, text=True, capture_output=True).stdout.strip()
+        (rundir / 'proxy-4157.pid').write_text(f'{p.pid} {start}\n')
+        self._stub_lsof(4157, listeners=[p.pid])
+        r = self._stop('4157', '--force')
+        out = r.stdout + r.stderr
+        self.assertEqual(out.count('stopped'), 1, out)
+        self.assertNotIn('pidless', (rundir / 'stops.log').read_text())
+
+    def test_stop_keeps_the_records_when_the_process_read_is_blind(self):
+        """2026-12-22: a FAILED ps read (load, sandbox) on a LIVE proxy made _is_our_proxy say
+        'not ours', so stop_proxy cleared its pid record — manufacturing exactly the pidless
+        corpses of the 2026-12-21 outage. A blind read is 'unknown': keep the records."""
+        rundir = self.root / 'local-agents-remote'
+        rundir.mkdir(exist_ok=True)
+        p = self._fake_litellm(rundir, 4158)
+        start = subprocess.run(['bash', '-c', 'source "$1"; _proc_start "$2"', 'x',
+                                str(self.root / 'bin/library.sh'), str(p.pid)],
+                               env=self.env, text=True, capture_output=True).stdout.strip()
+        self.assertTrue(start, 'precondition: the real ps reads a start time')
+        (rundir / 'proxy-4158.pid').write_text(f'{p.pid} {start}\n')
+        self._stub_lsof(4158, listeners=[p.pid])
+        self.stub('ps', '#!/bin/sh\ncase "$*" in *lstart*|*command=*) exit 1;; esac\nexec /bin/ps "$@"\n')
+        r = self._stop('4158', '--force')
+        self.assertTrue((rundir / 'proxy-4158.pid').exists(), 'a blind read must not clear the record')
+        self.assertIsNone(p.poll(), 'a blind read must not kill')
+        self.assertIn('4158', r.stdout + r.stderr, 'say why the proxy was kept')
+
+    def test_exit_trap_keeps_the_records_on_a_blind_read(self):
+        """2026-12-22 (coordinator, verified at 4e573da5): stop_one_proxy gated the KILL on
+        _is_our_proxy but ran _tombstone + the record removal UNCONDITIONALLY — on a blind
+        read (rc 2: pid alive, ps unreadable) the exit trap deleted the records of a proxy
+        that may still run, the exact pidless corpse e84856b8 meant to prevent (its commit
+        message's claim that the exit-trap caller 'already acts only on rc 0' was wrong).
+        rc 2 keeps the records and says why; rc 1 still clears."""
+        rundir = self.root / 'local-agents-remote'
+        rundir.mkdir(exist_ok=True)
+        p = self._fake_litellm(rundir, 4162)
+        start = subprocess.run(['bash', '-c', 'source "$1"; _proc_start "$2"', 'x',
+                                str(self.root / 'bin/library.sh'), str(p.pid)],
+                               env=self.env, text=True, capture_output=True).stdout.strip()
+        self.assertTrue(start, 'precondition: the real ps reads a start time')
+        # the pid record the launcher writes ("pid start"): without it _is_our_proxy returns 1
+        # (no content) before ps is ever read, and the rc-2 branch under test never runs
+        (rundir / 'proxy-4162.pid').write_text(f'{p.pid} {start}\n')
+        self.stub('ps', '#!/bin/sh\ncase "$*" in *lstart*|*command=*) exit 1;; esac\nexec /bin/ps "$@"\n')
+        r = subprocess.run(['bash', '-c',
+                            'source "$1"; echo "$$ $(_proc_start $$)" > "$2/proxy-4162.owner"; '
+                            'stop_one_proxy 4162',
+                            'x', str(self.root / 'bin/library.sh'), str(rundir)],
+                           env=self.env, text=True, capture_output=True)
+        self.assertTrue((rundir / 'proxy-4162.pid').exists(),
+                        f'a blind read must not clear the pid record\nrc={r.returncode} '
+                        f'dir={sorted(x.name for x in rundir.iterdir())}\n'
+                        f'stdout={r.stdout!r}\nstderr={r.stderr[-1500:]!r}')
+        self.assertIsNone(p.poll(), 'a blind read must not kill')
+        self.assertNotIn('exit-trap', (rundir / 'stops.log').read_text()
+                         if (rundir / 'stops.log').exists() else '',
+                         'no tombstone for a proxy whose state is unknown')
+        self.assertIn('blind', r.stdout + r.stderr, 'say why the records were kept')
+
+    def test_port_attached_ignores_a_claude_pid_that_already_exited(self):
+        """2026-12-22 review F1: a claude pid listed by pgrep that exits before its ps read is
+        GONE, not a blind spot; counting it as attached made a dead proxy's port unreclaimable."""
+        gone = subprocess.Popen(['true'])
+        gone.wait()
+        self.stub('pgrep', f'#!/bin/sh\necho {gone.pid}\n')
+        r = subprocess.run(['bash', '-c', 'source "$1"; _port_attached 4159; echo rc=$?', 'x',
+                            str(self.root / 'bin/library.sh')],
+                           env=self.env, text=True, capture_output=True)
+        self.assertEqual(r.stdout.strip(), 'rc=1', r.stdout + r.stderr)
+
+    def _fake_litellm(self, rundir, port, ignore_term=False):
+        # A process whose REAL command line carries what _is_our_proxy(_cmd) matches.
+        code = ('import signal,time\n'
+                + ('signal.signal(signal.SIGTERM, signal.SIG_IGN)\n' if ignore_term else '')
+                + 'time.sleep(120)')
+        (rundir / f'proxy-{port}.yaml').write_text('model_list: []\n')
+        p = subprocess.Popen([sys.executable, '-c', code, 'litellm', '--config',
+                              str(rundir / f'proxy-{port}.yaml')])
+        self.addCleanup(p.kill)
+        return p
+
+    def _stub_lsof(self, port, listeners=(), clients=()):
+        # `-sTCP:LISTEN` narrows to listeners, as the real lsof does; without it, clients come FIRST.
+        lst = ' '.join(map(str, listeners))
+        allp = ' '.join(map(str, [*clients, *listeners]))
+        self.stub('lsof', '#!/bin/sh\n'
+                  f'case " $* " in *" tcp:{port} "*) ;; *) exit 1;; esac\n'
+                  f'case " $* " in *" -sTCP:LISTEN "*) set -- {lst};; *) set -- {allp};; esac\n'
+                  '[ $# -gt 0 ] || exit 1\nfor p; do echo "$p"; done\n')
+
+    def _stop(self, *args):
+        return subprocess.run(['bash', '-c', 'source "$1"; shift; stop_proxy "$@"', 'x',
+                               str(self.root / 'bin/library.sh'), *args],
+                              env=self.env, text=True, capture_output=True)
+
     def test_free_port_skips_a_port_whose_session_is_alive(self):
         """Second half of the 2026-10-20 incident: once a session's proxy is gone, its port must
         not be handed to a NEW proxy (another provider) while that session still points at it."""
@@ -1044,8 +1141,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
     # their readiness probe accepted the THIRD one's answer, and two sessions ran GLM under
     # Nemotron / Le Chonk banners. Each EXIT trap would then have killed that shared proxy.
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_parallel_free_port_callers_get_distinct_claimed_ports(self):
         rundir = self.root / 'local-agents-remote'
         rundir.mkdir(exist_ok=True)
@@ -1074,8 +1169,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
             owner = (rundir / f'proxy-{port}.owner').read_text().split()[0]
             self.assertEqual(owner, str(p.pid), 'the claim is written by free_port, naming its caller')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_port_lock_held_by_a_live_launcher_fails_loudly_within_a_wall_clock_cap(self):
         rundir = self.root / 'local-agents-remote'
         rundir.mkdir(exist_ok=True)
@@ -1106,8 +1199,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertRegex(r.stdout.strip(), r'^241[45]\d$')               # inside the pinned 24141-24150 band
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_ready_refuses_a_port_answered_by_another_proxy(self):
         # a real foreign listener; curl is stubbed to "answer", like any live proxy would
         foreign = subprocess.Popen([sys.executable, '-c',
@@ -1127,8 +1218,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertIn(str(foreign.pid), r.stderr, 'name the process that holds the port')
         self.assertEqual(ready(foreign.pid).returncode, 0, 'planted positive: our own listener is ready')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_teardown_leaves_a_proxy_owned_by_another_session(self):
         rundir = self.root / 'local-agents-remote'
         rundir.mkdir(exist_ok=True)
@@ -1157,8 +1246,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         time.sleep(0.3)
         self.assertIsNotNone(proxy.poll(), 'the owning run still stops its own proxy')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_recycled_owner_pid_counts_as_gone(self):
         """A session closed hours ago may have its pid reused by an unrelated process. The owner
         record carries the launcher's START TIME too, so a live pid with another start time is
@@ -1197,8 +1284,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertEqual(r.returncode, 0, r.stderr)
         return cfg.read_text(), r.stdout
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_native_anthropic_lane_forwards_untranslated(self):
         """0.38.1: a provider with anthropic_base, for a model the probe accepted, gets a
         passthrough deployment: native base, supported_endpoints, and NO reasoning_effort mapping
@@ -1211,8 +1296,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertNotIn('reasoning_effort', session)
         self.assertIn('PT=openrouter/free', out, 'the hook must learn which ids to declare reasoning-capable')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_chat_lane_when_native_is_off_or_absent(self):
         text, out = self._native_cfg('openrouter', 'openrouter/free', 'off')
         self.assertNotIn('supported_endpoints', text)
@@ -1223,8 +1306,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         text, _ = self._native_cfg('groq', 'openai/gpt-oss-120b', 'on')
         self.assertNotIn('supported_endpoints', text)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_proxy_hooks_registered_and_linked_next_to_config(self):
         """The callback must be importable from the CONFIG's directory, since that is where
         LiteLLM looks; a callbacks line without the module beside it kills proxy startup."""
@@ -1254,9 +1335,7 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertEqual(link.resolve(), (self.root / 'bin/la_proxy_hooks.py').resolve())
         # Thinking IS disabled by default for Nemotron (thinking='false').
         # Effort no longer flips thinking on; only -thinking suffix does.
-        # 2026-12-21: scoped to the primary block — fallbacks carry their own per-model
-        # params (a nemotron fallback adds its own enable_thinking line), covered by the
-        # fallback-specific tests.
+        # Count only in the primary block — fallbacks carry their own per-model params.
         self.assertEqual(self._primary(text).count('        enable_thinking: false\n'),
                          self.spoof_id_count)
 
@@ -1265,8 +1344,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertNotIn('callbacks:', cfg.read_text())
         self.assertIn('proxy hooks DISABLED', result.stderr)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_effort_reaches_the_request_body_per_model_family(self):
         """An effort choice must land in the PROXY CONFIG, not only on the claude CLI.
 
@@ -1356,8 +1433,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertIn('unknown effort', result.stderr)
         self.assertNotIn('reasoning_effort', cfg.read_text())
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_dynamic_models_validation_and_retired_github(self):
         # Build a provider->alias map from the fixture roster
         roster_result = subprocess.run(['bash', '-c', 'source "$1"; printf "%s\n" "${LA_REMOTE_AGENTS[@]}"',
@@ -1399,8 +1474,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertEqual(verified.returncode, 0, verified.stderr)
         self.assertIn('tier       : unknown', verified.stdout)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_dynamic_catalog_models_and_manual_only_routes(self):
         # Build a provider->alias map from the fixture roster
         roster_result = subprocess.run(['bash', '-c', 'source "$1"; printf "%s\n" "${LA_REMOTE_AGENTS[@]}"',
@@ -1433,8 +1506,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
             self.assertEqual(result.returncode, 2)
             self.assertIn('--remote-model', result.stderr)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_nvidia_catalog_fetch_is_complete_and_auth_stays_out_of_argv(self):
         """0.59.9 review pin (fetch layer): _catalog_request must GET the registry's full catalog
         URL — no pagination params, the whole body goes to the parser — with --fail so an error
@@ -1458,8 +1529,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
         self.assertNotEqual(r2.returncode, 0)
         self.assertIn('catalog request failed', r2.stderr)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_catalog_prices_capabilities_and_invalid_records(self):
         self.env['CATALOG'] = json.dumps({'data': [
             {'id': 'free-model', 'pricing': {'prompt': '0', 'completion': '0'}, 'tools_calling': True},
@@ -1482,8 +1551,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
             self.env['CATALOG'] = json.dumps(payload)
             self.assertEqual(self.run_cli('--models', 'llm7').returncode, 1)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_catalog_shapes_from_live_providers(self):
         # Row shapes copied from the real catalogs (2026-10-18), trimmed. Each blanked a whole list.
         cases = {
@@ -1521,8 +1588,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
                 for d in drop:
                     self.assertNotIn(d, result.stdout)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_picker_requires_explicit_valid_selection(self):
         self.env['CATALOG'] = json.dumps({'data': [{'id': 'first/paid'}, {'id': 'second/free'}]})
         for selection, expected in (('2\n', 'second/free'), ('02\n', 'second/free'), ('\n', None), ('q\n', None), ('0\n', None), ('3\n', None)):
@@ -1538,8 +1603,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
                     self.assertEqual(result.stdout, '')
                 self.assertIn('No model is selected by default', result.stderr)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_manual_picker_without_catalog_for_modelscope(self):
         for provider, domain in (('modelscope', 'modelscope.cn'),):
             for selection, expected in (('vendor/model\n', 'vendor/model'), ('\n', None), ('q\n', None), ('bad model\n', None)):
@@ -1552,8 +1615,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
                     self.assertIn(domain, result.stderr)
         self.assertFalse((self.root / 'curl-argv').exists())
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_runtime_files_secure_on_reuse_and_reject_symlinks(self):
         runtime = self.root / 'local-agents-remote'
         runtime.mkdir()
@@ -1577,8 +1638,6 @@ with open(os.environ['CHILD_ENV_PATH'],'w') as f:
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(target.read_text(), 'keep this')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_new_routes_reach_claude_with_literal_scoped_proxy_keys(self):
         self.env['CHILD_ENV_PATH'] = str(self.root / 'child-env')
         self.env['CLAUDE_RESULT'] = str(self.root / 'claude-result')
@@ -1631,8 +1690,6 @@ with open(os.environ['CLAUDE_RESULT'],'w') as f:
                 self.assertNotIn(secret, cfg + result.stdout + result.stderr)
         self.assertFalse(marker.exists())
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_streaming_timeout_guards_reach_the_claude_process(self):
         """The three streaming guards must be EXPORTED into the real `claude` environment.
 
@@ -1681,8 +1738,6 @@ with open(os.environ['CLAUDE_STREAM_ENV'],'w') as f:
         self.assertEqual(json.loads(capture.read_text())['API_TIMEOUT_MS'], '600000',
                          'LA_REMOTE_API_TIMEOUT_MS must override the default cap')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_output_ceiling_reaches_claude_and_is_not_overridden_by_effort(self):
         """CLAUDE_CODE_MAX_OUTPUT_TOKENS in the REAL claude environment is the output ceiling.
 
@@ -1726,8 +1781,6 @@ with open(os.environ['CLAUDE_MAXOUT_ENV'],'w') as f:
         self.assertEqual(value, '128000')
         self.assertIn('LA_REMOTE_MAX_OUTPUT_TOKENS must be a positive integer', err)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_cerebras_default_ceiling_is_40960(self):
         """Cerebras silently caps at 40960 and reserves TPM based on requested max_tokens.
 
@@ -1762,8 +1815,6 @@ with open(os.environ['CLAUDE_MAXOUT_ENV'],'w') as f:
         self.addCleanup(self.env.pop, 'LA_REMOTE_MAX_OUTPUT_TOKENS', None)
         self.assertEqual(child_value()[0], '128000')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_interactive_toggles_are_applied_not_merely_parsed(self):
         """Every advertised toggle must change the RESOLVED launch state.
 
@@ -1945,8 +1996,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         self.assertEqual(tel.returncode, 0, tel.stderr)
         self.assertIn('telemetry      : ON', tel.stdout)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_watcher_flag_refuses_instead_of_silently_doing_nothing(self):
         """`-w` is deferred for remote, so it must FAIL LOUDLY rather than no-op.
 
@@ -1961,8 +2010,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         # csl must not forward -w into remote (that would make the launch exit 2).
         self.assertNotIn('remote_args+=("-w")', (self.root / 'bin/csl').read_text())
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_local_capable_shown_flag_reaches_the_filter(self):
         """`--local-capable-shown` must actually change what the roster table shows.
 
@@ -2005,8 +2052,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
                       '--local-capable-shown must make the classified-hidden model appear in --list too, '
                       'not just in the interactive menu')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_local_capable_filter_works_under_system_bash(self):
         """The filter must hide the same model under macOS /bin/bash 3.2, which has no `declare -A`.
 
@@ -2042,8 +2087,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         self.assertNotIn('hiddenone', h.stdout,
                          'explicit CSL_LOCAL_CAPABLE=0 hides under /bin/bash too')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_broken_models_json_hides_by_default_and_show_broken_reveals(self):
         """Aliases in config/broken-nvidia-models.json are absent from --list unless --show-broken.
 
@@ -2098,8 +2141,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         missing = self.run_cli('--list')
         self.assertRegex(missing.stdout, r'(?m)^\s*\d+\s+brokenone\b(?!-)', 'no list file must hide nothing')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_csl_owner_returns_via_nav_file_instead_of_exiting(self):
         """`--csl-owner` must hand navigation back through CSL_NAV_FILE, never exit(1).
 
@@ -2138,8 +2179,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         self.assertEqual(nav_content[0], 'home',
                          'h) must write "home" as first line of CSL_NAV_FILE, not "quit" or nothing')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_no_bash_scope_errors_on_the_live_launch_path(self):
         """No `local` outside a function anywhere in the script.
 
@@ -2155,8 +2194,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         result = self.run_cli('--dry-run', 'gemini-flash')
         self.assertNotIn('can only be used in a function', result.stdout + result.stderr)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_la_remote_claude_settings_merged_with_blind_trust(self):
         """LA_REMOTE_CLAUDE_SETTINGS is merged with blind-trust settings when both active."""
         shutil.copy2(ROOT / 'bin/merge-settings.py', self.root / 'bin/merge-settings.py')
@@ -2238,8 +2275,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         # Should also have DESTRUCTIVE_DENY from blind-trust
         self.assertTrue(any("sudo" in d for d in merged["permissions"]["deny"]))
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_la_remote_claude_settings_warning_when_missing(self):
         """LA_REMOTE_CLAUDE_SETTINGS warns when file missing but continues."""
         self.env['LA_REMOTE_CLAUDE_SETTINGS'] = str(self.root / 'nonexistent.json')
@@ -2248,8 +2283,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         self.assertIn('warning', result.stderr.lower())
         self.assertIn('not found', result.stderr.lower())
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_la_remote_claude_settings_without_blind_trust(self):
         """LA_REMOTE_CLAUDE_SETTINGS works without blind-trust (AUTO_MODE_STATE=2)."""
         custom_settings = self.root / 'custom-settings.json'
@@ -2302,8 +2335,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
             merged = json.load(f)
         self.assertIn("Bash(standalone:*)", merged["permissions"]["allow"])
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_nvidia_quota_truth_replaces_unknown_in_launcher_output(self):
         """NVIDIA's real constraint is stated, instead of a bare "unknown".
 
@@ -2350,8 +2381,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         lines = r.stdout.split('\n')
         return lines[0], (lines[1] if len(lines) > 1 else ''), r.stderr
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_thinking_resolution_has_no_alias_suffix_fallback(self):
         # The -thinking roster rows are gone (one entry per model, 2026-11-02), so the
         # alias name no longer selects the mode: base and -thinking aliases both resolve
@@ -2361,8 +2390,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         self.assertEqual(self._resolve_thinking('nvidia-glm53', 'nvidia', 'z-ai/glm-5.3-flash')[1], '')
         self.assertEqual(self._resolve_thinking('nvidia-glm53-thinking', 'nvidia', 'z-ai/glm-5.3-flash')[1], '')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_thinking_override_sets_the_mode_directly(self):
         # The picker's remembered choice is the only selector: ON for any alias, OFF for
         # any alias. No divergence notice fires — there is no alias-derived value left to
@@ -2375,8 +2402,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         self.assertEqual(thinking, 'false')
         self.assertEqual(notice, '')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_thinking_glm_on_nim_constraint_reported_when_off(self):
         # Fails if OFF is reported as honored on GLM: chat_template_kwargs are INERT on NIM
         # GLM (measured 2026-10-13) — the template always runs, and the session must SAY the
@@ -2397,8 +2422,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         self.assertEqual(thinking, 'false')
         self.assertNotIn('always', notice.lower())
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_thinking_override_invalid_value_is_ignored_loudly(self):
         # Fails if a typo'd env value silently wins or silently does nothing: the resolver
         # must keep the default (OFF) AND warn on stderr — the alias name is no fallback
@@ -2408,8 +2431,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         self.assertEqual(notice, '')
         self.assertIn('LA_THINKING_OVERRIDE', err)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_capability_table_thinking_required_forces_on_with_notice(self):
         # 0.47.4 (user 2026-10-29): with one picker row per model the alias suffix no longer
         # selects thinking — a thinking-only model must force ON + say so, even for the
@@ -2423,8 +2444,6 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         self.assertEqual(t, 'true')
         self.assertIn('thinking-only', n)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_capability_table_no_thinking_forces_off_with_notice(self):
         self.env['NO_THINKING_MODELS'] = 'nvidia:mistralai/*'
         self.addCleanup(self.env.pop, 'NO_THINKING_MODELS', None)
@@ -2432,14 +2451,10 @@ with open(os.environ['CLAUDE_ARGV'], 'a') as f:
         self.assertEqual(t, 'false')
         self.assertIn('no thinking capability', n)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_capability_table_leaves_unlisted_models_alone(self):
         t, n, _ = self._resolve_thinking('nvidia-nemotron-ultra', 'nvidia', 'nvidia/nemotron-3-ultra-550b-a55b', 'false')
         self.assertEqual((t, n), ('false', ''))
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_both_lane_system_prompts_tell_the_model_to_surface_insights(self):
         # 0.47.5 (user 2026-10-29, waypoint nemotron-remote-sessions): the answer and the
         # decision belong in the VISIBLE reply, and interesting choices come back in a
@@ -2500,8 +2515,6 @@ class BandFullReportTests(unittest.TestCase):
         self.assertTrue(start)
         return f'{p.pid} {start}\n', p
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_full_band_of_live_sessions_reports_every_port_and_the_owner_pid(self):
         line, owner = self._live_owner_line()
         for p in range(4141, 4152):
@@ -2514,8 +2527,6 @@ class BandFullReportTests(unittest.TestCase):
         self.assertIn(str(owner.pid), r.stderr, 'the report must name the live owner pid')
         self.assertIn('live session', r.stderr)
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_stale_proxy_is_named_with_pid_log_age_and_reclaim_hint(self):
         stale = subprocess.Popen(['sleep', '300'])   # the stale proxy process, still listening
         self.addCleanup(stale.kill)
@@ -2540,8 +2551,6 @@ class BandFullReportTests(unittest.TestCase):
         self.assertIn('stale', r.stderr.lower())
         self.assertIn('--stop', r.stderr, 'the report must say how to reclaim the stale proxy')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_missing_owner_record_is_never_called_stale(self):
         """stop_proxy's own rule: a proxy with NO owner record (older launcher) is UNKNOWN, not
         orphaned — 'unknown is not orphaned'. The band report must not label it stale or suggest
@@ -2591,8 +2600,6 @@ if [ -n "${STUB_CLAUDE_STDOUT:-}" ]; then printf '%s\\n' "$STUB_CLAUDE_STDOUT"; 
 exit "${STUB_CLAUDE_EXIT:-0}"
 ''')
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_result_file_gets_only_the_envelope(self):
         self._stub_full_launch()
         self._claude_stub_with_stdout()
@@ -2606,8 +2613,6 @@ exit "${STUB_CLAUDE_EXIT:-0}"
         self.assertEqual(rf.read_text().strip(), env_line)
         self.assertEqual(r.returncode, 0, r.stderr[-500:])
 
-    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
-    @pytest.mark.load_sensitive
     def test_result_file_stream_closed_exits_1(self):
         self._stub_full_launch()
         self._claude_stub_with_stdout()
