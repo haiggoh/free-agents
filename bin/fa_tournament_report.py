@@ -11,11 +11,12 @@ line instead of ratios."""
 import json
 import statistics
 from pathlib import Path
+from typing import Optional
 
 AXES = ("correctness", "qc_kill")
 
 
-def load_anchor(version: str, anchors_dir: Path) -> dict | None:
+def load_anchor(version: str, anchors_dir: Path) -> Optional[dict]:
     """results_root param dropped — anchors live beside the results root; callers
     pass anchors_dir = results_root / 'anchors'."""
     anchors_dir = Path(anchors_dir)
@@ -42,7 +43,7 @@ def _read(run_dir: Path, name: str):
         return None
 
 
-def _axis_value(grade: dict, axis: str) -> float | None:
+def _axis_value(grade: dict, axis: str) -> Optional[float]:
     """Real grade shape: correctness = hidden [passed,total] (the model-independent
     measure; the model's own visible tests passing measures almost nothing), and
     qc_kill = grade.qc.killed/total (absent for trials without mutants). The older
@@ -63,7 +64,7 @@ def _axis_value(grade: dict, axis: str) -> float | None:
     return None
 
 
-def _anchor_axis_mean(anchor: dict, trial: str, axis: str) -> float | None:
+def _anchor_axis_mean(anchor: dict, trial: str, axis: str) -> Optional[float]:
     vals = []
     for a in anchor.get("tries", []):
         if not isinstance(a, dict) or a.get("trial") != trial:
@@ -76,7 +77,7 @@ def _anchor_axis_mean(anchor: dict, trial: str, axis: str) -> float | None:
     return statistics.mean(vals)
 
 
-def build_report(version: str, trial: str, run_dirs, anchor: dict | None):
+def build_report(version: str, trial: str, run_dirs, anchor: Optional[dict]):
     run_dirs = [Path(d) for d in run_dirs]
     rows = []
     excluded = []
