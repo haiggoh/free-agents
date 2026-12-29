@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed — the broker's automatic restart now finds the installed version
+
+The 0.105.44 session hook started `bin/fa-broker-restart.sh` to move an older running broker onto the new
+version, but the script looked for the installed plugin under `$CLAUDE_PLUGIN_ROOT`. When a hook starts it,
+Claude Code sets that variable to the plugin's own folder rather than the plugin cache, so the script found no
+installed version and refused to restart (safely: nothing was cut). It now always reads the plugin cache under
+your home folder; `FA_BROKER_RESTART_CACHE` overrides it for tests, and a set but missing folder aborts.
+
 ## [0.105.44] — 2026-12-28 — The broker sets itself up on install and update; Desktop's models follow the gateway and the ladder
 
 ### Added — the broker sets itself up on install and update
