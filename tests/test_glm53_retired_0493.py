@@ -133,6 +133,7 @@ class LaunchPathRefusalTests(unittest.TestCase):
                                   env=env, text=True, capture_output=True, timeout=60,
                                   stdin=subprocess.DEVNULL, cwd=str(ROOT))
 
+    @pytest.mark.load_sensitive
     def test_launch_path_refuses_retired_alias(self):
         # 2026-12-22 (retirement ADDENDUM): --dry-run on a retired alias exited 0 and printed
         # a full plan — only --swap-model and --verify checked _eol_reason. A plain launch

@@ -211,6 +211,7 @@ class PortQueueWaitTests(unittest.TestCase):
             p.kill()
             p.communicate()
 
+    @pytest.mark.load_sensitive
     def test_wait_record_survives_hostile_holder_json(self):
         # J (0.67.1): the record is written by a real JSON encoder — a holder containing
         # a quote AND a backslash must round-trip through json.load. The old string
@@ -239,6 +240,7 @@ class PortQueueWaitTests(unittest.TestCase):
             for tmp in self.rundir.glob(".port-wait-*.tmp"):
                 tmp.unlink(missing_ok=True)
 
+    @pytest.mark.load_sensitive
     def test_parent_death_ends_wait_within_one_poll(self):
         # FU-T7 (2026-11-30): the 8 s window below means "40 polls at LA_PORT_POLL_S=0.2",
         # which assumes one poll costs ~0.2 s. It does not under load: every poll also
@@ -351,6 +353,7 @@ class PortQueueWaitTests(unittest.TestCase):
                     w.kill()
                     w.communicate()
 
+    @pytest.mark.load_sensitive
     def test_invalid_knobs_abort_naming_the_variable_without_touching_ports(self):
         for var, val in (("LA_PORT_QUEUE_WAIT_S", "abc"),
                          ("LA_PORT_WAIT_NOTICE_S", "x"),
@@ -361,6 +364,7 @@ class PortQueueWaitTests(unittest.TestCase):
             self.assertEqual(list(self.rundir.glob("proxy-*.owner")), [],
                              f"no port may be claimed when {var} is invalid")
 
+    @pytest.mark.load_sensitive
     def test_zero_queue_wait_is_the_immediate_hard_fail(self):
         t0 = time.time()
         # POLL_S=30 makes the discriminant LARGE: the hard-fail path never sleeps, but a
@@ -407,6 +411,7 @@ class PortQueueWaitTests(unittest.TestCase):
                 pass
             p.communicate()
 
+    @pytest.mark.load_sensitive
     def test_production_defaults_pinned_in_config(self):
         cfg = (ROOT / "config/remote-agents.sh").read_text()
         self.assertIn('LA_PORT_QUEUE_WAIT_S="${LA_PORT_QUEUE_WAIT_S:-43200}"', cfg)

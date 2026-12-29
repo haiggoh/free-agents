@@ -764,6 +764,7 @@ class LocalInfoBox(PilotCase):
             self.assertIn("Alias: deepseek-r1-architect", str(info.render()))
         self.run_picker(s, start="local")
 
+    @pytest.mark.load_sensitive
     def test_info_box_shows_model_note(self):
         """Task 10 (2026-12-20): a row whose weights subdir has a note (config/model-notes.json)
         shows it as the box's last line, through the real picker."""
@@ -1041,6 +1042,7 @@ class R5GreyedRow(PilotCase):
     """R5 Task 2, visible geometry: a marked alias renders the inline hint in the REAL
     picker list (the mark is pre-placed on disk; the sweep seam keeps providers alone)."""
 
+    @pytest.mark.load_sensitive
     def test_marked_row_shows_the_hint_in_the_visible_list(self):
         (self.cfg / "csl-unreachable-marks.local.json").write_text(json.dumps(
             {"nvidia-a": {"state": "unreachable",

@@ -226,6 +226,7 @@ class AllocLockEdgeTests(unittest.TestCase):
             got = int(r.stdout.strip().removeprefix("rc="))
             self.assertEqual(got, want, label)
 
+    @pytest.mark.load_sensitive
     def test_owner_alive_treats_a_failed_start_read_as_alive(self):
         # 2026-12-22: a FAILED `ps -o lstart` read (load, sandbox) is a blind spot, not a
         # start mismatch. Reading that live owner as dead lets the allocator reclaim a port a
