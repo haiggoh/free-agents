@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.49] — 2026-12-29 — No double drive after a late continue or a second budget wall
+
 ### Fixed — two more ways a key-switched session could end up with two drivers
 
 After a budget wall was healed by a key switch, the watchdog could still start a takeover on top of a
