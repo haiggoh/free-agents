@@ -35,9 +35,11 @@ PAID_MODELS = [
 ]
 
 
-def _front(tmp: Path):
+def _front(tmp: Path, version: str | None = None):
     runtime = {"routes": ROUTES, "paid_base_url": "http://127.0.0.1:9", "helper": ["/usr/bin/true"], "key_ttl_s": 60,
                "internal_port": 9, "strict_free": False, "local": None, "paid_models": PAID_MODELS}
+    if version is not None:
+        runtime["version"] = version
     app = ff.FrontApp(runtime, KEY, tmp / "ledger.jsonl", False)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), ff.FrontHandler)
     srv.app = app

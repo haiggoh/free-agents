@@ -575,6 +575,35 @@ def load_default_entry(flag):
     return path, entry
 
 
+def _own_version() -> Optional[str]:
+    try:
+        return (BIN.parent / "VERSION").read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def _paid_versions(helper_argv, paid_base: str, key_ttl: float):
+    """The gateway's tier alias -> version map, read once at start with the paid key (in-process only). None, with one
+    warning line, when it cannot be read; FA_BROKER_PAID_DISCOVERY=0 skips it (tests, or an offline gateway)."""
+    if os.environ.get("FA_BROKER_PAID_DISCOVERY", "1") == "0":
+        return None
+    try:
+        key = fbp.PaidKey(helper_argv, key_ttl).get()
+        versions = fbp.discover_paid_versions(key, fetch=fbp.make_fetch(paid_base))
+    except Exception as exc:  # the helper's own errors never carry its output
+        versions = None
+        print(f"fa-broker: paid model versions not read ({exc.__class__.__name__}); keeping Default's paid rows",
+              file=sys.stderr)
+    else:
+        if versions is None:
+            print("fa-broker: the paid gateway's model list could not be read; keeping Default's paid rows", file=sys.stderr)
+    try:
+        fbp.note_tier_moves(state_dir(), versions)
+    except OSError:
+        pass
+    return versions
+
+
 def paid_picker_rows(entry) -> list:
     """Default's inferenceModels rows for the broker's paid names (dict rows only; a bare string row keeps its name)."""
     rows = entry.get("inferenceModels") if isinstance(entry, dict) else None
@@ -812,6 +841,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         _check_paid_helper(helper_argv)
         keyswitch_bin = _keyswitch_bin()
         paid_base = paid_gateway_url(default_entry)
+        paid_versions = _paid_versions(helper_argv, paid_base, key_ttl)
         catalog = _load_catalog(args.catalog)
         limits = provider_limits()
         routes = build_routes(catalog, limits)  # the roster run and the policy read can fail: exit 2 like any bad input
@@ -843,6 +873,10 @@ def cmd_start(args: argparse.Namespace) -> int:
         "local": local,
         # Default's own paid picker rows (read-only copy): GET /v1/models offers exactly these, with their real flags
         "paid_models": paid_picker_rows(default_entry),
+        # what each paid tier alias serves right now (gateway /model/info at start), None = not known
+        "paid_versions": paid_versions,
+        # the plugin version this broker runs (GET /health "version"): fa-broker-restart.sh --if-stale compares it
+        "version": _own_version(),
         "key_file": str(key_file),
         "ledger": str(state / "ledger.jsonl"),
         # the paid lane (fa_broker_paid.py): where paid requests go, how the key is fetched, who rotates it
@@ -1117,11 +1151,19 @@ def cmd_install_profile(args: argparse.Namespace) -> int:
             return 2
         entry = json.loads(Path(tmp).read_text(encoding="utf-8"))
         if args.dry_run:
-            plan = fp.plan_install(library, entry)
+            plan = fp.plan_install(library, entry, recorded=fp._read_record(state / "profile.json"))
             print(f"fa-broker: install-profile --dry-run: profile {plan['id']} ({'new' if plan['new'] else 'existing'}); "
                   f"would write: {', '.join(str(w) for w in plan['writes']) or 'nothing (already current)'}")
             return 0
-        res = fp.install(library, entry, lock_dir=state)
+        if args.when_closed:
+            res = fp.install_when_closed(library, entry, pending=state / "profile-pending", lock_dir=state,
+                                         record=state / "profile.json")
+            if res is None:
+                print(f"fa-broker: install-profile: Desktop is running; {fp.PROFILE_NAME!r} will be added the next time "
+                      "Desktop is closed (nothing written)")
+                return 0
+        else:
+            res = fp.install(library, entry, lock_dir=state, record=state / "profile.json")
     except fp.ProfileError as exc:
         print(f"fa-broker: install-profile: {exc}", file=sys.stderr)
         return 3
@@ -1464,6 +1506,8 @@ def main(argv: list[str] | None = None) -> int:
                       help="write a static model list (old behaviour); default: none, Desktop discovers it from GET /v1/models")
     p_ip = sub.add_parser("install-profile", help="write the broker as its own Desktop profile (Default stays untouched)")
     p_ip.add_argument("--dry-run", action="store_true", help="print the files it would write; change nothing")
+    p_ip.add_argument("--when-closed", action="store_true",
+                      help="while Desktop runs, leave a pending marker and exit 0 instead of refusing (automatic setup)")
     args = ap.parse_args(argv)
     if args.command == "start":
         return cmd_start(args)

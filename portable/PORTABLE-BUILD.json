@@ -76,9 +76,10 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "ebe55c78e694caf2f14c3a0b542ba3704ab7774f5d28f5e85686ef3e25d6052e",
+    ".claude-plugin/plugin.json": "72fe04c0ad4ebc123a2358bc549e8f9abd419f0310cff67ff6d9e8391ad65a07",
     "door/fa-door": "7fc8a11dc110d035707b43531f0baa1204d5f02a32684592944b4df3c1c28dd0",
-    "hooks/broker-ensure-running.py": "d5b98c955095c2dadba0133c3c50c557ef207b086f200690a1bc0a359ac4253b",
+    "hooks/broker-ensure-running.py": "780556e0f64e2e8b1e38b0a21dc88d83e730e8b47f158b0658bf9bf17d15e6da",
+    "hooks/broker-setup.py": "5a94ea117fb9d55df7bab6957d99a78b7d70a4edcbc0408d077d17322808bd8c",
     "hooks/cloud-agent-intercept.py": "9bd61954aa959af7dcc8d5089a39bc4457b200816252fd5aefd2311caab8d8b8",
     "hooks/ensure-path-wrappers.sh": "596c9bd8dd44d57e337eb36ec819c009aab736339d1d09343c152cac6fe771cf",
     "hooks/guard-own-endpoint.py": "dd392b0d879a7b4895474009f21eb5ec1ca49ae2cc360c54ba68d1ce8a6d0e7a",
@@ -111,7 +112,7 @@
     "skills/verify-delegated-work/SKILL.md": "84a75f05b51f8979639232afc153108a210470d2b2f8f6fdd687e7b8c031970e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "ef73cfcc78a4aa2d26a123549bdbf2ce7d60d830",
+  "source_commit": "a2cb8544107d733d8a81b9c9219e67545a119177",
   "source_repo": "haiggoh/free-agents",
   "transform_version": "2"
 }

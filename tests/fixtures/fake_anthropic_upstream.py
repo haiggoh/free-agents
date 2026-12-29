@@ -120,4 +120,23 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(ev("message_stop", {"type": "message_stop"}))
 
 
+
+
+def _lifeline(parent: int) -> None:
+    """Exit once the process that started us is gone: a killed test run skips its teardown, and an
+    orphan would otherwise hold its port forever (2026-12-29: 22 of them, 3-9 days old)."""
+    import threading
+    import time
+
+    if parent == 1:  # started already orphaned: nobody to serve
+        os._exit(0)
+
+    def watch() -> None:
+        while os.getppid() == parent:
+            time.sleep(0.5)
+        os._exit(0)
+    threading.Thread(target=watch, daemon=True).start()
+
+
+_lifeline(os.getppid())
 HTTPServer(("127.0.0.1", ARGS.port), H).serve_forever()

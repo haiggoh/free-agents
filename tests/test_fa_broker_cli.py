@@ -392,6 +392,8 @@ def test_start_without_a_default_flag_discovers_the_configlibrary_default(tmp_pa
         # 0.90.0: paid traffic is carried by the broker's own passthrough, not by a LiteLLM deployment, so the paid
         # base URL lives in runtime.json and LiteLLM never holds the JoyIA key
         assert rt["paid_base_url"] == "https://gw.example.invalid"
+        # the restart script's --if-stale and the session hook compare against this
+        assert rt["version"] == (REPO / "VERSION").read_text().strip()
         assert "gw.example.invalid" not in cfg and "JOYIA_DESKTOP_KEY" not in cfg
         assert not re.search(r"api_base:\s*$", cfg, re.M), "an empty api_base would default to api.anthropic.com"
     finally:

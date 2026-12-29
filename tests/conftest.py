@@ -56,6 +56,11 @@ os.environ["FA_QUOTA_LEDGER_DIR"] = _tempfile.mkdtemp(prefix="fa-quota-test-")
 # 0.105.34: every broker start writes a local-proxy descriptor; never into the user's real
 # ~/.local/state/llm-proxies (cost-tracker would read a test broker as a live one)
 os.environ["FA_PROXY_DESCRIPTOR_DIR"] = _tempfile.mkdtemp(prefix="fa-proxy-desc-test-")
+# 0.105.39: the broker hooks set the broker up automatically (agent, profile, idle restart). Off for every test,
+# so no test reads the user's real Desktop library or starts real work; tests of that logic opt in themselves.
+os.environ["FA_BROKER_AUTO"] = "0"
+# ... and `fa-broker start` never asks a real paid gateway for its model list in a test (tests opt in with a fake)
+os.environ["FA_BROKER_PAID_DISCOVERY"] = "0"
 
 # 0.54.0 Task 1 Step 0 — fence the machine-wide shared state BEFORE any new test exists.
 # The scrub above deleted every inherited LA_*, which makes rate limiting ON at its DEFAULT

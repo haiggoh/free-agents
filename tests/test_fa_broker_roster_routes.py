@@ -35,7 +35,7 @@ _TSV = "\n".join("\t".join(r) for r in [
 ]) + "\n"
 
 _POLICY = {"exclude_providers": ["gemini", "groq"], "exclude_aliases": ["nvidia-step5-preview"],
-           "exclude_model_substrings": ["gpt-oss"], "local_aliases": []}
+           "exclude_model_substrings": ["gpt-oss"]}
 _LIMITS = {"nvidia:qwen/qwen4-35b-a3b": {"context": 490000}}
 
 
@@ -52,16 +52,16 @@ def test_filters_paid_select_broken_and_keyless_rows():
 
 def test_policy_excludes_provider_alias_and_model_substring():
     free = _free(routes_mod.load_roster_routes(routes_mod.parse_inventory(_TSV), _POLICY, _LIMITS))
-    assert set(free) == {"Alibaba Qwen4 35B-A3B", "NVIDIA Nemotron 3 Super (free)"}
-    q = free["Alibaba Qwen4 35B-A3B"]
+    assert set(free) == {"Alibaba Qwen4 35B-A3B · NVIDIA", "NVIDIA Nemotron 3 Super (free) · OpenRouter"}
+    q = free["Alibaba Qwen4 35B-A3B · NVIDIA"]
     assert q.upstream == "nvidia/qwen/qwen4-35b-a3b"
     assert q.name == routes_mod.route_name("nvidia-qwen4")
 
 
 def test_window_comes_from_provider_limits():
     free = _free(routes_mod.load_roster_routes(routes_mod.parse_inventory(_TSV), _POLICY, _LIMITS))
-    assert free["Alibaba Qwen4 35B-A3B"].window == 490000
-    assert free["NVIDIA Nemotron 3 Super (free)"].window is None
+    assert free["Alibaba Qwen4 35B-A3B · NVIDIA"].window == 490000
+    assert free["NVIDIA Nemotron 3 Super (free) · OpenRouter"].window is None
 
 
 def test_paid_routes_are_always_present():
@@ -171,18 +171,19 @@ _BIG = {"nvidia:qwen/qwen4-35b-a3b": {"context": 490000},
 
 def _filtered(monkeypatch, filters, local=()):
     monkeypatch.setattr(routes_mod, "roster_rows", lambda: routes_mod.parse_inventory(_TSV))
-    monkeypatch.setattr(routes_mod, "load_policy", lambda: {**_POLICY, "local_aliases": list(local)})
+    monkeypatch.setattr(routes_mod, "load_policy", lambda: _POLICY)
     monkeypatch.setattr(routes_mod, "csl_remote_filters", lambda: filters)
     import fa_broker_local
+    monkeypatch.setattr(fa_broker_local, "ladder_locals", lambda: [(a, a) for a in local])
     monkeypatch.setattr(fa_broker_local, "local_routes",
-                        lambda aliases: [routes_mod.Route(routes_mod.route_name(a), a, "free", f"local:{a}", 262144) for a in aliases])
+                        lambda models: [routes_mod.Route(routes_mod.route_name(a), a, "free", f"local:{a}", 262144) for a, _ in models])
     return {r.label: r for r in routes_mod.build_routes(None, _BIG) if r.kind == "free"}
 
 
 def test_large_context_only_hides_remote_routes_at_or_below_the_line(monkeypatch):
     free = _filtered(monkeypatch, {"large_context_only": True})
-    assert "Alibaba Qwen4 35B-A3B" in free
-    assert "NVIDIA Nemotron 3 Super (free)" not in free  # exactly 262144: csl hides it too (<=)
+    assert "Alibaba Qwen4 35B-A3B · NVIDIA" in free
+    assert "NVIDIA Nemotron 3 Super (free) · OpenRouter" not in free  # exactly 262144: csl hides it too (<=)
 
 
 def test_large_context_only_never_hides_local_models(monkeypatch):
@@ -192,7 +193,7 @@ def test_large_context_only_never_hides_local_models(monkeypatch):
 
 def test_filter_off_keeps_every_remote_route(monkeypatch):
     free = _filtered(monkeypatch, {"large_context_only": False})
-    assert "NVIDIA Nemotron 3 Super (free)" in free
+    assert "NVIDIA Nemotron 3 Super (free) · OpenRouter" in free
 
 
 def test_unknown_csl_settings_default_to_csls_own_default():

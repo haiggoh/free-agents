@@ -33,6 +33,65 @@ Also fixed on the way:
   Linux and `open` on macOS, and prints the URL when none works. It used to call `gio`, which failed
   with "Operation not supported".
 
+## [0.105.45] — 2026-12-29 — The broker's automatic restart finds the installed version
+
+### Fixed — the broker's automatic restart now finds the installed version
+
+The 0.105.44 session hook started `bin/fa-broker-restart.sh` to move an older running broker onto the new
+version, but the script looked for the installed plugin under `$CLAUDE_PLUGIN_ROOT`. When a hook starts it,
+Claude Code sets that variable to the plugin's own folder rather than the plugin cache, so the script found no
+installed version and refused to restart (safely: nothing was cut). It now always reads the plugin cache under
+your home folder; `FA_BROKER_RESTART_CACHE` overrides it for tests, and a set but missing folder aborts.
+
+## [0.105.44] — 2026-12-28 — The broker sets itself up on install and update; Desktop's models follow the gateway and the ladder
+
+### Added — the broker sets itself up on install and update
+
+- No terminal step any more. With Claude Desktop (3P) and a usable paid Default profile, the first
+  session after an install or update installs the broker's keep-alive agent, adds the broker
+  profile the next time Desktop is closed, and restarts an older running broker on the new version
+  once no request is in flight. Default and the applied profile are never changed.
+  `FA_BROKER_AUTO=0` turns it off.
+- New `bin/fa-broker-restart.sh` (`--if-stale`, `--wait-idle S`, `--dry-run`): restarts the broker
+  only when it is idle, through its keep-alive agent or `fa-broker stop/start`, never by name.
+- The broker's `/health` reports the requests in flight and the version it runs.
+- `fa-broker-restart.sh` runs from your PATH or by double-click, like `la-evict.sh`; with no arguments
+  it restarts once nothing is in flight.
+
+### Changed — Desktop's model list
+
+- Paid models follow the gateway's tier aliases (`claude-sonnet`, `claude-haiku`, `claude-opus`) and
+  are labelled with the version each one serves right now, e.g. "Claude Opus 5.5". When a tier moves
+  to a new version, the next session start says so once.
+- Local models come from the dispatch ladder (its local rungs, smoke-tested and not excluded), one
+  row per model. The old `local_aliases` list in `config/broker-routes.json` is no longer read.
+- Every free row names its lane, so the same model on two lanes is two clear choices:
+  "Qwen4 35B-A3B · NVIDIA" and "Qwen4 35B-A3B · local".
+- A local model your own running server already serves is sent there (the shared-server rule in
+  `config/local-fallback.json`): no second copy is loaded. Requests only; the server is never
+  started, stopped or reconfigured.
+
+### Fixed
+
+- `fa-broker install-profile` no longer rewrites the profile on every run. Desktop encrypts the
+  stored key in place while it runs, which looked like a change; the key is now compared by a
+  fingerprint kept in the broker's own state. New `--when-closed` waits for Desktop to close
+  instead of refusing.
+- Local broker requests no longer go through an environment proxy (`http_proxy` and friends) and
+  never follow a redirect: a request to a local model stays on this machine.
+
+### Fixed — the broker end-to-end tests no longer leave fake servers running for days
+
+When the broker failed to start in `test_broker_e2e.py`, for example on a loaded machine where the
+readiness wait ran out, the fixture never reached its cleanup: the three fake upstream servers it had
+already started (and the broker itself) kept running at PID 1, holding their ports. 22 of them had
+piled up over nine days. Cleanup now runs on every exit, and the fake upstream also exits by itself
+as soon as the test run that started it is gone, which covers a killed run too.
+
+The 0.105.43 watchdog test also no longer fails at random on a busy machine. Its timing left
+one second either way, less than a Python process can take to start during a full gate; it now leaves
+two seconds on the failing side and four on the passing side, and still fails on the old bug.
+
 ## [0.105.43] — 2026-12-28 — Watchdog window, revival-delta dedupe, proxy-free local probe
 
 ### Fixed — the swapped-wall watchdog no longer starts a takeover right after a continue landed

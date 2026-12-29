@@ -22,7 +22,9 @@ from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Optional
 
 # The Default entry's Claude names always route to JoyIA (plan Global Constraints).
-DEFAULT_PAID_NAMES = ("claude-sonnet", "claude-haiku", "claude-opus-5-5")
+DEFAULT_PAID_NAMES = ("claude-sonnet", "claude-haiku", "claude-opus-5-5", "claude-opus")
+# the gateway's tier aliases (claude-opus = its newest Opus): what /v1/models offers once live versions are known
+_TIER_ALIAS = {"sonnet": "claude-sonnet", "haiku": "claude-haiku", "opus": "claude-opus"}
 
 _NAME_SLUG = re.compile(r"[^a-z0-9]+")
 
@@ -42,12 +44,27 @@ def offered_routes(routes: list[Route]) -> list[Route]:
     return [r for r in routes if r.kind == "paid" or r.window]
 
 
-def models_payload(routes: list[Route], paid_models: Optional[list] = None) -> dict:
+def models_payload(routes: list[Route], paid_models: Optional[list] = None,
+                   paid_versions: Optional[Mapping[str, Any]] = None) -> dict:
     """GET /v1/models body in the shape Desktop's gateway discovery parses (id, display_name, supports_1m,
     max_input_tokens, anthropic_family_tier, is_family_default, has_more/last_id).
     Paid rows come ONLY from Default's own picker rows (`paid_models`, recorded at start): a paid route Default
-    does not list is not offered, and no capability (1M, tier) is ever invented for one."""
-    paid = {m["name"]: m for m in paid_models or [] if isinstance(m, dict) and isinstance(m.get("name"), str)}
+    does not list is not offered, and no capability (1M, tier) is ever invented for one.
+    `paid_versions` ({tier: {label, supports_1m}}, read from the gateway at start): a Default row of a tier the
+    gateway reports is offered as that tier's alias (claude-opus = the gateway's newest Opus) with the live label
+    and 1M flag; a tier it does not report keeps Default's row as it is."""
+    served = {r.name for r in routes if r.kind == "paid"}
+    paid: dict[str, Mapping[str, Any]] = {}
+    for m in paid_models or []:
+        if not (isinstance(m, dict) and isinstance(m.get("name"), str)):
+            continue
+        live = (paid_versions or {}).get(m.get("anthropicFamilyTier") or "")
+        alias = _TIER_ALIAS.get(m.get("anthropicFamilyTier") or "")
+        if isinstance(live, Mapping) and alias in served:
+            paid.setdefault(alias, {**m, "name": alias, "labelOverride": live.get("label"),
+                                    "supports1m": live.get("supports_1m")})
+        else:
+            paid.setdefault(m["name"], m)
     # Desktop makes the FIRST row the default model: paid rows lead, in Default's order; free rows keep runtime order
     rank = {name: i for i, name in enumerate(paid)}
     ordered = sorted(offered_routes(routes), key=lambda r: (0, rank.get(r.name, len(rank))) if r.kind == "paid" else (1, 0))
@@ -195,7 +212,7 @@ def load_policy() -> dict:
         raise ValueError(f"{which} {path}: cannot read it as JSON ({exc.__class__.__name__})") from exc
     if not isinstance(policy, dict):
         raise ValueError(f"broker route policy {path}: not a JSON object")
-    for key in ("exclude_providers", "exclude_aliases", "exclude_model_substrings", "local_aliases"):
+    for key in ("exclude_providers", "exclude_aliases", "exclude_model_substrings"):
         if not isinstance(policy.get(key, []), list):
             raise ValueError(f"broker route policy {path}: {key} must be a list")
     return policy
@@ -204,6 +221,9 @@ def load_policy() -> dict:
 def load_roster_routes(rows: list[dict], policy: Mapping[str, Any], limits: Mapping[str, Any]) -> list[Route]:
     """Free routes for every session-roster row that is free, keyed, not broken and not excluded by policy,
     plus the paid routes. A window unknown to `limits` stays None (render_entry then hides the route)."""
+    sys.path.insert(0, str(_BIN))
+    from session_picker_model import PROVIDER_LABELS  # noqa: E402  (csl's provider names, reused)
+
     providers = set(policy.get("exclude_providers", []))
     aliases = set(policy.get("exclude_aliases", []))
     substrings = [s.lower() for s in policy.get("exclude_model_substrings", [])]
@@ -213,7 +233,9 @@ def load_roster_routes(rows: list[dict], policy: Mapping[str, Any], limits: Mapp
         if (r["tier"] == "paid" or mid == "SELECT" or r["has_key"] != "1" or r["broken"] != "0"
                 or r["provider"] in providers or r["alias"] in aliases or any(s in mid.lower() for s in substrings)):
             continue
-        order.append({"id": r["alias"], "kind": "remote", "provider": r["provider"], "model": mid, "display": r["display"]})
+        lane = PROVIDER_LABELS.get(r["provider"], r["provider"])  # the label names the lane: "Qwen4 35B-A3B · NVIDIA"
+        order.append({"id": r["alias"], "kind": "remote", "provider": r["provider"], "model": mid,
+                      "display": f'{r["display"]} · {lane}'})
     return load_routes({"order": order}, limits)  # load_routes reads the window from limits
 
 
@@ -244,7 +266,7 @@ def build_routes(catalog: Optional[Mapping[str, Any]], limits: Mapping[str, Any]
         return load_routes(catalog, limits)
     policy = load_policy()
     sys.path.insert(0, str(_BIN))
-    from fa_broker_local import local_routes  # noqa: E402  (lazy: fa_broker_local imports this module)
+    from fa_broker_local import ladder_locals, local_routes  # noqa: E402  (lazy: fa_broker_local imports this module)
 
     # local routes go LAST: the front's aux route is the first free one, and must never trigger a model load
     routes = load_roster_routes(roster_rows(), policy, limits)
@@ -253,7 +275,7 @@ def build_routes(catalog: Optional[Mapping[str, Any]], limits: Mapping[str, Any]
         line = _large_context_line()
         routes = [r for r in routes if r.kind != "free" or r.window is None or r.window > line]
     names = {r.name: r.upstream for r in routes}
-    for r in local_routes(policy.get("local_aliases", [])):
+    for r in local_routes(ladder_locals()):  # the dispatch ladder's local rungs (user 2026-12-28: "ladder only for now")
         if r.name in names:
             raise ValueError(f"route collision: local {r.upstream!r} and {names[r.name]!r} both render {r.name!r}")
         routes.append(r)

@@ -122,13 +122,20 @@ class FrontHandler(BaseHTTPRequestHandler):
     # -- do_POST --------------------------------------------------------------
 
     def do_POST(self) -> None:  # noqa: N802  (http.server overrides camelCase)
+        app: FrontApp = self.server.app  # type: ignore[attr-defined]
+        app.enter()  # /health's in-flight count: fa-broker-restart.sh restarts only at 0
+        try:
+            self._post()
+        finally:
+            app.leave()
+
+    def _post(self) -> None:
         path = self.path.split("?")[0]
         raw, body_error = self._read_body()
         headers = self._lower_headers()
         if body_error is not None:
             self._send_json(body_error, {"error": {"message": f"request body rejected ({body_error})"}})
             return
-        app: FrontApp = self.server.app  # type: ignore[attr-defined]
         app: FrontApp = self.server.app  # type: ignore[attr-defined]
 
         result = handle_request(
@@ -338,14 +345,15 @@ class FrontHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?")[0]
         if path in (_HEALTH, "/health/liveliness"):
-            self._send_json(200, {"status": "ok"})
+            app: FrontApp = self.server.app  # type: ignore[attr-defined]
+            self._send_json(200, {"status": "ok", "inflight": app.inflight, "version": app.version})
         elif path == _MODELS:  # Desktop's model discovery: same loopback/origin/key checks as /v1/messages
             app: FrontApp = self.server.app  # type: ignore[attr-defined]
             refused = check_inbound(self._lower_headers(), app.broker_key, 0, MAX_BODY)
             if refused is not None:
                 self._send_json(refused[0], {"error": {"message": refused[1]}})
             else:
-                self._send_json(200, models_payload(list(app.routes.values()), app.paid_models))
+                self._send_json(200, models_payload(list(app.routes.values()), app.paid_models, app.paid_versions))
         else:
             self._send_json(404, {"error": {"message": "not found"}})
 
@@ -519,8 +527,20 @@ class FrontApp:
         self.strict_free = strict_free
         self.broker_key = broker_key
         self.paid_models = runtime.get("paid_models") or []  # an older runtime.json without it offers free routes only
+        self.paid_versions = runtime.get("paid_versions")  # tier -> live label; None keeps Default's paid rows as they are
+        self.version = runtime.get("version")  # the plugin version start ran from; None = an older runtime.json
+        self.inflight = 0
+        self._inflight_lock = threading.Lock()
         local = runtime.get("local")
         self.local_pool = fa_broker_local.LocalPool(local["hotswap"], float(local["load_s"])) if local else None
+
+    def enter(self) -> None:
+        with self._inflight_lock:
+            self.inflight += 1
+
+    def leave(self) -> None:
+        with self._inflight_lock:
+            self.inflight -= 1
 
     def close(self) -> None:
         self.paid_front.close()
