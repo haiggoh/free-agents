@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.45] — 2026-12-29 — The broker's automatic restart finds the installed version
+
 ### Fixed — the broker's automatic restart now finds the installed version
 
 The 0.105.44 session hook started `bin/fa-broker-restart.sh` to move an older running broker onto the new
