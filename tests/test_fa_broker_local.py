@@ -459,3 +459,29 @@ def test_a_failure_without_a_marked_reason_still_shows_its_last_line(tmp_path):
     hs.chmod(0o755)
     with pytest.raises(loc.LocalLoadError, match="out of memory"):
         loc.LocalPool(str(hs), load_s=5, meta_dir=tmp_path).port_for("qwen-x")
+
+
+def test_a_failed_load_fails_its_waiters_once_and_a_later_request_retries(tmp_path):
+    """Review 2026-12-28 P1-8: after a failed load every waiter re-ran the same failing hotswap, one after
+    another (N queued requests = N slow failures). Waiters of that load now share its error; a request
+    that arrives after the failure still gets a fresh attempt."""
+    calls = tmp_path / "calls.log"
+    hs = tmp_path / "hs.sh"
+    hs.write_text(f"#!/bin/sh\necho x >> '{calls}'\nsleep 1\necho 'no model' >&2\nexit 3\n")
+    hs.chmod(0o755)
+    pool = loc.LocalPool(str(hs), load_s=10, meta_dir=tmp_path)
+    errors: list = []
+
+    def call():
+        try:
+            pool.port_for("qwen-x")
+        except loc.LocalLoadError as exc:
+            errors.append(exc)
+    ts = [threading.Thread(target=call) for _ in range(3)]
+    [t.start() for t in ts]
+    [t.join(timeout=20) for t in ts]
+    assert len(errors) == 3, errors
+    assert calls.read_text().count("x") == 1, "every waiter re-ran the failing hotswap"
+    with pytest.raises(loc.LocalLoadError):
+        pool.port_for("qwen-x")  # arrives after the failure: a fresh attempt
+    assert calls.read_text().count("x") == 2

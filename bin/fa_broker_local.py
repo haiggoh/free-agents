@@ -238,6 +238,7 @@ class LocalPool:
         self.meta_dir = Path(meta_dir)
         self._cond = threading.Condition()
         self._loading: Optional[str] = None
+        self._failed: dict = {}  # alias -> the error its last load raised, for the requests that waited on it
         self._cache: dict[str, tuple[int, str]] = {}
 
     def _still_serves(self, alias: str, port: int) -> bool:
@@ -261,6 +262,8 @@ class LocalPool:
                 waited = True
             if waited and alias in self._cache:  # the load we waited for just finished
                 return self._cache[alias]
+            if waited and alias in self._failed:  # it failed: share its error, never re-run it per waiter (P1-8)
+                raise self._failed[alias]
             if self._loading is not None:
                 raise LocalLoadError(f"another local model ({self._loading}) is loading; retry {alias} once it is up")
             self._cache.pop(alias, None)
@@ -270,6 +273,10 @@ class LocalPool:
             with self._cond:
                 self._cache[alias] = result
             return result
+        except Exception as exc:
+            with self._cond:
+                self._failed[alias] = exc
+            raise
         finally:
             with self._cond:
                 self._loading = None

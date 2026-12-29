@@ -9,6 +9,13 @@ reads, including `inf` and `nan`. `inf` meant a request could wait forever, the 
 exist to prevent, and `nan` failed later as a socket error. Both are now refused at start with a
 message naming the variable, like any other invalid value.
 
+### Fixed — one failed local model load no longer repeats once per waiting request
+
+When the broker loaded a local model and the load failed, every request that had been waiting
+for it ran the same failing load again, one after another. With several requests queued, that
+meant several slow failures in a row. The requests that waited now get the first failure's error
+straight away. A request that arrives later still gets a fresh attempt.
+
 ## [0.105.46] — 2026-12-29 — One-line installer works on Linux and WSL2; broker hotswap avoids the session band
 
 ### Fixed — the one-line installer works on Linux and WSL2
