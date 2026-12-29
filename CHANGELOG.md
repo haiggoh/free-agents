@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.50] — 2026-12-29 — The paid Sonnet anchor ships; the tournament's paid lane runs a model
+
 ### Added — the paid Sonnet anchor for the tournament (instrument v1)
 
 `tournament/anchors/1.json` records Sonnet 5.5's scores on both trials, 2 tries each, through the
