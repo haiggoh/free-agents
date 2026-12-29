@@ -21,10 +21,6 @@
   live checkout; an older re-vendor on this branch differed from rtc and would have failed the
   door-kit gate).
 
-## [0.105.52] — 2026-12-29 — Gate health: every module-wide load_sensitive mark split onto evidenced tests
-
-- (release notes go here)
-
 ## [0.105.51] — 2026-12-29 — The CUDA engine build survives WSL2's Windows PATH and installs ninja itself
 
 ### Fixed — the CUDA engine build no longer crashes on WSL2 when ninja is missing
