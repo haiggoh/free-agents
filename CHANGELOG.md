@@ -5,6 +5,7 @@
 ### Fixed — a failed CUDA engine build shows the compiler error, not progress lines
 
 - When the extensa build fails, the message now starts at ninja's `FAILED:` block, which holds the real compiler error. Before, it showed the last 15 lines. ninja builds in parallel, so the other jobs keep printing `[n/60]` progress after one fails, and those lines pushed the error out of view (seen in 0.105.53 on WSL2). The full output is still saved to the build log named in the message.
+- The CUDA engine build now checks that a CUDA toolkit is installed before it starts, and tells extensa where it is. extensa's `configure.py` silently fell back to `/opt/cuda`, an Arch Linux path, when it found no toolkit, so on WSL2 g++ failed with `cuda_runtime.h: No such file or directory`. On WSL, `nvidia-smi` comes from the Windows driver, which is not a toolkit. The installer now looks in `CUDA_HOME`, nvcc's folder, `/usr/local/cuda*` and `/opt/cuda`, and passes the root it finds as `--cuda-path`. If none is there, it stops before cloning and says how to install the toolkit.
 
 ## [0.105.53] — 2026-12-30 — A failed CUDA build shows its real error; Desktop can pick the broker's free models
 
