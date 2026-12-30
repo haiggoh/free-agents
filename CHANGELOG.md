@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.105.53] — 2026-12-29 — Model tournament battery runner + csl row
+## [0.105.54] — 2026-12-29 — Model tournament battery runner + csl row
 
 ### Added — model tournament battery exam as a first-class instrument
 

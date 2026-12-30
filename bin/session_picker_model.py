@@ -2918,9 +2918,8 @@ class TournamentScreen(Screen):
                    lambda: Nav("prompt:tournament-model"), section="tools"),
             Action("l", "Show latest results", lambda: Nav("tool:tournament-results"), section="tools"),
             Action("h", "Open how-to doc", lambda: self._open_docs(), section="tools"),
-            Action("b", f"{ec.EMOJI_BACK_STR}  Back", lambda: BACK, section="nav"),  # narrow + VS16 = 2 cols, 2 spaces
         ]
-        acts += self.nav_actions()
+        acts += self.nav_actions()  # provides Back ('b', SUB) / Back to Home ('b', HOME_OWNED) / Quit ('q', else)
         check_action_table(acts)
         return acts
 

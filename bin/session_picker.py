@@ -3123,6 +3123,13 @@ class Picker(PointerShapeMixin, App):
             # branch above, so uppercase still types into the live filter / prompt inputs.
             if len(key) == 1:
                 key = key.lower()
+        elif key.startswith("shift+"):
+            rest = key[len("shift+"):]
+            if len(rest) == 1 and rest.isalpha():
+                # Textual reports Shift+letter as 'shift+z'; normalize to the lowercase
+                # letter so Shift+letter dispatches the same action as the letter
+                # (Task 12 rule, only after the search-input branch above).
+                key = rest.lower()
             keep = self._highlighted()
             idx = next((i for i, a in enumerate(getattr(self, "action_ids", [])) if a.key == key), None)
             if idx is None:
@@ -3204,6 +3211,9 @@ class Picker(PointerShapeMixin, App):
             return
         if target == "tool:lowkey":
             self.goto(m.Nav("lowkey", m.HOME_OWNED))
+            return
+        if target == "tool:tournament":
+            self.goto(m.Nav("tool:tournament", m.HOME_OWNED))
             return
         if target == "tool:rl-reset":
             self._open_prompt("prompt:rl-reset")
