@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.53] — 2026-12-30 — A failed CUDA build shows its real error; Desktop can pick the broker's free models
+
 ### Fixed — a failed CUDA engine build now shows why
 
 When the extensa build failed, the message read `extensa ninja build failed:` with nothing after it.
