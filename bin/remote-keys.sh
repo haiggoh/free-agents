@@ -51,11 +51,14 @@ _provider_spec() {
         streamlake) echo "STREAMLAKE_API_KEY:streamlake" ;;
         huggingface) echo "HF_TOKEN:huggingface" ;;
         extensa)    echo "EXTENSA_API_KEY:extensa" ;;
+        unorouter)  echo "UNOROUTER_API_KEY:unorouter" ;;
+        moonshot)   echo "MOONSHOT_API_KEY:moonshot" ;;
+        radeon)     echo "RADEON_API_KEY:radeon" ;;
         *)          return 1 ;;
     esac
 }
 
-ALL_PROVIDERS="gemini groq openrouter cloudflare cerebras nvidia mistral meta zai siliconflow llm7 kilo vercel sambanova modelscope streamlake huggingface extensa"
+ALL_PROVIDERS="gemini groq openrouter cloudflare cerebras nvidia mistral meta zai siliconflow llm7 kilo vercel sambanova modelscope streamlake huggingface extensa unorouter moonshot radeon"
 
 usage() {
     sed -n '2,/^set -euo pipefail/{ /^set -euo pipefail/d; s/^# \{0,1\}//; p; }' "$0"

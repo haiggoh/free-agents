@@ -385,6 +385,70 @@
       "api_base_mode": "static",
       "generic_openai_base": true,
       "notes": "Self-hosted extensa server (github.com/dialectmaterial/extensa, pinned v0.7.0; CUDA, Linux/WSL2, one model: Qwen4-35B-A3B). The base URL is the extensa default 127.0.0.1:8087: reach a remote CUDA box with an SSH tunnel (ssh -L 8087:127.0.0.1:8087 HOST), which also keeps the bearer key off plain-http LAN. Auth is only enforced when the server runs with --api-key-file; the credential file ~/.api_keys/extensa must still exist (any non-empty value when the server has no key). No anthropic_base: the generator accepts https:// only and extensa serves plain http. Speed figures are upstream's, unverified here."
+    },
+    "unorouter": {
+      "id": "unorouter",
+      "display": "UnoRouter",
+      "tier": "renewing_free",
+      "base_url": "https://api.unorouter.com/v1",
+      "chat_path": "/chat/completions",
+      "models_path": "/models",
+      "catalog_url": "",
+      "key_env": "UNOROUTER_API_KEY",
+      "extra_env": [],
+      "static_headers": {},
+      "default_models": [
+        "gpt-oss-120b:free"
+      ],
+      "supports_responses": false,
+      "litellm_prefix": "openai",
+      "api_base_mode": "static",
+      "generic_openai_base": true,
+      "anthropic_base": "https://api.unorouter.com",
+      "notes": "Router (unorouter.com/en/docs, read 2026-12-30): one OpenAI-compatible endpoint, also Anthropic Messages at the bare domain. Models ending in :free never touch the balance and route ONLY to free upstreams; the free cap is 1 request/min per user per model (5 on some), plus the upstream's own caps. A 403 consent_required means the model's providers need your consent in the dashboard first; some free models' providers use inputs for their own purposes (per-model page). Several free ids are NVIDIA-hosted upstream (Nemotron, GLM 5.3 Flash), so this is only a partial NVIDIA hedge. Public /models answered 200 keyless (242 ids, 108 :free). No key on this machine: untested."
+    },
+    "moonshot": {
+      "id": "moonshot",
+      "display": "Moonshot (Kimi API)",
+      "tier": "paid",
+      "base_url": "https://api.moonshot.ai/v1",
+      "chat_path": "/chat/completions",
+      "models_path": "/models",
+      "catalog_url": "",
+      "key_env": "MOONSHOT_API_KEY",
+      "extra_env": [],
+      "static_headers": {},
+      "default_models": [
+        "kimi-k3.1-pro"
+      ],
+      "supports_responses": false,
+      "litellm_prefix": "openai",
+      "api_base_mode": "static",
+      "generic_openai_base": true,
+      "anthropic_base": "https://api.moonshot.ai/anthropic",
+      "notes": "Moonshot's own Kimi API (platform.kimi.ai/docs, read 2026-12-30). PAID BY DESIGN, not a probe verdict: the API needs a $1 minimum top-up before any call; free Kimi use exists only in the Kimi web/app chat, which has no API. kimi-k3.1-pro is $2.00 in / $10.00 out per million tokens ($0.20 cache hit), always thinking, reasoning_effort low|high|max (default max); kimi-k3.1-pro-highspeed is $4 / $20. Chat Completions, Responses and Anthropic Messages (/anthropic/v1/messages). No key on this machine: untested."
+    },
+    "radeon": {
+      "id": "radeon",
+      "display": "AMD Radeon Cloud (Token Factory)",
+      "tier": "renewing_free",
+      "base_url": "https://developer.amd.com.cn/radeon/api/v1",
+      "chat_path": "/chat/completions",
+      "models_path": "/models",
+      "catalog_url": "",
+      "key_env": "RADEON_API_KEY",
+      "extra_env": [],
+      "static_headers": {},
+      "default_models": [
+        "DeepSeek-V4.1-Flash",
+        "GLM-5.3-Flash"
+      ],
+      "supports_responses": false,
+      "litellm_prefix": "openai",
+      "api_base_mode": "static",
+      "generic_openai_base": true,
+      "anthropic_base": "https://developer.amd.com.cn/radeon/api",
+      "notes": "AMD Token Factory (amd-aim.github.io/radeon-cloud-docs, read 2026-12-30): free models on AMD GPUs, so it is INDEPENDENT of NVIDIA. China site only; signup needs a phone number (default +86) and email, keys start rc-. Free but capped: 20 requests/min per account (60 s sliding window), 30/min per key, 8 concurrent per key, and a daily points cap that resets 00:00 Beijing time (UTC+8); a 429 carries Retry-After, and every response carries the remaining quota in X-RateLimit-* headers. A \"free trial and development service, not for production\". OpenAI chat/completions plus Anthropic Messages (/v1/messages). /models needs a key (401 \"Login required\" keyless). No key on this machine: untested."
     }
   },
   "entries": [
@@ -747,6 +811,69 @@
       "tier": "paid",
       "autocompact_default": "1m",
       "notes": "PAID by design (Meta Model API, pay-as-you-go; user-approved 2026-12-21): reached only when a dispatch names it or the paid-fallback opt-in is on. Not probed — no key here."
+    },
+    {
+      "alias": "unorouter",
+      "provider": "unorouter",
+      "model_id": "SELECT",
+      "display": "UnoRouter (choose model)",
+      "tier": "unknown",
+      "autocompact_default": "-",
+      "notes": "Provider-level pick-model row: 242 ids, 108 of them :free (1 request/min per user per model). No key here."
+    },
+    {
+      "alias": "unorouter-gpt-oss-120b",
+      "provider": "unorouter",
+      "model_id": "gpt-oss-120b:free",
+      "display": "OpenAI gpt-oss-120b",
+      "tier": "renewing_free",
+      "autocompact_default": "-",
+      "notes": "UnoRouter's own quickstart example of a free model; 1 request/min per user, so dispatch only. Untested — no key here."
+    },
+    {
+      "alias": "moonshot",
+      "provider": "moonshot",
+      "model_id": "SELECT",
+      "display": "Moonshot (choose model)",
+      "tier": "unknown",
+      "autocompact_default": "-",
+      "notes": "Provider-level pick-model row: Moonshot's own API, $1 minimum top-up before any call. No key here."
+    },
+    {
+      "alias": "moonshot-kimi-k3-1-pro",
+      "provider": "moonshot",
+      "model_id": "kimi-k3.1-pro",
+      "display": "Moonshot Kimi K3.1 Pro",
+      "tier": "paid",
+      "autocompact_default": "1m",
+      "notes": "PAID by design ($2 in / $10 out per million tokens after a $1 minimum top-up): the maker's own API, a route around NVIDIA's Kimi outage (since 2026-12-18). Reached only when named or with the paid-fallback opt-in. Untested — no key here."
+    },
+    {
+      "alias": "radeon",
+      "provider": "radeon",
+      "model_id": "SELECT",
+      "display": "AMD Radeon Cloud (choose model)",
+      "tier": "unknown",
+      "autocompact_default": "-",
+      "notes": "Provider-level pick-model row: AMD Token Factory free models (China site, phone verification). No key here."
+    },
+    {
+      "alias": "radeon-deepseek-v4-1-flash",
+      "provider": "radeon",
+      "model_id": "DeepSeek-V4.1-Flash",
+      "display": "DeepSeek V4.1 Flash",
+      "tier": "renewing_free",
+      "autocompact_default": "1m",
+      "notes": "AMD Token Factory, on AMD GPUs (independent of NVIDIA). 1M context; thinking off by default (reasoning_effort none..max). Free with a daily points cap. Untested — no key here."
+    },
+    {
+      "alias": "radeon-glm-5-3-flash",
+      "provider": "radeon",
+      "model_id": "GLM-5.3-Flash",
+      "display": "Z.ai GLM 5.3 Flash",
+      "tier": "renewing_free",
+      "autocompact_default": "-",
+      "notes": "AMD Token Factory copy of the model free-agents leans on most via NVIDIA, so it is the closest like-for-like stand-in when NVIDIA is down. reasoning_effort up to high (xhigh answers 422). Untested — no key here."
     },
     {
       "alias": "mistral",

@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Three non-NVIDIA dispatch providers: UnoRouter, Moonshot (Kimi API), AMD Radeon Cloud.** free-agents leaned
+  on NVIDIA for most free lanes, and NVIDIA has not served Kimi K3.1 Pro to anyone since 2026-12-18. Each
+  provider is registered from its own docs (read 2026-12-30), with an API-key setup entry, a pick-model row and
+  dispatch lanes that ship **untested** (no keys on the maintainer machine; they run only with
+  `FA_DISPATCH_INCLUDE_UNTESTED=1` until a real dispatch verifies them):
+  - `unorouter` — `:free` models only (1 request/min per user per model); lane `unorouter-gpt-oss-120b`.
+  - `moonshot` — **paid by design**: a $1 minimum top-up before any call; lane `moonshot-kimi-k3-1-pro`
+    ($2 in / $10 out per million tokens), the maker's own route to Kimi K3.1 Pro.
+  - `radeon` — AMD Token Factory, free with a daily cap, on AMD GPUs (independent of NVIDIA); signup needs
+    phone verification on a China site. Lanes `radeon-deepseek-v4-1-flash` and `radeon-glm-5-3-flash` (the
+    like-for-like stand-in for NVIDIA's GLM 5.3 Flash).
+
+  OpenCode Zen was evaluated and not added: its free models work only inside the OpenCode app.
+
+### Fixed
+
+- `tests/test_extensa_lane.py::test_dispatch_entry_is_last_and_opt_in` had been red on `main` since the Meta
+  lane was appended (2026-12-24): it pinned Extensa as the very last lane. It now checks the real guarantee —
+  only untested lanes follow it, so it never leads a default ladder.
+
 ## [0.105.52] — 2026-12-29 — gate health: every module-wide load_sensitive mark split onto evidenced tests
 
 ### Changed

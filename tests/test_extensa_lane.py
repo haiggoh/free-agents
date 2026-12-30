@@ -107,7 +107,12 @@ def test_list_shows_the_lane_but_never_tries_it_by_default(tmp_path):
 @pytest.mark.load_sensitive
 def test_dispatch_entry_is_last_and_opt_in():
     order = json.loads((ROOT / "config" / "dispatch-preferences.json").read_text())["order"]
-    assert order[-1]["id"] == ALIAS, "self-hosted lane must never lead a default ladder"
+    ids = [x["id"] for x in order]
+    # Was `order[-1] == ALIAS`, red since meta-muse-ember was appended (2026-12-24). The guarantee is
+    # "never leads a default ladder": only untested lanes may follow it, so it sits in the trailing tail.
+    assert ALIAS in ids
+    assert all(x["smoke_tested"] is False for x in order[ids.index(ALIAS):]), \
+        "self-hosted lane must never lead a default ladder"
     e = _real_entry()
     assert (e["kind"], e["provider"], e["model"]) == ("remote", "extensa", MODEL)
     assert e["smoke_tested"] is False, "unverified until Task 7 produces a hardware receipt"

@@ -113,6 +113,20 @@ PROVIDERS = (
              "Sign in at dev.meta.ai with a Meta account, open the Model API dashboard, add a "
              "payment method (pay-as-you-go), then Create API key; keys start with LLM_.",
              ("meta",), "dispatch only; pay-as-you-go, billed per token", paid=True),
+    Provider("unorouter", "UnoRouter", "https://unorouter.com",
+             "Sign up with email (no card), open API Keys, and create a key. Only models ending in :free "
+             "are free, at 1 request per minute per model. A 403 consent_required means you must accept "
+             "that model's providers in the dashboard first.",
+             ("unorouter",), "dispatch only; :free models, 1 request/min each"),
+    Provider("moonshot", "Moonshot (Kimi API)", "https://platform.kimi.ai/console/api-keys",
+             "Sign in, add balance (a $1 minimum top-up is required before ANY API call), then create an "
+             "API key. Kimi K3.1 Pro costs $2 in / $10 out per million tokens.",
+             ("moonshot",), "dispatch only; $1 minimum top-up, billed per token", paid=True),
+    Provider("radeon", "AMD Radeon Cloud (Token Factory)", "https://developer.amd.com.cn/radeon/tokenfactory",
+             "China site: sign up with email and a phone number (phone verification required, +86 is the "
+             "default). Redeem the free credits once in Token Factory, then create an API key (rc-...). "
+             "Free models are capped per day (resets 00:00 Beijing time) and at 20 requests per minute.",
+             ("radeon",), "dispatch only; free daily cap, phone verification"),
 )
 
 

@@ -12,8 +12,8 @@
 #   _litellm_route <provider> <model>
 # NOTE: The sourcing script must provide $KEYS and _cloudflare_base.
 
-_PROVIDER_IDS='cerebras cloudflare gemini github groq kilo llm7 meta mistral modelscope nvidia openrouter sambanova siliconflow streamlake huggingface vercel zai extensa'
-_CLEAR_PROVIDER_ENV_VARS='AI_GATEWAY_API_KEY CEREBRAS_API_KEY CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN EXTENSA_API_KEY GEMINI_API_KEY GITHUB_MODELS_TOKEN GROQ_API_KEY HF_TOKEN KILO_API_KEY LLM7_API_KEY META_MODEL_API_KEY MISTRAL_API_KEY MODELSCOPE_API_KEY NVIDIA_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY SAMBANOVA_API_KEY SILICONFLOW_API_KEY STREAMLAKE_API_KEY ZAI_API_KEY'
+_PROVIDER_IDS='cerebras cloudflare gemini github groq kilo llm7 meta mistral modelscope nvidia openrouter sambanova siliconflow streamlake huggingface vercel zai extensa unorouter moonshot radeon'
+_CLEAR_PROVIDER_ENV_VARS='AI_GATEWAY_API_KEY CEREBRAS_API_KEY CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN EXTENSA_API_KEY GEMINI_API_KEY GITHUB_MODELS_TOKEN GROQ_API_KEY HF_TOKEN KILO_API_KEY LLM7_API_KEY META_MODEL_API_KEY MISTRAL_API_KEY MODELSCOPE_API_KEY MOONSHOT_API_KEY NVIDIA_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY RADEON_API_KEY SAMBANOVA_API_KEY SILICONFLOW_API_KEY STREAMLAKE_API_KEY UNOROUTER_API_KEY ZAI_API_KEY'
 
 _available() {
     case "$1" in
@@ -38,6 +38,9 @@ _openai_base() {
         vercel) echo 'https://ai-gateway.vercel.sh/v1' ;;
         zai) echo 'https://api.z.ai/api/paas/v4' ;;
         extensa) echo 'http://127.0.0.1:8087/v1' ;;
+        unorouter) echo 'https://api.unorouter.com/v1' ;;
+        moonshot) echo 'https://api.moonshot.ai/v1' ;;
+        radeon) echo 'https://developer.amd.com.cn/radeon/api/v1' ;;
         *) return 2 ;;
     esac
 }
@@ -72,6 +75,9 @@ _catalog_request() {
         vercel) base='https://ai-gateway.vercel.sh/v1/models' ;;
         zai) base='https://api.z.ai/api/paas/v4/models' ;;
         extensa) base='http://127.0.0.1:8087/v1/models' ;;
+        unorouter) base='https://api.unorouter.com/v1/models' ;;
+        moonshot) base='https://api.moonshot.ai/v1/models' ;;
+        radeon) base='https://developer.amd.com.cn/radeon/api/v1/models' ;;
         *) echo "remote-session: no documented catalog route for $prov; choose an API model from its provider docs with --remote-model ID. Catalog verification unavailable." >&2; return 2 ;;
     esac
     envline="$("$KEYS" --env "$prov")" || return 1
@@ -107,6 +113,9 @@ _litellm_route() { # _litellm_route <provider> <model> -> "litellm_model|api_bas
         vercel) echo "openai/$model|"'https://ai-gateway.vercel.sh/v1' ;;
         zai) echo "openai/$model|"'https://api.z.ai/api/paas/v4' ;;
         extensa) echo "openai/$model|"'http://127.0.0.1:8087/v1' ;;
+        unorouter) echo "openai/$model|"'https://api.unorouter.com/v1' ;;
+        moonshot) echo "openai/$model|"'https://api.moonshot.ai/v1' ;;
+        radeon) echo "openai/$model|"'https://developer.amd.com.cn/radeon/api/v1' ;;
         *) return 1 ;;
     esac
 }
@@ -117,6 +126,9 @@ _anthropic_base() { # _anthropic_base <provider> -> native Anthropic base URL, o
         llm7) echo 'https://api.llm7.io' ;;
         openrouter) echo 'https://openrouter.ai/api' ;;
         zai) echo 'https://api.z.ai/api/anthropic' ;;
+        unorouter) echo 'https://api.unorouter.com' ;;
+        moonshot) echo 'https://api.moonshot.ai/anthropic' ;;
+        radeon) echo 'https://developer.amd.com.cn/radeon/api' ;;
         *) return 1 ;;
     esac
 }
@@ -135,7 +147,7 @@ Source this script in bash to use its routing and catalog functions:
   _litellm_route <provider> <model>
   _anthropic_base <provider>
 
-Configured provider IDs: cerebras cloudflare gemini github groq kilo llm7 meta mistral modelscope nvidia openrouter sambanova siliconflow streamlake huggingface vercel zai extensa
+Configured provider IDs: cerebras cloudflare gemini github groq kilo llm7 meta mistral modelscope nvidia openrouter sambanova siliconflow streamlake huggingface vercel zai extensa unorouter moonshot radeon
 EOF
             exit 0
             ;;
