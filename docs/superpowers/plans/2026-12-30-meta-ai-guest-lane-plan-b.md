@@ -54,7 +54,7 @@
 |---|---|
 | Logged-out meta.ai answers; input is a single-line `input[placeholder^="Ask Meta AI"]`; "Add attachment", "Log in" and "Show thinking" exist; cookie banner has "Decline optional cookies" | confirmed live 2026-12-21 (one request) |
 | A fresh context gets only an `rd_challenge` cookie | confirmed live 2026-12-21 |
-| `cli` kind branches: `availability()` and `dispatch_entry()` in `bin/free-agent-tool.py`; `paid_lane_policy.py` (key `paid_fallback_models`, `consent_text()`, `save_local_registry`); `ConfirmPanel` in `bin/session_picker.py` | confirmed live on main 0.105.53 |
+| `cli` kind branches: `availability()` and `dispatch_entry()` in `bin/free-agent-tool.py`; `bin/paid_lane_policy.py` (key `paid_fallback_models`, `consent_text()`, `save_local_registry`); `ConfirmPanel` in `bin/session_picker.py` | confirmed live on main 0.105.53 |
 | Picker venv convention: `install/setup-session-picker.sh`, default `~/.local/share/free-agents/picker-venv` | confirmed live 2026-12-30 |
 | meta.ai's own logged-in cookie name; the answer container selector; whether headless Chrome gets blocked; how the attachment upload behaves | unknown to inspect (Task 5) |
 
