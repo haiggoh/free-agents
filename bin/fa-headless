@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# fa-headless — the ONE advertised headless entry point for BOTH free lanes.
+#
+#   fa-headless [--help] [--list] <remote|local> <alias> (--prompt-file F | --prompt T)
+#               [--effort low|medium|high|xhigh|max] [--background] [--resumable] [-- <extra claude args>]
+#
+# A thin dispatcher over the two launchers — NO second launch implementation: it validates
+# the CLI, creates the run dir, exports the LA_HEADLESS_RUNDIR env contract and execs
+# bin/remote-session.sh (remote) or bin/launch-claude-agent.sh (local), which print
+# `run: <dir>` and own the run (status / result.json / log / meta.json).
+#
+# Offload only — never for handovers. Handovers stay interactive-only
+# (see skills/free-session-handover/SKILL.md).
+set -uo pipefail
+
+# Resolve symlinks so invocation via a symlink still finds the sibling launchers.
+# Portable (no readlink -f, works on macOS bash 3.2).
+_s="${BASH_SOURCE[0]}"; while [ -h "$_s" ]; do _d="$(cd -P "$(dirname "$_s")" && pwd)"; _s="$(readlink "$_s")"; case "$_s" in /*) ;; *) _s="$_d/$_s";; esac; done
+BIN_DIR="$(cd -P "$(dirname "$_s")" && pwd)"
+
+usage() {
+    cat <<'HELP'
+fa-headless — run a free Claude Code session HEADLESS as a background worker (both lanes)
+
+Usage:
+  fa-headless <remote|local> <alias> (--prompt-file F | --prompt T)
+              [--effort low|medium|high|xhigh|max] [--background] [--resumable]
+              [-- <extra claude args>]
+  fa-headless --list
+  fa-headless --help
+
+  <remote|local>     lane: remote = free cloud API via a LiteLLM proxy;
+                     local = a local MLX model
+  <alias>            remote roster alias or local model alias
+  --prompt-file F    the run's first prompt, from a file (its CONTENT reaches claude)
+  --prompt T         the run's first prompt, inline (mutually exclusive with --prompt-file)
+  --effort E         effort level (remote: --effort flag; local: positional override)
+  --background       detach: return at once printing the run dir while a detached
+                     child runs the session and owns its proxy teardown
+  --resumable        keep this run's transcript and hand back its session id
+                     (default: --no-session-persistence, the run never appears in /resume)
+  -- ...             everything after `--` is passed to claude unchanged
+  --list             one line per recent run: <dir> <status> <lane>/<alias>
+
+The run dir is $LA_REMOTE_RUNDIR/headless/<YYYYmmdd-HHMMSS>-<rand>/ and gets:
+  status (running -> done|failed), result.json (claude's --output-format json stdout),
+  log (stderr), meta.json (lane, alias, port, launcher pid, exit code).
+The FIRST stdout line is `run: <dir>`. Without --background the shim stays attached
+until the session ends and its exit code is claude's. With --background the parent
+waits on the run dir, e.g.:
+  bin/watch-until --file-regex <rundir>/status '(?m)^(done|failed)$' --deadline 3600
+
+Offload only — never for handovers. Handovers are always interactive windows
+(launch-remote-window.sh / new-local-window.sh).
+HELP
+}
+
+# _resolve_rundir — the run-dir base. This ONE expression is derived from
+# config/remote-agents.sh:173 / bin/remote-session.sh:100 (the accepted two-line
+# duplication; the launchers stay the authority on the default).
+_resolve_rundir() {
+    printf '%s' "${LA_REMOTE_RUNDIR:-${TMPDIR:-/tmp}/local-agents-remote}"
+}
+
+do_list() {
+    local base d st la
+    base="$(_resolve_rundir)"
+    [ -d "$base/headless" ] || exit 0
+    for d in "$base/headless"/*/; do
+        [ -d "$d" ] || continue
+        d="${d%/}"
+        st="-"
+        if [ -r "$d/status" ]; then st="$(cat "$d/status" 2>/dev/null)"; fi
+        [ -n "$st" ] || st="-"
+        la="$(python3 - "$d/meta.json" 2>/dev/null <<'PY' || true
+import json, sys
+try:
+    m = json.load(open(sys.argv[1]))
+    print("%s/%s" % (m.get("lane", "-"), m.get("alias", "-")))
+except Exception:
+    print("-/-")
+PY
+)"
+        printf '%s %s %s\n' "$d" "$st" "$la"
+    done
+    exit 0
+}
+
+LANE=""
+ALIAS=""
+PROMPT_FILE=""
+EFFORT=""
+BACKGROUND=0
+RESUMABLE=0
+LIST=0
+PASSTHRU=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help)   usage; exit 0 ;;
+        --list)      LIST=1; shift ;;
+        --prompt-file)
+            [ $# -ge 2 ] || { echo "fa-headless: --prompt-file needs a path" >&2; exit 2; }
+            PROMPT_FILE="$2"; shift 2 ;;
+        --prompt)
+            [ $# -ge 2 ] || { echo "fa-headless: --prompt needs text" >&2; exit 2; }
+            PROMPT_TEXT="$2"; shift 2 ;;
+        --effort)
+            [ $# -ge 2 ] || { echo "fa-headless: --effort needs a level" >&2; exit 2; }
+            case "$2" in
+                low|medium|high|xhigh|max) EFFORT="$2" ;;
+                *) echo "fa-headless: --effort must be low|medium|high|xhigh|max, got '$2'" >&2; exit 2 ;;
+            esac
+            shift 2 ;;
+        --background) BACKGROUND=1; shift ;;
+        --resumable)  RESUMABLE=1; shift ;;
+        --)           shift; PASSTHRU+=("$@"); break ;;
+        -?*)          echo "fa-headless: unknown flag: $1" >&2; echo "Try 'fa-headless --help'." >&2; exit 2 ;;
+        *)
+            if [ -z "$LANE" ]; then LANE="$1"
+            elif [ -z "$ALIAS" ]; then ALIAS="$1"
+            else echo "fa-headless: unexpected extra argument: $1" >&2; exit 2; fi
+            shift ;;
+    esac
+done
+
+# Validation BEFORE any exec — every refusal exits 2 naming the offender.
+if [ "$LIST" = "1" ]; then
+    do_list
+fi
+case "$LANE" in
+    remote|local) ;;
+    *) echo "fa-headless: unknown lane: '${LANE:-<none>}' (want remote|local)" >&2; exit 2 ;;
+esac
+[ -n "$ALIAS" ] || { echo "fa-headless: missing alias" >&2; exit 2; }
+if [ -n "${PROMPT_FILE:-}" ] && [ "${PROMPT_TEXT+set}" = "set" ]; then
+    echo "fa-headless: --prompt-file and --prompt are mutually exclusive" >&2; exit 2
+fi
+if [ -z "${PROMPT_FILE:-}" ] && [ "${PROMPT_TEXT+set}" != "set" ]; then
+    echo "fa-headless: give exactly one of --prompt-file F | --prompt T" >&2; exit 2
+fi
+
+# Create the run dir (Task 1's shape) + initial status (atomic), then hand off.
+_base="$(_resolve_rundir)"
+mkdir -p "$_base/headless"
+RUN="$(mktemp -d "$_base/headless/$(date -u +%Y%m%d-%H%M%S)-XXXXXXXX")" || {
+    echo "fa-headless: could not create a run dir under $_base/headless" >&2; exit 1; }
+_tmp="$(mktemp "$RUN/.status.XXXXXX")" && printf 'running\n' > "$_tmp" && mv -f "$_tmp" "$RUN/status"
+export LA_HEADLESS_RUNDIR="$RUN"
+[ "$RESUMABLE" = "1" ] && export LA_HEADLESS_RESUMABLE=1
+
+if [ "$LANE" = "remote" ]; then
+    args=("$BIN_DIR/remote-session.sh" "$ALIAS")
+    [ -n "$EFFORT" ] && args+=(--effort "$EFFORT")
+    if [ -n "${PROMPT_FILE:-}" ]; then args+=(--prompt-file "$PROMPT_FILE")
+    else args+=(--prompt "$PROMPT_TEXT"); fi
+    [ "$BACKGROUND" = "1" ] && args+=(--background)
+    [ ${#PASSTHRU[@]} -gt 0 ] && args+=(-- ${PASSTHRU[@]+"${PASSTHRU[@]}"})
+else
+    args=("$BIN_DIR/launch-claude-agent.sh" "$ALIAS")
+    [ -n "$EFFORT" ] && args+=("$EFFORT")   # local effort is the positional override
+    if [ -n "${PROMPT_FILE:-}" ]; then args+=(--prompt-file "$PROMPT_FILE")
+    else args+=(--prompt "$PROMPT_TEXT"); fi
+    [ "$BACKGROUND" = "1" ] && args+=(--background)
+    [ ${#PASSTHRU[@]} -gt 0 ] && args+=(-- ${PASSTHRU[@]+"${PASSTHRU[@]}"})
+fi
+# ONE printer per path: the launcher prints `run: <dir>` (the shim never sets
+# LA_HEADLESS_CHILD). Foreground stays attached; the exit code is the launcher's.
+exec bash "${args[@]}"
