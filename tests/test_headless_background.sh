@@ -135,8 +135,7 @@ ck_file_nonempty "the stub claude ran in the child (argv log non-empty)" "$T/arg
 
 # ---------------------------------------------------------------------------
 echo "== T3: the detached run survives a kill -9 of the caller's whole process group =="
-dir="$T/survive"; mkdir -p "$dir"
-: > "$T/argv-surv.log"
+: > "$T/argv-surv.log"   # (no pre-made dir: $dir must keep T3's run dir for dirs_distinct)
 # The caller leads its OWN process group (python setpgrp), like a Bash-tool job would.
 env PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" LA_API_KEYS_DIR="$T/keys" TMPDIR="$T" \
     LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" \
@@ -164,6 +163,29 @@ if [ -n "$dir" ] && [ -n "$sdir" ] && [ "$dir" != "$sdir" ]; then
 else
   check 1 "the two background runs got distinct run dirs (got: '$dir' vs '$sdir')"
 fi
+
+# ---------------------------------------------------------------------------
+echo "== T4: an unrelated proxy survives the run's teardown; no stub outlives the runs =="
+# Do-not 4: teardown is by the run's OWN recorded pid/port. A second stub proxy on another
+# band port, with a config outside the run's rundir, must still be alive afterwards.
+pick_band_release "$BAND_PID"
+mkdir -p "$T/other"
+"$T/stubs/litellm" --port "$BAND_HI" --config "$T/other/proxy-$BAND_HI.yaml" > /dev/null 2>&1 &
+upid=$!
+read -r rc elapsed udir <<<"$(hd_bg unrel)"
+s="$(wait_status "$udir" "done" 60)"
+check_eq "$s" "done" "a background run next to an unrelated proxy reached done"
+i=0
+while [ "$i" -lt 15 ] && [ -n "$(pgrep -f "$T/local-agents-remote/proxy-" 2>/dev/null)" ]; do sleep 1; i=$((i + 1)); done
+if kill -0 "$upid" 2>/dev/null; then check 0 "the unrelated stub proxy survived the run's teardown"
+else check 1 "the unrelated stub proxy survived the run's teardown (pid $upid gone)"; fi
+kill "$upid" 2>/dev/null; wait "$upid" 2>/dev/null
+# Every run above reached done, so its child owns nothing any more: no $T/stubs process
+# may remain (bounded wait for the last teardown).
+i=0
+while [ "$i" -lt 15 ] && [ -n "$(pgrep -f "$T/stubs" 2>/dev/null)" ]; do sleep 1; i=$((i + 1)); done
+if [ -z "$(pgrep -f "$T/stubs" 2>/dev/null)" ]; then check 0 "no \$T/stubs process outlives the runs"
+else check 1 "no \$T/stubs process outlives the runs"; fi
 
 echo
 echo "$passed passed, $failed failed"
