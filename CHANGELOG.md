@@ -18,11 +18,6 @@
 
   OpenCode Zen was evaluated and not added: its free models work only inside the OpenCode app.
 
-### Fixed
-
-- `tests/test_extensa_lane.py::test_dispatch_entry_is_last_and_opt_in` had been red on `main` since the Meta
-  lane was appended (2026-12-24): it pinned Extensa as the very last lane. It now checks the real guarantee —
-  only untested lanes follow it, so it never leads a default ladder.
 
 ## [0.105.52] — 2026-12-29 — gate health: every module-wide load_sensitive mark split onto evidenced tests
 

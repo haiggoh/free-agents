@@ -75,8 +75,11 @@ class NewProviders(unittest.TestCase):
                 self.assertEqual((lane["provider"], lane["model"]), (prov, model))
                 self.assertIs(lane["smoke_tested"], False, "no key here: a new lane must ship untested")
                 self.assertIs(bool(lane.get("paid")), paid)
-        # untested lanes never lead the ladder: all four sit after every lane that existed before them
-        self.assertEqual(set(ids[-len(LANES):]), set(LANES))
+        # untested lanes never lead the ladder: each new one sits after every smoke-tested lane,
+        # and the self-hosted extensa lane stays the very last entry (test_extensa_lane pins it)
+        last_tested = max(i for i, lane in enumerate(order) if lane["smoke_tested"])
+        self.assertTrue(all(ids.index(lid) > last_tested for lid in LANES))
+        self.assertEqual(ids[-1], "extensa-qwen4-35b")
 
     def test_setup_api_keys_lists_each_provider_with_its_cost_marker(self):
         by_slug = {p.slug: p for p in _setup_module().PROVIDERS}
