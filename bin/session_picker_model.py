@@ -2917,7 +2917,7 @@ class TournamentScreen(Screen):
             Action("r", run_label,
                    lambda: Nav("prompt:tournament-model"), section="tools"),
             Action("l", "Show latest results", lambda: Nav("tool:tournament-results"), section="tools"),
-            Action("h", "Open how-to doc", lambda: self._open_docs(), section="tools"),
+            Action("h", "Open how-to doc", lambda: Nav("tool:tournament-docs"), section="tools"),
         ]
         acts += self.nav_actions()  # provides Back ('b', SUB) / Back to Home ('b', HOME_OWNED) / Quit ('q', else)
         check_action_table(acts)
@@ -2926,16 +2926,6 @@ class TournamentScreen(Screen):
     def groups(self):
         """No accordion — action-only screen."""
         return []
-
-    def _open_docs(self):
-        """Open docs/tournament-battery.md in the default viewer."""
-        import subprocess as _sp
-        docs = Path(__file__).resolve().parents[1] / "docs" / "tournament-battery.md"
-        if not docs.is_file():
-            self.state_warnings.append(f"docs not found: {docs}")
-            self.render_model()
-            return
-        self.run_child(["open", str(docs)], pause=False)
 
 
 class CloudConfigScreen(Screen):

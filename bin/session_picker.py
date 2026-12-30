@@ -3277,6 +3277,14 @@ class Picker(PointerShapeMixin, App):
         if target == "tool:tournament-results":
             self._show_tournament_results()
             return
+        if target == "tool:tournament-docs":
+            docs = Path(__file__).resolve().parents[1] / "docs" / "tournament-battery.md"
+            if not docs.is_file():
+                self.state_warnings.append(f"docs not found: {docs}")
+                self.render_model()
+                return
+            self.run_child(["open", str(docs)], pause=False)
+            return
         self.run_child(TOOLS[target](), pause=True)
 
     # --- inline prompts (text entry, confirmations) ------------------------------------------
@@ -3638,8 +3646,8 @@ class Picker(PointerShapeMixin, App):
             self.state_warnings.append("no tournament receipts yet")
             self.render_model()
             return
-        receipts = sorted(root.glob("tournament-*/results-*.json") +
-                          root.glob("tournament-*/results.json"),
+        receipts = sorted(list(root.glob("tournament-*/results-*.json")) +
+                          list(root.glob("tournament-*/results.json")),
                           key=lambda p: p.stat().st_mtime, reverse=True)
         if not receipts:
             self.state_warnings.append("no tournament receipts yet")
