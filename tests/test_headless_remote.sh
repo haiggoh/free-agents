@@ -82,6 +82,8 @@ esac
 printf '%s\n' "$*" >> "$HD_ARGV_LOG"
 if [ "${HD_STUB_NOJSON:-0}" = "1" ]; then echo 'this is not json'; exit "${HD_STUB_EXIT:-0}"; fi
 if [ "${HD_STUB_SLEEP:-0}" -gt 0 ]; then sleep "$HD_STUB_SLEEP"; fi
+echo 'HDSTDERRMARKER from claude' >&2
+if [ -n "${HD_STUB_JSON:-}" ]; then echo "$HD_STUB_JSON"; exit "${HD_STUB_EXIT:-0}"; fi
 echo '{"result":"HEADLESS-OK","session_id":"hd-stub-1234"}'
 exit "${HD_STUB_EXIT:-0}"
 STUB
@@ -159,6 +161,7 @@ if pgrep -f "$T/stubs/litellm" > /dev/null 2>&1; then
 else
   check 0 "the stub proxy was torn down"
 fi
+ck_grep "claude's own stderr lands in the run log" 'HDSTDERRMARKER' "$dir/log"
 
 # ---------------------------------------------------------------------------
 echo "== T1: stub exit 3 => status=failed, exit_code recorded, rc propagated =="
@@ -191,6 +194,34 @@ check "$rc" -ne 0 "no credential => non-zero rc (got $rc)"
 check_eq "$(cat "$dir/status" 2>/dev/null)" "failed" "status is failed"
 ck_grep "the refusal is in the run log" "no credential" "$dir/log"
 ck_file_empty "claude never ran (argv log empty)" "$T/argv-run3.log"
+# Do-not 5: no session ran => no result.json may exist (nothing may look like a success)
+if [ ! -e "$dir/result.json" ]; then check 0 "no result.json when claude never ran"; else check 1 "no result.json when claude never ran (found one)"; fi
+
+# ---------------------------------------------------------------------------
+echo "== T1: provider stream-closed result => failed, rc 1; --result-file gets the marked envelope =="
+# The obs 0226 shape: claude exits 0 and the envelope says success, but the RESULT text
+# carries the [free-agents] marker. la-result-envelope.py (reused, no second result path)
+# must turn the run into failed, keep result.json raw, and feed --result-file.
+dir="$T/hd-closed"; mkdir -p "$dir"
+closed='{"result":"partial [free-agents] The provider closed this response mid-stream","is_error":false,"subtype":"success"}'
+: > "$T/argv-closed.log"
+pick_band_release "$BAND_PID"
+env PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" TMPDIR="$T" LA_API_KEYS_DIR="$T/keys" \
+    LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" \
+    HD_ARGV_LOG="$T/argv-closed.log" LA_HEADLESS_RUNDIR="$dir" HD_STUB_JSON="$closed" \
+    timeout 120 bash "$RS" "$ALIAS" --prompt-file "$T/p.md" --result-file "$T/closed-env.json" \
+    > "$T/out-closed" 2> "$T/err-closed"
+rc=$?
+check "$rc" -eq 1 "stream-closed result => launcher rc 1 (got $rc)"
+check_eq "$(cat "$dir/status" 2>/dev/null)" "failed" "stream-closed result => status failed"
+check_eq "$(cat "$dir/result.json" 2>/dev/null)" "$closed" "result.json stays claude's raw stdout"
+if python3 -c 'import json,sys; e=json.load(open(sys.argv[1])); sys.exit(0 if e.get("is_error") is True and e.get("subtype")=="provider_stream_closed" else 1)' "$T/closed-env.json" 2>/dev/null; then
+  check 0 "--result-file holds the envelope marked provider_stream_closed"
+else
+  check 1 "--result-file holds the envelope marked provider_stream_closed"
+fi
+# run1 had no --result-file, so its envelope copy was scratch: it must not be left behind
+if [ ! -e "$T/hd-run1/.envelope.json" ]; then check 0 "no scratch envelope left in a run dir"; else check 1 "no scratch envelope left in a run dir"; fi
 
 # ---------------------------------------------------------------------------
 echo "== T1: SIGTERM mid-run, after claude started => status flips to failed =="

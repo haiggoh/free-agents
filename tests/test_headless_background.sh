@@ -101,6 +101,7 @@ hd_bg() {
         HD_ARGV_LOG="$T/argv-$name.log" "$@" \
         timeout 120 bash "$RS" "$ALIAS" --prompt-file "$T/p.md" --background 2> "$T/err-$name")
   rc=$?
+  printf '%s\n' "$out" > "$T/out-$name"
   dir=$(printf '%s\n' "$out" | sed -n 's/^run: //p' | head -1)
   printf '%s %s %s' "$rc" "$(( $(date +%s) - start ))" "$dir"
 }
@@ -125,6 +126,7 @@ read -r rc elapsed dir <<<"$(hd_bg fast HD_STUB_SLEEP=30)"
 check "$rc" -eq 0 "--background parent exits 0 (got $rc)"
 check "$elapsed" -lt 10 "parent returned in < 10 s while the stub slept (got ${elapsed}s)"
 if [ -n "$dir" ] && [ -d "$dir" ]; then check 0 "first stdout line names a real run dir ($dir)"; else check 1 "first stdout line names a real run dir (got: '$dir')"; fi
+check_eq "$(head -1 "$T/out-fast")" "run: $dir" "the run: line is the FIRST stdout line"
 check_eq "$(cat "$dir/status" 2>/dev/null)" "running" "status is running right after the parent returned"
 s="$(wait_status "$dir" "done" 60)"
 check_eq "$s" "done" "detached child reached done (bounded wait)"
@@ -165,6 +167,20 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+echo "== T4: the re-exec keeps multi-word arguments whole (inline prompt, passthrough) =="
+# The child is re-exec'd from the saved argv; a word-split there would break --prompt.
+: > "$T/argv-words.log"
+pick_band_release "$BAND_PID"
+wout=$(env PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" LA_API_KEYS_DIR="$T/keys" TMPDIR="$T" \
+      LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" HD_ARGV_LOG="$T/argv-words.log" \
+      timeout 120 bash "$RS" "$ALIAS" --prompt "HDWORDS three  spaced words" --background \
+      -- --hd-flag "arg with space" 2> "$T/err-words")
+wdir=$(printf '%s\n' "$wout" | sed -n 's/^run: //p' | head -1)
+s="$(wait_status "$wdir" "done" 60)"
+check_eq "$s" "done" "a background run with multi-word args reached done"
+ck_grep "the inline prompt reached claude as ONE argument (double space kept)" 'HDWORDS three  spaced words' "$T/argv-words.log"
+ck_grep "a multi-word passthrough value reached claude intact" '--hd-flag arg with space' "$T/argv-words.log"
+
 echo "== T4: an unrelated proxy survives the run's teardown; no stub outlives the runs =="
 # Do-not 4: teardown is by the run's OWN recorded pid/port. A second stub proxy on another
 # band port, with a config outside the run's rundir, must still be alive afterwards.

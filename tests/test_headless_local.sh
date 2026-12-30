@@ -143,7 +143,8 @@ check_eq "$(cat "$dir/result.json" 2>/dev/null)" '{"result":"HEADLESS-OK","sessi
 ck_grep "the prompt CONTENT reaches claude's argv" 'HDPROMPTMARKER' "$T/argv-run1.log"
 ck_grep_absent "the prompt file PATH never reaches claude" "$T/p.md" "$T/argv-run1.log"
 ck_grep_absent "the --prompt-file flag never reaches claude" '--prompt-file' "$T/argv-run1.log"
-ck_grep "argv carries -p" '--output-format json' "$T/argv-run1.log"
+if grep -qE -- '(^| )-p( |$)' "$T/argv-run1.log" 2>/dev/null; then check 0 "argv carries -p"; else check 1 "argv carries -p (no standalone -p in $T/argv-run1.log)"; fi
+ck_grep "argv carries --output-format json" '--output-format json' "$T/argv-run1.log"
 ck_grep "argv carries --no-session-persistence (quiet by default)" '--no-session-persistence' "$T/argv-run1.log"
 ck_grep "the double-dash passthrough reaches claude's argv" '--hd-passthru-flag' "$T/argv-run1.log"
 if meta_local_ok "$dir/meta.json" 0 > "$T/meta-run1.log" 2>&1; then
@@ -186,10 +187,32 @@ check "$rc" -eq 0 "--background parent exits 0 (got $rc)"
 check "$elapsed" -lt 5 "parent returned in < 5 s (got ${elapsed}s)"
 dir="$(sed -n 's/^run: //p' "$T/out-bg" | head -1)"
 if [ -n "$dir" ] && [ -d "$dir" ]; then check 0 "first stdout line names a real run dir"; else check 1 "first stdout line names a real run dir (got: '$dir')"; fi
+check_eq "$(head -1 "$T/out-bg")" "run: $dir" "the run: line is the FIRST stdout line"
 check_eq "$(cat "$dir/status" 2>/dev/null)" "running" "status is running right after the parent returned"
 s="$(wait_status "$dir" "done" 40)"
 check_eq "$s" "done" "detached local child reached done (bounded wait)"
 ck_file_nonempty "the stub claude ran in the child" "$T/argv-bg.log"
+
+echo "== T4: the detached LOCAL run survives a kill -9 of the caller's whole process group =="
+# Do-not 3 on the local lane: the caller leads its OWN group (python setpgrp, like a
+# Bash-tool job); the group is SIGKILLed right after `run:` while the stub still sleeps.
+: > "$T/argv-surv.log"
+env HOME="$T/home" TMPDIR="$T" LA_LIVE_CONFIG_DIR="$T/live" CLAUDE_CONFIG_DIR="$T/cfgdir" \
+    XDG_STATE_HOME="$T/state" PATH="$T/stubs:$PATH" HD_ARGV_LOG="$T/argv-surv.log" HD_STUB_SLEEP=6 \
+    python3 -c 'import os, sys; os.setpgrp(); os.execvp(sys.argv[1], sys.argv[1:])' \
+    bash "$T/bin/launch-claude-agent.sh" "$ALIAS" --prompt-file "$T/p.md" --background \
+    > "$T/out-surv" 2> "$T/err-surv" < /dev/null &
+lpid=$!
+i=0
+while [ "$i" -lt 15 ] && ! grep -q '^run: ' "$T/out-surv" 2>/dev/null; do sleep 1; i=$((i + 1)); done
+sdir="$(sed -n 's/^run: //p' "$T/out-surv" | head -1)"
+if [ -n "$sdir" ] && [ -d "$sdir" ]; then check 0 "local caller printed its run dir"; else check 1 "local caller printed its run dir (got: '$sdir')"; fi
+kill -9 -- "-$lpid" 2>/dev/null
+wait "$lpid" 2>/dev/null
+s="$(wait_status "$sdir" "done" 40)"
+check_eq "$s" "done" "the local run still reached done after the caller group was kill -9'd"
+check_eq "$(cat "$sdir/result.json" 2>/dev/null)" '{"result":"HEADLESS-OK","session_id":"hd-stub-1234"}' \
+  "result.json written by the surviving local child"
 
 echo "== T4: --resumable on the local lane — session_id + new-local-window.sh reopen line =="
 dir="$T/hd-resum"; mkdir -p "$dir"
