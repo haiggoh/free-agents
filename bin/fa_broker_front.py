@@ -139,6 +139,11 @@ class FrontHandler(BaseHTTPRequestHandler):
             return
         app: FrontApp = self.server.app  # type: ignore[attr-defined]
 
+        if path.startswith("/codex/"):
+            from fa_broker_codex import handle
+            handle(self, path, headers, raw, MAX_BODY)
+            return
+
         result = handle_request(
             headers, _json_body(raw), path,
             routes=app.routes, binder=app.binder, strict_free=app.strict_free,
@@ -332,7 +337,7 @@ class FrontHandler(BaseHTTPRequestHandler):
                 self.send_header(k, v)
             self.end_headers()
             while True:
-                chunk = resp.read(65536)  # streamed: free SSE reaches Desktop as it arrives
+                chunk = getattr(resp, "read1", resp.read)(65536)  # deliver SSE before the socket closes
                 if not chunk:
                     break
                 self.wfile.write(chunk)
@@ -530,6 +535,8 @@ class FrontApp:
         self.paid_models = runtime.get("paid_models") or []  # an older runtime.json without it offers free routes only
         self.paid_versions = runtime.get("paid_versions")  # tier -> live label; None keeps Default's paid rows as they are
         self.version = runtime.get("version")  # the plugin version start ran from; None = an older runtime.json
+        from fa_broker_codex import Sessions
+        self.codex = Sessions()
         self.inflight = 0
         self._inflight_lock = threading.Lock()
         local = runtime.get("local")

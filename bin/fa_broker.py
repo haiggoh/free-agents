@@ -1304,7 +1304,7 @@ class BrokerHooks(CustomLogger):  # wired via callbacks: [fa_broker.broker_hooks
         routes, strict_free, key, ledger = self._runtime()
         request = data.get("proxy_server_request") or {}
         headers = {str(k).lower(): str(v) for k, v in (request.get("headers") or {}).items()}
-        body = {k: data[k] for k in ("model", "messages", "max_tokens", "stream", "tools") if k in data}
+        body = {k: data[k] for k in ("model", "messages", "max_tokens", "stream", "tools", "input", "instructions") if k in data}
         # LiteLLM's master_key layer (FA_BROKER_KEY) authenticated this request before the hook runs
         result = handle_request(headers, body, str(request.get("url", "")), routes=routes, binder=self._binder,
                                 strict_free=strict_free, broker_key=key, ledger_path=ledger, credential_verified=True)
