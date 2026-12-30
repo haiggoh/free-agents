@@ -235,22 +235,6 @@
       "note": "Tournament 2026-12-18/19 (docs/tournament-nvidia-2026-12.md): the only full session-trial pass — hidden 6/6, visible 7/7, 27 turns, median turn 3.2 s, 0 tool errors, committed its own fix; probes 3/3 (ttft 0.47 s median), exact needles at ~128K and ~245K; frozen suite code 0.75, other dims 1.00. Contended-day run (n=1); session membership is a user question (2026-12-21 review) alongside the nemotron-fragment scope in test_dispatch_exclusions; dispatch #5 conservative. The enable_thinking switch is UNVERIFIED either way — proxy logs carry no request bodies (reasoning_effort IS dropped, measured 2026-12-18)."
     },
     {
-      "id": "extensa-qwen4-35b",
-      "kind": "remote",
-      "provider": "extensa",
-      "model": "extensa-qwen4",
-      "display": "Qwen4 35B-A3B (your Extensa CUDA box)",
-      "reasoning_effort": "medium",
-      "max_tokens": 16384,
-      "smoke_tested": false,
-      "family": "alibaba",
-      "roles": [
-        "operator",
-        "utility"
-      ],
-      "note": "Self-hosted (extensa v0.7.0, CUDA, Linux/WSL2): runs only if you keep ~/.api_keys/extensa AND set FA_DISPATCH_INCLUDE_UNTESTED=1, with the box reachable at 127.0.0.1:8087 (SSH tunnel). Last on purpose: a self-hosted lane never leads a default ladder. smoke_tested stays false until the Task 7 hardware receipt exists; speed is per the upstream README, not measured here."
-    },
-    {
       "id": "meta-muse-ember",
       "kind": "remote",
       "provider": "meta",
@@ -267,7 +251,23 @@
         "operator",
         "utility"
       ],
-      "note": "Meta Model API, pay-as-you-go; runs only when named or with the paid-fallback opt-in"
+      "note": "Meta Model API, pay-as-you-go; runs only when named or with the paid-fallback opt-in. Listed before the self-hosted lane, which stays last; the paid gate moves it after every free lane when it is allowed at all."
+    },
+    {
+      "id": "extensa-qwen4-35b",
+      "kind": "remote",
+      "provider": "extensa",
+      "model": "extensa-qwen4",
+      "display": "Qwen4 35B-A3B (your Extensa CUDA box)",
+      "reasoning_effort": "medium",
+      "max_tokens": 16384,
+      "smoke_tested": false,
+      "family": "alibaba",
+      "roles": [
+        "operator",
+        "utility"
+      ],
+      "note": "Self-hosted (extensa v0.7.0, CUDA, Linux/WSL2): runs only if you keep ~/.api_keys/extensa AND set FA_DISPATCH_INCLUDE_UNTESTED=1, with the box reachable at 127.0.0.1:8087 (SSH tunnel). Last on purpose: a self-hosted lane never leads a default ladder. smoke_tested stays false until the Task 7 hardware receipt exists; speed is per the upstream README, not measured here."
     }
   ],
   "task_exceptions": {
