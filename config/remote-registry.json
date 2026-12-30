@@ -405,7 +405,7 @@
       "api_base_mode": "static",
       "generic_openai_base": true,
       "anthropic_base": "https://api.unorouter.com",
-      "notes": "Router (unorouter.com/en/docs, read 2026-12-30): one OpenAI-compatible endpoint, also Anthropic Messages at the bare domain. Models ending in :free never touch the balance and route ONLY to free upstreams; the free cap is 1 request/min per user per model (5 on some), plus the upstream's own caps. A 403 consent_required means the model's providers need your consent in the dashboard first; some free models' providers use inputs for their own purposes (per-model page). Several free ids are NVIDIA-hosted upstream (Nemotron, GLM 5.3 Flash), so this is only a partial NVIDIA hedge. Public /models answered 200 keyless (242 ids, 108 :free). No key on this machine: untested."
+      "notes": "Router (unorouter.com/en/docs, read 2026-12-30): one OpenAI-compatible endpoint, also Anthropic Messages at the bare domain. Models ending in :free never touch the balance and route ONLY to free upstreams; the free cap is 1 request/min per user per model (5 on some), plus the upstream's own caps. A 403 consent_required means the model's providers need your consent in the dashboard first; some free models' providers use inputs for their own purposes (per-model page). Several free ids are NVIDIA-hosted upstream (Nemotron, GLM 5.3 Flash), so this is only a partial NVIDIA hedge. A keyless catalog read of /models answered 200 (242 ids, 108 :free) on 2026-12-30; that is the only live check. No key on this machine, so inference is untested."
     },
     "moonshot": {
       "id": "moonshot",
@@ -426,7 +426,7 @@
       "api_base_mode": "static",
       "generic_openai_base": true,
       "anthropic_base": "https://api.moonshot.ai/anthropic",
-      "notes": "Moonshot's own Kimi API (platform.kimi.ai/docs, read 2026-12-30). PAID BY DESIGN, not a probe verdict: the API needs a $1 minimum top-up before any call; free Kimi use exists only in the Kimi web/app chat, which has no API. kimi-k3.1-pro is $2.00 in / $10.00 out per million tokens ($0.20 cache hit), always thinking, reasoning_effort low|high|max (default max); kimi-k3.1-pro-highspeed is $4 / $20. Chat Completions, Responses and Anthropic Messages (/anthropic/v1/messages). No key on this machine: untested."
+      "notes": "Moonshot's own Kimi API (platform.kimi.ai/docs, read 2026-12-30). PAID BY DESIGN, not a probe verdict: the API needs a $1 minimum top-up before any call; free Kimi use exists only in the Kimi web/app chat, which has no API. kimi-k3.1-pro is $2.00 in / $10.00 out per million tokens ($0.20 cache hit), always thinking, reasoning_effort low|high|max (default max); kimi-k3.1-pro-highspeed is $4 / $20. The vendor offers Chat Completions, Responses and Anthropic Messages (/anthropic/v1/messages); supports_responses stays false here, so free-agents uses Chat Completions only until a real call is verified. No key on this machine: untested."
     },
     "radeon": {
       "id": "radeon",
@@ -448,7 +448,7 @@
       "api_base_mode": "static",
       "generic_openai_base": true,
       "anthropic_base": "https://developer.amd.com.cn/radeon/api",
-      "notes": "AMD Token Factory (amd-aim.github.io/radeon-cloud-docs, read 2026-12-30): free models on AMD GPUs, so it is INDEPENDENT of NVIDIA. China site only; signup needs a phone number (default +86) and email, keys start rc-. Free but capped: 20 requests/min per account (60 s sliding window), 30/min per key, 8 concurrent per key, and a daily points cap that resets 00:00 Beijing time (UTC+8); a 429 carries Retry-After, and every response carries the remaining quota in X-RateLimit-* headers. A \"free trial and development service, not for production\". OpenAI chat/completions plus Anthropic Messages (/v1/messages). /models needs a key (401 \"Login required\" keyless). No key on this machine: untested."
+      "notes": "AMD Token Factory (amd-aim.github.io/radeon-cloud-docs, read 2026-12-30): free models on AMD GPUs, so it is INDEPENDENT of NVIDIA. China site only; signup needs a phone number (default +86) and email, keys start rc-. Free but capped: 20 requests/min per account (60 s sliding window), 30/min per key, 8 concurrent per key, and a daily points cap that resets 00:00 Beijing time (UTC+8); a 429 carries Retry-After, and every response carries the remaining quota in X-RateLimit-* headers. A \"free trial and development service, not for production\". OpenAI chat/completions plus Anthropic Messages (/v1/messages). A keyless /models read answered 401 \"Login required\" on 2026-12-30 (the only live check). No key on this machine, so inference is untested."
     }
   },
   "entries": [
