@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Fixed — model downloads no longer hang on networks that black-hole IPv6
+
+On some networks the Hugging Face CDN's IPv6 addresses never answer, and `hf download` sits at 0
+bytes (a 15-file dry run took about 12 minutes). The shipped network shim (`install/hf-ipv4`)
+has only acted when `FA_HF_IPV4=1` / `FA_TLS_INJECT=1` are set, since 2026-12-22, so the
+README's `PYTHONPATH`-only recipe had stopped working. `install/download-models.sh` now runs `hf`
+with the shim switched on: IPv4-first, plus the macOS Keychain for TLS. Set either variable to `0`
+to turn it off; any other value stops the script with a message naming it. The README recipe is
+corrected.
+
+### Fixed — the self-hosted extensa lane is the last dispatch lane again
+
+0.104.4 listed Meta Muse Ember after the self-hosted extensa lane, against the rule that a
+self-hosted lane comes last. Ember now sits just above it. Nothing changes when you dispatch: Ember
+still runs only when you name it or turn on the paid-fallback opt-in, and then only after every
+free lane.
+
 ## [0.105.53] — 2026-12-30 — A failed CUDA build shows its real error; Desktop can pick the broker's free models
 
 ### Fixed — a failed CUDA engine build now shows why
