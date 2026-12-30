@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.54] — 2026-12-30 — Ride-along bundle: hook timeout headroom, litellm[proxy], swap port lock, consult retry, retired-alias launch refusal, CUDA build fixes
+
 ### Fixed
 
 - **No more intermittent "hook timed out" on a busy machine:** the superseded-session notice
