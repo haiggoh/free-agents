@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **No more intermittent "hook timed out" on a busy machine:** the superseded-session notice
+  check that runs on every prompt now has 20 s instead of 5 s. It normally takes a tenth of a
+  second, but a heavily loaded machine stretched it to 8 s.
+- **The LiteLLM backend manager installs a working LiteLLM:** it now installs `litellm[proxy]`.
+  A plain `litellm` install lacked the proxy's dependencies, so its own check failed and the
+  install was rolled back.
+- **Swapping a running session's model can no longer lose its port:** while `--swap-model`
+  restarts the proxy, it holds the port-allocation lock, so a launch starting at the same moment
+  cannot take the port the swapped session is about to rebind.
+- **The budget-wall watcher asks the key-rotation helper again before launching a successor:**
+  when that check times out or errors, the background watcher retries it (3 tries, 20 s each)
+  instead of launching a successor at once. The session-start check still tries only once,
+  because a user is waiting on it.
+
+### Changed
+
+- Handover standing rules and the brief-the-delegate skill tell a delegate to skip
+  session-start rituals and start on its task. The offload skill also says how to handle inputs
+  too big to attach: a script extracts the rows and the model only classifies them. Added the
+  takeover-lineage design spec.
+
 ## [0.105.52] — 2026-12-29 — gate health: every module-wide load_sensitive mark split onto evidenced tests
 
 ### Changed
