@@ -22,6 +22,7 @@ import os
 import platform
 import re
 import subprocess
+import sys
 import venv
 from pathlib import Path
 from typing import Any, Optional
@@ -435,7 +436,34 @@ class CudaExtensaManager(CudaBackendManager):
             raise ManagerError(
                 f"cuda-extensa builds only on Linux/WSL2 (upstream targets Linux x86_64); "
                 f"this host is {platform.system()}")
-        return super().install_version(version, **kwargs)
+        info = super().install_version(version, **kwargs)
+        if not kwargs.get("dry_run"):
+            self._ensure_routing_credential()
+        return info
+
+    @staticmethod
+    def _ensure_routing_credential() -> None:
+        """Extensa is routed as the remote provider `extensa`, whose key reader (bin/remote-keys.sh)
+        reports "no key" until $LA_API_KEYS_DIR/extensa exists. The launcher starts the server
+        without --api-key-file, so a placeholder satisfies it. Never overwrites, never prints a key;
+        notices go to stderr because manage-backend.py's stdout is JSON."""
+        keys = Path(os.environ.get("LA_API_KEYS_DIR") or Path.home() / ".api_keys")
+        cred = keys / "extensa"
+        if cred.exists() or cred.is_symlink():
+            return
+        try:
+            keys.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # O_EXCL|O_NOFOLLOW: a file or symlink appearing meanwhile is never written through
+            fd = os.open(cred, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write("no-key-required\n")
+        except OSError as exc:
+            print(f"cuda-extensa: could not create {cred} ({exc}); create it by hand "
+                  "(any non-empty value, mode 600) or dispatch reports 'no key'", file=sys.stderr)
+            return
+        print(f"cuda-extensa: created {cred} with a placeholder value (the launcher runs the server "
+              "without --api-key-file). If you add --api-key-file, put that key in this file.",
+              file=sys.stderr)
 
     @staticmethod
     def _ok(runner, argv) -> bool:

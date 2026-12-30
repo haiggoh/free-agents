@@ -327,6 +327,45 @@ class CudaExtensaTest(unittest.TestCase):
         info = self.mgr.install_version("0.7.0", dry_run=True, runner=FakeRunner())
         self.assertEqual(info.status, "dry_run")
 
+    def _keys_dir(self) -> Path:
+        # Never the real ~/.api_keys: every key test points LA_API_KEYS_DIR at the tmp tree.
+        keys = Path(self.tmp.name) / "api_keys"
+        os.environ["LA_API_KEYS_DIR"] = str(keys)
+        self.addCleanup(os.environ.pop, "LA_API_KEYS_DIR", None)
+        return keys
+
+    def _install_stubbed(self, **kw):
+        self.mgr._build = lambda *a, **k: None
+        self.mgr.gpu_smoke = lambda *a, **k: None
+        with self._linux():
+            return self.mgr.install_version("0.7.0", cuda_version="12.8", runner=FakeRunner(), **kw)
+
+    def test_install_creates_the_routing_credential_remote_keys_accepts(self):
+        # Extensa is routed as a remote provider: dispatch reports "no key" until
+        # ~/.api_keys/extensa exists. The install must leave one the REAL reader accepts.
+        keys = self._keys_dir()
+        self._install_stubbed()
+        cred = keys / "extensa"
+        self.assertTrue(cred.is_file() and not cred.is_symlink())
+        self.assertEqual(cred.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(cred.read_text(encoding="utf-8").strip())
+        proc = subprocess.run([str(ROOT / "bin" / "remote-keys.sh"), "--check", "extensa"],
+                              capture_output=True, text=True, timeout=30,
+                              env={**os.environ, "LA_API_KEYS_DIR": str(keys)})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_install_never_overwrites_an_existing_credential(self):
+        keys = self._keys_dir()
+        keys.mkdir(mode=0o700)
+        (keys / "extensa").write_text("users-own-key\n", encoding="utf-8")
+        self._install_stubbed()
+        self.assertEqual((keys / "extensa").read_text(encoding="utf-8"), "users-own-key\n")
+
+    def test_dry_run_writes_no_credential(self):
+        keys = self._keys_dir()
+        self.mgr.install_version("0.7.0", dry_run=True, runner=FakeRunner())
+        self.assertFalse((keys / "extensa").exists())
+
     def test_installer_route_dry_runs_end_to_end(self):
         # The installer's legacy name (vllm-cuda) must survive the wrapper's alias map and
         # reach the manager as a clean dry run — the route install-backend.sh uses (Task 4

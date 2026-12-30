@@ -17,6 +17,7 @@
   when that check times out or errors, the background watcher retries it (3 tries, 20 s each)
   instead of launching a successor at once. The session-start check still tries only once,
   because a user is waiting on it.
+- **Extensa install now creates its routing credential.** `install-backend.sh --backend cuda-extensa` leaves `~/.api_keys/extensa` (mode 600, placeholder value, `LA_API_KEYS_DIR` honoured) when it is missing, so a fresh install no longer reports "no key" on every dispatch. An existing file is never overwritten; the value is never printed.
 
 ### Changed
 
