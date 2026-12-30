@@ -274,6 +274,29 @@ class CudaExtensaTest(unittest.TestCase):
         self.assertIn("stop after the prerequisite check", str(cm.exception))
         self.assertIn(["/fake/uv", "tool", "install", "ninja"], [list(c) for c in runner.calls])
 
+    def test_a_failed_ninja_build_shows_its_real_error_and_keeps_a_log(self):
+        """WSL2 dogfood 2026-12-30: "extensa ninja build failed:" with NOTHING after it. ninja prints
+        compiler errors on STDOUT; the message showed only stderr. Now: the tail of both, and the
+        full output saved to a build log named in the message."""
+        def build_fails(cmd, **kw):
+            if cmd[0] == "git" and cmd[1] == "rev-parse":
+                return FakeResult(0, self.mgr.TAG_COMMITS["0.7.0"] + "\n", "")
+            if cmd[0] == "nvcc":
+                return FakeResult(0, "release 13.0", "")
+            if cmd[0] == "ninja" and "-C" in cmd:
+                return FakeResult(1, "[1/40] nvcc foo.cu\nFAILED: foo.o\nerror: CUDA-ERROR-XYZ unsupported gpu\n", "")
+            return FakeResult(0, "ok", "")
+        runner = FakeRunner(build_fails)
+        with self._linux():
+            with self.assertRaises(ManagerError) as cm:
+                self.mgr.install_version("0.7.0", runner=runner)
+        msg = str(cm.exception)
+        self.assertIn("CUDA-ERROR-XYZ", msg)
+        logs = list(self.root.glob("cuda-extensa-0.7.0*build*.log"))
+        self.assertTrue(logs, f"no build log next to the backend: {list(self.root.iterdir())}")
+        self.assertIn("CUDA-ERROR-XYZ", logs[0].read_text())
+        self.assertIn(str(logs[0]), msg)
+
     def test_build_argv_pins_tag_and_models_flag(self):
         def recorder(cmd, **kw):
             if cmd[0] == "git" and cmd[1] == "rev-parse":

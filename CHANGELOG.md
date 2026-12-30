@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed — a failed CUDA engine build now shows why
+
+When the extensa build failed, the message read `extensa ninja build failed:` with nothing after it.
+ninja and the compiler print their errors on standard output, and the message showed only standard
+error. It now shows the last 15 lines of both, and the full output is kept in a log next to the
+backend folder (`cuda-extensa-<version>.ninja-build.log`, or `.configure.log`), named in the message.
+
 ## [0.105.52] — 2026-12-29 — gate health: every module-wide load_sensitive mark split onto evidenced tests
 
 ### Changed
