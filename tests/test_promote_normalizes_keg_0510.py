@@ -26,7 +26,6 @@ from test_venv_durability import FakeBrew, keg_based_venv  # noqa: E402
 
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive  # builds REAL venvs in temp dirs (slow under load)
 
 PIN_LINE = 'LA_RAPID_BIN="$HOME/.venvs/rapid-mlx-{v}/bin/rapid-mlx"\n'
 
@@ -86,6 +85,8 @@ class PromoteNormalizesKeg(unittest.TestCase):
         mgr.validate_environment = lambda version: None  # pip check needs pip; not under test here
         return mgr
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_promote_normalizes_a_keg_venv_before_pinning(self):
         self.assertEqual(venv_durability(self.target), "pinned-keg")
         self.manager().promote_pins("0.2.0")
@@ -94,6 +95,8 @@ class PromoteNormalizesKeg(unittest.TestCase):
                          "points at a venv that breaks on the next Python patch (the drift)")
         self.assertIn("0.2.0", self.live.read_text(), "the live pin must move to the promoted version")
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_promote_refuses_a_venv_that_cannot_be_normalized(self):
         self.brew.opt.unlink()  # opt/ gone -> normalize cannot complete -> must refuse, not pin
         with self.assertRaisesRegex(ManagerError, "refusing to pin"):
@@ -131,6 +134,8 @@ class PromoteViaCliNormalizesKeg(PromoteNormalizesKeg):
         cfg.write_text("\n".join([f"home = {fw}", f"executable = {fw / EXE}", *lines]) + "\n")
         assert venv_durability(self.target) == "pinned-keg"
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_manage_backend_cli_promote_normalizes_the_keg_venv(self):
         env = dict(os.environ)
         env["HOME"] = str(self.home)

@@ -27,7 +27,6 @@ sp = None
 if textual is not None:
     import session_picker as sp  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 _SCREEN_EXTRAS = {
     "AboutScreen": {}, "HomeScreen": {},
@@ -66,6 +65,8 @@ class ShiftLetterTests(PilotCase):
     # 0.56.15 (perf): the every-screen sweep was ONE test (~11 min serial — it rebuilt the
     # picker per screen inside one method, so xdist could not spread it). One method per
     # screen class: xdist distributes them, and the gate's floor drops to the slowest screen.
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_shift_letter_runs_same_action_on_every_screen(self):
         subclasses = [c for c in _screen_subclasses() if c is not m.HomeScreen]
         self.assertGreater(len(subclasses), 5)
@@ -119,6 +120,8 @@ class ShiftLetterTests(PilotCase):
     # landed in the MODULE namespace as functions taking `self` — pytest then collected them as
     # plain tests and every run (any interpreter) errored with "fixture 'self' not found".
     # They belong to ShiftLetterTests; moved up into the class body, indentation unchanged.
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_uppercase_still_types_into_search(self):
         async def scenario(app, pilot, h):
             sm = app.screen_model
@@ -140,6 +143,8 @@ class ShiftLetterTests(PilotCase):
 
         self.run_picker(scenario, start="remote")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_uppercase_in_prompt_inputs_types(self):
         async def scenario(app, pilot, h):
             sm = app.screen_model
@@ -153,6 +158,8 @@ class ShiftLetterTests(PilotCase):
 
         self.run_picker(scenario, start="lowkey")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_shift_does_not_bypass_confirm_panel(self):
         async def scenario(app, pilot, h):
             # open a ConfirmPanel (missing-models cleanup offers one when the list has red rows);

@@ -40,7 +40,6 @@ import pytest
 # reds on 2026-12-17/18, all green serially, box quiet). COVERAGE NOTE: the gate runs
 # -m 'not load_sensitive', so these tests do NOT run at ship time - run them serially
 # before touching roster/launcher code.
-pytestmark = pytest.mark.load_sensitive
 
 
 def _sidecar_snapshot(side, new_booked):
@@ -81,6 +80,8 @@ def _new_worker(path, attempts, out):
 
 
 class MixedWriterV2Tests(unittest.TestCase):
+    # load_sensitive: spawns real mp.Process writers (cf. test_rate_limiter_mixed: flaked under gate load 2026-11-22)
+    @pytest.mark.load_sensitive
     def test_old_and_new_share_one_file_without_losing_state(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "state")
@@ -113,6 +114,8 @@ class MixedWriterV2Tests(unittest.TestCase):
                              f"(b) sidecar counters equal the new processes' bookings "
                              f"({sidecar_tokens} != {new_booked})")
 
+    # load_sensitive: spawns real mp.Process writers (cf. test_rate_limiter_mixed: flaked under gate load 2026-11-22)
+    @pytest.mark.load_sensitive
     def test_starved_new_writer_leaves_a_legitimately_empty_sidecar(self):
         """Deterministic form of a load-dependent flake (0.88.4 gate, 11/64 under CPU load): when
         the old writers drain the shared 40-grant window first, a new writer is granted nothing,
@@ -135,6 +138,8 @@ class MixedWriterV2Tests(unittest.TestCase):
             sq = _sidecar_snapshot(side, new_booked)
             self.assertEqual(sq.get("tpm", {}).get("stamps", []), [])
 
+    # load_sensitive: spawns real mp.Process writers (cf. test_rate_limiter_mixed: flaked under gate load 2026-11-22)
+    @pytest.mark.load_sensitive
     def test_empty_sidecar_with_bookings_is_still_a_failure(self):
         """The tolerance is exact: an empty sidecar while tokens WERE booked is a lost write."""
         with tempfile.TemporaryDirectory() as d:

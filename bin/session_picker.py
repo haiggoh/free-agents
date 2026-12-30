@@ -51,6 +51,8 @@ except ImportError:  # pragma: no cover - the wrapper checks first; keep a clear
     sys.stderr.write("session-picker: the UI needs its venv — run install/setup-session-picker.sh\n")
     sys.exit(3)
 
+from textual.css.query import NoMatches
+
 # Apple Terminal compatibility: suppress DECRQM 2048 query that causes stray 'p'
 # Only activates when TERM_PROGRAM=Apple_Terminal on Unix-like systems
 try:
@@ -2021,8 +2023,12 @@ class Picker(PointerShapeMixin, App):
             what = "loading versions" if waiting == "versions" else "loading models"
             # The loader animates in the list it is filling, never in the bottom #status row
             # (0.56.14 rule, user 2026-11-13: a bottom-pinned loader is easily overlooked).
-            rows = self.query_one("#rows", OptionList)
-            if rows.option_count == 1 and getattr(rows.get_option_at_index(0), "id", None) == "empty":
+            try:
+                rows = self.query_one("#rows", OptionList)
+            except NoMatches:
+                rows = None
+            if rows is not None and rows.option_count == 1 and \
+                    getattr(rows.get_option_at_index(0), "id", None) == "empty":
                 rows.replace_option_prompt_at_index(
                     0, Text("  " + loading_label(self._loading_frame, what), style="dim"))
         self._startup_tick()                  # independent of the status line: both can be animating

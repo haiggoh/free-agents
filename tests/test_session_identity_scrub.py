@@ -30,12 +30,12 @@ from pathlib import Path
 
 import pytest
 
-# load_sensitive: the launch guards spawn start-path children that contend for the proxy band
-# (ports 4170-4179) and died -9 at their 180s timeout with ~30 sessions live. Measured 2026-12-21
-# A/B: identical 2 failed/4 passed in ~363s on CLEAN main and on the fix branch, serial both times.
-# The repo gate (-m 'not load_sensitive') deselects them like the other launch-heavy modules; they
-# still run in full-suite runs.
-pytestmark = pytest.mark.load_sensitive
+# Marks are PER CLASS/TEST here (rtc-test-gate-deselects-all): a module-level mark would
+# deselect the pure-logic classes (TakeoverWindowOpensWithoutTheIdentity, OneIdentityList)
+# and the local-launch class with no flake evidence. RemoteLaunchScrubsTheIdentity keeps
+# its documented class mark (lsof/poll-heavy launch choreography, 180 s budget, measured
+# failures at load ~25-27); the rest run IN the gate — all green under -n 6 xdist
+# (population run 2026-12-22, loadavg ~7-12).
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "bin"
@@ -107,7 +107,10 @@ class RemoteLaunchScrubsTheIdentity(_Sandbox):
     # items; full local runs still execute them. (The band-contention half of this got a
     # root-cause fix below: the proxy port is bind-probed above the band, so a busy band
     # no longer hangs the launch — the mark stays for the other load axes.)
-    pytestmark = pytest.mark.load_sensitive
+    # NOTE: no module-wide pytestmark here — that would deselect every test in the file,
+    # including test_a_headless_child_keeps_the_identity, which the port bind-probe above
+    # already fixed so it runs in the gate. Only the evidenced flaky test keeps the mark.
+    # (rtc-test-gate-deselects-all: never mark a whole module.)
 
     def _free_claim_port(self):
         # bind-probe, above the live proxy band (cf. tests/test_proxy_band_single_source.py:

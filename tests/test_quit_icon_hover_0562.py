@@ -16,10 +16,11 @@ import emoji_constants as ec  # noqa: E402
 from picker_harness import PilotCase  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 
 class QuitIconHoverPilot(PilotCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_hover_on_actions_pane_swaps_quit_icon_then_restores(self):
         async def s(app, pilot, h):
             from textual.widgets import OptionList
@@ -49,6 +50,8 @@ class QuitIconHoverPilot(PilotCase):
 
 
 class RemoteRenderedOrderPilot(PilotCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_rendered_actions_pane_has_api_keys_before_filter_settings(self):
         async def s(app, pilot, h):
             await h.wait_for(lambda: not getattr(app, "_loading", set()), "startup load", secs=20)
