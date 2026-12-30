@@ -19,7 +19,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from picker_harness import ROOT, PilotCase  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 
 def _action_option(h, key):
@@ -53,6 +52,8 @@ class CycleIndicators(PilotCase):
         for name in ("local-theme.json", "remote-theme.json"):
             shutil.copy(ROOT / "config" / name, self.themes / name)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_cycle_rows_show_indicators_plain_rows_do_not(self):
         async def s(app, pilot, h):
             await h.press("l")                       # local lane
@@ -73,6 +74,8 @@ class CycleIndicators(PilotCase):
                     self.assertNotIn("❯", text, f"non-cycle row {a.key} gained ❯: {text!r}")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_indicator_clicks_step_like_arrow_keys(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -111,6 +114,8 @@ class CycleIndicators(PilotCase):
                              "❯ column must not move when the value width changes")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_arrow_hover_highlights_only_the_glyph(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -136,6 +141,8 @@ class CycleIndicators(PilotCase):
                               "hovering the row label must not highlight any arrow")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_row_click_is_enter_and_hue_split(self):
         # Theme screen: hue rows carry the split in the MODEL already (run=±20°, step=∓5°).
         # The TUI must route label click / Enter to run() (±20°) and ◀/▶ to step (∓5°).

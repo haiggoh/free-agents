@@ -33,7 +33,6 @@ try:
 except ImportError:
     textual = None
 
-pytestmark = pytest.mark.load_sensitive  # drives the real picker in a pilot process
 
 
 @unittest.skipUnless(textual is not None, "picker venv missing: run under the picker venv python")
@@ -57,6 +56,8 @@ class PickerCopy(PilotCase):
         else:
             os.environ["PATH"] = self._saved_path
 
+    # load_sensitive: drives the real picker in a pilot process; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_ctrl_c_copies_selection_and_does_not_quit(self):
         async def scenario(app, pilot, h):
             await h.settle(secs=1.5)
@@ -72,6 +73,8 @@ class PickerCopy(PilotCase):
 
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in a pilot process; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_ctrl_c_without_selection_quits(self):
         async def scenario(app, pilot, h):
             await h.settle(secs=1.5)

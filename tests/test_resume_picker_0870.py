@@ -19,7 +19,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
 from picker_harness import PilotCase  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 SID = "8f14e45f-ceea-413a-b85b-e2b6e9b1a0aa"
 INFO = {
@@ -50,6 +49,8 @@ class ResumePickerTests(PilotCase):
     async def _panel(self, app):
         return app.screen
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_panel_first_screen(self):
         self._arm()
         self.run_picker(self._scenario_panel)
@@ -67,6 +68,8 @@ class ResumePickerTests(PilotCase):
         choices = [str(o.prompt) for o in app.screen.query_one("#cp-choices").options]
         assert choices == ["Relaunch on NVIDIA A @ max", "Pick another model…", "Cancel"]
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_relaunch_launches(self):
         self._arm()
         self.run_picker(self._scenario_relaunch)
@@ -88,6 +91,8 @@ class ResumePickerTests(PilotCase):
         assert argv[argv.index("--effort") + 2] == "nvidia-a", argv
         assert "--resume" in argv and argv[argv.index("--resume") + 1] == SID, argv
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_pick_preselects(self):
         self._arm()
         self.run_picker(self._scenario_pick)
@@ -110,6 +115,8 @@ class ResumePickerTests(PilotCase):
         option = rows.get_option_at_index(rows.highlighted)
         assert option.id == "i:nvidia-a", option   # item rows are prefixed (groups: g:<id>)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_escape_cancels(self):
         self._arm()
         self.run_picker(self._scenario_escape)
@@ -130,6 +137,8 @@ class ResumePickerTests(PilotCase):
         assert self.launches() == [], "Escape must not launch anything"
         assert "CSL_CLAUDE_ARGS" not in os.environ, "resume args must not survive Cancel"
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_back_to_home_keeps_resume(self):
         self._arm()
         self.run_picker(self._scenario_back_home)
@@ -159,6 +168,8 @@ class ResumePickerTests(PilotCase):
                 continue
             assert False, f"b launched a session: {argv}"
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_second_launch_is_plain(self):
         self._arm()
         self.run_picker(self._scenario_second)
@@ -199,6 +210,8 @@ class CommandForResumeArgsTests(PilotCase):
         req = self.m.LaunchRequest(lane=lane, argv=argv, env={}, selected_id=argv[1])
         return sp.command_for(req)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_command_for_appends_once_local(self):
         os.environ["CSL_CLAUDE_ARGS"] = json.dumps(ARGS)
         self.addCleanup(os.environ.pop, "CSL_CLAUDE_ARGS", None)
@@ -207,6 +220,8 @@ class CommandForResumeArgsTests(PilotCase):
         second = self._cf("local", ["x", "nvidia-a", "max"])
         assert "--resume" not in second, second
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_command_for_appends_once_remote(self):
         os.environ["CSL_CLAUDE_ARGS"] = json.dumps(ARGS)
         self.addCleanup(os.environ.pop, "CSL_CLAUDE_ARGS", None)
@@ -215,6 +230,8 @@ class CommandForResumeArgsTests(PilotCase):
         second = self._cf("remote", ["x", "nvidia-a", "max"])
         assert "--resume" not in second, second
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_args_with_space_roundtrip(self):
         named = ["--name", "my restart", "--resume", SID]
         os.environ["CSL_CLAUDE_ARGS"] = json.dumps(named)

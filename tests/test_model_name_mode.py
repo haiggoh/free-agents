@@ -32,7 +32,6 @@ import pytest
 # reds on 2026-12-17/18, all green serially, box quiet). COVERAGE NOTE: the gate runs
 # -m 'not load_sensitive', so these tests do NOT run at ship time - run them serially
 # before touching roster/launcher code.
-pytestmark = pytest.mark.load_sensitive
 def _band(text):
     # The proxy scan band is harness env (RemoteSessionTests pins 24141-24150 since d073f72a, so
     # stub proxies never squat the real 4141-4190 band), not model-name output: compare it as a
@@ -81,6 +80,8 @@ class ModelNameModeTests(trs.RemoteSessionTests):
 
     # ---- GOLDEN: spoofed mode byte-identical to main ---------------------------
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_golden_spoofed_no_flag_and_explicit_flag(self):
         for extra in ((), ('--model-names', 'spoofed')):
             with self.subTest(extra=extra):
@@ -93,6 +94,8 @@ class ModelNameModeTests(trs.RemoteSessionTests):
 
     # ---- real mode --------------------------------------------------------------
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_real_mode_dry_run_and_proxy_config(self):
         model = self._row()[2]
         r = self._dry('--model-names', 'real')
@@ -108,6 +111,8 @@ class ModelNameModeTests(trs.RemoteSessionTests):
         self.assertEqual(len(lines), len(golden_lines) + 1, 'real mode adds exactly one entry')
         self.assertEqual(lines[1:], golden_lines, 'every other entry is unchanged')
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_real_mode_launch_argv_config_and_max_output(self):
         self._stub_full_launch()
         self.env['LAUNCH_ENV_DUMP'] = str(self.root / 'launch-env.json')
@@ -135,6 +140,8 @@ with open(os.environ['LAUNCH_ENV_DUMP'], 'w') as f:
 
     # ---- invalid values abort naming them, exit 2 --------------------------------
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_invalid_model_names_arg_aborts_naming_it(self):
         r = self._dry('--model-names', 'bogus')
         self.assertEqual(r.returncode, 2)
@@ -143,6 +150,8 @@ with open(os.environ['LAUNCH_ENV_DUMP'], 'w') as f:
 
     # ---- setting: round-trip, validation, precedence -----------------------------
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_setting_roundtrip_and_validation(self):
         self.assertEqual(sms.load(self.store).model_names, 'spoofed')  # default when absent
         self.assertIsNone(sms.save_model_names(self.store, 'real'))
@@ -162,6 +171,8 @@ with open(os.environ['LAUNCH_ENV_DUMP'], 'w') as f:
         with self.assertRaises(ValueError, msg='schema_version 13'):
             sms._parse(p.read_bytes())
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_precedence_arg_over_setting_over_default(self):
         model = self._row()[2]
         # no setting, no arg -> default spoofed -> golden
@@ -186,6 +197,8 @@ with open(os.environ['LAUNCH_ENV_DUMP'], 'w') as f:
 
     # ---- csl passes the flag through ---------------------------------------------
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_csl_passes_model_names_through(self):
         r = self._dry('--model-names', 'real', csl=True)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -202,6 +215,8 @@ with open(os.environ['LAUNCH_ENV_DUMP'], 'w') as f:
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_cfg_real_model_id_reads_the_running_config(self):
         real = self._write_config('real')
         spoofed = self._write_config('spoofed')
@@ -215,6 +230,8 @@ with open(os.environ['LAUNCH_ENV_DUMP'], 'w') as f:
         cfg.write_text('  - model_name: "claude-sonnet-5"\n    litellm_params:\n' + real)
         self.assertEqual(self._bash('_cfg_real_model_id "$1"', str(cfg)).strip(), self._row()[2])
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_swap_keeps_the_running_sessions_real_id(self):
         old = self._row()[2]
         cfg = self.root / 'swapped.yaml'

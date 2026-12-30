@@ -28,7 +28,6 @@ ALIAS, MODEL = "extensa-qwen4-35b", "extensa-qwen4"
 # Wall-clock assertions (fail-over "within <5s>") hold on an idle box but flake in a
 # loaded shared gate: measured 2026-12-18 in the v0.88.0 ship, the fail-over path took
 # 5.04s against its 5s cap under twelve xdist workers at load 26 (3.9s standalone).
-pytestmark = pytest.mark.load_sensitive
 
 _loader = importlib.machinery.SourceFileLoader("free_agent_tool_extensa", str(ROOT / "bin" / "free-agent-tool.py"))
 _spec = importlib.util.spec_from_loader("free_agent_tool_extensa", _loader)
@@ -44,6 +43,8 @@ def _real_entry() -> dict:
     return hits[0]
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_registry_roster_lists_the_lane():
     yaml_text = (ROOT / "config" / "remote-registry.yaml").read_text()
     assert re.search(rf"- alias: {ALIAS}\n\s+provider: extensa\n\s+model_id: {MODEL}\n", yaml_text)
@@ -52,6 +53,8 @@ def test_registry_roster_lists_the_lane():
     assert len(js) == 1 and (js[0]["provider"], js[0]["model_id"]) == ("extensa", MODEL)
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_roster_row_survives_being_sourced_by_bash():
     """The row is parsed the way the launchers do: source the file, read the array."""
     r = subprocess.run(["bash", "-c", 'source config/remote-agents.sh >/dev/null 2>&1; '
@@ -63,6 +66,8 @@ def test_roster_row_survives_being_sourced_by_bash():
     assert len(row) == 7 and row[:3] == [ALIAS, "extensa", MODEL] and row[4] == "unknown"
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_picker_labels_the_provider():
     sys.path.insert(0, str(ROOT / "bin"))
     try:
@@ -72,6 +77,8 @@ def test_picker_labels_the_provider():
     assert spm.PROVIDER_LABELS["extensa"] == "Extensa"
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_key_tooling_lists_the_provider(tmp_path):
     """remote-keys.sh --list walks ALL_PROVIDERS: a provider missing from it is never checked."""
     r = subprocess.run([str(ROOT / "bin" / "remote-keys.sh"), "--list"], capture_output=True, text=True,
@@ -79,6 +86,8 @@ def test_key_tooling_lists_the_provider(tmp_path):
     assert re.search(r"^extensa\s+EXTENSA_API_KEY\s+missing", r.stdout, re.M), r.stdout + r.stderr
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_list_shows_the_lane_but_never_tries_it_by_default(tmp_path):
     def lane_line(**extra):
         r = subprocess.run([sys.executable, str(ROOT / "bin" / "free-agent-tool.py"), "--list"],
@@ -94,6 +103,8 @@ def test_list_shows_the_lane_but_never_tries_it_by_default(tmp_path):
     line = lane_line(FA_DISPATCH_INCLUDE_UNTESTED="1")
     assert line.strip().startswith("○") and "no key" in line, line
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_dispatch_entry_is_last_and_opt_in():
     order = json.loads((ROOT / "config" / "dispatch-preferences.json").read_text())["order"]
     assert order[-1]["id"] == ALIAS, "self-hosted lane must never lead a default ladder"
@@ -103,6 +114,8 @@ def test_dispatch_entry_is_last_and_opt_in():
     assert e["family"] == "alibaba"
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_skipped_without_opt_in_even_with_a_key(tmp_path):
     (tmp_path / "extensa").write_text("k")
     env = {"LA_API_KEYS_DIR": str(tmp_path)}
@@ -113,6 +126,8 @@ def test_skipped_without_opt_in_even_with_a_key(tmp_path):
                                                         "FA_DISPATCH_INCLUDE_UNTESTED": "1"})
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_unreachable_host_fails_over_within_cap(monkeypatch, tmp_path):
     keys = tmp_path / "keys"
     keys.mkdir()
@@ -147,6 +162,8 @@ def test_unreachable_host_fails_over_within_cap(monkeypatch, tmp_path):
     assert f"LANE_FAILED {ALIAS}" in err.getvalue()
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_real_refused_connection_is_a_fast_conn_failure(tmp_path, monkeypatch):
     """No stub: the real dispatcher against the real (closed) 127.0.0.1:8087 — the shape a user
     sees when the SSH tunnel is down. Skipped if something really listens there."""
@@ -171,6 +188,8 @@ def test_real_refused_connection_is_a_fast_conn_failure(tmp_path, monkeypatch):
     assert fat._error_class(msg) == "conn"
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_hung_tunnel_is_cut_by_the_stall_timer(tmp_path, monkeypatch):
     """The nastier outage: the SSH tunnel is up and ACCEPTS, but the box never answers. A real
     listener on 127.0.0.1:8087 that reads and stays silent; the attempt must end at the stall

@@ -2,6 +2,72 @@
 
 ## [Unreleased]
 
+## [0.105.54] — 2026-12-30 — Ride-along bundle: hook timeout headroom, litellm[proxy], swap port lock, consult retry, retired-alias launch refusal, CUDA build fixes
+
+### Fixed
+
+- **No more intermittent "hook timed out" on a busy machine:** the superseded-session notice
+  check that runs on every prompt now has 20 s instead of 5 s. It normally takes a tenth of a
+  second, but a heavily loaded machine stretched it to 8 s.
+- **The LiteLLM backend manager installs a working LiteLLM:** it now installs `litellm[proxy]`.
+  A plain `litellm` install lacked the proxy's dependencies, so its own check failed and the
+  install was rolled back.
+- **Swapping a running session's model can no longer lose its port:** while `--swap-model`
+  restarts the proxy, it holds the port-allocation lock, so a launch starting at the same moment
+  cannot take the port the swapped session is about to rebind.
+- **The budget-wall watcher asks the key-rotation helper again before launching a successor:**
+  when that check times out or errors, the background watcher retries it (3 tries, 20 s each)
+  instead of launching a successor at once. The session-start check still tries only once,
+  because a user is waiting on it.
+- **Extensa install now creates its routing credential.** `install-backend.sh --backend cuda-extensa` leaves `~/.api_keys/extensa` (mode 600, placeholder value, `LA_API_KEYS_DIR` honoured) when it is missing, so a fresh install no longer reports "no key" on every dispatch. An existing file is never overwritten; the value is never printed.
+- When the extensa build fails, the message now starts at ninja's `FAILED:` block, which holds the real compiler error. Before, it showed the last 15 lines. ninja builds in parallel, so the other jobs keep printing `[n/60]` progress after one fails, and those lines pushed the error out of view (seen in 0.105.53 on WSL2). The full output is still saved to the build log named in the message.
+- The CUDA engine build now checks that a CUDA toolkit is installed before it starts, and tells extensa where it is. extensa's `configure.py` silently fell back to `/opt/cuda`, an Arch Linux path, when it found no toolkit, so on WSL2 g++ failed with `cuda_runtime.h: No such file or directory`. On WSL, `nvidia-smi` comes from the Windows driver, which is not a toolkit. The installer now looks in `CUDA_HOME`, nvcc's folder, `/usr/local/cuda*` and `/opt/cuda`, and passes the root it finds as `--cuda-path`. If none is there, it stops before cloning and says how to install the toolkit.
+- `remote-session.sh` (and `csl`) once more refuses to launch, or dry-run, an alias whose model the provider retired (HTTP 410). The check was dropped by accident in 0.105.8, so a launch on a retired alias printed a plan and then ran on the fallback chain without saying so. Its test is marked load-sensitive, which keeps it out of the release gate, so the gate never caught it.
+
+### Changed
+
+- Handover standing rules and the brief-the-delegate skill tell a delegate to skip
+  session-start rituals and start on its task. The offload skill also says how to handle inputs
+  too big to attach: a script extracts the rows and the model only classifies them. Added the
+  takeover-lineage design spec.
+
+## [0.105.53] — 2026-12-30 — A failed CUDA build shows its real error; Desktop can pick the broker's free models
+
+### Fixed — a failed CUDA engine build now shows why
+
+When the extensa build failed, the message read `extensa ninja build failed:` with nothing after it.
+ninja and the compiler print their errors on standard output, and the message showed only standard
+error. It now shows the last 15 lines of both, and the full output is kept in a log next to the
+backend folder (`cuda-extensa-<version>.ninja-build.log`, or `.configure.log`), named in the message.
+
+### Fixed — the broker's free models can be picked in Claude Desktop
+
+Desktop greys out every model that an `availableModels` list in `~/.claude/settings.json` does not
+name, so users with such a list saw the broker's free rows but could not pick them. At every start
+the broker now adds the free routes it serves to that list and removes its own stale ones (the
+entries named `claude-free-…`). Your other entries stay as they are. A backup
+(`settings.json.bak-<time>`) is written before each change. Without an `availableModels` list
+nothing is restricted, so nothing is written. `FA_BROKER_ALLOWLIST=0` turns this off.
+
+## [0.105.52] — 2026-12-29 — gate health: every module-wide load_sensitive mark split onto evidenced tests
+
+### Changed
+
+- **Per-test `load_sensitive` marks repo-wide (no more module-wide `pytestmark`):** a module-level
+  mark silently deselects every test in the file — including future ones — from the ship gate
+  (`-m 'not load_sensitive'`; the rtc-test-gate-deselects-all bug, hit three times on 2026-12-22
+  alone). All remaining module-wide marks are split onto the evidenced tests/classes (wall-clock
+  races, real-process spawn/PTY drivers keep the mark with a dated why-comment; logic tests run IN
+  the gate). A new guard test (`tests/test_no_module_wide_load_sensitive.py`, with a built-in
+  negative control so a vacuous pass is impossible) fails the gate on any future module-wide mark.
+- `tests/test_session_identity_scrub.py` and `tests/test_conftest_env_scrub.py`: the module-wide
+  marks dropped here expose `test_a_headless_child_keeps_the_identity` (already root-cause-fixed
+  by the port bind-probe; verified passing under `-m 'not load_sensitive'`) and the inner-probe
+  scrub test to the gate; only the evidenced flaky tests keep their per-test marks.
+- Vendored `lib/watch/watch-until` re-taken from run-to-completion main (byte-identical to the rtc
+  live checkout; an older re-vendor on this branch differed from rtc and would have failed the
+  door-kit gate).
+
 ## [0.105.51] — 2026-12-29 — The CUDA engine build survives WSL2's Windows PATH and installs ninja itself
 
 ### Fixed — the CUDA engine build no longer crashes on WSL2 when ninja is missing

@@ -27,9 +27,11 @@ from pathlib import Path
 
 import pytest
 
-# wall-clock queue/wait races flake under ship-gate load (2026-12-03 attempts); full/local
-# runs still execute them (gate runs -m 'not load_sensitive')
-pytestmark = pytest.mark.load_sensitive
+# Marks are PER TEST below (rtc-test-gate-deselects-all): the 2026-12-03 wall-clock race
+# evidence covers the spawn/wait tests only. The logic tests (invalid knobs, hostile JSON,
+# config pins), the zero-queue test (self-documented load-robust) and the parent-death test
+# (its load axis was root-caused and stubbed in-test) run IN the gate. All 11 were green
+# under -n 6 xdist on 2026-12-22 (population run, loadavg ~7-12).
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -142,6 +144,9 @@ class PortQueueWaitTests(unittest.TestCase):
     def _wait_records(self):
         return list(self.rundir.glob("port-wait-*.json"))
 
+    # load_sensitive: 30 s backstop wait + 60 s communicate cap; wall-clock waits flaked
+    # under ship-gate load (2026-12-03 attempts)
+    @pytest.mark.load_sensitive
     def test_full_band_fails_at_backstop_with_status_line_and_report(self):
         t0 = time.time()
         # backstop 6 s (not 2): under a loaded gate the first poll can land past a 2 s
@@ -156,6 +161,9 @@ class PortQueueWaitTests(unittest.TestCase):
         self.assertLess(elapsed, 25)
         self.assertEqual(self._wait_records(), [], "the wait record is removed when the wait ends")
 
+    # load_sensitive: two waiters race one freed port; wall-clock (2026-12-03 attempts;
+    # flaked again serially 2026-12-22 ~12:30 CET, green on immediate single rerun)
+    @pytest.mark.load_sensitive
     def test_freed_port_is_won_and_record_removed(self):
         p = self._spawn({"LA_PORT_QUEUE_WAIT_S": "30"})
         try:
@@ -178,6 +186,8 @@ class PortQueueWaitTests(unittest.TestCase):
             if p.poll() is None:
                 p.kill()
 
+    # load_sensitive: polls up to 15 s for the wait record; launcher startup slows under load
+    @pytest.mark.load_sensitive
     def test_wait_record_written_after_notice_with_all_keys(self):
         p = self._spawn({"LA_PORT_QUEUE_WAIT_S": "30"})
         try:
@@ -201,6 +211,7 @@ class PortQueueWaitTests(unittest.TestCase):
             p.kill()
             p.communicate()
 
+    @pytest.mark.load_sensitive
     def test_wait_record_survives_hostile_holder_json(self):
         # J (0.67.1): the record is written by a real JSON encoder — a holder containing
         # a quote AND a backslash must round-trip through json.load. The old string
@@ -229,6 +240,7 @@ class PortQueueWaitTests(unittest.TestCase):
             for tmp in self.rundir.glob(".port-wait-*.tmp"):
                 tmp.unlink(missing_ok=True)
 
+    @pytest.mark.load_sensitive
     def test_parent_death_ends_wait_within_one_poll(self):
         # FU-T7 (2026-11-30): the 8 s window below means "40 polls at LA_PORT_POLL_S=0.2",
         # which assumes one poll costs ~0.2 s. It does not under load: every poll also
@@ -287,6 +299,8 @@ class PortQueueWaitTests(unittest.TestCase):
         finally:
             parent.kill()
             parent.wait()
+    # load_sensitive: polls 15 s for the record then killpg; wall-clock (2026-12-03 attempts)
+    @pytest.mark.load_sensitive
     def test_sigint_during_wait_removes_record_and_lock(self):
         p = self._spawn({"LA_PORT_QUEUE_WAIT_S": "30"})
         try:
@@ -306,6 +320,8 @@ class PortQueueWaitTests(unittest.TestCase):
                 p.kill()
                 p.communicate()
 
+    # load_sensitive: select-based two-reader race on one freed port; wall-clock (2026-12-03)
+    @pytest.mark.load_sensitive
     def test_two_waiters_one_freed_port_exactly_one_wins(self):
         import select
 
@@ -337,6 +353,7 @@ class PortQueueWaitTests(unittest.TestCase):
                     w.kill()
                     w.communicate()
 
+    @pytest.mark.load_sensitive
     def test_invalid_knobs_abort_naming_the_variable_without_touching_ports(self):
         for var, val in (("LA_PORT_QUEUE_WAIT_S", "abc"),
                          ("LA_PORT_WAIT_NOTICE_S", "x"),
@@ -347,6 +364,7 @@ class PortQueueWaitTests(unittest.TestCase):
             self.assertEqual(list(self.rundir.glob("proxy-*.owner")), [],
                              f"no port may be claimed when {var} is invalid")
 
+    @pytest.mark.load_sensitive
     def test_zero_queue_wait_is_the_immediate_hard_fail(self):
         t0 = time.time()
         # POLL_S=30 makes the discriminant LARGE: the hard-fail path never sleeps, but a
@@ -361,6 +379,9 @@ class PortQueueWaitTests(unittest.TestCase):
         self.assertLess(elapsed, 20, "QUEUE_WAIT_S=0 must not enter the wait loop (pre-0.67.0 behaviour)")
         self.assertNotIn("waiting for a LiteLLM port", r.stderr)
 
+    # load_sensitive: first-status-line deadline; its 3 s cap flaked under gate load
+    # 2026-11-30 (launcher startup + band-holder scan), now 15 s
+    @pytest.mark.load_sensitive
     def test_first_status_line_arrives_before_the_first_poll_sleep(self):
         # With the band fully held and POLL_S=30, the first "waiting for a LiteLLM port"
         # line must arrive before the loop's first sleep. The old order printed only AFTER
@@ -390,6 +411,7 @@ class PortQueueWaitTests(unittest.TestCase):
                 pass
             p.communicate()
 
+    @pytest.mark.load_sensitive
     def test_production_defaults_pinned_in_config(self):
         cfg = (ROOT / "config/remote-agents.sh").read_text()
         self.assertIn('LA_PORT_QUEUE_WAIT_S="${LA_PORT_QUEUE_WAIT_S:-43200}"', cfg)

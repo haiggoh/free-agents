@@ -31,7 +31,6 @@ sp = None
 if textual is not None:
     import session_picker as sp  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 CAT_NVIDIA = 'org/nvidia-alpha\t{"tools": true}\norg/nvidia-beta\t{"tools": true}\n'
 CAT_GEMINI = 'org/gemini-alpha\t{"tools": true}\n'
@@ -222,6 +221,8 @@ class LoadRaceMatrix(PilotCase):
 
     # --- the five race cases, each on both screens ------------------------------------------
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_screen_before_data(self):
         self._reference_rows("remote")
         self._reference_rows("lowkey")
@@ -253,6 +254,8 @@ class LoadRaceMatrix(PilotCase):
 
                 self.run_picker(scenario, start=start)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_data_before_screen(self):
         self._reference_rows("remote")
         self._reference_rows("lowkey")
@@ -281,6 +284,8 @@ class LoadRaceMatrix(PilotCase):
 
                 self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_keystroke_during_load(self):
         self._reference_rows("remote")
         self._reference_rows("lowkey")
@@ -324,6 +329,8 @@ class LoadRaceMatrix(PilotCase):
 
                 self.run_picker(scenario, start=start)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_disk_cache_only(self):
         self._reference_rows("remote")
         self._reference_rows("lowkey")
@@ -357,6 +364,8 @@ class LoadRaceMatrix(PilotCase):
 
                 self.run_picker(scenario, start=start)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_late_catalog_after_open(self):
         self._reference_rows("remote")
         self._reference_rows("lowkey")

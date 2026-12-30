@@ -28,7 +28,6 @@ sys.path.insert(0, str(ROOT / "tests"))
 import session_picker_model as m  # noqa: E402
 from picker_harness import ANSI, RECORDER, REMOTE_INV, PTYCase  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive  # PTY timing under shared load
 
 TITLE_MARK = "Session Launcher"      # HomeScreen title: "Claude Code Free-Agents: Session Launcher"
 ROSTER_DELAY_S = 8.0                 # the stubbed roster lands this late
@@ -59,6 +58,8 @@ def _sandbox_catalog_cache():
 
 
 class StartupPerf(PTYCase):
+    # load_sensitive: PTY timing under shared load
+    @pytest.mark.load_sensitive
     def test_first_paint_does_not_wait_for_the_roster(self):
         stub = Path(self.env["CSL_REMOTE_LAUNCHER"])
         stub.write_text(slow_inventory_stub(REMOTE_INV, ROSTER_DELAY_S))

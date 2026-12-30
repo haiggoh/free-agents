@@ -24,7 +24,6 @@ import pytest  # noqa: E402
 # Spawns a NESTED pytest -n 2 run plus real osascript calls and mutates the shared shim log —
 # flaked in full gate runs on a loaded shared box (2026-11-12). The gate deselects
 # load_sensitive via -m 'not load_sensitive'; the fence still runs in manual/CI runs.
-pytestmark = pytest.mark.load_sensitive
 
 # The session shim dir (conftest) when running under pytest; the manual Step-0.4 shim
 # only for direct script runs outside pytest. The delta assertions read the ACTIVE one.
@@ -70,6 +69,8 @@ def _shim_calls():
 
 
 class SourceScan(unittest.TestCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_every_notifier_goes_through_the_helper(self):
         banned = ("display notification", "terminal-notifier", "osascript")
         allow = set(HELPERS) | set(WINDOW_OPENERS) | set(DETECTION_ONLY)
@@ -97,12 +98,16 @@ class SinkWiring(unittest.TestCase):
         self.sink = self.tmp / "sink.jsonl"
         self._shim_at_start = _shim_calls()
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_conftest_sets_sink_for_subprocesses(self):
         out = subprocess.run(["bash", "-c", 'echo "$FA_NOTIFY_SINK"'],
                              capture_output=True, text=True, env=dict(os.environ))
         self.assertTrue(out.stdout.strip(),
                         "the pytest session must export FA_NOTIFY_SINK to subprocesses")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_memguard_notify_goes_to_sink(self):
         self.addCleanup(_use_sink(self.sink))
         os.environ.pop("LA_MEMGUARD_NOTIFY", None)
@@ -114,6 +119,8 @@ class SinkWiring(unittest.TestCase):
         self.assertEqual(lines[0]["title"], "free-agents memory guard")
         self.assertEqual(_shim_calls(), before, "zero real osascript calls")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_backend_update_notify_goes_to_sink(self):
         self.addCleanup(_use_sink(self.sink))
         sys.path.insert(0, str(ROOT / "scripts"))
@@ -124,6 +131,8 @@ class SinkWiring(unittest.TestCase):
         self.assertEqual(lines[0]["title"], "Backend updates available")
         self.assertEqual(_shim_calls(), before, "zero real osascript calls (subprocess.run NOT patched)")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_post_upgrade_broken_venv_goes_to_sink(self):
         run = subprocess.run(
             ["bash", str(ROOT / "bin" / "fa-post-upgrade-check.sh")],
@@ -148,6 +157,8 @@ class SinkWiring(unittest.TestCase):
                         '"state": "broken", "leftover": false, "owner": "user"}]))\n')
         return stub
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_sh_tests_inherit_sink(self):
         run = subprocess.run(
             ["bash", "-c",
@@ -158,6 +169,8 @@ class SinkWiring(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertTrue(run.stdout.splitlines()[0].strip(), "the sink file must be set")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_sink_record_survives_quotes_and_unicode(self):
         # the JSON record must stay parseable for hostile input (quotes, backslashes, emoji)
         self.addCleanup(_use_sink(self.sink))
@@ -171,6 +184,8 @@ class SinkWiring(unittest.TestCase):
         self.assertEqual(rec["title"], 'ti"tle \\ back')
         self.assertEqual(rec["text"], 'te\"xt — 😀')
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_set_but_missing_sink_dir_fails_loudly(self):
         helper = ROOT / "bin" / "fa_notify.py"
         run = subprocess.run([sys.executable, str(helper), "t", "x"],
@@ -185,6 +200,8 @@ if __name__ == "__main__":
 
 
 class SessionFence(unittest.TestCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_xdist_run_fails_when_a_test_notifies(self):
         # R1: the fence is a SESSION property — a planted test that bypasses the sink must
         # fail the whole run (the shim log is read at sessionfinish), under xdist workers too.

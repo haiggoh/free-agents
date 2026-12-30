@@ -33,7 +33,6 @@ FIX = REPO / "tests" / "fixtures"
 LITELLM = shutil.which("litellm") or str(Path.home() / ".local/pipx/venvs/litellm/bin/litellm")
 # load_sensitive: the repo gate (-m 'not load_sensitive') deselects litellm-spawning modules on a loaded
 # box (tests/conftest.py); run this module explicitly before a ship: pytest -m load_sensitive tests/test_broker_e2e.py
-pytestmark = [pytest.mark.skipif(not Path(LITELLM).exists(), reason="litellm proxy not installed"), pytest.mark.load_sensitive]
 STUB_JOYIA = "STUB-JOYIA-KEY"
 
 
@@ -115,7 +114,10 @@ def _broker_setup(tmp_path_factory, strict: bool, fakes: list, stops: list):
                FA_BROKER_HOTSWAP=str(hotswap), FA_BROKER_HELPER=str(helper), LA_API_KEYS_DIR=str(tmp / "keys"),
                FA_BROKER_KEYSWITCH=str(ks), FA_BROKER_KEY_TTL_S="5",
                FA_BROKER_READY_S=os.environ.get("FA_E2E_READY_S", "150"),
-               FA_BROKER_CATALOG=str(tmp / "catalog.json"), FA_BROKER_DEFAULT_ENTRY=str(tmp / "default.json"))
+               FA_BROKER_CATALOG=str(tmp / "catalog.json"), FA_BROKER_DEFAULT_ENTRY=str(tmp / "default.json"),
+               CLAUDE_CONFIG_DIR=str(tmp / "claude-config"))
+    (tmp / "claude-config").mkdir()
+    (tmp / "claude-config" / "settings.json").write_text(json.dumps({"availableModels": ["sonnet"]}))
     cli = str(REPO / "bin" / "fa-broker")
     stops.append(lambda: subprocess.run([cli, "stop"], env=env, capture_output=True, text=True, timeout=60))
     def wait_ready(port: int) -> None:
@@ -187,6 +189,8 @@ def counts(b: dict) -> tuple[int, int]:
     return len(rows(b["logs"]["free"])), len(rows(b["logs"]["paid"]))
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_fake_upstream_flags_a_planted_value(tmp_path):
     # positive control: the "forbidden_seen" and "bookkeeping_seen" instruments must be able to fire at all,
     # and must stay quiet on a clean request (so a green result elsewhere means something)
@@ -207,6 +211,8 @@ def test_fake_upstream_flags_a_planted_value(tmp_path):
         p.kill()
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_validation_on_free_route_returns_json_with_usage(broker):
     before = counts(broker)
     status, text = post(broker, "validation")
@@ -215,6 +221,8 @@ def test_validation_on_free_route_returns_json_with_usage(broker):
     assert counts(broker) == (before[0] + 1, before[1])  # served by the FREE upstream only
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_validation_on_paid_route_goes_paid_with_helper_credential(broker):
     before = counts(broker)
     status, text = post(broker, "validation_paid")
@@ -225,6 +233,8 @@ def test_validation_on_paid_route_goes_paid_with_helper_credential(broker):
     assert row["auth_is_expected"] is True  # the helper-sourced JoyIA stub, not the broker key
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_failing_free_upstream_on_validation_answers_fast_with_a_structured_error(broker):
     # Review Focus 2, the part testable offline: a free upstream answering 429 on Desktop's model-switch
     # validation must neither hang the request nor answer unparseable text. (How Desktop RENDERS that
@@ -242,6 +252,8 @@ def test_failing_free_upstream_on_validation_answers_fast_with_a_structured_erro
     assert post(broker, "stream_with_session", sid=str(uuid.uuid4()), body_patch={"model": broker["flaky_name"]})[0] == 200
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_request_without_the_broker_credential_never_reaches_an_upstream(broker):
     # the credential check is LiteLLM's master_key layer (the hook cannot see the key); prove it holds
     before = counts(broker)
@@ -255,6 +267,8 @@ def test_request_without_the_broker_credential_never_reaches_an_upstream(broker)
     assert counts(broker) == before
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_free_session_binds_and_its_paid_named_startup_goes_free(broker):
     sid = str(uuid.uuid4())
     assert post(broker, "stream_with_session", sid=sid)[0] == 200
@@ -264,6 +278,8 @@ def test_free_session_binds_and_its_paid_named_startup_goes_free(broker):
     assert counts(broker) == (before[0] + 1, before[1])  # followed the binding to the FREE upstream
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_unbound_default_name_goes_paid(broker):
     before = counts(broker)
     status, text = post(broker, "startup_default_model", sid=str(uuid.uuid4()))
@@ -271,6 +287,8 @@ def test_unbound_default_name_goes_paid(broker):
     assert counts(broker) == (before[0], before[1] + 1)
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_oversized_body_refused_with_exact_text_and_never_reaches_upstream(broker):
     sid, before = str(uuid.uuid4()), counts(broker)
     status, text = post(broker, "stream_with_session", sid=sid,
@@ -281,6 +299,8 @@ def test_oversized_body_refused_with_exact_text_and_never_reaches_upstream(broke
     assert counts(broker) == before
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_count_tokens_on_free_route_is_answered_locally(broker):
     before = counts(broker)
     status, text = post(broker, "count_tokens", sid=str(uuid.uuid4()))
@@ -289,6 +309,8 @@ def test_count_tokens_on_free_route_is_answered_locally(broker):
     assert counts(broker) == before  # no upstream was touched
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_planted_client_key_never_reaches_any_upstream(broker):
     # free upstreams receive NOTHING client-supplied; the paid upstream receives Default's wire (below) but
     # never a credential-bearing header — so the paid request plants the value only in credential-shaped headers
@@ -300,6 +322,8 @@ def test_planted_client_key_never_reaches_any_upstream(broker):
     assert seen and not any(r["forbidden_seen"] for r in seen)
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_strict_free_title_request_goes_to_the_free_aux_route_never_paid(strict_broker):
     # Review Focus 1 end to end: a session-less title request (no tools, 2248 tokens) naming a PAID
     # model, while strict-free is on, must be served by a free route and never reach JoyIA
@@ -310,6 +334,8 @@ def test_strict_free_title_request_goes_to_the_free_aux_route_never_paid(strict_
     assert rows(strict_broker["logs"]["paid"]) == []  # and the paid upstream saw nothing at all
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_strict_free_refuses_an_unbound_paid_session_and_sends_nothing_paid(strict_broker):
     status, text = post(strict_broker, "startup_default_model", sid=str(uuid.uuid4()))
     assert status == 403, text
@@ -343,6 +369,8 @@ def settled_len(b: dict, quiet: float = 1.5, timeout: float = 20.0) -> int:
     return last
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_ledger_has_exactly_one_row_per_request_with_the_right_served_by(broker):
     # self-contained (a delta of this test's own requests), so it passes alone and in any order
     before = settled_len(broker)
@@ -364,6 +392,8 @@ def test_ledger_has_exactly_one_row_per_request_with_the_right_served_by(broker)
     assert got[1]["retry"] == "none" and got[0]["retry"] is None
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_no_broker_bookkeeping_reaches_any_upstream(broker):
     # the ledger stash rides inside the request to LiteLLM's callbacks; it must never be forwarded to a provider
     assert post(broker, "stream_with_session", sid=str(uuid.uuid4()))[0] == 200
@@ -372,6 +402,8 @@ def test_no_broker_bookkeeping_reaches_any_upstream(broker):
     assert seen and not any(r["bookkeeping_seen"] for r in seen)
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_a_failing_upstream_is_ledgered_with_its_real_status(broker):
     # the row used to be written before the upstream answered, so a 429/5xx was recorded as status 200
     before = len(rows(broker["ledger"]))
@@ -383,6 +415,8 @@ def test_a_failing_upstream_is_ledgered_with_its_real_status(broker):
     assert got[0]["in_tokens"] is None  # no usage came back
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_a_streamed_request_is_ledgered_once_with_usage(broker):
     before = len(rows(broker["ledger"]))
     assert post(broker, "stream_with_session", sid=str(uuid.uuid4()))[0] == 200
@@ -391,6 +425,8 @@ def test_a_streamed_request_is_ledgered_once_with_usage(broker):
     assert isinstance(got[0]["in_tokens"], int) and isinstance(got[0]["out_tokens"], int), got
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_free_route_with_an_unknown_window_fails_closed(broker):
     # Review Focus 5 end to end: a free route whose catalog window is unknown refuses instead of admitting everything
     free_before = len(rows(broker["logs"]["free"]))
@@ -399,6 +435,8 @@ def test_free_route_with_an_unknown_window_fails_closed(broker):
     assert len(rows(broker["logs"]["free"])) == free_before
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_two_interleaved_sessions_keep_their_own_routes(broker):
     # Review Focus 3: A is bound to the free route, B to the flaky one; their paid-named requests must not swap
     a, b = str(uuid.uuid4()), str(uuid.uuid4())
@@ -412,6 +450,8 @@ def test_two_interleaved_sessions_keep_their_own_routes(broker):
         assert (len(rows(broker["logs"]["free"])), len(rows(broker["logs"]["flaky"]))) == (f0 + 1, k0 + 1)
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_broker_restart_rebinds_from_the_free_model_name(restart_broker):
     # Review Focus 4: after a restart the bindings are gone; a FREE model name must re-bind the session
     b, sid = restart_broker, str(uuid.uuid4())
@@ -427,6 +467,8 @@ def test_broker_restart_rebinds_from_the_free_model_name(restart_broker):
     assert len(rows(b["logs"]["free"])) == free0 + 1 and len(rows(b["logs"]["paid"])) == paid0 + 1
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_cross_origin_and_foreign_host_requests_are_refused_before_any_upstream(broker):
     before = counts(broker)
     assert post(broker, "validation_paid", extra_headers={"Origin": "http://evil.example"})[0] == 403
@@ -467,6 +509,8 @@ def _paid_new(b, before: int) -> list[dict]:
     return rows(b["logs"]["paid"])[before:]
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_paid_request_carries_defaults_wire_with_the_current_key(broker):
     _paid_state(broker, key="KEY-W1", refuse=[], nxt="", rc=0)
     before, sid = len(rows(broker["logs"]["paid"])), str(uuid.uuid4())
@@ -480,6 +524,8 @@ def test_paid_request_carries_defaults_wire_with_the_current_key(broker):
     assert row["cred_hash"] == _h12("KEY-W1") and row["auth_is_expected"] is True
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_a_rotated_joyia_key_reaches_the_paid_upstream_without_a_restart(broker):
     """D8: the broker read the JoyIA key ONCE at start, so after the first keyswitch flip every paid request used a dead key."""
     _paid_state(broker, key="KEY-W2")
@@ -489,6 +535,8 @@ def test_a_rotated_joyia_key_reaches_the_paid_upstream_without_a_restart(broker)
     assert row["cred_hash"] == _h12("KEY-W2") and row["auth_is_expected"] is True
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_the_paid_upstream_gets_exactly_one_credential_and_never_the_clients(broker):
     _paid_state(broker, key="KEY-W3", refuse=[], nxt="", rc=0)
     before = len(rows(broker["logs"]["paid"]))
@@ -500,6 +548,8 @@ def test_the_paid_upstream_gets_exactly_one_credential_and_never_the_clients(bro
     assert "cookie" not in row["header_names"] and "proxy-authorization" not in row["header_names"]
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_a_budget_refusal_is_rotated_and_retried_once_and_the_client_never_sees_it(broker):
     _paid_state(broker, key="KEY-R1", refuse=["KEY-R1"], nxt="KEY-R2", rc=0)
     calls, led, p0 = _ks_calls(broker), len(rows(broker["ledger"])), len(rows(broker["logs"]["paid"]))
@@ -514,6 +564,8 @@ def test_a_budget_refusal_is_rotated_and_retried_once_and_the_client_never_sees_
     assert last and last[-1]["retry"] == "rotated" and last[-1]["status"] == 200 and last[-1]["kind"] == "paid"
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_two_concurrent_refusals_rotate_once(broker):
     """Review Focus 3, end to end: through one broker, concurrent walls must not both swap."""
     _paid_state(broker, key="KEY-R2", refuse=["KEY-R2"], nxt="KEY-R3", rc=0)
@@ -526,6 +578,8 @@ def test_two_concurrent_refusals_rotate_once(broker):
     assert retries == ["already-rotated", "rotated"], retries
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_when_keyswitch_cannot_rotate_the_client_gets_the_original_422(broker):
     """Review Focus 4: exit 4 (no key qualifies) must surface the ORIGINAL refusal so StopFailure -> takeover still runs."""
     _paid_state(broker, key="KEY-R3", refuse=["KEY-R3"], nxt="KEY-R4", rc=4)
@@ -538,6 +592,8 @@ def test_when_keyswitch_cannot_rotate_the_client_gets_the_original_422(broker):
     _paid_state(broker, refuse=[], nxt="", rc=0)
 
 
+# load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+@pytest.mark.load_sensitive
 def test_paid_count_tokens_goes_to_joyia_and_degrades_to_a_local_estimate_instead_of_failing(broker):
     _paid_state(broker, key="KEY-C1", refuse=[], nxt="", rc=0)
     p0 = len(rows(broker["logs"]["paid"]))
@@ -552,3 +608,11 @@ def test_paid_count_tokens_goes_to_joyia_and_degrades_to_a_local_estimate_instea
     last = rows(broker["ledger"])[led:][-1]
     assert last["kind"] == "paid" and last["served_by"] == "local-estimate"
     _paid_state(broker, refuse=[], rc=0)
+
+
+def test_broker_start_adds_its_free_routes_to_desktops_allow_list(broker):
+    """User 2026-12-29: the free rows were greyed out by availableModels. The real `fa-broker start`
+    must add the routes it serves and keep the user's own entries."""
+    allowed = json.loads((broker["tmp"] / "claude-config" / "settings.json").read_text())["availableModels"]
+    assert allowed[0] == "sonnet", allowed
+    assert broker["free_name"] in allowed and broker["flaky_name"] in allowed, allowed

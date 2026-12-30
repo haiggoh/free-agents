@@ -31,13 +31,14 @@ try:
 except ImportError:
     textual = None
 
-pytestmark = pytest.mark.load_sensitive  # drives the real picker in a pilot process
 
 FINGER, NORMAL = "\x1b]22;pointer\x07", "\x1b]22;default\x07"
 
 
 @unittest.skipUnless(textual is not None, "picker venv missing: run under the picker venv python")
 class PickerPointer(PilotCase):
+    # load_sensitive: drives the real picker in a pilot process; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_finger_on_live_rows_normal_elsewhere_reset_on_exit(self):
         sent = []
         result = {}
@@ -78,6 +79,8 @@ class PickerPointer(PilotCase):
         self.assertIn(FINGER, sent)
         self.assertEqual(sent[-1], NORMAL, f"finger not reset on exit: {sent[-3:]}")
 
+    # load_sensitive: drives the real picker in a pilot process; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_killswitch_writes_no_escapes(self):
         """LA_PICKER_POINTER=0 suppresses every OSC 22 write (Apple Terminal supports no
         cursor-shape protocol, so nothing should be emitted there at all)."""
