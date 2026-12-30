@@ -15,6 +15,24 @@
   does: `--list` exits 0 with honest "no key" rows, a dispatch attempt fails loudly with
   "no keys" and no traceback, and the API-keys screen builds keyless.
 
+## [0.105.55] — 2026-12-30 — Model tournament battery runner + csl row; picker shift+letter dispatch fix
+
+### Added — model tournament battery exam as a first-class instrument
+
+`harness/tournament/run_battery.py` runs the frozen Stage B task set (sha c816c7cb) against any OpenAI-compatible lane (model id + api base + key file), counts NVIDIA-bound requests against the shared machine-wide limiter, prints per-task score/status/latency/out_tokens, and writes timestamped receipts that are never clobbered. `docs/tournament-battery.md` is the how-to (run identity = tasks-file sha, lane conventions, reading results).
+
+### Added — csl model tournament row
+
+Remote picker row `x` (`🏆 Model tournament — battery exams, results, how-to`) with three actions: run battery exam on a model, show latest results, open the how-to doc. Receipts stay machine-local in `~/.claude/logs/tournament-*/`.
+
+### Fixed — Shift+letter now dispatches on RemoteScreen and TournamentScreen
+
+`on_key()` normalizes `'shift+<letter>'` (as Textual reports it) to the lowercase letter before hotkey matching, so Shift+letter actions fire on both screens instead of silently falling through. The `tool:tournament` route was added to `run_tool()` so the tournament nav target resolves instead of raising `KeyError`.
+
+### Fixed — csl tournament shortcut moved from `z` to `x`
+
+RemoteScreen's `'z'` hotkey clashed with the Classifier's `'z'` when `auto_mode=1`, so the model tournament row now uses `'x'`.
+
 ## [0.105.54] — 2026-12-30 — Ride-along bundle: hook timeout headroom, litellm[proxy], swap port lock, consult retry, retired-alias launch refusal, CUDA build fixes
 
 ### Fixed

@@ -88,6 +88,7 @@ EMOJI_SNAPSHOT="🧾"         # save a recreation receipt for an installed versi
 EMOJI_PROMOTE="📌"          # promote repository pins to an installed version
 EMOJI_REMOVE="🗑️"           # remove an installed version (typed confirmation)
 EMOJI_REPAIR="🩹"           # rebuild a broken / keg-fragile installed version in place
+EMOJI_TOURNAMENT="🏆"       # model tournament battery exam row (picker remote `f`)
 EMOJI_BACK="↩️"             # generic Back (to the screen that opened this one); Home uses EMOJI_HOME
 
 # NVIDIA rate limiter emoji
