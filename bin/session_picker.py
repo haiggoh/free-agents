@@ -3283,7 +3283,7 @@ class Picker(PointerShapeMixin, App):
                 self.state_warnings.append(f"docs not found: {docs}")
                 self.render_model()
                 return
-            self.run_child(["open", str(docs)], pause=False)
+            m.open_url(str(docs))   # LA_URL_OPENER-aware: tests record, never a real window
             return
         self.run_child(TOOLS[target](), pause=True)
 
