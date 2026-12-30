@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [0.105.53] — 2026-12-30 — A failed CUDA build shows its real error; Desktop can pick the broker's free models
+
+### Fixed — a failed CUDA engine build now shows why
+
+When the extensa build failed, the message read `extensa ninja build failed:` with nothing after it.
+ninja and the compiler print their errors on standard output, and the message showed only standard
+error. It now shows the last 15 lines of both, and the full output is kept in a log next to the
+backend folder (`cuda-extensa-<version>.ninja-build.log`, or `.configure.log`), named in the message.
+
+### Fixed — the broker's free models can be picked in Claude Desktop
+
+Desktop greys out every model that an `availableModels` list in `~/.claude/settings.json` does not
+name, so users with such a list saw the broker's free rows but could not pick them. At every start
+the broker now adds the free routes it serves to that list and removes its own stale ones (the
+entries named `claude-free-…`). Your other entries stay as they are. A backup
+(`settings.json.bak-<time>`) is written before each change. Without an `availableModels` list
+nothing is restricted, so nothing is written. `FA_BROKER_ALLOWLIST=0` turns this off.
+
 ## [0.105.52] — 2026-12-29 — gate health: every module-wide load_sensitive mark split onto evidenced tests
 
 ### Changed

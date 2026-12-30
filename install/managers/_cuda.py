@@ -482,6 +482,20 @@ class CudaExtensaManager(CudaBackendManager):
                 + " — install BEFORE building (Debian/Ubuntu: sudo apt-get install "
                 + " ".join(missing) + ")")
 
+    @staticmethod
+    def _build_failure(step: str, target: Path, r) -> str:
+        """ninja and the compiler print their errors on STDOUT (WSL2 dogfood 2026-12-30: the message was
+        empty). Keep the full output in a log beside the backend dir, show its last lines."""
+        out = ((r.stdout or "") + ("\n" + r.stderr if r.stderr else "")).strip()
+        log = target.parent / f"{target.name}.{step.replace(' ', '-')}.log"
+        try:
+            log.write_text(out + "\n", encoding="utf-8")
+            where = f"\nfull output: {log}"
+        except OSError:
+            where = ""
+        tail = "\n".join(out.splitlines()[-15:]) or "(no output)"
+        return f"extensa {step} failed (exit {r.returncode}):\n{tail}{where}"
+
     def _build(self, target: Path, version: str, index_url: str, runner) -> None:
         import shutil
         self._check_prereqs(runner)
@@ -507,11 +521,11 @@ class CudaExtensaManager(CudaBackendManager):
                    capture_output=True, text=True, timeout=600, cwd=str(src))
         if r.returncode != 0:
             shutil.rmtree(target, ignore_errors=True)
-            raise ManagerError(f"extensa configure failed: {(r.stderr or '').strip()[-200:]}")
+            raise ManagerError(self._build_failure("configure", target, r))
         r = runner(["ninja", "-C", str(src)], capture_output=True, text=True, timeout=3600)
         if r.returncode != 0:
             shutil.rmtree(target, ignore_errors=True)
-            raise ManagerError(f"extensa ninja build failed: {(r.stderr or '').strip()[-200:]}")
+            raise ManagerError(self._build_failure("ninja build", target, r))
         (target / "bin").mkdir(exist_ok=True)
         for name in ("extensa", "extensa-test"):  # extensa-test is the promote gate (gpu_smoke)
             shutil.copy2(src / "build" / name, target / "bin" / name)
