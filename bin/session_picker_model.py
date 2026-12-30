@@ -2099,6 +2099,18 @@ def is_provider_hidden(settings, provider: str) -> bool:
     return provider in set(getattr(settings, "hidden_providers", None) or [])
 
 
+def pinned_groups(settings, agents):
+    """Provider order includes catalog placeholders. Only launchable pins go in each group."""
+    groups = {a.provider: [] for a in agents
+              if _agent_visible(settings, a) and not is_provider_hidden(settings, a.provider)}
+    for agent in visible_agents(settings, agents, remote_filters=True):
+        groups[agent.provider].append(agent)
+    for provider, rows in groups.items():
+        if provider != "nvidia":  # NVIDIA's pins are curated in inventory order
+            groups[provider] = size_sorted(rows, lambda a: catalog_param_size(settings, a.provider, a.model_id))
+    return groups
+
+
 def _agent_remote_filters(settings, agent) -> bool:
     """The Remote-screen FILTER predicates only (trial / local_capable / broken / old). The
     always-on rules (keyless, SELECT, hidden provider, dedupe) live in visible_agents, not
@@ -2261,34 +2273,8 @@ class RemoteScreen(Screen):
         pass
 
     def _regroup(self):
-        buckets: dict[str, list] = {}
-        order = []
-        # 0.54.0: the -thinking dedupe + hidden/keyless rules come from the ONE function
-        # (visible_agents) — but a provider whose ONLY row is a SELECT placeholder must still
-        # get its group (the placeholder never renders; its catalog IS the roster, 2026-10-20),
-        # so group EXISTENCE is computed from the full visibility predicate, rows from
-        # visible_agents.
-        for agent in self.agents:
-            if not _agent_visible(self.settings, agent) or is_provider_hidden(self.settings, agent.provider):
-                continue
-            if agent.provider not in buckets:
-                order.append(agent.provider)
-            buckets.setdefault(agent.provider, [])
-        visible = visible_agents(self.settings, self.agents, remote_filters=True)
-        vis_by_prov: dict[str, list] = {}
-        for agent in visible:
-            vis_by_prov.setdefault(agent.provider, []).append(agent)
         groups = []
-        for prov in order:
-            # A "choose model" placeholder (registry model_id SELECT) is not a launchable row —
-            # users cannot type the real id — so the provider's roster IS its catalog: the
-            # placeholder never renders, only its real pinned rows and the catalog do (2026-10-20).
-            # NVIDIA's pinned order is curated by hand (user 2026-10-20: "except nvidia we
-            # have sorted those manually very deliberately") — every other provider's pins
-            # sort size-descending, unknowns last in inventory order.
-            pinned = vis_by_prov.get(prov, [])
-            if prov != "nvidia":
-                pinned = size_sorted(pinned, lambda a: self._catalog_size(prov, a.model_id))
+        for prov, pinned in pinned_groups(self.settings, self.agents).items():
             if self.search:
                 pinned = [a for a in pinned if self._matches(a.model_id, a.display)]
             # R5: grey out unreachable models per-provider; a mark means the probe

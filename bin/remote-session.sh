@@ -40,6 +40,7 @@
 #                             # --append-system-prompt(-file), --strict-mcp-config, --mcp-config,
 #                             # --plugin-dir, --dangerously-skip-permissions are REFUSED with a
 #                             # message before any work. Resume is folder-scoped.
+#   remote-session.sh --session-params PROVIDER MODEL EFFORT  # print resolved model options only (empty effort = default)
 #   remote-session.sh --inventory [ALIAS ...]  # machine-readable roster for the picker (TSV);
 #                             # with aliases: only those rows, in that order (unknown alias = exit 2)
 #
@@ -2198,6 +2199,13 @@ while [[ $# -gt 0 ]]; do
                               real|spoofed) MODEL_NAMES="$2" ;;
                               *) echo "remote-session: --model-names must be real|spoofed, got '$2'" >&2; exit 2 ;;
                           esac; shift 2 ;;
+        --session-params)
+            [[ $# -eq 4 && -n "$2" && -n "$3" ]] || { echo 'usage: --session-params PROVIDER MODEL EFFORT' >&2; exit 2; }
+            case "$4" in ""|low|medium|high|xhigh|max) ;; *) echo 'invalid effort' >&2; exit 2 ;; esac
+            _resolve_thinking "" "$2" "$3"
+            _model_param_lines "$2" "$3" "$RV_THINKING" "$4"
+            printf '%s\n' "$MP_THINK_LINE" "$MP_EFFORT_LINE"
+            exit 0 ;;
         --list)           MODE="list"; shift ;;
         --stop)           MODE="stop"; shift
                           while [[ $# -gt 0 && ( "$1" == --force || "$1" =~ ^[0-9]+$ ) ]]; do
