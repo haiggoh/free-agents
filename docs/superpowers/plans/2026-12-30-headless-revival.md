@@ -1,6 +1,6 @@
 # Headless free sessions, revived (fa-headless, --background, local hand-back, --resumable) — Plan
 
-**Status:** draft
+**Status:** approved (user 2026-12-30: "approve the headless plan, start it")
 > **Lasting Plans:** when every task below is done, set the Status line to `completed` by running `lasting-plans complete "docs/superpowers/plans/2026-12-30-headless-revival.md"` as the closing step.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans (native). Steps use `- [ ]`.
