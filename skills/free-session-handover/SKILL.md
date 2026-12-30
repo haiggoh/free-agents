@@ -53,8 +53,8 @@ for the whole session, then continue autonomously from its Next action."*
 
 1. Ending session: stop at a task seam, commit by path, amend the handoff, secret-scan.
 2. **Launch the successor FIRST — WITH its first prompt, in its own INTERACTIVE Terminal window.**
-   A handover is interactive by definition; a headless Bash-tool launch is for offloading (see the
-   `offload` skill), never for a handover. The launcher takes its own free port in the proxy band (default 4141–4190, LA_REMOTE_PROXY_PORT_MIN/MAX);
+   A handover is interactive by definition; a headless Bash-tool launch (`fa-headless`: offload
+   only, never for handovers) belongs to the `offload` skill. The launcher takes its own free port in the proxy band (default 4141–4190, LA_REMOTE_PROXY_PORT_MIN/MAX);
    nothing needs stopping beforehand. A launch without its first prompt yields an IDLE session
    (measured twice, 2026-10-25): pass the handoff as the initial prompt — in the LINK form,
    `--prompt "Read <handoff.md> first and follow it exactly…"` — handoff ABSOLUTE, never

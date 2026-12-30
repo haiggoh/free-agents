@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Headless free sessions on both lanes (`bin/fa-headless`):** `fa-headless <remote|local> <alias>
+  --prompt-file F` (or `--prompt T`) runs a whole free Claude Code session without a window. Each
+  run gets its own folder, printed as the first line (`run: <dir>`): `status` goes from `running`
+  to `done` or `failed`, taken from Claude Code's real exit; `result.json` is its JSON result;
+  `log` and `meta.json` hold the rest. On the remote lane, a result the provider cut off
+  mid-stream counts as `failed`. `--background` returns at once, and the run leads its own
+  process group, so it survives the shell that started it, even a `kill -9` of that shell's whole
+  group. macOS has no `setsid` command, so the detach is a fork plus Python's `os.setsid()`, which
+  works the same on Linux and WSL. `--resumable` keeps the transcript and prints the reopen
+  command. `fa-headless --list` shows recent runs. A finished or claimed run folder is refused,
+  so an old result is never overwritten. Offload only, never for handovers.
+- **The two launchers speak the same contract:** set `LA_HEADLESS_RUNDIR=<dir>` on
+  `remote-session.sh` or `launch-claude-agent.sh`, or pass `--background`. The local launcher now
+  takes `--prompt-file` / `--prompt` after the alias, checked before any model server starts.
+  The `offload`, `free-session-handover` and `brief-the-delegate` skills and the README point to
+  `fa-headless`.
+
 ## [0.105.52] — 2026-12-29 — gate health: every module-wide load_sensitive mark split onto evidenced tests
 
 ### Changed

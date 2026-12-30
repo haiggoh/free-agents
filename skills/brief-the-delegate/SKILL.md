@@ -6,6 +6,8 @@ description: 'Use WHEN writing the instruction/prompt for a stateless dispatch. 
 # brief-the-delegate — spell out every ambiguity
 
 A stateless dispatch inherits no context. If you do not specify it, the delegate will guess — and guess wrong.
+The same rules hold for a headless free SESSION brief (`fa-headless remote|local <alias> --prompt-file brief.md`):
+it reads the disk, but it still knows nothing of this conversation.
 
 ## Disambiguate the task
 1. **Ordering:** Specify if order matters (e.g., "process files in alphabetical order").
