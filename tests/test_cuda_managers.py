@@ -297,6 +297,30 @@ class CudaExtensaTest(unittest.TestCase):
         self.assertIn("CUDA-ERROR-XYZ", logs[0].read_text())
         self.assertIn(str(logs[0]), msg)
 
+    def test_a_failed_ninja_build_shows_the_failed_block_not_just_the_tail(self):
+        """WSL2 dogfood 2026-12-30 (0.105.53): ninja runs jobs in parallel, so after the FAILED:
+        block the other jobs keep printing [n/60] lines — a last-15-lines tail showed only those."""
+        progress = "".join(f"[{i}/60] CXX build/obj/src/x{i}.cpp.o\n" for i in range(6, 26))
+        out = ("[1/60] CXX a.o\n[2/60] CXX b.o\nFAILED: build/obj/src/ops/kern.cu.o\n"
+               "nvcc -c kern.cu\nkern.cu(12): error: COMPILER-ERROR-ABC identifier undefined\n"
+               + progress + "ninja: build stopped: subcommand failed.\n")
+        def build_fails(cmd, **kw):
+            if cmd[0] == "git" and cmd[1] == "rev-parse":
+                return FakeResult(0, self.mgr.TAG_COMMITS["0.7.0"] + "\n", "")
+            if cmd[0] == "nvcc":
+                return FakeResult(0, "release 13.0", "")
+            if cmd[0] == "ninja" and "-C" in cmd:
+                return FakeResult(1, out, "")
+            return FakeResult(0, "ok", "")
+        with self._linux():
+            with self.assertRaises(ManagerError) as cm:
+                self.mgr.install_version("0.7.0", runner=FakeRunner(build_fails))
+        msg = str(cm.exception)
+        self.assertIn("FAILED: build/obj/src/ops/kern.cu.o", msg)
+        self.assertIn("COMPILER-ERROR-ABC", msg)
+        self.assertIn("ninja: build stopped", msg)
+        self.assertNotIn("[15/60]", msg)  # progress noise from parallel jobs is dropped
+
     def test_build_argv_pins_tag_and_models_flag(self):
         def recorder(cmd, **kw):
             if cmd[0] == "git" and cmd[1] == "rev-parse":

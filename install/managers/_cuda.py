@@ -493,7 +493,13 @@ class CudaExtensaManager(CudaBackendManager):
             where = f"\nfull output: {log}"
         except OSError:
             where = ""
-        tail = "\n".join(out.splitlines()[-15:]) or "(no output)"
+        import re
+        lines = out.splitlines()
+        first = next((i for i, ln in enumerate(lines) if ln.startswith("FAILED:")), None)
+        if first is None:
+            tail = "\n".join(lines[-15:]) or "(no output)"
+        else:  # parallel jobs keep printing [n/N] progress after the failure: show the error, not them
+            tail = "\n".join([ln for ln in lines[first:] if not re.match(r"\[\d+/\d+\] ", ln)][:40])
         return f"extensa {step} failed (exit {r.returncode}):\n{tail}{where}"
 
     def _build(self, target: Path, version: str, index_url: str, runner) -> None:
