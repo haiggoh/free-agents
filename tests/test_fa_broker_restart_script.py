@@ -468,7 +468,9 @@ def test_an_invalid_override_aborts_naming_it(broker):
 
 
 def test_no_installed_version_means_no_restart(broker, tmp_path):
-    env = {"FA_BROKER_RESTART_VERSION": "", "CLAUDE_PLUGIN_ROOT": str(tmp_path / "empty-cache")}
+    empty = tmp_path / "empty-cache"
+    empty.mkdir()
+    env = {"FA_BROKER_RESTART_VERSION": "", "FA_BROKER_RESTART_CACHE": str(empty)}
     res = broker.run(extra_env=env)
     assert res.returncode == 1, res.stdout + res.stderr
     assert broker.kickstarts() == [] and broker.calls() == []
@@ -481,7 +483,8 @@ def test_the_installed_version_is_the_newest_cache_dir_by_version_order(broker, 
         d = cache / "haiggoh" / "free-agents" / v
         d.mkdir(parents=True)
         (d / "VERSION").write_text(v + "\n")
-    env = {"FA_BROKER_RESTART_VERSION": "", "CLAUDE_PLUGIN_ROOT": str(cache), "FA_TEST_NEW_VERSION": "0.105.10",
+    env = {"FA_BROKER_RESTART_VERSION": "", "FA_BROKER_RESTART_CACHE": str(cache / "haiggoh" / "free-agents"),
+           "FA_TEST_NEW_VERSION": "0.105.10",
            "PATH": str(broker.fake_bin) + ":/usr/bin:/bin"}
     res = broker.run("--if-stale", extra_env=env)
     assert res.returncode == 0, res.stdout + res.stderr
@@ -494,3 +497,25 @@ def test_dry_run_on_a_busy_broker_prints_the_plan_without_waiting(broker):
     res = broker.run("--dry-run")
     assert res.returncode == 0 and "would wait" in res.stdout, res.stdout + res.stderr
     assert time.time() - started < 5 and broker.calls() == []
+
+
+
+# --- live dogfood 2026-12-29: spawned from a hook, CLAUDE_PLUGIN_ROOT is the PLUGIN dir, not the cache root -----
+
+def test_a_hook_spawn_resolves_the_real_cache_whatever_claude_plugin_root_says(broker):
+    # exactly the hook's environment: CLAUDE_PLUGIN_ROOT = <cache>/haiggoh/free-agents/<version> (the 0.105.44
+    # script appended haiggoh/free-agents to it, found nothing and refused); the versions live under $HOME
+    plugins = broker.home / ".claude" / "plugins" / "cache" / "haiggoh" / "free-agents"
+    for v in ("0.105.9", "0.105.10"):
+        (plugins / v).mkdir(parents=True)
+        (plugins / v / "VERSION").write_text(v + "\n")
+    env = {"FA_BROKER_RESTART_VERSION": "", "CLAUDE_PLUGIN_ROOT": str(plugins / "0.105.10"), "FA_TEST_NEW_VERSION": "0.105.10"}
+    res = broker.run("--if-stale", extra_env=env)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert len(broker.kickstarts()) == 1 and broker.version() == "0.105.10"
+
+
+def test_an_invalid_cache_override_aborts_naming_it(broker, tmp_path):
+    res = broker.run(extra_env={"FA_BROKER_RESTART_VERSION": "", "FA_BROKER_RESTART_CACHE": str(tmp_path / "no-such-dir")})
+    assert res.returncode == 2 and "FA_BROKER_RESTART_CACHE" in res.stderr, res.stderr
+    assert broker.calls() == []

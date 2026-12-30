@@ -2,6 +2,175 @@
 
 ## [Unreleased]
 
+## [0.105.52] — 2026-12-29 — gate health: every module-wide load_sensitive mark split onto evidenced tests
+
+### Changed
+
+- **Per-test `load_sensitive` marks repo-wide (no more module-wide `pytestmark`):** a module-level
+  mark silently deselects every test in the file — including future ones — from the ship gate
+  (`-m 'not load_sensitive'`; the rtc-test-gate-deselects-all bug, hit three times on 2026-12-22
+  alone). All remaining module-wide marks are split onto the evidenced tests/classes (wall-clock
+  races, real-process spawn/PTY drivers keep the mark with a dated why-comment; logic tests run IN
+  the gate). A new guard test (`tests/test_no_module_wide_load_sensitive.py`, with a built-in
+  negative control so a vacuous pass is impossible) fails the gate on any future module-wide mark.
+- `tests/test_session_identity_scrub.py` and `tests/test_conftest_env_scrub.py`: the module-wide
+  marks dropped here expose `test_a_headless_child_keeps_the_identity` (already root-cause-fixed
+  by the port bind-probe; verified passing under `-m 'not load_sensitive'`) and the inner-probe
+  scrub test to the gate; only the evidenced flaky tests keep their per-test marks.
+- Vendored `lib/watch/watch-until` re-taken from run-to-completion main (byte-identical to the rtc
+  live checkout; an older re-vendor on this branch differed from rtc and would have failed the
+  door-kit gate).
+
+## [0.105.51] — 2026-12-29 — The CUDA engine build survives WSL2's Windows PATH and installs ninja itself
+
+### Fixed — the CUDA engine build no longer crashes on WSL2 when ninja is missing
+
+On WSL2 the Windows PATH is appended to Linux's, so a `ninja` that is not a runnable Linux program
+can turn up there. The build's prerequisite check then crashed with `PermissionError` and a
+traceback. A tool that cannot run now counts as missing. ninja itself is installed for the user
+when missing (`uv tool install ninja` into `~/.local/bin`, no `sudo`), so only g++, pkg-config and
+the two system libraries still need `apt`, and the message says exactly which.
+
+## [0.105.50] — 2026-12-29 — The paid Sonnet anchor ships; the tournament's paid lane runs a model
+
+### Added — the paid Sonnet anchor for the tournament (instrument v1)
+
+`tournament/anchors/1.json` records Sonnet 5.5's scores on both trials, 2 tries each, through the
+broker. Reports now show every model as a ratio of Sonnet's score instead of raw numbers only.
+Sonnet scored perfectly on all 4 runs (hidden tests 6/6 and 8/8, 14 of 14 planted bugs caught), for
+about $3.15 in total. Both trials are therefore at their ceiling; a harder trial is planned.
+
+### Fixed — the tournament's paid lane never ran a model
+
+- `claude -p` exited at once: `--mcp-config` takes several values and swallowed the repository
+  path after it. The task brief was never passed either. The brief now goes on stdin.
+- The run kept nothing of what `claude` printed. Each run now saves `result.json` and `stderr.txt`,
+  and the model used is read from the result.
+- `fa-tournament report` looked for anchors only under the results folder, so an anchor shipped
+  with the plugin was never found. A local anchor still wins; the shipped one is now the fallback.
+
+## [0.105.49] — 2026-12-29 — No double drive after a late continue or a second budget wall
+
+### Fixed — two more ways a key-switched session could end up with two drivers
+
+After a budget wall was healed by a key switch, the watchdog could still start a takeover on top of a
+session that had just woken up:
+
+- **A continue message that landed late.** If the message reached the session after the confirm
+  window, the attempt counted as missed and the watchdog measured its window from the wall, so it
+  could fire at once. It now measures from the last delivery attempt.
+- **A second wall.** The watchdog for one wall looked for a reply after the latest wall instead of
+  its own. A session that recovered from the first wall and then hit a second one looked
+  unanswered, and the first watchdog started a takeover while the second wall's continue was on
+  its way. Each watchdog now judges its own wall.
+
+## [0.105.48] — 2026-12-29 — Four review fixes: finite broker timeouts, one reload per failed load, true cache times, one pytest probe
+
+### Fixed — a broker timeout of "inf" or "nan" is refused instead of hanging
+
+`FA_BROKER_UPSTREAM_TIMEOUT_S` and `FA_BROKER_LITELLM_TIMEOUT_S` accepted any value Python's `float()`
+reads, including `inf` and `nan`. `inf` meant a request could wait forever, the hang these limits
+exist to prevent, and `nan` failed later as a socket error. Both are now refused at start with a
+message naming the variable, like any other invalid value.
+
+### Fixed — one failed local model load no longer repeats once per waiting request
+
+When the broker loaded a local model and the load failed, every request that had been waiting
+for it ran the same failing load again, one after another. With several requests queued, that
+meant several slow failures in a row. The requests that waited now get the first failure's error
+straight away. A request that arrives later still gets a fresh attempt.
+
+### Fixed — the Antigravity quota cache lasts as long as it should
+
+The cached Antigravity quota check was timestamped before the check ran, and before waiting for
+another process holding the cache, so each entry could expire up to about 20 seconds early. It is
+now timestamped when the check answers.
+
+### Fixed — the tournament grader checks for pytest once, not once per task
+
+Before grading each code task, the tournament grader ran `pytest --version` to find a working
+pytest. That check can take up to a minute when a broken pytest is first on the PATH. It now runs
+once per PATH and Python interpreter, and the answer is reused for every task.
+
+## [0.105.47] — 2026-12-29 — free-agents model tournament battery
+
+### Added — fa-tournament, the free-agents model tournament battery
+
+The tournament battery turns model runs into graded, tamper-checked evidence. Two trials ship
+with it — the hardened invoicer and the new qc-bookings QC trial, whose planted test suite is
+green on buggy code while two real bugs ship behind seven unlabeled test defects. Around them:
+a clean-room grader that diffs base..final and catches harness tampering, a differential oracle
+with the strict-battery checks ported, a claim audit that flags false "all tests pass"
+completions, a mutation-kill scorer over 14 hidden mutants, a calibration self-proof whose
+detectors each provably fail when disabled, a runner for remote/local/paid lanes, and an
+anchor-relative report. Trials live under `tournament/trials/`, the CLI is `bin/fa-tournament`
+(list/run/grade/calibrate/report), and results go to the state dir — never the repo. Grading
+imports no network modules and runs zero model traffic. Smoke receipt: GLM 5.3 Flash on
+qc-bookings killed 13-14/14 mutants with 0 false alarms across three tries, and the axis
+discriminates — kimi/qwen4/step-5 cluster near the floor with tests-shrunk flags, glm53 and
+nemotron near the ceiling.
+
+### Fixed — completed runs are immutable; the report reads the real grade shape
+
+Re-running a lane/trial no longer wipes the previous run's graded tree: the first re-run
+implementation deleted `run_dir/repo` before copying, which destroyed a graded model tree and
+produced the M3 "grades don't reproduce" mystery — artifact destruction, not grader
+nondeterminism. The report also reads the real grade shape now: its qc_kill column printed the
+model's hidden-test pass rate and its correctness column printed the model's own visible pass
+rate; correctness is the hidden ratio and qc_kill is mutants killed/total. Runs whose spawn was
+refused before any model work (rc not in 0/124) are excluded from rows so template numbers can
+never be attributed to a lane.
+
+## [0.105.46] — 2026-12-29 — One-line installer works on Linux and WSL2; broker hotswap avoids the session band
+
+### Fixed — the one-line installer works on Linux and WSL2
+
+A dogfood run on WSL2 Ubuntu (no Homebrew, no pipx, no python3-venv) failed in five places and then
+printed `Done`. The installer now:
+
+- installs the essentials without asking, since free-agents cannot run without them: Claude Code, and
+  the runtime (bash 4+, Python 3.10-3.14, the session-picker venv, LiteLLM) through `bin/fa-runtime.sh`,
+  the find-or-install chain `csl` already uses. That chain tries Homebrew when present, otherwise pipx
+  or the user-level `uv` binary, and never sudo. The macOS-only `brew install pipx` hint is gone.
+- builds the picker venv with `uv` when Python has no `ensurepip` (Ubuntu ships that separately), and
+  fetches a Linux micromamba, not a macOS one, when it has to provide bash.
+- installs LiteLLM through `uv tool` on a pinned Python 3.12, so a newer distro Python (3.15) can never
+  become its interpreter.
+- adds `~/.local/bin` to `~/.bashrc` / `~/.zshrc` once, so `csl` is found in new terminals.
+- reads `bin/la-hw-detect.sh` (OS, distro, GPU) to decide what to offer. It no longer offers a Rapid-MLX
+  install on a Linux box without CUDA, and `install-backend.sh` no longer warns about Homebrew on Linux.
+- asks only about the heavy optional parts: local inference and model downloads. Saying yes to local
+  inference is the go-ahead for its engine build.
+- walks the three recommended accounts in order, NVIDIA, then Antigravity, then Google Gemini, in one
+  pass (`setup-api-keys.py --recommended`). It no longer shows the full provider menu again after each one.
+- ends `INCOMPLETE` with every failed step and its exact re-run command, and exits 1 instead of `Done`.
+
+Also fixed on the way:
+- `manage-backend.py install` with no version and no terminal (as under `curl … | bash`) installs the
+  latest stable release, the documented default. It used to stop with "interactive selection needs a TTY".
+- the Antigravity sign-in runs only an executable `agy`. A non-executable one on WSL's Windows PATH
+  failed with "Permission denied". When agy is missing, the wizard prints a hint for your platform.
+- "Open page" in the key wizard and in csl uses `wslview` or `explorer.exe` on WSL, `xdg-open` on
+  Linux and `open` on macOS, and prints the URL when none works. It used to call `gio`, which failed
+  with "Operation not supported".
+
+### Fixed — a broker-loaded local model never lands on a live session's port
+
+When the broker loads a local model itself, it now refuses a port in 8000–8010, where live local sessions
+are served, as well as the proxy ports 4141–4190. Before, it checked only the proxy ports, so a model
+reported on a session's port would have been sent broker traffic. Both ways the broker reaches a local model
+now use the same check.
+
+## [0.105.45] — 2026-12-29 — The broker's automatic restart finds the installed version
+
+### Fixed — the broker's automatic restart now finds the installed version
+
+The 0.105.44 session hook started `bin/fa-broker-restart.sh` to move an older running broker onto the new
+version, but the script looked for the installed plugin under `$CLAUDE_PLUGIN_ROOT`. When a hook starts it,
+Claude Code sets that variable to the plugin's own folder rather than the plugin cache, so the script found no
+installed version and refused to restart (safely: nothing was cut). It now always reads the plugin cache under
+your home folder; `FA_BROKER_RESTART_CACHE` overrides it for tests, and a set but missing folder aborts.
+
 ## [0.105.44] — 2026-12-28 — The broker sets itself up on install and update; Desktop's models follow the gateway and the ladder
 
 ### Added — the broker sets itself up on install and update

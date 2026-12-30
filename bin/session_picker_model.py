@@ -1084,11 +1084,23 @@ def provider_deletable_files(slug: str) -> list:
 
 
 def open_url(url: str) -> None:
-    """Open url in the browser without blocking. LA_URL_OPENER overrides the macOS `open`
-    command (tests point it at a recorder so no real browser window appears)."""
+    """Open url in the browser without blocking. LA_URL_OPENER overrides the platform opener
+    (tests point it at a recorder so no real browser window appears); the platform choice
+    (macOS open, WSL wslview/explorer.exe, Linux xdg-open) is setup-api-keys.url_opener."""
     import os
-    opener = os.environ.get("LA_URL_OPENER") or "open"
-    subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    opener = _KEY_MODULE.url_opener() if _KEY_MODULE is not None else None
+    if opener is None:
+        override = os.environ.get("LA_URL_OPENER")
+        if override:
+            opener = [override]
+        elif sys.platform == "darwin":
+            opener = ["open"]
+        else:
+            return   # Linux /usr/bin/open is openvt, not a browser opener
+    try:
+        subprocess.Popen(opener + [url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass   # no opener on this host; the URL is shown beside the row
 
 
 def effort_choices(lane: str) -> tuple:

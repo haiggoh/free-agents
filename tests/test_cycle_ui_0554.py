@@ -23,7 +23,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from picker_harness import PilotCase  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 
 def _action_option(h, key):
@@ -55,6 +54,8 @@ class CycleGlyphs(PilotCase):
             await h.expand_settings()
         return s
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_slim_glyphs_flank_a_centered_value(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -76,6 +77,8 @@ class CycleGlyphs(PilotCase):
                 assert_glyphs_for(self, _action_option(h, key)[1], action_by_key(h.app, key))
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_toggle_cells_sized_to_their_own_values_not_the_global_max(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -94,6 +97,8 @@ class CycleGlyphs(PilotCase):
                 self.assertTrue("●" in tail or "○" in tail, f"knob glyph missing: {text!r}")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_value_column_fixed_within_row_while_cycling(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -120,6 +125,8 @@ class CycleGlyphs(PilotCase):
 
 
 class HoverBehaviour(PilotCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_row_hover_reaches_actions_rows_again(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -141,6 +148,8 @@ class HoverBehaviour(PilotCase):
                           "the native soft-blue hover rule must cover the actions rows too")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_glyph_hover_on_emoji_rows_uses_display_columns(self):
         # The Watcher row's 👀 emoji is ONE character but TWO columns: glyph columns must be
         # measured with display widths (rich cell_len), not character indexes.
@@ -169,6 +178,8 @@ class HoverBehaviour(PilotCase):
 
 
 class CopyToast(PilotCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_toast_is_one_line_and_clear_of_the_bottom(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -202,6 +213,8 @@ class BackendUpgradeToggles(PilotCase):
         os.environ["LA_BACKEND_UPGRADES_STATE"] = str(self.bu_state)
         self.addCleanup(os.environ.pop, "LA_BACKEND_UPGRADES_STATE", None)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_toggles_render_sized_and_persist(self):
         async def s(app, pilot, h):
             await h.press("v")

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import termios
 import warnings
-import webbrowser
+import shutil
 from dataclasses import dataclass
 
 
@@ -51,7 +51,7 @@ PROVIDERS = (
              "Sign in, choose Create API key, and select a project with free-tier access.",
              ("gemini",), "session available"),
     Provider("agy", "Antigravity (Google sign-in)", "https://antigravity.google/product/antigravity-cli",
-             "Install with: brew install --cask antigravity-cli. Then choose Sign in: agy opens your "
+             "Choose Sign in: agy opens your "
              "browser for your Google account. A new account may first need verifying in the browser. "
              "This is separate from the Gemini API key above and has its own weekly quota.",
              (), "dispatch only; its own weekly quota", auth="login", login_cmd=("agy", "login")),
@@ -114,6 +114,47 @@ PROVIDERS = (
              "payment method (pay-as-you-go), then Create API key; keys start with LLM_.",
              ("meta",), "dispatch only; pay-as-you-go, billed per token", paid=True),
 )
+
+
+# The accounts every new user is pointed at first, in this order (user, 2026-12-29); the rest
+# are optional and stay reachable later through `csl setup-remote`.
+RECOMMENDED = ("nvidia", "agy", "gemini")
+
+
+def recommended_providers():
+    by_slug = {p.slug: p for p in PROVIDERS}
+    return [by_slug[s] for s in RECOMMENDED]
+
+
+def _is_wsl():
+    if os.environ.get("WSL_DISTRO_NAME"):
+        return True
+    try:
+        return "microsoft" in Path("/proc/version").read_text(encoding="utf-8").lower()
+    except OSError:
+        return False
+
+
+def url_opener():
+    """The argv prefix that opens a URL in the user's browser, or None (print the URL instead).
+    LA_URL_OPENER wins. WSL has no Linux desktop, so it hands the URL to Windows (wslview, else
+    explorer.exe) — xdg-open/gio there fail with "Operation not supported"."""
+    if os.environ.get("LA_URL_OPENER"):
+        return [os.environ["LA_URL_OPENER"]]
+    if sys.platform == "darwin":
+        return ["open"]
+    names = ("wslview", "explorer.exe") if _is_wsl() else ("xdg-open",)
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return [found]
+    return None
+
+
+def _agy_install_hint(url):
+    if sys.platform == "darwin":
+        return "agy is not installed. Install with: brew install --cask antigravity-cli, then: csl setup-remote"
+    return f"agy is not installed. Install the Antigravity CLI from {url}, then: csl setup-remote"
 
 
 class StoreError(Exception):
@@ -511,6 +552,14 @@ def wizard(store, providers, terminal=None):
                         print(f"Not signing in: AGY_BIN={override!r} is not a file.")
                         continue
                     argv[0] = os.path.expanduser(override)
+                else:
+                    # which() returns executables only: WSL appends Windows PATH entries, and a
+                    # non-executable `agy` there failed with "[Errno 13] Permission denied".
+                    found = shutil.which(argv[0])
+                    if not found:
+                        print(_agy_install_hint(provider.url))
+                        continue
+                    argv[0] = found
                 try:
                     subprocess.run(argv, check=False)
                 except OSError as exc:
@@ -530,10 +579,13 @@ def wizard(store, providers, terminal=None):
             if action == "s":
                 continue
             if action == "o":
+                opener = url_opener()
                 try:
-                    if not webbrowser.open(provider.url):
-                        print("Open the URL above in your browser.")
-                except webbrowser.Error:
+                    if opener is None:
+                        raise OSError
+                    subprocess.Popen(opener + [provider.url], stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+                except OSError:
                     print("Open the URL above in your browser.")
             # Gather this provider's missing fields before creating any files.
             pending = {}
@@ -576,15 +628,25 @@ def wizard(store, providers, terminal=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "Environment: LA_API_KEYS_DIR overrides ~/.api_keys; HOME supplies the default. "
-        "BROWSER controls the optional browser opener. Keys are accepted only in hidden terminal prompts. "
+        "LA_URL_OPENER overrides the browser opener (WSL: wslview, else explorer.exe). Keys are accepted only in hidden terminal prompts. "
         "Existing files are never overwritten. No validation or inference requests are made."))
     parser.add_argument("providers", nargs="*", help="optional provider names or numbers; otherwise show picker")
     parser.add_argument("--list", action="store_true", help="show providers and file status without changing anything")
+    parser.add_argument("--recommended", action="store_true",
+                        help="one pass over the recommended accounts (NVIDIA, Antigravity, Google Gemini), then exit")
     parser.add_argument("--keys-dir", type=Path, default=Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")),
                         help="credential directory (default: LA_API_KEYS_DIR or ~/.api_keys)")
     args = parser.parse_args(argv)
     try:
         with Store(args.keys_dir) as store:
+            if args.recommended:
+                if not sys.stdin.isatty() or not sys.stderr.isatty():
+                    raise StoreError("Setup needs a terminal. Use --list for a read-only inventory.")
+                print(f"\nRecommended free accounts: NVIDIA, Antigravity, Google Gemini\nSave to: {store.path}")
+                print("Each can be skipped. Every other provider: csl setup-remote, any time later.")
+                with TerminalInput() as terminal:
+                    wizard(store, recommended_providers(), terminal)
+                return 0
             show(store)
             if args.list:
                 return 0

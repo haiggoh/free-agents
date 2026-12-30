@@ -21,6 +21,8 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
 import fa_broker_front as fbf  # noqa: E402
@@ -550,3 +552,14 @@ def test_paid_upstream_is_closed_even_when_the_ledger_write_fails(tmp_path, monk
         assert closed.wait(5), "upstream response was never closed"
     finally:
         srv.shutdown()
+
+
+@pytest.mark.parametrize("var,fn", [("FA_BROKER_UPSTREAM_TIMEOUT_S", "_upstream_timeout"),
+                                    ("FA_BROKER_LITELLM_TIMEOUT_S", "_litellm_timeout")])
+@pytest.mark.parametrize("raw", ["nan", "NaN", "inf", "-inf", "Infinity"])
+def test_a_non_finite_timeout_override_is_refused(monkeypatch, var, fn, raw):
+    """Review 2026-12-28 #6b: float() accepts nan/inf. nan slipped past `<= 0` and broke the socket
+    timeout later; inf meant "wait forever", the very hang these bounds exist to prevent."""
+    monkeypatch.setenv(var, raw)
+    with pytest.raises(fbf.ConfigError, match=var):
+        getattr(fbf, fn)()

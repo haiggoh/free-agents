@@ -20,7 +20,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "install"))
 from managers._common import VenvHealth, venv_health  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive  # builds REAL venvs in temp dirs (slow under load)
 
 
 
@@ -57,21 +56,29 @@ class VenvHealthTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_healthy_venv_is_complete(self):
         target = make_venv(self.root)
         self.assertEqual(venv_health(target, "rapid-mlx"), VenvHealth("complete", ""))
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_missing_binary_is_incomplete(self):
         target = make_venv(self.root)
         (target / "bin" / "rapid-mlx").unlink()
         self.assertEqual(venv_health(target, "rapid-mlx").state, "incomplete")
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_dead_bin_python_symlink_is_broken_not_incomplete(self):
         # the venv exists but its bin/python names a deleted keg — "broken", never "incomplete"
         target = make_venv(self.root)
         repoint_python(target, self.root / "Cellar" / "gone" / "python3.14")
         self.assertEqual(venv_health(target, "python").state, "broken")
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_deleted_base_interpreter_is_broken_and_names_the_path(self):
         target = make_venv(self.root)
         dead = self.root / "Cellar" / "python@3.14" / "3.14.8_2" / "bin" / "python3.14"
@@ -80,6 +87,8 @@ class VenvHealthTest(unittest.TestCase):
         self.assertEqual(health.state, "broken")
         self.assertIn(str(target / "bin" / "python"), health.reason)
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_binary_shebang_naming_a_deleted_interpreter_is_broken(self):
         target = make_venv(self.root)
         gone = self.root / "gone" / "python3.14"
@@ -88,6 +97,8 @@ class VenvHealthTest(unittest.TestCase):
         self.assertEqual(health.state, "broken")
         self.assertIn(str(gone), health.reason)
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_interpreter_that_cannot_import_its_stdlib_is_broken(self):
         # Half-dead: bin/python resolves, but running it fails (stdlib/prefix gone).
         target = make_venv(self.root)
@@ -99,6 +110,8 @@ class VenvHealthTest(unittest.TestCase):
         self.assertEqual(health.state, "broken")
         self.assertIn("encodings", health.reason)
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_binary_without_a_venv_interpreter_is_judged_on_the_binary_alone(self):
         # Binary-install backends (llama.cpp) have no bin/python: present + executable = complete.
         target = self.root / "llama-cpp-b1"
@@ -127,10 +140,14 @@ class InstalledVersionsReportBrokenTest(unittest.TestCase):
     """The choke point: installed_versions() feeds the picker, remove's "another complete version
     remains" guard and discovery. A dead venv must come back "broken" from EVERY manager."""
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_registry_is_not_empty(self):
         # An empty registry would make the loop below pass over nothing.
         self.assertGreaterEqual(len(all_managers()), 6)
 
+    # load_sensitive: builds REAL venvs in temp dirs (slow under load)
+    @pytest.mark.load_sensitive
     def test_every_manager_reports_a_dead_venv_as_broken(self):
         saved = os.environ.pop("LA_USER_STATE_DIR", None)  # CUDA managers root elsewhere by design
         self.addCleanup(lambda: saved is not None and os.environ.__setitem__("LA_USER_STATE_DIR", saved))

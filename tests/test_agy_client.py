@@ -121,5 +121,20 @@ class SuccessRedaction(unittest.TestCase):
         self.assertNotIn("SECRET9", out)
         self.assertIn("ok", out)
 
+def test_the_cache_is_stamped_when_the_probe_answers_not_before_it(tmp_path, monkeypatch):
+    """Review 2026-12-28 P3-12: `now` was read before the lock wait and the (up to 20 s) probe, so the
+    entry was stamped that much early and expired early -- a sixth of the 120 s not-ready TTL."""
+    clock = [1000.0]
+    monkeypatch.setattr(ac.time, "time", lambda: clock[0])
+
+    def slow_probe(env):
+        clock[0] += 20.0  # the probe takes 20 s
+        return ac.UsageStatus("not_ready", None, None, "probe")
+    monkeypatch.setattr(ac, "usage", slow_probe)
+    ac.usage_cached({"FA_STATE_DIR": str(tmp_path)})
+    stamped = json.loads((tmp_path / "agy-usage.json").read_text())["cached_at"]
+    assert stamped == 1020.0, f"cache stamped at {stamped}, before the probe answered"
+
+
 if __name__ == "__main__":
     unittest.main()

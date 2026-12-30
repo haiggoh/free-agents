@@ -33,6 +33,11 @@ from fa_broker_routes import Route, route_name  # noqa: E402
 META_DIR = Path.home() / ".claude" / "logs" / "local-agents-configs"  # where hotswap writes server_<port>.meta
 PROXY_BAND = (4141, 4190)
 SESSION_BAND = (8000, 8010)  # live local sessions are served here too: never a target for broker traffic
+
+
+def _reserved(port) -> bool:
+    """True for a port no broker traffic may go to: not an int, or inside a live band (proxies or local sessions)."""
+    return not isinstance(port, int) or any(lo <= port <= hi for lo, hi in (PROXY_BAND, SESSION_BAND))
 _LOAD_DEFAULT_S = 900.0
 
 
@@ -233,6 +238,7 @@ class LocalPool:
         self.meta_dir = Path(meta_dir)
         self._cond = threading.Condition()
         self._loading: Optional[str] = None
+        self._failed: dict = {}  # alias -> the error its last load raised, for the requests that waited on it
         self._cache: dict[str, tuple[int, str]] = {}
 
     def _still_serves(self, alias: str, port: int) -> bool:
@@ -243,7 +249,7 @@ class LocalPool:
         shared = _shared_server(alias)  # the user's own server already serves it: send there, load nothing
         if shared is not None:
             port = shared[0]
-            if not isinstance(port, int) or any(lo <= port <= hi for lo, hi in (PROXY_BAND, SESSION_BAND)):
+            if _reserved(port):
                 raise LocalLoadError(f"{alias}: the shared server's port {port!r} is not usable (live session bands); refused")
             return shared
         hit = self._cache.get(alias)
@@ -256,6 +262,8 @@ class LocalPool:
                 waited = True
             if waited and alias in self._cache:  # the load we waited for just finished
                 return self._cache[alias]
+            if waited and alias in self._failed:  # it failed: share its error, never re-run it per waiter (P1-8)
+                raise self._failed[alias]
             if self._loading is not None:
                 raise LocalLoadError(f"another local model ({self._loading}) is loading; retry {alias} once it is up")
             self._cache.pop(alias, None)
@@ -265,6 +273,10 @@ class LocalPool:
             with self._cond:
                 self._cache[alias] = result
             return result
+        except BaseException as exc:  # every failed load overwrites it, so a waiter never sees a stale one
+            with self._cond:
+                self._failed[alias] = exc
+            raise
         finally:
             with self._cond:
                 self._loading = None
@@ -281,8 +293,8 @@ class LocalPool:
         if not port_m:
             raise LocalLoadError(f"{alias}: hotswap gave no port (exit {proc.returncode}: {_why(proc)})")
         port = int(port_m.group(1))
-        if PROXY_BAND[0] <= port <= PROXY_BAND[1]:
-            raise LocalLoadError(f"{alias}: hotswap returned port {port}, inside the live proxy band; refused")
+        if _reserved(port):
+            raise LocalLoadError(f"{alias}: hotswap returned port {port}, inside a live session band; refused")
         model_m = re.search(r"^DISPATCH_MODEL=(\S+)$", proc.stdout, re.M)
         return (port, model_m.group(1) if model_m else alias)
 

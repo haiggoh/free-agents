@@ -25,13 +25,14 @@ import managers.vllm_mlx  # noqa: F401,E402
 from managers import list_managers  # noqa: E402
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive  # spawns real backend/python subprocesses
 
 
 def _brew(argv, stdout="", rc=0):
     return subprocess.CompletedProcess([], rc, stdout=stdout, stderr="")
 
 
+# load_sensitive: spawns real backend/python subprocesses
+@pytest.mark.load_sensitive
 def test_every_bottle_backend_refuses_to_claim_a_venv():
     """The bug, stated once: no bottle backend's target may live under .venvs/."""
     # llama.cpp is deliberately NOT here: the manager DETECTS a Homebrew install (it is in
@@ -60,6 +61,8 @@ def test_every_bottle_backend_refuses_to_claim_a_venv():
             f"{name} installs a Homebrew bottle, but its dry run claims {target}")
 
 
+# load_sensitive: spawns real backend/python subprocesses
+@pytest.mark.load_sensitive
 def test_moespresso_names_the_real_bottle_path():
     """The one backend we can name concretely, pinned so the shape is visible."""
     from managers.moespresso import MoespressoManager
@@ -72,6 +75,8 @@ def test_moespresso_names_the_real_bottle_path():
     assert "moespresso" in target and "/.venvs/" not in target, target
 
 
+# load_sensitive: spawns real backend/python subprocesses
+@pytest.mark.load_sensitive
 def test_venv_backends_keep_their_venv_targets():
     """The complement: rapid-mlx and vllm-mlx really do install venvs. 0.50.0: the target
     root moved to the free-agents XDG dir (discovery still reads the legacy ~/.venvs)."""

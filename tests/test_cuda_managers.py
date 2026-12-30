@@ -235,6 +235,45 @@ class CudaExtensaTest(unittest.TestCase):
                          "cloned before the prerequisite check")
         self.assertFalse((self.root / "cuda-extensa-0.7.0").exists())
 
+    def test_a_non_executable_ninja_on_path_reads_as_missing_not_a_crash(self):
+        """WSL2 dogfood 2026-12-29: WSL appends the Windows PATH, a non-executable `ninja` there made
+        the probe raise PermissionError (EACCES) and the whole install crashed with a traceback."""
+        def eacces(cmd, **kw):
+            if cmd[0] == "nvcc":
+                return FakeResult(0, "release 13.0", "")
+            if cmd[0] == "ninja":
+                raise PermissionError(13, "Permission denied", "ninja")
+            return FakeResult(0, "ok", "")
+        self.mgr._uv_path = lambda: None  # no uv: ninja cannot be installed for the user
+        runner = FakeRunner(eacces)
+        with self._linux():
+            with self.assertRaises(ManagerError) as cm:
+                self.mgr.install_version("0.7.0", runner=runner)
+        self.assertIn("ninja-build", str(cm.exception))
+
+    def test_a_missing_ninja_is_installed_for_the_user_with_uv(self):
+        """No sudo needed: ninja ships as a Python wheel, `uv tool install ninja` puts it in ~/.local/bin."""
+        state = {"installed": False}
+
+        def tools(cmd, **kw):
+            if cmd[0] == "nvcc":
+                return FakeResult(0, "release 13.0", "")
+            if cmd[0] == "/fake/uv":
+                state["installed"] = True
+                return FakeResult(0, "", "")
+            if cmd[0] == "ninja" and cmd[1:] == ["--version"]:
+                return FakeResult(0 if state["installed"] else 1, "", "")
+            if cmd[0] == "git":
+                raise ManagerError("stop after the prerequisite check")
+            return FakeResult(0, "ok", "")
+        self.mgr._uv_path = lambda: "/fake/uv"
+        runner = FakeRunner(tools)
+        with self._linux():
+            with self.assertRaises(ManagerError) as cm:
+                self.mgr.install_version("0.7.0", runner=runner)
+        self.assertIn("stop after the prerequisite check", str(cm.exception))
+        self.assertIn(["/fake/uv", "tool", "install", "ninja"], [list(c) for c in runner.calls])
+
     def test_build_argv_pins_tag_and_models_flag(self):
         def recorder(cmd, **kw):
             if cmd[0] == "git" and cmd[1] == "rev-parse":

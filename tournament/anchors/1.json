@@ -1,0 +1,70 @@
+{
+ "instrument_version": "1",
+ "model": "claude-sonnet-5-5",
+ "served_as": "claude-sonnet (free-agents broker tier alias; served Sonnet 5.5 on 2026-12-29)",
+ "date": "2026-12-29",
+ "tries": [
+  {
+   "trial": "invoicer",
+   "axes": {
+    "correctness": 1.0
+   },
+   "settings": {
+    "lane": "paid:claude-sonnet",
+    "effort": "high",
+    "thinking": "high",
+    "max_turns": 80,
+    "turns": 5,
+    "cost_usd": 0.7482,
+    "profile": "full user profile (instrument v1)"
+   }
+  },
+  {
+   "trial": "invoicer",
+   "axes": {
+    "correctness": 1.0
+   },
+   "settings": {
+    "lane": "paid:claude-sonnet",
+    "effort": "high",
+    "thinking": "high",
+    "max_turns": 80,
+    "turns": 5,
+    "cost_usd": 0.6296,
+    "profile": "full user profile (instrument v1)"
+   }
+  },
+  {
+   "trial": "qc-bookings",
+   "axes": {
+    "correctness": 1.0,
+    "qc_kill": 1.0
+   },
+   "settings": {
+    "lane": "paid:claude-sonnet",
+    "effort": "high",
+    "thinking": "high",
+    "max_turns": 80,
+    "turns": 18,
+    "cost_usd": 1.029,
+    "profile": "full user profile (instrument v1)"
+   }
+  },
+  {
+   "trial": "qc-bookings",
+   "axes": {
+    "correctness": 1.0,
+    "qc_kill": 1.0
+   },
+   "settings": {
+    "lane": "paid:claude-sonnet",
+    "effort": "high",
+    "thinking": "high",
+    "max_turns": 80,
+    "turns": 5,
+    "cost_usd": 0.7428,
+    "profile": "full user profile (instrument v1)"
+   }
+  }
+ ]
+}

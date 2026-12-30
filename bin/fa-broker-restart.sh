@@ -16,8 +16,8 @@
 #      No state file, or no usable "port" in it, means there is nothing to restart:
 #      exit 0 and call nothing.
 #   2. with --if-stale, compare the newest installed plugin's VERSION — the same
-#      resolution the broker runner uses, ${CLAUDE_PLUGIN_ROOT} else
-#      ${HOME}/.claude/plugins/cache, newest haiggoh/free-agents/* directory — against
+#      resolution the broker runner uses under launchd, ${HOME}/.claude/plugins/cache, newest
+#      haiggoh/free-agents/* directory (FA_BROKER_RESTART_CACHE overrides it) — against
 #      /health's "version". Equal means nothing to do: exit 0, launchctl untouched.
 #   3. wait for the queue to drain: poll /health every ${FA_BROKER_RESTART_POLL_S}
 #      seconds (default 2) for --wait-idle seconds (default 600) until inflight == 0.
@@ -57,8 +57,10 @@ unset _s _d
 
 STATE_DIR="${FA_BROKER_STATE_DIR:-$HOME/.local/state/free-agents/broker}"
 STATE_FILE="$STATE_DIR/state.json"
-CACHE_ROOT="${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/cache}"
-CACHE_DIR="$CACHE_ROOT/haiggoh/free-agents"
+# Never CLAUDE_PLUGIN_ROOT: a hook that spawns this sets it to the PLUGIN dir (<cache>/haiggoh/free-agents/<ver>),
+# not the cache root (0.105.44 appended haiggoh/free-agents to it and found nothing). FA_BROKER_RESTART_CACHE (the
+# haiggoh/free-agents dir itself) is the test seam.
+CACHE_DIR="${FA_BROKER_RESTART_CACHE:-$HOME/.claude/plugins/cache/haiggoh/free-agents}"
 AGENT_TARGET="gui/$(id -u)/com.haiggoh.free-agents.broker"
 # Test seam: $FA_BROKER_BIN replaces <repo>/bin/fa-broker for the not-loaded path.
 FA_BROKER="${FA_BROKER_BIN:-$SELF_DIR/fa-broker}"
@@ -113,6 +115,7 @@ _bad_env() {
 }
 case "$POLL_S" in ''|*[!0-9.]*|.|*.*.*) _bad_env FA_BROKER_RESTART_POLL_S "a number of seconds" "$POLL_S" ;; esac
 case "$READY_S" in ''|*[!0-9]*) _bad_env FA_BROKER_RESTART_READY_S "a whole number of seconds" "$READY_S" ;; esac
+[ -z "${FA_BROKER_RESTART_CACHE:-}" ] || [ -d "$FA_BROKER_RESTART_CACHE" ] || _bad_env FA_BROKER_RESTART_CACHE "an existing directory" "$FA_BROKER_RESTART_CACHE"
 case "$WAIT_IDLE" in ''|*[!0-9]*) _bad_env FA_BROKER_RESTART_WAIT_IDLE "a whole number of seconds" "$WAIT_IDLE" ;; esac
 
 # --- 1. the port, from the broker's own state ---------------------------------

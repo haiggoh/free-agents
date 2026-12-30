@@ -172,6 +172,17 @@ def test_a_port_in_the_proxy_band_is_refused(tmp_path):
         loc.LocalPool(str(hs), load_s=5, meta_dir=tmp_path).port_for("qwen-x")
 
 
+@pytest.mark.parametrize("port", [8000, 8005, 8010])
+def test_a_port_in_the_live_session_band_is_refused(tmp_path, port):
+    # waypoint fa-broker-hotswap-session-band: live local sessions are served on 8000-8010 too, so a hotswap that
+    # answers one of those ports must never get broker traffic (the shared-server path refuses it since 54c7e5ea)
+    hs = tmp_path / "hs.sh"
+    hs.write_text(f"#!/bin/sh\necho SUCCESS_PORT={port}\n")
+    hs.chmod(0o755)
+    with pytest.raises(loc.LocalLoadError, match=str(port)):
+        loc.LocalPool(str(hs), load_s=5, meta_dir=tmp_path).port_for("qwen-x")
+
+
 def test_forward_rewrites_model_and_never_sends_the_client_credential(env):
     tmp, meta, ports, add_fake = env
     fake = add_fake()
@@ -448,3 +459,63 @@ def test_a_failure_without_a_marked_reason_still_shows_its_last_line(tmp_path):
     hs.chmod(0o755)
     with pytest.raises(loc.LocalLoadError, match="out of memory"):
         loc.LocalPool(str(hs), load_s=5, meta_dir=tmp_path).port_for("qwen-x")
+
+
+def test_a_failed_load_fails_its_waiters_once_and_a_later_request_retries(tmp_path):
+    """Review 2026-12-28 P1-8: after a failed load every waiter re-ran the same failing hotswap, one after
+    another (N queued requests = N slow failures). Waiters of that load now share its error; a request
+    that arrives after the failure still gets a fresh attempt."""
+    calls = tmp_path / "calls.log"
+    hs = tmp_path / "hs.sh"
+    hs.write_text(f"#!/bin/sh\necho x >> '{calls}'\nsleep 1\necho 'no model' >&2\nexit 3\n")
+    hs.chmod(0o755)
+    pool = loc.LocalPool(str(hs), load_s=10, meta_dir=tmp_path)
+    errors: list = []
+
+    def call():
+        try:
+            pool.port_for("qwen-x")
+        except loc.LocalLoadError as exc:
+            errors.append(exc)
+    ts = [threading.Thread(target=call) for _ in range(3)]
+    [t.start() for t in ts]
+    [t.join(timeout=20) for t in ts]
+    assert len(errors) == 3, errors
+    assert calls.read_text().count("x") == 1, "every waiter re-ran the failing hotswap"
+    with pytest.raises(loc.LocalLoadError):
+        pool.port_for("qwen-x")  # arrives after the failure: a fresh attempt
+    assert calls.read_text().count("x") == 2
+
+
+def test_a_waiter_never_gets_a_stale_error_from_an_earlier_failed_load(tmp_path):
+    """QC 2026-12-29 on P1-8: with `except Exception`, a later load ending in a BaseException left the
+    earlier load's error in place, and that load's waiters raised the stale error."""
+    import time as _t
+    pool = loc.LocalPool(str(tmp_path / "unused"), load_s=5, meta_dir=tmp_path)
+
+    class Halt(BaseException):
+        pass
+    loads = iter([loc.LocalLoadError("FIRST load failed"), Halt("second load halted")])
+
+    def fake_load(alias):
+        exc = next(loads)
+        if isinstance(exc, Halt):
+            _t.sleep(0.5)  # the waiter queues up behind this load
+        raise exc
+    pool._load = fake_load
+    with pytest.raises(loc.LocalLoadError, match="FIRST"):
+        pool.port_for("qwen-x")
+    got: list = []
+
+    def waiter():
+        _t.sleep(0.1)
+        try:
+            pool.port_for("qwen-x")
+        except BaseException as exc:  # noqa: BLE001 — the test inspects what the waiter saw
+            got.append(exc)
+    w = threading.Thread(target=waiter)
+    w.start()
+    with pytest.raises(Halt):
+        pool.port_for("qwen-x")
+    w.join(timeout=10)
+    assert got and "FIRST" not in str(got[0]), got

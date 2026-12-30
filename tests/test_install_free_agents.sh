@@ -46,7 +46,8 @@ case "$*" in
     printf '%s\n' '#!/usr/bin/env bash' 'echo "DOWNLOAD $*" >> "${BACKEND_LOG:?}"' 'exit 0' > "$d/install/download-models.sh"
     chmod +x "$d/install/"*.sh
     mkdir -p "$d/bin"
-    printf '%s\n' '#!/bin/bash' 'echo cuda' > "$d/bin/la-hw-detect.sh"; chmod +x "$d/bin/la-hw-detect.sh"
+    printf '%s\n' '#!/bin/bash' 'LA_OS="${FA_TEST_OS:-linux}"; LA_HARDWARE="${FA_TEST_HW:-cuda}"' > "$d/bin/la-hw-detect.sh"; chmod +x "$d/bin/la-hw-detect.sh"
+    printf '%s\n' '#!/bin/bash' 'echo "RUNTIME $*" >> "${RUNTIME_LOG:-/dev/null}"' 'exit "${RUNTIME_RC:-0}"' > "$d/bin/fa-runtime.sh"; chmod +x "$d/bin/fa-runtime.sh"
     printf '%s\n' '#!/usr/bin/env bash' '# stub manage-cuda-backend.py: no-op' 'echo "manage-cuda-backend: $*" >> "${BACKEND_LOG:?}"' 'exit 0' > "$d/bin/manage-cuda-backend.py"; chmod +x "$d/bin/manage-cuda-backend.py"
     printf '%s\n' '#!/usr/bin/env bash' '# stub manage-backend.py: no-op' 'exit 0' > "$d/bin/manage-backend.py"; chmod +x "$d/bin/manage-backend.py"
     grep '^la_register extensa' "$FA_TEST_REPO/config/config.example.sh" > "$d/config/config.example.sh" 2>/dev/null
@@ -146,7 +147,8 @@ case "$*" in
     printf '%s\n' '#!/usr/bin/env bash' 'echo "DOWNLOAD --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2" >> "${BACKEND_LOG:?}"' 'exit 0' > "$d/install/download-models.sh"
     chmod +x "$d/install/"*.sh
     mkdir -p "$d/bin"
-    printf '%s\n' '#!/bin/bash' 'echo cuda' > "$d/bin/la-hw-detect.sh"; chmod +x "$d/bin/la-hw-detect.sh"
+    printf '%s\n' '#!/bin/bash' 'LA_OS="${FA_TEST_OS:-linux}"; LA_HARDWARE="${FA_TEST_HW:-cuda}"' > "$d/bin/la-hw-detect.sh"; chmod +x "$d/bin/la-hw-detect.sh"
+    printf '%s\n' '#!/bin/bash' 'echo "RUNTIME $*" >> "${RUNTIME_LOG:-/dev/null}"' 'exit "${RUNTIME_RC:-0}"' > "$d/bin/fa-runtime.sh"; chmod +x "$d/bin/fa-runtime.sh"
     printf '%s\n' '#!/usr/bin/env bash' '# stub manage-cuda-backend.py: no-op' 'echo "manage-cuda-backend: $*" >> "${BACKEND_LOG:?}"' 'exit 0' > "$d/bin/manage-cuda-backend.py"; chmod +x "$d/bin/manage-cuda-backend.py"
     printf '%s\n' '#!/usr/bin/env bash' '# stub manage-backend.py: no-op' 'exit 0' > "$d/bin/manage-backend.py"; chmod +x "$d/bin/manage-backend.py"
     grep '^la_register extensa' "$FA_TEST_REPO/config/config.example.sh" > "$d/config/config.example.sh" 2>/dev/null
@@ -170,20 +172,22 @@ if grep -q "^DOWNLOAD " "$SB/backend.log" 2>/dev/null; then
 else
   bad "the model download step did not chain"
 fi
-echo "===CONFIG DEBUG===" >&2
-ls -la "$SB/home/.claude/plugins/cache/haiggoh/free-agents/1.0.0/config/" 2>&1 >&2
-echo "---" >&2
-cat "$SB/home/.claude/plugins/cache/haiggoh/free-agents/1.0.0/config/config.example.sh" 2>&1 >&2
-echo "---" >&2
-echo "DEBUG: FA_TEST_REPO=$FA_TEST_REPO SB=$SB" >&2
-ls -la "$SB/home/.claude/plugins/cache/haiggoh/free-agents/1.0.0/config/" 2>&1 >&2
-echo "---" >&2
-cat "$SB/home/.claude/plugins/cache/haiggoh/free-agents/1.0.0/config/config.example.sh" 2>&1 >&2
-echo "---" >&2
-if grep -q "la_register extensa" "$FA_TEST_REPO/config/config.example.sh" 2>/dev/null; then
-  ok "the live config received the extensa registrations from the shipped example"
+# Fresh-install alias proof: every alias the installer hands download-models.sh --select must
+# resolve through the shipped config, with no live config.local.sh (an empty HOME). An empty
+# extraction is a failure, never a pass.
+sel_aliases="$(grep -o -- '--select [A-Za-z0-9._-]*' "$REPO/scripts/install-free-agents.sh" | awk '{print $2}' | sort -u)"
+if [ -z "$sel_aliases" ]; then
+  bad "no --select aliases found in the installer (extraction broke)"
 else
-  bad "the live config was not seeded with the extensa registrations"
+  FRESH="$SB/fresh-home"; mkdir -p "$FRESH"
+  for a in $sel_aliases; do
+    if env -u LA_CONFIG_DIR -u LA_LIVE_CONFIG_DIR -u LA_USER_STATE_DIR HOME="$FRESH" \
+        bash -c '. "$1/config/config-lib.sh" && la_load_config >/dev/null 2>&1 && la_lookup "$2"' _ "$REPO" "$a" </dev/null; then
+      ok "a fresh install resolves the downloaded alias '$a' from the shipped config"
+    else
+      bad "a fresh install cannot resolve '$a' (the installer downloads an alias the shipped config does not register)"
+    fi
+  done
 fi
 
 # --- Phase 4: the offer DECLINED (default n) -> no backend chain at all ---
@@ -192,11 +196,106 @@ cp "$SHIM3/claude" "$SHIM4/claude"; cp "$SHIM3/uname" "$SHIM4/uname"; cp "$SHIM3
 printf '#!/bin/bash\necho "BACKEND $*" >> "%s/backend4.log"\nexit 0\n' "$SB" > "$SHIM4/install-backend.sh" 2>/dev/null
 out4="$(env HOME="$SB/home2" PATH="$SHIM4:/usr/bin:/bin" CLAUDE_LOG="$SB/claude4.log" \
   BACKEND_LOG="$SB/backend4.log" FA_TEST_REPO="$REPO" FA_INSTALLER_REPLY=n \
-  bash "$REPO/scripts/install-free-agents.sh" --local --no-wrappers 2>&1)"; rc4=$?
+  bash "$REPO/scripts/install-free-agents.sh" --no-wrappers 2>&1)"; rc4=$?
 if ! grep -q "BACKEND --backend" "$SB/backend4.log" 2>/dev/null; then
   ok "a declined CUDA offer chains nothing (the heavy build never runs)"
 else
   bad "the backend chain ran despite the decline"
+fi
+
+# --- Phase 5 (WSL2 dogfood 2026-12-29): Linux, no brew/pipx, every prompt DECLINED ->
+# the essentials still install (runtime chain, PATH line); no macOS-only hint anywhere ---
+H5="$SB/home5"; mkdir -p "$H5"; : > "$H5/.bashrc"
+run5() { env HOME="$H5" SHELL=/bin/bash PATH="$SHIM3:/usr/bin:/bin" CLAUDE_LOG="$SB/claude5.log" \
+  BACKEND_LOG="$SB/backend5.log" RUNTIME_LOG="$SB/runtime5.log" FA_TEST_REPO="$REPO" \
+  FA_INSTALLER_REPLY=n "$@" /bin/bash "$REPO/scripts/install-free-agents.sh" --no-wrappers 2>&1; }
+out5="$(run5)"; rc5=$?
+if grep -q "^RUNTIME ensure --yes$" "$SB/runtime5.log" 2>/dev/null; then
+  ok "the runtime chain (fa-runtime.sh ensure --yes) runs even when every prompt is declined"
+else
+  bad "the runtime chain did not run unasked: $(cat "$SB/runtime5.log" 2>/dev/null)"
+fi
+if grep -qi "brew" <<<"$out5"; then
+  bad "a Homebrew hint printed on Linux: $(grep -i brew <<<"$out5" | head -1)"
+else
+  ok "no Homebrew hint on Linux"
+fi
+if [ "$rc5" -eq 0 ] && grep -q "▶ Done" <<<"$out5"; then
+  ok "a clean run ends Done with rc 0"
+else
+  bad "clean run did not end Done/rc0 (rc=$rc5): $(tail -3 <<<"$out5" | tr '\n' ' ')"
+fi
+if grep -q "not on your PATH in this terminal" <<<"$out5" && grep -q 'export PATH="'"$H5"'/.local/bin:$PATH"' <<<"$out5"; then
+  ok "the run says THIS terminal still lacks ~/.local/bin and prints the export line"
+else
+  bad "no current-terminal PATH hint: $(grep -i path <<<"$out5" | tail -2 | tr '\n' ' ')"
+fi
+run5 >/dev/null
+n5="$(grep -c "free-agents PATH: $H5/.local/bin" "$H5/.bashrc")"
+if [ "$n5" = 1 ] && grep -q 'export PATH="'"$H5"'/.local/bin:$PATH"' "$H5/.bashrc"; then
+  ok "~/.bashrc gets the ~/.local/bin PATH line exactly once over two runs"
+else
+  bad "PATH line count in ~/.bashrc is $n5: $(cat "$H5/.bashrc")"
+fi
+if bash -c ". '$H5/.bashrc'; case \":\$PATH:\" in *':$H5/.local/bin:'*) exit 0;; esac; exit 1"; then
+  ok "sourcing the rc line really puts ~/.local/bin on PATH"
+else
+  bad "the rc line does not put ~/.local/bin on PATH"
+fi
+
+# --- Phase 6: a failed essential -> INCOMPLETE banner, exact re-run command, rc 1, no Done ---
+out6="$(run5 RUNTIME_RC=1)"; rc6=$?
+if [ "$rc6" -eq 1 ] && grep -q "INCOMPLETE" <<<"$out6" && ! grep -q "▶ Done" <<<"$out6"; then
+  ok "a failed runtime step ends INCOMPLETE with rc 1 (never Done)"
+else
+  bad "failure not reported honestly (rc=$rc6): $(tail -4 <<<"$out6" | tr '\n' ' ')"
+fi
+if grep -q "re-run: .*/bin/fa-runtime.sh ensure --yes" <<<"$out6"; then
+  ok "the summary names the exact re-run command"
+else
+  bad "no re-run command in the summary"
+fi
+
+# --- Phase 7: claude absent + every prompt DECLINED -> Claude Code still installs (essential) ---
+out7="$(env HOME="$SB/home7" CURL_LOG="$SB/curl7.log" CLAUDE_LOG="$SB/claude7.log" PATH="$SHIM:$SB/home7/.local/bin:/usr/bin:/bin" \
+  RUNTIME_LOG="$SB/runtime7.log" FA_INSTALLER_REPLY=n FA_TEST_REPO="$REPO" \
+  bash "$REPO/scripts/install-free-agents.sh" --no-wrappers 2>&1)"; rc7=$?
+if grep -q "claude.ai/install.sh" "$SB/curl7.log" 2>/dev/null && [ "$rc7" -eq 0 ]; then
+  ok "Claude Code installs without asking (a 'no' cannot opt out of an essential)"
+else
+  bad "Claude Code was not installed under REPLY=n (rc=$rc7): $(tail -2 <<<"$out7" | tr '\n' ' ')"
+fi
+
+# --- Phase 8: --local on a cpu-only Linux box -> no backend chain, an honest message ---
+out8="$(env HOME="$H5" SHELL=/bin/bash PATH="$SHIM3:/usr/bin:/bin" CLAUDE_LOG="$SB/claude8.log" \
+  BACKEND_LOG="$SB/backend8.log" RUNTIME_LOG="$SB/runtime8.log" FA_TEST_HW=cpu-only FA_INSTALLER_REPLY=y \
+  FA_TEST_REPO="$REPO" /bin/bash "$REPO/scripts/install-free-agents.sh" --local --no-wrappers 2>&1)"
+if ! grep -q "^BACKEND" "$SB/backend8.log" 2>/dev/null && grep -q "no local backend for this machine" <<<"$out8"; then
+  ok "cpu-only Linux gets no MLX backend install, and says why"
+else
+  bad "cpu-only box: $(cat "$SB/backend8.log" 2>/dev/null) / $(grep -i backend <<<"$out8" | head -2 | tr '\n' ' ')"
+fi
+
+# --- Phase 9: install-backend.sh on (faked) Linux never warns about Homebrew ---
+SHIM9="$SB/bin9"; mkdir -p "$SHIM9"
+printf '#!/bin/sh\ncase "$1" in -m) echo x86_64;; -r) echo 6.6.0;; *) echo Linux;; esac\n' > "$SHIM9/uname"; chmod +x "$SHIM9/uname"
+out9="$(env HOME="$SB/home9" PATH="$SHIM9:/usr/bin:/bin" /bin/bash "$REPO/install/install-backend.sh" --backend litellm --dry-run 2>&1)"
+if grep -q "Hardware:" <<<"$out9" && ! grep -q "Homebrew" <<<"$out9"; then
+  ok "install-backend.sh on Linux prints no Homebrew warning"
+else
+  bad "install-backend.sh on Linux: $(grep -E 'Homebrew|Hardware' <<<"$out9" | head -2 | tr '\n' ' ')"
+fi
+
+# --- Phase 10 (QC 2026-12-29): claude already in ~/.local/bin but that dir not on PATH yet
+# (a re-run in the same WSL terminal) -> reuse it, never re-download Claude Code ---
+H10="$SB/home10"; mkdir -p "$H10/.local/bin"; cp "$SHIM3/claude" "$H10/.local/bin/claude"
+env HOME="$H10" SHELL=/bin/bash PATH="$SHIM:/usr/bin:/bin" CURL_LOG="$SB/curl10.log" CLAUDE_LOG="$SB/claude10.log" \
+  RUNTIME_LOG="$SB/runtime10.log" FA_INSTALLER_REPLY=n FA_TEST_REPO="$REPO" \
+  /bin/bash "$REPO/scripts/install-free-agents.sh" --no-wrappers >/dev/null 2>&1
+if ! grep -q "claude.ai/install.sh" "$SB/curl10.log" 2>/dev/null; then
+  ok "an existing ~/.local/bin/claude off PATH is reused, not re-downloaded"
+else
+  bad "Claude Code was re-downloaded although ~/.local/bin/claude exists"
 fi
 
 echo "$PASS passed, $FAIL failed"
