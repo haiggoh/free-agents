@@ -1,6 +1,16 @@
 # Changelog
 
-## [0.105.55] — 2026-12-30 — Picker shift+letter dispatch fix + tournament key move
+## [Unreleased]
+
+## [0.105.55] — 2026-12-30 — Model tournament battery runner + csl row; picker shift+letter dispatch fix
+
+### Added — model tournament battery exam as a first-class instrument
+
+`harness/tournament/run_battery.py` runs the frozen Stage B task set (sha c816c7cb) against any OpenAI-compatible lane (model id + api base + key file), counts NVIDIA-bound requests against the shared machine-wide limiter, prints per-task score/status/latency/out_tokens, and writes timestamped receipts that are never clobbered. `docs/tournament-battery.md` is the how-to (run identity = tasks-file sha, lane conventions, reading results).
+
+### Added — csl model tournament row
+
+Remote picker row `x` (`🏆 Model tournament — battery exams, results, how-to`) with three actions: run battery exam on a model, show latest results, open the how-to doc. Receipts stay machine-local in `~/.claude/logs/tournament-*/`.
 
 ### Fixed — Shift+letter now dispatches on RemoteScreen and TournamentScreen
 
@@ -9,16 +19,6 @@
 ### Fixed — csl tournament shortcut moved from `z` to `x`
 
 RemoteScreen's `'z'` hotkey clashed with the Classifier's `'z'` when `auto_mode=1`, so the model tournament row now uses `'x'`.
-
-## [0.105.54] — 2026-12-29 — Model tournament battery runner + csl row
-
-### Added — model tournament battery exam as a first-class instrument
-
-`harness/tournament/run_battery.py` runs the frozen Stage B task set (sha c816c7cb) against any OpenAI-compatible lane (model id + api base + key file), counts NVIDIA-bound requests against the shared machine-wide limiter, prints per-task score/status/latency/out_tokens, and writes timestamped receipts that are never clobbered. `docs/tournament-battery.md` is the how-to (run identity = tasks-file sha, lane conventions, reading results).
-
-### Added — csl model tournament row
-
-Remote picker row `z` (`🏆 Model tournament — battery exams, results, how-to`) with three actions: run battery exam on a model, show latest results, open the how-to doc. Receipts stay machine-local in `~/.claude/logs/tournament-*/`.
 
 ## [0.105.54] — 2026-12-30 — Ride-along bundle: hook timeout headroom, litellm[proxy], swap port lock, consult retry, retired-alias launch refusal, CUDA build fixes
 
@@ -85,16 +85,6 @@ nothing is restricted, so nothing is written. `FA_BROKER_ALLOWLIST=0` turns this
 - Vendored `lib/watch/watch-until` re-taken from run-to-completion main (byte-identical to the rtc
   live checkout; an older re-vendor on this branch differed from rtc and would have failed the
   door-kit gate).
-
-## [Unreleased]
-
-### Added — model tournament battery exam as a first-class instrument
-
-`harness/tournament/run_battery.py` runs the frozen Stage B task set (sha c816c7cb) against any OpenAI-compatible lane (model id + api base + key file), counts NVIDIA-bound requests against the shared machine-wide limiter, prints per-task score/status/latency/out_tokens, and writes timestamped receipts that are never clobbered. `docs/tournament-battery.md` is the how-to (run identity = tasks-file sha, lane conventions, reading results).
-
-### Added — csl model tournament row
-
-Remote picker row `z` (`🏆 Model tournament — battery exams, results, how-to`) with three actions: run battery exam on a model, show latest results, open the how-to doc. Receipts stay machine-local in `~/.claude/logs/tournament-*/`.
 
 ## [0.105.51] — 2026-12-29 — The CUDA engine build survives WSL2's Windows PATH and installs ninja itself
 
