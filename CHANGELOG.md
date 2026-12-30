@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed — local sessions use your saved effort again
+
+- A local session started without an effort word now uses the effort you saved for local sessions. Since 0.62.0 the launcher called its effort resolver through a variable it never set, and the shell's strict mode quietly dropped that call. So every such launch fell back to the provider default (medium) and ignored your saved choice. A new test checks that every script path the launcher runs uses a variable it actually sets.
+
 ## [0.105.53] — 2026-12-30 — A failed CUDA build shows its real error; Desktop can pick the broker's free models
 
 ### Fixed — a failed CUDA engine build now shows why

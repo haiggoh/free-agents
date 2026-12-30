@@ -324,7 +324,7 @@ MODEL_SPOOF="${LA_CUR_SPOOF%%,*}"
 # 0.62.0 C6: an omitted effort resolves through bin/effort_resolve.py (explicit >
 # saved local_session lane default > last-launch > provider default LA_CUR_EFFORT).
 if [ -z "$EFFORT_OVERRIDE" ]; then
-    _resolved="$(python3 "$SCRIPT_DIR/effort_resolve.py" resolve --lane local_session 2>/dev/null || true)"
+    _resolved="$(python3 "$LAUNCH_DIR/effort_resolve.py" resolve --lane local_session 2>/dev/null || true)"
     _eff="${_resolved%% *}"
     case "$_eff" in
         low|medium|high|xhigh|max) EFFORT="$_eff" ;;
