@@ -54,8 +54,9 @@ USAGE = ("budget-wall-capture.py — budget-wall takeover capture (worker; runs 
          "keyswitch again (fa-auto-continue.py's watchdog runs this)   "
          "Env: FA_TAKEOVER_DIR, FA_TAKEOVER_ROUTE, FA_TAKEOVER_ALLOW_LOOPBACK, ANTHROPIC_BASE_URL, "
          "FA_KEYSWITCH_BIN (override the key-rotation helper; set-but-missing aborts loudly: no package), "
-         "FA_KEYSWITCH_TIMEOUT_S (consult timeout, default 3, must be in [2, 5]; invalid aborts "
-         "loudly: no package, payload parked in .failed/), "
+         "FA_KEYSWITCH_TIMEOUT_S (consult timeout, default 5, must be in [2, 5]; invalid aborts "
+         "loudly: no package, payload parked in .failed/; under --from-watcher a timed-out or "
+         "erroring consult is retried up to 3 times at 20 s each before failing open), "
          "FA_ENSURE_WATCHER (0/1, default 1; 0 = test fence: never install/uninstall the launchd "
          "agent from the SessionStart hook), FA_AUTO_CONTINUE / FA_SWAP_WATCHDOG (0/1, default 1: "
          "start fa-auto-continue.py on a swapped wall; any other value is logged and starts nothing).")
@@ -86,6 +87,12 @@ KEYSWITCH_BIN_ENV = "FA_KEYSWITCH_BIN"
 KEYSWITCH_TIMEOUT_ENV = "FA_KEYSWITCH_TIMEOUT_S"
 DEFAULT_KEYSWITCH_TIMEOUT_S = 5.0  # 0.77.0: keyswitch 0.3.0 reads the gateway (2 s) + the gateway CLI (~0.5 s/call)
 KEYSWITCH_TIMEOUT_RANGE = (2.0, 5.0)
+# 0.84.5: the launchd watcher has no user waiting, so a consult that failed open (timeout,
+# OSError, rc 1/2) is retried with a longer bound before a successor launches. Incident
+# 2026-12-16: a burst of walls timed every 5 s consult out while another key still had headroom.
+WATCHER_CONSULT_ATTEMPTS = 3
+WATCHER_CONSULT_TIMEOUT_S = 20.0
+WATCHER_CONSULT_BACKOFF_S = 2.0
 
 
 def _keyswitch_timeout_s() -> float:
@@ -124,7 +131,8 @@ def _spawn_detached(argv: list) -> None:
                      stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
 
 
-def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
+def consult_keyswitch(payload: Path, timeout_s: float, log=None, attempts: int = 1,
+                      retry_timeout_s: float = 0.0, backoff_s: float = 0.0) -> tuple:
     """Ask the key-switch helper `check --from-payload` about this wall.
 
     Returns (verdict, info). rc 0 -> swapped, rc 3 -> stop (Team=), rc 5 -> switch (0.77.0:
@@ -132,6 +140,8 @@ def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
     absent binary, timeout, OSError and rc 1/2 -> proceed (fail-open), each with one log line
     when `log` is given. info = keyswitch 0.3.0's stdout JSON line {verdict, wall, key, route,
     headroom_usd}, or {} (an older keyswitch prints none).
+    0.84.5: attempts > 1 retries ONLY the fail-open cases (timeout, OSError, rc 1/2), each retry
+    bounded by retry_timeout_s, after backoff_s; an absent binary and rc 4 are answers, not retried.
     """
     def _log(msg):
         if log is not None:
@@ -140,32 +150,38 @@ def consult_keyswitch(payload: Path, timeout_s: float, log=None) -> tuple:
     if bin_path is None:
         _log("keyswitch consult: no joyia-keyswitch on PATH — proceed (fail-open)")
         return "proceed", {}
-    try:
-        r = subprocess.run([bin_path, "check", "--from-payload", str(payload)],
-                           capture_output=True, text=True, timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        _log(f"keyswitch consult {Path(payload).name}: timeout after {timeout_s:g}s — proceed (fail-open)")
-        return "proceed", {}
-    except OSError as e:
-        _log(f"keyswitch consult {Path(payload).name}: {e!r} — proceed (fail-open)")
-        return "proceed", {}
-    rc = r.returncode
-    info = _verdict_json(r.stdout) if rc in (0, 3, 4, 5) else {}
     name = Path(payload).name
-    wall = info.get("wall") or "?"
-    if rc == 0:
-        _log(f"keyswitch consult {name}: verdict=swapped rc=0 wall={wall}")
-        return "swapped", info
-    if rc == 3:
-        return "stop", info
-    if rc == 5:
-        _log(f"keyswitch consult {name}: verdict=switch rc=5 wall={wall} key={info.get('key')}")
-        return "switch", info
-    if rc == 4:
-        _log(f"keyswitch consult {name}: verdict=handover rc=4 wall={wall} — proceed")
-    else:
-        _log(f"keyswitch consult {name}: verdict=proceed rc={rc} (error — fail-open)")
-    return "proceed", info
+    for attempt in range(1, attempts + 1):
+        t = timeout_s if attempt == 1 else max(timeout_s, retry_timeout_s)
+        then = "fail-open" if attempt == attempts else f"retry {attempt + 1}/{attempts}"
+        try:
+            r = subprocess.run([bin_path, "check", "--from-payload", str(payload)],
+                               capture_output=True, text=True, timeout=t)
+        except subprocess.TimeoutExpired:
+            _log(f"keyswitch consult {name}: timeout after {t:g}s — "
+                 + ("proceed (fail-open)" if attempt == attempts else then))
+        except OSError as e:
+            _log(f"keyswitch consult {name}: {e!r} — "
+                 + ("proceed (fail-open)" if attempt == attempts else then))
+        else:
+            rc = r.returncode
+            info = _verdict_json(r.stdout) if rc in (0, 3, 4, 5) else {}
+            wall = info.get("wall") or "?"
+            if rc == 0:
+                _log(f"keyswitch consult {name}: verdict=swapped rc=0 wall={wall}")
+                return "swapped", info
+            if rc == 3:
+                return "stop", info
+            if rc == 5:
+                _log(f"keyswitch consult {name}: verdict=switch rc=5 wall={wall} key={info.get('key')}")
+                return "switch", info
+            if rc == 4:
+                _log(f"keyswitch consult {name}: verdict=handover rc=4 wall={wall} — proceed")
+                return "proceed", info
+            _log(f"keyswitch consult {name}: verdict=proceed rc={rc} (error — {then})")
+        if attempt < attempts:
+            time.sleep(backoff_s)
+    return "proceed", {}
 
 
 _KS_FIELDS = ("verdict", "wall", "key", "route", "headroom_usd")
@@ -653,8 +669,11 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
                 verdict, ks_info = "proceed", {}
                 _log(root, f"watchdog replay for wall {wall_id}: keyswitch consult skipped")
             else:
+                retry = {"attempts": WATCHER_CONSULT_ATTEMPTS,
+                         "retry_timeout_s": WATCHER_CONSULT_TIMEOUT_S,
+                         "backoff_s": WATCHER_CONSULT_BACKOFF_S} if _FROM_WATCHER else {}
                 verdict, ks_info = consult_keyswitch(spool, _keyswitch_timeout_s(),
-                                                log=lambda m: _log(root, m))
+                                                log=lambda m: _log(root, m), **retry)
         except ValueError as e:
             _log(root, f"budget-wall-capture: keyswitch consult refused: {e}")
             _emit(root, _notice(session_id, "keyswitch consult refused", "config",
