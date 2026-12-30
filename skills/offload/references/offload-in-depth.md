@@ -43,6 +43,11 @@ rosters, worked examples and advanced material that used to sit inline.
   okay, user 2026-11-27); only override with LA_SKIP_RAM_PREFLIGHT if you know the numbers are
   wrong.
 
+## Inputs too big to attach (obs 0229)
+
+Split the work into a deterministic extractor (rows with `file:line`) plus a dispatch that only
+CLASSIFIES those rows — the model judges rows, it never recalls them, and every label is checkable.
+
 ## "Remote does NOT mean big"
 
 Several NVIDIA roster entries are 20–35B — the same class as local. Dispatching one remotely

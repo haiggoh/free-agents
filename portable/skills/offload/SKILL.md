@@ -104,9 +104,7 @@ similar inputs whose output is **checkable against the source** — extraction, 
 mechanical edits, first-pass drafts that get reviewed anyway. "Too hard to delegate" is a SPEC
 gap, not a model limit: split it into `cloud:spec` (write the design) + `local:` (the slices it
 produces). `quality-critical` and `not worth offloading` are jointly exhaustive escape hatches —
-watch the distribution, not each step. Inputs too big to attach: split the work into a
-deterministic extractor (rows with `file:line`) plus a dispatch that only CLASSIFIES those rows —
-the model judges rows, it never recalls them, and every label is checkable (obs 0229).
+watch the distribution, not each step.
 
 ## Local server lifetime — decide it when you dispatch
 
