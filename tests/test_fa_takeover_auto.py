@@ -155,7 +155,7 @@ def test_standing_rules_match_skill():
             cur += " " + ln.strip()
     if cur is not None:
         rules.append(" ".join(cur.split()))
-    assert len(rules) == 9
+    assert len(rules) == 10  # 9 -> 10: rule 10, the delegate SessionStart-ritual skip line (obs 169)
     assert fa_capture.HANDOVER_STANDING_RULES == rules
 
 
