@@ -193,7 +193,9 @@ def test_registered_in_hooks_json():
     cmds = [(h["command"], h.get("timeout")) for m in hooks for h in m["hooks"]]
     hit = [(c, t) for c, t in cmds if "hooks/superseded-notice.py" in c]
     assert len(hit) == 1, cmds
-    assert hit[0][1] is not None and hit[0][1] <= 5
+    # 5 s was raised to 20 s for load headroom (8 s measured at load 38); the floor is pinned
+    # in tests/test_hook_timeouts.py. Keep a ceiling: this hook runs before every prompt.
+    assert hit[0][1] is not None and hit[0][1] <= 30
 
 
 def test_not_registered_in_portable():
