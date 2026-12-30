@@ -2629,7 +2629,7 @@ class RemoteScreen(Screen):
             setting("m", f"{ec.gap(ec.EMOJI_MCP_STR)}Load MCPs in session: {'ENABLED' if s.enable_mcp else 'DISABLED'}",
                     *_toggle(s, "enable_mcp"), labels=("DISABLED", "ENABLED")),
         ]
-        acts.append(Action("z", f"{ec.EMOJI_TOURNAMENT_STR} Model tournament — battery exams, results, how-to",
+        acts.append(Action("x", f"{ec.EMOJI_TOURNAMENT_STR} Model tournament — battery exams, results, how-to",
                    lambda: Nav("tool:tournament"), section="settings"))
         # Add "Launch last model" if we have a saved last model
         last_remote = s.last_launched_model.get("remote_api_session") if s.last_launched_model else None

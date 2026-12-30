@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.105.55] — 2026-12-30 — Picker shift+letter dispatch fix + tournament key move
+
+### Fixed — Shift+letter now dispatches on RemoteScreen and TournamentScreen
+
+`on_key()` normalizes `'shift+<letter>'` (as Textual reports it) to the lowercase letter before hotkey matching, so Shift+letter actions fire on both screens instead of silently falling through. The `tool:tournament` route was added to `run_tool()` so the tournament nav target resolves instead of raising `KeyError`.
+
+### Fixed — csl tournament shortcut moved from `z` to `x`
+
+RemoteScreen's `'z'` hotkey clashed with the Classifier's `'z'` when `auto_mode=1`, so the model tournament row now uses `'x'`.
+
 ## [0.105.54] — 2026-12-29 — Model tournament battery runner + csl row
 
 ### Added — model tournament battery exam as a first-class instrument

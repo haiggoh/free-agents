@@ -3130,28 +3130,28 @@ class Picker(PointerShapeMixin, App):
                 # letter so Shift+letter dispatches the same action as the letter
                 # (Task 12 rule, only after the search-input branch above).
                 key = rest.lower()
-            keep = self._highlighted()
-            idx = next((i for i, a in enumerate(getattr(self, "action_ids", [])) if a.key == key), None)
-            if idx is None:
-                # A hotkey of a collapsed settings row still works: folded, not gone.
-                hidden = next((a for a in getattr(self, "_collapsed_actions", []) if a.key == key), None)
-                if hidden is not None:
-                    event.stop()
-                    if hidden.step is not None:
-                        hidden.step(+1)
-                    else:
-                        r = hidden.run()
-                        if r:
-                            self.dispatch(r, keep)
-                            return
-                    self.render_model()
-                    return
-            result = sm.handle_key(key)
-            event.stop()
-            if result is None and idx is not None:
-                self._rerender_keep_action(idx)
+        keep = self._highlighted()
+        idx = next((i for i, a in enumerate(getattr(self, "action_ids", [])) if a.key == key), None)
+        if idx is None:
+            # A hotkey of a collapsed settings row still works: folded, not gone.
+            hidden = next((a for a in getattr(self, "_collapsed_actions", []) if a.key == key), None)
+            if hidden is not None:
+                event.stop()
+                if hidden.step is not None:
+                    hidden.step(+1)
+                else:
+                    r = hidden.run()
+                    if r:
+                        self.dispatch(r, keep)
+                        return
+                self.render_model()
                 return
-            self.dispatch(result, keep)
+        result = sm.handle_key(key)
+        event.stop()
+        if result is None and idx is not None:
+            self._rerender_keep_action(idx)
+            return
+        self.dispatch(result, keep)
 
     def dispatch(self, result, keep=None):
         keep_id = f"{'g' if keep and keep[0] == 'group' else 'i'}:{keep[1]}" if keep else None
