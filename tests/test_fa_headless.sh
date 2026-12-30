@@ -236,6 +236,54 @@ PY
 check "$?" -eq 0 "meta.json lane=local port=45999 via the shim"
 ck_grep "the prompt CONTENT reached claude through the shim" 'HDPROMPTMARKER' "$T/argv-local.log"
 
+echo "== T5: a run folder is single-use — a finished or claimed folder is refused, its result kept =="
+# Re-pointing a launcher at a FINISHED run folder (e.g. to "resume" it) must refuse with a
+# clear message and leave the old result.json/status untouched (no lost result). A folder
+# another launch already claimed (meta.json present) is refused too: two runs never share one.
+# A DISTINCT original result: the stub always prints the same JSON, so without this an
+# overwrite would be byte-identical and the "untouched" check could never fail.
+printf '{"result":"ORIGINAL-RUN1-KEEP"}\n' > "$dir/result.json"
+cp "$dir/result.json" "$T/run1-result.keep"
+: > "$T/argv-reuse.log"
+pick_band_release "$BAND_PID"
+env PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" TMPDIR="$T" LA_API_KEYS_DIR="$T/keys" \
+    LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" \
+    HD_ARGV_LOG="$T/argv-reuse.log" LA_HEADLESS_RUNDIR="$dir" LA_HEADLESS_RESUMABLE=1 \
+    timeout 60 bash "$ROOT/bin/remote-session.sh" "$RALIAS" --prompt-file "$T/p.md" \
+    > "$T/out-reuse" 2> "$T/err-reuse" < /dev/null; rc=$?
+check "$rc" -eq 2 "remote: a finished run folder => exit 2 (got $rc)"
+ck_grep "remote: the refusal says the run already finished" 'already finished' "$T/err-reuse"
+ck_file_empty_or_missing() { if [ ! -s "$2" ]; then check 0 "$1"; else check 1 "$1 ($2 non-empty)"; fi; }
+ck_file_empty_or_missing "remote: claude never ran on the finished folder" "$T/argv-reuse.log"
+if cmp -s "$dir/result.json" "$T/run1-result.keep"; then check 0 "remote: the finished run's result.json is untouched"
+else check 1 "remote: the finished run's result.json is untouched"; fi
+check_eq "$(cat "$dir/status" 2>/dev/null)" "done" "remote: the finished run's status is still done"
+
+printf '{"result":"ORIGINAL-LOCAL-KEEP"}\n' > "$ldir/result.json"
+cp "$ldir/result.json" "$T/local-result.keep"
+: > "$T/argv-lreuse.log"
+env HOME="$L/home" TMPDIR="$T" LA_LIVE_CONFIG_DIR="$L/live" CLAUDE_CONFIG_DIR="$L/cfgdir" \
+    XDG_STATE_HOME="$L/state" PATH="$T/stubs:$PATH" LA_REMOTE_RUNDIR="$T/rundir" \
+    HD_ARGV_LOG="$T/argv-lreuse.log" LA_HEADLESS_RUNDIR="$ldir" \
+    timeout 60 bash "$L/bin/launch-claude-agent.sh" "$LALIAS" --prompt-file "$T/p.md" \
+    > "$T/out-lreuse" 2> "$T/err-lreuse" < /dev/null; rc=$?
+check "$rc" -eq 2 "local: a finished run folder => exit 2 (got $rc)"
+ck_grep "local: the refusal says the run already finished" 'already finished' "$T/err-lreuse"
+ck_file_empty_or_missing "local: claude never ran on the finished folder" "$T/argv-lreuse.log"
+if cmp -s "$ldir/result.json" "$T/local-result.keep"; then check 0 "local: the finished run's result.json is untouched"
+else check 1 "local: the finished run's result.json is untouched"; fi
+
+cdir="$T/claimed"; mkdir -p "$cdir"
+printf 'running\n' > "$cdir/status"
+printf '{"lane": "remote", "launcher_pid": 1}\n' > "$cdir/meta.json"
+: > "$T/argv-claimed.log"
+env PATH="$T/stubs:$PATH" TMPDIR="$T" LA_API_KEYS_DIR="$T/keys" HD_ARGV_LOG="$T/argv-claimed.log" \
+    LA_HEADLESS_RUNDIR="$cdir" timeout 60 bash "$ROOT/bin/remote-session.sh" "$RALIAS" --prompt-file "$T/p.md" \
+    > "$T/out-claimed" 2> "$T/err-claimed" < /dev/null; rc=$?
+check "$rc" -eq 2 "a folder another launch already claimed => exit 2 (got $rc)"
+ck_grep "the refusal says the folder is already in use" 'already in use' "$T/err-claimed"
+ck_file_empty_or_missing "claude never ran on the claimed folder" "$T/argv-claimed.log"
+
 echo
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

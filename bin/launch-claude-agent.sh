@@ -331,6 +331,17 @@ if [[ -n "${LA_HEADLESS_RUNDIR:-}" || "$BACKGROUND" == "1" ]]; then
             printf 'launch-claude-agent.sh: LA_HEADLESS_RUNDIR is set but is not a directory: %s\n' "$LA_HEADLESS_RUNDIR" >&2
             exit 2
         }
+        # A run folder is single-use (same rule as remote-session.sh): a finished run keeps its
+        # result, and a folder another launch claimed (meta.json present) is never shared.
+        case "$(cat "$LA_HEADLESS_RUNDIR/status" 2>/dev/null)" in
+            done|failed)
+                printf 'launch-claude-agent.sh: run already finished (%s): %s — its result is kept; start a new run (fa-headless makes a fresh folder; reopen a --resumable run with the new-local-window.sh line it printed)\n' "$(cat "$LA_HEADLESS_RUNDIR/status")" "$LA_HEADLESS_RUNDIR" >&2
+                exit 2 ;;
+        esac
+        if [[ -e "$LA_HEADLESS_RUNDIR/meta.json" ]]; then
+            printf 'launch-claude-agent.sh: run folder already in use by another launch (meta.json present): %s — give each run its own folder\n' "$LA_HEADLESS_RUNDIR" >&2
+            exit 2
+        fi
         HD_RUNDIR="$LA_HEADLESS_RUNDIR"
     else
         _hd_base="${LA_REMOTE_RUNDIR:-${TMPDIR:-/tmp}/local-agents-remote}"

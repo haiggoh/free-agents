@@ -2413,6 +2413,18 @@ if [[ -n "${LA_HEADLESS_RUNDIR:-}" || "${BACKGROUND:-0}" == "1" ]]; then
             echo "remote-session: LA_HEADLESS_RUNDIR is set but is not a directory: $LA_HEADLESS_RUNDIR" >&2
             exit 2
         }
+        # A run folder is single-use: never overwrite a finished run's result, and never let
+        # two launches share one folder (meta.json = a launch already claimed it). A fresh
+        # folder from fa-headless / --background has status `running` and no meta.json.
+        case "$(cat "$LA_HEADLESS_RUNDIR/status" 2>/dev/null)" in
+            done|failed)
+                echo "remote-session: run already finished ($(cat "$LA_HEADLESS_RUNDIR/status")): $LA_HEADLESS_RUNDIR — its result is kept; start a new run (fa-headless makes a fresh folder; reopen a --resumable run with the launch-remote-window.sh line it printed)" >&2
+                exit 2 ;;
+        esac
+        if [[ -e "$LA_HEADLESS_RUNDIR/meta.json" ]]; then
+            echo "remote-session: run folder already in use by another launch (meta.json present): $LA_HEADLESS_RUNDIR — give each run its own folder" >&2
+            exit 2
+        fi
         HD_RUNDIR="$LA_HEADLESS_RUNDIR"
     else
         mkdir -p "$RUNDIR/headless"
