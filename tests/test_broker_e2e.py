@@ -114,7 +114,10 @@ def _broker_setup(tmp_path_factory, strict: bool, fakes: list, stops: list):
                FA_BROKER_HOTSWAP=str(hotswap), FA_BROKER_HELPER=str(helper), LA_API_KEYS_DIR=str(tmp / "keys"),
                FA_BROKER_KEYSWITCH=str(ks), FA_BROKER_KEY_TTL_S="5",
                FA_BROKER_READY_S=os.environ.get("FA_E2E_READY_S", "150"),
-               FA_BROKER_CATALOG=str(tmp / "catalog.json"), FA_BROKER_DEFAULT_ENTRY=str(tmp / "default.json"))
+               FA_BROKER_CATALOG=str(tmp / "catalog.json"), FA_BROKER_DEFAULT_ENTRY=str(tmp / "default.json"),
+               CLAUDE_CONFIG_DIR=str(tmp / "claude-config"))
+    (tmp / "claude-config").mkdir()
+    (tmp / "claude-config" / "settings.json").write_text(json.dumps({"availableModels": ["sonnet"]}))
     cli = str(REPO / "bin" / "fa-broker")
     stops.append(lambda: subprocess.run([cli, "stop"], env=env, capture_output=True, text=True, timeout=60))
     def wait_ready(port: int) -> None:
@@ -605,3 +608,11 @@ def test_paid_count_tokens_goes_to_joyia_and_degrades_to_a_local_estimate_instea
     last = rows(broker["ledger"])[led:][-1]
     assert last["kind"] == "paid" and last["served_by"] == "local-estimate"
     _paid_state(broker, refuse=[], rc=0)
+
+
+def test_broker_start_adds_its_free_routes_to_desktops_allow_list(broker):
+    """User 2026-12-29: the free rows were greyed out by availableModels. The real `fa-broker start`
+    must add the routes it serves and keep the user's own entries."""
+    allowed = json.loads((broker["tmp"] / "claude-config" / "settings.json").read_text())["availableModels"]
+    assert allowed[0] == "sonnet", allowed
+    assert broker["free_name"] in allowed and broker["flaky_name"] in allowed, allowed

@@ -197,6 +197,16 @@ class CudaExtensaTest(unittest.TestCase):
         self.addCleanup(os.environ.pop, "LA_USER_STATE_DIR", None)
         self.addCleanup(os.environ.pop, "LA_LIVE_CONFIG_DIR", None)
         self.root = self.state / "cuda-backends"
+        # A fake CUDA toolkit (the build now requires one): bin/nvcc + include/cuda_runtime.h.
+        self.toolkit = base / "cuda-13.0"
+        (self.toolkit / "bin").mkdir(parents=True)
+        (self.toolkit / "include").mkdir()
+        (self.toolkit / "bin" / "nvcc").write_text("", encoding="utf-8")
+        (self.toolkit / "include" / "cuda_runtime.h").write_text("", encoding="utf-8")
+        env = mock.patch.dict(os.environ, {"CUDA_HOME": str(self.toolkit)})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CUDA_PATH", None)
         try:
             self.mgr = managers.get_manager_instance("cuda-extensa", self.home)
         except Exception as exc:
@@ -273,6 +283,90 @@ class CudaExtensaTest(unittest.TestCase):
                 self.mgr.install_version("0.7.0", runner=runner)
         self.assertIn("stop after the prerequisite check", str(cm.exception))
         self.assertIn(["/fake/uv", "tool", "install", "ninja"], [list(c) for c in runner.calls])
+
+    def test_a_failed_ninja_build_shows_its_real_error_and_keeps_a_log(self):
+        """WSL2 dogfood 2026-12-30: "extensa ninja build failed:" with NOTHING after it. ninja prints
+        compiler errors on STDOUT; the message showed only stderr. Now: the tail of both, and the
+        full output saved to a build log named in the message."""
+        def build_fails(cmd, **kw):
+            if cmd[0] == "git" and cmd[1] == "rev-parse":
+                return FakeResult(0, self.mgr.TAG_COMMITS["0.7.0"] + "\n", "")
+            if cmd[0] == "nvcc":
+                return FakeResult(0, "release 13.0", "")
+            if cmd[0] == "ninja" and "-C" in cmd:
+                return FakeResult(1, "[1/40] nvcc foo.cu\nFAILED: foo.o\nerror: CUDA-ERROR-XYZ unsupported gpu\n", "")
+            return FakeResult(0, "ok", "")
+        runner = FakeRunner(build_fails)
+        with self._linux():
+            with self.assertRaises(ManagerError) as cm:
+                self.mgr.install_version("0.7.0", runner=runner)
+        msg = str(cm.exception)
+        self.assertIn("CUDA-ERROR-XYZ", msg)
+        logs = list(self.root.glob("cuda-extensa-0.7.0*build*.log"))
+        self.assertTrue(logs, f"no build log next to the backend: {list(self.root.iterdir())}")
+        self.assertIn("CUDA-ERROR-XYZ", logs[0].read_text())
+        self.assertIn(str(logs[0]), msg)
+
+    def test_a_failed_ninja_build_shows_the_failed_block_not_just_the_tail(self):
+        """WSL2 dogfood 2026-12-30 (0.105.53): ninja runs jobs in parallel, so after the FAILED:
+        block the other jobs keep printing [n/60] lines — a last-15-lines tail showed only those."""
+        progress = "".join(f"[{i}/60] CXX build/obj/src/x{i}.cpp.o\n" for i in range(6, 26))
+        out = ("[1/60] CXX a.o\n[2/60] CXX b.o\nFAILED: build/obj/src/ops/kern.cu.o\n"
+               "nvcc -c kern.cu\nkern.cu(12): error: COMPILER-ERROR-ABC identifier undefined\n"
+               + progress + "ninja: build stopped: subcommand failed.\n")
+        def build_fails(cmd, **kw):
+            if cmd[0] == "git" and cmd[1] == "rev-parse":
+                return FakeResult(0, self.mgr.TAG_COMMITS["0.7.0"] + "\n", "")
+            if cmd[0] == "nvcc":
+                return FakeResult(0, "release 13.0", "")
+            if cmd[0] == "ninja" and "-C" in cmd:
+                return FakeResult(1, out, "")
+            return FakeResult(0, "ok", "")
+        with self._linux():
+            with self.assertRaises(ManagerError) as cm:
+                self.mgr.install_version("0.7.0", runner=FakeRunner(build_fails))
+        msg = str(cm.exception)
+        self.assertIn("FAILED: build/obj/src/ops/kern.cu.o", msg)
+        self.assertIn("COMPILER-ERROR-ABC", msg)
+        self.assertIn("ninja: build stopped", msg)
+        self.assertNotIn("[15/60]", msg)  # progress noise from parallel jobs is dropped
+
+    def _toolkit_runner(self, calls):
+        def run(cmd, **kw):
+            calls.append(cmd)
+            if cmd[0] == "git" and cmd[1] == "rev-parse":
+                return FakeResult(0, self.mgr.TAG_COMMITS["0.7.0"] + "\n", "")
+            if cmd[0] == "git":
+                src = Path(cmd[-1])
+                (src / "build").mkdir(parents=True, exist_ok=True)
+                for name in ("extensa", "extensa-test"):
+                    (src / "build" / name).write_text("", encoding="utf-8")
+                return FakeResult(0, "", "")
+            return FakeResult(0, "release 13.0", "")
+        return run
+
+    def test_configure_gets_the_found_cuda_toolkit_path(self):
+        """WSL2 dogfood 2026-12-30: configure.py silently fell back to /opt/cuda (an Arch path) and
+        g++ died on cuda_runtime.h. The installer finds the toolkit and passes --cuda-path."""
+        calls = []
+        self.mgr.gpu_smoke = lambda *a, **k: None
+        with self._linux():
+            self.mgr.install_version("0.7.0", runner=FakeRunner(self._toolkit_runner(calls)))
+        configure = next(c for c in calls if any("configure.py" in a for a in c))
+        self.assertIn(f"--cuda-path={self.toolkit}", configure)
+
+    def test_no_cuda_toolkit_fails_before_cloning_with_an_install_hint(self):
+        """nvidia-smi (the WSL driver) is not a toolkit: without cuda_runtime.h, stop early."""
+        (self.toolkit / "include" / "cuda_runtime.h").unlink()
+        calls = []
+        with self._linux(), mock.patch.object(type(self.mgr), "CUDA_ROOT_CANDIDATES", ()), \
+                mock.patch("managers._cuda.shutil.which", return_value=None):
+            with self.assertRaises(ManagerError) as cm:
+                self.mgr.install_version("0.7.0", runner=FakeRunner(self._toolkit_runner(calls)))
+        msg = str(cm.exception)
+        self.assertIn("CUDA toolkit", msg)
+        self.assertIn("CUDA_HOME", msg)
+        self.assertFalse([c for c in calls if c[0] == "git"], "cloned despite no toolkit")
 
     def test_build_argv_pins_tag_and_models_flag(self):
         def recorder(cmd, **kw):

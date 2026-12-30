@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import venv
@@ -428,6 +429,23 @@ class CudaExtensaManager(CudaBackendManager):
         ("liburing", "liburing-dev"),
         ("libpcre2-8", "libpcre2-dev"),
     )
+    CUDA_ROOT_CANDIDATES = ("/usr/local/cuda", "/opt/cuda")
+
+    def _cuda_toolkit_root(self) -> Optional[str]:
+        """The CUDA toolkit root holding include/cuda_runtime.h. extensa's configure.py searches
+        the same places but silently falls back to /opt/cuda (WSL2 dogfood 2026-12-30)."""
+        import glob
+        cands = [os.environ.get("CUDA_HOME"), os.environ.get("CUDA_PATH")]
+        nvcc = shutil.which("nvcc")
+        if nvcc:
+            cands.append(os.path.dirname(os.path.dirname(os.path.realpath(nvcc))))
+        cands += list(self.CUDA_ROOT_CANDIDATES)
+        if self.CUDA_ROOT_CANDIDATES:  # NVIDIA's apt packages install /usr/local/cuda-<ver>
+            cands += sorted(glob.glob("/usr/local/cuda-*"), reverse=True)
+        for c in cands:
+            if c and os.path.exists(os.path.join(c, "include", "cuda_runtime.h")):
+                return c.rstrip("/")
+        return None
 
     def install_version(self, version: str, **kwargs) -> Any:
         # A dry run plans and builds nothing, so it answers on any host; only a REAL build
@@ -510,9 +528,35 @@ class CudaExtensaManager(CudaBackendManager):
                 + " — install BEFORE building (Debian/Ubuntu: sudo apt-get install "
                 + " ".join(missing) + ")")
 
+    @staticmethod
+    def _build_failure(step: str, target: Path, r) -> str:
+        """ninja and the compiler print their errors on STDOUT (WSL2 dogfood 2026-12-30: the message was
+        empty). Keep the full output in a log beside the backend dir, show its last lines."""
+        out = ((r.stdout or "") + ("\n" + r.stderr if r.stderr else "")).strip()
+        log = target.parent / f"{target.name}.{step.replace(' ', '-')}.log"
+        try:
+            log.write_text(out + "\n", encoding="utf-8")
+            where = f"\nfull output: {log}"
+        except OSError:
+            where = ""
+        import re
+        lines = out.splitlines()
+        first = next((i for i, ln in enumerate(lines) if ln.startswith("FAILED:")), None)
+        if first is None:
+            tail = "\n".join(lines[-15:]) or "(no output)"
+        else:  # parallel jobs keep printing [n/N] progress after the failure: show the error, not them
+            tail = "\n".join([ln for ln in lines[first:] if not re.match(r"\[\d+/\d+\] ", ln)][:40])
+        return f"extensa {step} failed (exit {r.returncode}):\n{tail}{where}"
+
     def _build(self, target: Path, version: str, index_url: str, runner) -> None:
-        import shutil
         self._check_prereqs(runner)
+        cuda_root = self._cuda_toolkit_root()
+        if not cuda_root:
+            raise ManagerError(
+                "no CUDA toolkit found (no include/cuda_runtime.h under CUDA_HOME, nvcc's folder, "
+                "/usr/local/cuda* or /opt/cuda). nvidia-smi only proves the DRIVER. Install the CUDA "
+                "toolkit (on WSL2: NVIDIA's WSL-Ubuntu cuda-toolkit package, never a Linux driver, "
+                "https://developer.nvidia.com/cuda-downloads), or set CUDA_HOME to its root, then re-run")
         target.parent.mkdir(parents=True, exist_ok=True)
         src = target / "src"
         r = runner(["git", "clone", "--depth", "1", "--branch", f"v{version}",
@@ -531,15 +575,15 @@ class CudaExtensaManager(CudaBackendManager):
                     f"extensa v{version} clone does not match the pinned commit: expected "
                     f"{expected}, got {got[:40] or (r.stderr or '').strip()[-80:]} — the upstream "
                     f"tag moved; re-verify and re-pin TAG_COMMITS before installing")
-        r = runner(["python3", "configure.py", "--models=qwen4_moe"],
+        r = runner(["python3", "configure.py", "--models=qwen4_moe", f"--cuda-path={cuda_root}"],
                    capture_output=True, text=True, timeout=600, cwd=str(src))
         if r.returncode != 0:
             shutil.rmtree(target, ignore_errors=True)
-            raise ManagerError(f"extensa configure failed: {(r.stderr or '').strip()[-200:]}")
+            raise ManagerError(self._build_failure("configure", target, r))
         r = runner(["ninja", "-C", str(src)], capture_output=True, text=True, timeout=3600)
         if r.returncode != 0:
             shutil.rmtree(target, ignore_errors=True)
-            raise ManagerError(f"extensa ninja build failed: {(r.stderr or '').strip()[-200:]}")
+            raise ManagerError(self._build_failure("ninja build", target, r))
         (target / "bin").mkdir(exist_ok=True)
         for name in ("extensa", "extensa-test"):  # extensa-test is the promote gate (gpu_smoke)
             shutil.copy2(src / "build" / name, target / "bin" / name)

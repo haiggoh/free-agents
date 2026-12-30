@@ -18,6 +18,8 @@
   instead of launching a successor at once. The session-start check still tries only once,
   because a user is waiting on it.
 - **Extensa install now creates its routing credential.** `install-backend.sh --backend cuda-extensa` leaves `~/.api_keys/extensa` (mode 600, placeholder value, `LA_API_KEYS_DIR` honoured) when it is missing, so a fresh install no longer reports "no key" on every dispatch. An existing file is never overwritten; the value is never printed.
+- When the extensa build fails, the message now starts at ninja's `FAILED:` block, which holds the real compiler error. Before, it showed the last 15 lines. ninja builds in parallel, so the other jobs keep printing `[n/60]` progress after one fails, and those lines pushed the error out of view (seen in 0.105.53 on WSL2). The full output is still saved to the build log named in the message.
+- The CUDA engine build now checks that a CUDA toolkit is installed before it starts, and tells extensa where it is. extensa's `configure.py` silently fell back to `/opt/cuda`, an Arch Linux path, when it found no toolkit, so on WSL2 g++ failed with `cuda_runtime.h: No such file or directory`. On WSL, `nvidia-smi` comes from the Windows driver, which is not a toolkit. The installer now looks in `CUDA_HOME`, nvcc's folder, `/usr/local/cuda*` and `/opt/cuda`, and passes the root it finds as `--cuda-path`. If none is there, it stops before cloning and says how to install the toolkit.
 
 ### Changed
 
@@ -25,6 +27,24 @@
   session-start rituals and start on its task. The offload skill also says how to handle inputs
   too big to attach: a script extracts the rows and the model only classifies them. Added the
   takeover-lineage design spec.
+
+## [0.105.53] — 2026-12-30 — A failed CUDA build shows its real error; Desktop can pick the broker's free models
+
+### Fixed — a failed CUDA engine build now shows why
+
+When the extensa build failed, the message read `extensa ninja build failed:` with nothing after it.
+ninja and the compiler print their errors on standard output, and the message showed only standard
+error. It now shows the last 15 lines of both, and the full output is kept in a log next to the
+backend folder (`cuda-extensa-<version>.ninja-build.log`, or `.configure.log`), named in the message.
+
+### Fixed — the broker's free models can be picked in Claude Desktop
+
+Desktop greys out every model that an `availableModels` list in `~/.claude/settings.json` does not
+name, so users with such a list saw the broker's free rows but could not pick them. At every start
+the broker now adds the free routes it serves to that list and removes its own stale ones (the
+entries named `claude-free-…`). Your other entries stay as they are. A backup
+(`settings.json.bak-<time>`) is written before each change. Without an `availableModels` list
+nothing is restricted, so nothing is written. `FA_BROKER_ALLOWLIST=0` turns this off.
 
 ## [0.105.52] — 2026-12-29 — gate health: every module-wide load_sensitive mark split onto evidenced tests
 
