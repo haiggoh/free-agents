@@ -237,8 +237,11 @@ exists.
 2. From this machine, reach it through an SSH tunnel, because the provider's base URL is fixed
    at `http://127.0.0.1:8087/v1` and plain-http LAN traffic would expose the bearer key:
    `ssh -L 8087:127.0.0.1:8087 HOST`
-3. Create `~/.api_keys/extensa`. If the server runs without `--api-key-file`, any non-empty value
-   works; otherwise use that key. `bin/remote-keys.sh --check extensa` confirms it is usable.
+3. `~/.api_keys/extensa` must exist. On the box itself, `install-backend.sh --backend cuda-extensa`
+   creates it with a placeholder when it is missing (it never overwrites one). On a machine that
+   only tunnels to the box, create it yourself: any non-empty value works when the server runs
+   without `--api-key-file`; otherwise use that key. `bin/remote-keys.sh --check extensa` confirms
+   it is usable.
 4. Sessions: pick *Qwen4 35B-A3B (your Extensa CUDA box)* in the picker. Dispatch: the lane is
    last in the ladder and untested, so it runs only with `FA_DISPATCH_INCLUDE_UNTESTED=1`
    (or pinned with `"lanes": ["extensa-qwen4-35b"]`, which also needs that variable).

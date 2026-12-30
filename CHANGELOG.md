@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Extensa install now creates its routing credential.** `install-backend.sh --backend cuda-extensa` leaves `~/.api_keys/extensa` (mode 600, placeholder value, `LA_API_KEYS_DIR` honoured) when it is missing, so a fresh install no longer reports "no key" on every dispatch. An existing file is never overwritten; the value is never printed.
+
 ## [0.105.52] — 2026-12-29 — gate health: every module-wide load_sensitive mark split onto evidenced tests
 
 ### Changed
