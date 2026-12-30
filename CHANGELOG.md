@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Broker tests no longer print real API keys when they fail.** They copied the whole
+  environment into the subprocess env dict, and pytest prints that dict's values in any
+  failing assertion — a real key value reached the transcript. A new `scrub_secrets()`
+  helper in `tests/lib/hermetic_env.py` drops credential-shaped keys (`*_API_KEY`,
+  `*_TOKEN`, `*_SECRET`) at every env-copy site.
+- **The keyless local-only guarantee now has an end-to-end pin.** A machine with no
+  `~/.api_keys` at all already degraded gracefully on each surface, but nothing ran the
+  shipped tool with a *missing* keys dir. New `tests/test_keyless_local_only_guard.py`
+  does: `--list` exits 0 with honest "no key" rows, a dispatch attempt fails loudly with
+  "no keys" and no traceback, and the API-keys screen builds keyless.
+
 ## [0.105.54] — 2026-12-30 — Ride-along bundle: hook timeout headroom, litellm[proxy], swap port lock, consult retry, retired-alias launch refusal, CUDA build fixes
 
 ### Fixed
