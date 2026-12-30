@@ -2737,6 +2737,17 @@ elif [[ "$MODEL" == SELECT ]]; then
 fi
 _valid_model "$MODEL" || exit 2
 
+# 2026-12-22 (retirement ADDENDUM): refuse a retired (410 EOL) id on the LAUNCH path too.
+# --swap-model has refused since 0.49.3 and --verify reports rc 3, but a plain launch (and
+# --dry-run) printed a full plan and only 410'd at runtime — silently served by the fallback
+# chain. Fail-open on an unreadable list, same contract as _eol_reason. (Restored 2026-12-30:
+# the 0.105.8 proxy-band change dropped this block; its test is load_sensitive, so the gate missed it.)
+eol="$(_eol_reason "$MODEL")"
+[[ -z "$eol" ]] || {
+    echo "remote-session: '$ALIAS' ($MODEL) is $eol — a discontinued id only ever 410s; pick a live alias (--list)." >&2
+    exit 2
+}
+
 # 0.49.3: when --effort is omitted, default to the effort stored from this alias's LAST launch
 # (user 2026-10-31, revised 2026-11-22 C6: omitting --effort resolves through the ONE choke
 # point bin/effort_resolve.py: explicit > SAVED lane default (session-menu.local.json) >

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed — a retired model alias is refused at launch again
+
+- `remote-session.sh` (and `csl`) once more refuses to launch, or dry-run, an alias whose model the provider retired (HTTP 410). The check was dropped by accident in 0.105.8, so a launch on a retired alias printed a plan and then ran on the fallback chain without saying so. Its test is marked load-sensitive, which keeps it out of the release gate, so the gate never caught it.
+
 ## [0.105.53] — 2026-12-30 — A failed CUDA build shows its real error; Desktop can pick the broker's free models
 
 ### Fixed — a failed CUDA engine build now shows why
