@@ -142,3 +142,19 @@ def test_litellm_get_config_path():
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+def test_litellm_install_requests_proxy_extra(tmp_path):
+    """The `litellm` CLI needs the [proxy] extra: a bare `litellm==X` install makes
+    `litellm --version` die on `No module named 'websockets'`, validation fails and the venv
+    is rolled back (2026-11-30, 1.112.0rc2). The pip spec must carry the extra."""
+    mgr = LitellmManager()
+    calls = []
+    with patch.object(mgr, "target_for", return_value=tmp_path / "litellm-9.9.9"), \
+         patch.object(mgr, "choose_python", return_value=Path("/usr/bin/python3")), \
+         patch.object(mgr, "cache_root", return_value=tmp_path), \
+         patch.object(mgr, "after_venv_created", return_value=""), \
+         patch.object(mgr, "validate_environment", return_value=MagicMock(metadata={})), \
+         patch.object(mgr, "run_command", side_effect=lambda cmd, **kw: calls.append(cmd)):
+        mgr.install_version("9.9.9")
+    pip = [c for c in calls if "pip" in c and "install" in c]
+    assert pip and pip[0][-1] == "litellm[proxy]==9.9.9"
