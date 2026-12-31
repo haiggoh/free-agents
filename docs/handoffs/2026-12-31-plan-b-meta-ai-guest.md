@@ -60,3 +60,11 @@ Read the plan in full, from its first line to its last: `/Users/bra0002h/ClaudeW
 ## 6. Progress log (append one line per receipt; newest last)
 
 - 2026-12-31 11:50 bcf878b3: handoff written; Plan B refreshed against main 0.105.58; Phase 0 not started.
+- 2026-12-31 (this session, GLM 5.3 Flash): Phase 0 baseline green (3140 passed; 7 inherited reds unrelated to Plan B).
+- 2026-12-31 27e8c7e5: Task 1 — opt-in policy + browser venv setup (off by default); 6 tests pass.
+- 2026-12-31 755e086d: Task 2 — isolated Chrome driver behind a test seam; 7 tests pass (D1/D2/D5 verified).
+- 2026-12-31 12c23d14: Task 3 — guard, rate state, machine lock, send and answer; 14 tests pass, mutation-checked RED-then-restored for all 3 guards.
+- 2026-12-31 926d8116: Task 4 — browser dispatch kind; meta-ai-guest entry directly above extensa (which stays last); 11 dispatch tests pass.
+- 2026-12-31 986261bb: Task 6 — csl opt-in row with warning; 5 pilot tests pass.
+- 2026-12-31 Task 5 Step 1: real browser venv installed (~/.local/share/free-agents/meta-ai-venv); playwright+sync_playwright import OK.
+- 2026-12-31 Task 5 Step 2 BLOCKED: headless Chrome is blocked by a bot challenge on meta.ai (input never appears, no cookie banner) — confirmed via headless exploration (1 live request, no answer). `read_answer` cannot extract a real answer without the answer selector, which is unlearnable while headless is blocked. A headed Chrome run (opens a window on the user's display) would be the 2nd/final live request; not started, awaiting user decision.
