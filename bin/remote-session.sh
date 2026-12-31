@@ -2131,6 +2131,16 @@ swap_model() { # swap_model <port> <alias> [force]
     cp -p "$cfg" "$bak"                      # keeps mode 0600; the paper trail stays on disk
     write_proxy_config "$cfg" "$prov" "$model" "$thinking" "$effort" "$temperature" || {
         cp -p "$bak" "$cfg"; return 1; }
+    # audit #13: hold the port-allocation lock from the kill until this function returns —
+    # with a dead session owner a concurrent free_port could otherwise claim + bind :$port
+    # in the death window, and the respawn would fail to bind (probe-000 auto-revert).
+    # Released on every return path below; the traps cover a signal or exit mid-swap.
+    _alloc_lock || {
+        echo "remote-session: --swap-model: port-allocation lock busy -> ABORT, nothing changed." >&2
+        cp -p "$bak" "$cfg"; return 1; }
+    trap '_alloc_unlock_ours' EXIT
+    trap '_alloc_unlock_ours; trap - INT; exit 130' INT
+    trap '_alloc_unlock_ours; trap - TERM; exit 143' TERM
     kill "$pid" 2>/dev/null
     # LiteLLM exits GRACEFULLY on SIGTERM (uvicorn finishes in-flight work before
     # exiting), so a proxy mid-shutdown can hold its port for minutes. Give the
@@ -2147,18 +2157,20 @@ swap_model() { # swap_model <port> <alias> [force]
         sleep 1
     done
     newpid="$(_spawn_proxy_on "$port" "$cfg" "$log" "$prov")" || {
-        _swap_revert "$port" "$bak" "$cfg" "$log" "$pidf" "" "$prov"; return 1; }
+        _swap_revert "$port" "$bak" "$cfg" "$log" "$pidf" "" "$prov"; _alloc_unlock_ours; trap - EXIT INT TERM; return 1; }
     # The .owner file is NOT touched: the session keeps its launcher identity, so --stop and
     # stale-cleanup still recognize this proxy as theirs.
     _write_pidf "$pidf" "$newpid"
     if ! _wait_proxy_ready "$port" "$newpid" 300; then
         _swap_revert "$port" "$bak" "$cfg" "$log" "$pidf" "$newpid" "$prov"
+        _alloc_unlock_ours; trap - EXIT INT TERM
         return 1
     fi
     probe2="$(_swap_probe "$port" "$cfg" "$LA_SWAP_PROBE_TIMEOUT")"
     echo "remote-session: --swap-model: live probe $probe2"
     if [[ "$probe2" != "PREFLIGHT ok" ]]; then
         _swap_revert "$port" "$bak" "$cfg" "$log" "$pidf" "$newpid" "$prov"
+        _alloc_unlock_ours; trap - EXIT INT TERM
         return 1
     fi
     local tty=""
@@ -2171,6 +2183,7 @@ swap_model() { # swap_model <port> <alias> [force]
     echo "remote-session: swapped :$port to $model ($alias). The session there is idle: press Enter (or send any message) in it to resume."
     [[ -n "$tty" && "$tty" != "?" && "$tty" != "??" ]] && \
         echo "  (its terminal: $tty)"
+    _alloc_unlock_ours; trap - EXIT INT TERM
     return 0
 }
 
@@ -2736,6 +2749,17 @@ elif [[ "$MODEL" == SELECT ]]; then
     MODEL="$(choose_model "$PROV")" || exit $?
 fi
 _valid_model "$MODEL" || exit 2
+
+# 2026-12-22 (retirement ADDENDUM): refuse a retired (410 EOL) id on the LAUNCH path too.
+# --swap-model has refused since 0.49.3 and --verify reports rc 3, but a plain launch (and
+# --dry-run) printed a full plan and only 410'd at runtime — silently served by the fallback
+# chain. Fail-open on an unreadable list, same contract as _eol_reason. (Restored 2026-12-30:
+# the 0.105.8 proxy-band change dropped this block; its test is load_sensitive, so the gate missed it.)
+eol="$(_eol_reason "$MODEL")"
+[[ -z "$eol" ]] || {
+    echo "remote-session: '$ALIAS' ($MODEL) is $eol — a discontinued id only ever 410s; pick a live alias (--list)." >&2
+    exit 2
+}
 
 # 0.49.3: when --effort is omitted, default to the effort stored from this alias's LAST launch
 # (user 2026-10-31, revised 2026-11-22 C6: omitting --effort resolves through the ONE choke

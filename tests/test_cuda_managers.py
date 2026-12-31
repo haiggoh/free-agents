@@ -197,6 +197,16 @@ class CudaExtensaTest(unittest.TestCase):
         self.addCleanup(os.environ.pop, "LA_USER_STATE_DIR", None)
         self.addCleanup(os.environ.pop, "LA_LIVE_CONFIG_DIR", None)
         self.root = self.state / "cuda-backends"
+        # A fake CUDA toolkit (the build now requires one): bin/nvcc + include/cuda_runtime.h.
+        self.toolkit = base / "cuda-13.0"
+        (self.toolkit / "bin").mkdir(parents=True)
+        (self.toolkit / "include").mkdir()
+        (self.toolkit / "bin" / "nvcc").write_text("", encoding="utf-8")
+        (self.toolkit / "include" / "cuda_runtime.h").write_text("", encoding="utf-8")
+        env = mock.patch.dict(os.environ, {"CUDA_HOME": str(self.toolkit)})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CUDA_PATH", None)
         try:
             self.mgr = managers.get_manager_instance("cuda-extensa", self.home)
         except Exception as exc:
@@ -297,6 +307,67 @@ class CudaExtensaTest(unittest.TestCase):
         self.assertIn("CUDA-ERROR-XYZ", logs[0].read_text())
         self.assertIn(str(logs[0]), msg)
 
+    def test_a_failed_ninja_build_shows_the_failed_block_not_just_the_tail(self):
+        """WSL2 dogfood 2026-12-30 (0.105.53): ninja runs jobs in parallel, so after the FAILED:
+        block the other jobs keep printing [n/60] lines — a last-15-lines tail showed only those."""
+        progress = "".join(f"[{i}/60] CXX build/obj/src/x{i}.cpp.o\n" for i in range(6, 26))
+        out = ("[1/60] CXX a.o\n[2/60] CXX b.o\nFAILED: build/obj/src/ops/kern.cu.o\n"
+               "nvcc -c kern.cu\nkern.cu(12): error: COMPILER-ERROR-ABC identifier undefined\n"
+               + progress + "ninja: build stopped: subcommand failed.\n")
+        def build_fails(cmd, **kw):
+            if cmd[0] == "git" and cmd[1] == "rev-parse":
+                return FakeResult(0, self.mgr.TAG_COMMITS["0.7.0"] + "\n", "")
+            if cmd[0] == "nvcc":
+                return FakeResult(0, "release 13.0", "")
+            if cmd[0] == "ninja" and "-C" in cmd:
+                return FakeResult(1, out, "")
+            return FakeResult(0, "ok", "")
+        with self._linux():
+            with self.assertRaises(ManagerError) as cm:
+                self.mgr.install_version("0.7.0", runner=FakeRunner(build_fails))
+        msg = str(cm.exception)
+        self.assertIn("FAILED: build/obj/src/ops/kern.cu.o", msg)
+        self.assertIn("COMPILER-ERROR-ABC", msg)
+        self.assertIn("ninja: build stopped", msg)
+        self.assertNotIn("[15/60]", msg)  # progress noise from parallel jobs is dropped
+
+    def _toolkit_runner(self, calls):
+        def run(cmd, **kw):
+            calls.append(cmd)
+            if cmd[0] == "git" and cmd[1] == "rev-parse":
+                return FakeResult(0, self.mgr.TAG_COMMITS["0.7.0"] + "\n", "")
+            if cmd[0] == "git":
+                src = Path(cmd[-1])
+                (src / "build").mkdir(parents=True, exist_ok=True)
+                for name in ("extensa", "extensa-test"):
+                    (src / "build" / name).write_text("", encoding="utf-8")
+                return FakeResult(0, "", "")
+            return FakeResult(0, "release 13.0", "")
+        return run
+
+    def test_configure_gets_the_found_cuda_toolkit_path(self):
+        """WSL2 dogfood 2026-12-30: configure.py silently fell back to /opt/cuda (an Arch path) and
+        g++ died on cuda_runtime.h. The installer finds the toolkit and passes --cuda-path."""
+        calls = []
+        self.mgr.gpu_smoke = lambda *a, **k: None
+        with self._linux():
+            self.mgr.install_version("0.7.0", runner=FakeRunner(self._toolkit_runner(calls)))
+        configure = next(c for c in calls if any("configure.py" in a for a in c))
+        self.assertIn(f"--cuda-path={self.toolkit}", configure)
+
+    def test_no_cuda_toolkit_fails_before_cloning_with_an_install_hint(self):
+        """nvidia-smi (the WSL driver) is not a toolkit: without cuda_runtime.h, stop early."""
+        (self.toolkit / "include" / "cuda_runtime.h").unlink()
+        calls = []
+        with self._linux(), mock.patch.object(type(self.mgr), "CUDA_ROOT_CANDIDATES", ()), \
+                mock.patch("managers._cuda.shutil.which", return_value=None):
+            with self.assertRaises(ManagerError) as cm:
+                self.mgr.install_version("0.7.0", runner=FakeRunner(self._toolkit_runner(calls)))
+        msg = str(cm.exception)
+        self.assertIn("CUDA toolkit", msg)
+        self.assertIn("CUDA_HOME", msg)
+        self.assertFalse([c for c in calls if c[0] == "git"], "cloned despite no toolkit")
+
     def test_build_argv_pins_tag_and_models_flag(self):
         def recorder(cmd, **kw):
             if cmd[0] == "git" and cmd[1] == "rev-parse":
@@ -349,6 +420,45 @@ class CudaExtensaTest(unittest.TestCase):
         # only a REAL build is Linux/WSL2-only. (install-backend.sh --dry-run verifies this.)
         info = self.mgr.install_version("0.7.0", dry_run=True, runner=FakeRunner())
         self.assertEqual(info.status, "dry_run")
+
+    def _keys_dir(self) -> Path:
+        # Never the real ~/.api_keys: every key test points LA_API_KEYS_DIR at the tmp tree.
+        keys = Path(self.tmp.name) / "api_keys"
+        os.environ["LA_API_KEYS_DIR"] = str(keys)
+        self.addCleanup(os.environ.pop, "LA_API_KEYS_DIR", None)
+        return keys
+
+    def _install_stubbed(self, **kw):
+        self.mgr._build = lambda *a, **k: None
+        self.mgr.gpu_smoke = lambda *a, **k: None
+        with self._linux():
+            return self.mgr.install_version("0.7.0", cuda_version="12.8", runner=FakeRunner(), **kw)
+
+    def test_install_creates_the_routing_credential_remote_keys_accepts(self):
+        # Extensa is routed as a remote provider: dispatch reports "no key" until
+        # ~/.api_keys/extensa exists. The install must leave one the REAL reader accepts.
+        keys = self._keys_dir()
+        self._install_stubbed()
+        cred = keys / "extensa"
+        self.assertTrue(cred.is_file() and not cred.is_symlink())
+        self.assertEqual(cred.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(cred.read_text(encoding="utf-8").strip())
+        proc = subprocess.run([str(ROOT / "bin" / "remote-keys.sh"), "--check", "extensa"],
+                              capture_output=True, text=True, timeout=30,
+                              env={**os.environ, "LA_API_KEYS_DIR": str(keys)})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_install_never_overwrites_an_existing_credential(self):
+        keys = self._keys_dir()
+        keys.mkdir(mode=0o700)
+        (keys / "extensa").write_text("users-own-key\n", encoding="utf-8")
+        self._install_stubbed()
+        self.assertEqual((keys / "extensa").read_text(encoding="utf-8"), "users-own-key\n")
+
+    def test_dry_run_writes_no_credential(self):
+        keys = self._keys_dir()
+        self.mgr.install_version("0.7.0", dry_run=True, runner=FakeRunner())
+        self.assertFalse((keys / "extensa").exists())
 
     def test_installer_route_dry_runs_end_to_end(self):
         # The installer's legacy name (vllm-cuda) must survive the wrapper's alias map and
