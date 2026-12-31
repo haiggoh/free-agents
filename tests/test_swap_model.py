@@ -23,6 +23,14 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import pytest
+
+# 2026-12-21, ship gate: this file drives REAL remote-session.sh children (pty + stub
+# proxies); under -n 12 with ~30 sessions live the EOL-registry refusal flaked (the swap
+# succeeded instead of refusing, rc 0 != 2). Green serially on this branch and on clean
+# main, so the file joins load_sensitive (house pattern: test_remote_session.py) and keeps
+# running in serial/manual suites with the priority limiter knobs.
+
 ROOT = Path(__file__).resolve().parent.parent
 
 # A stub "litellm": health endpoint always; /v1/messages 200 unless the port's control file
@@ -208,9 +216,21 @@ class SwapModelTests(unittest.TestCase):
 
     # ---- guards --------------------------------------------------------------------------
 
+    def _session_line(self, port, code, beta=True):
+        """Append one access-log line in uvicorn's shape. beta=False models the swap's own
+        probe (plain /v1/messages), which must never count as a session answer."""
+        log = self.rundir / f'proxy-{port}.log'
+        path = '/v1/messages?beta=true' if beta else '/v1/messages'
+        with open(log, 'a') as f:
+            f.write(f'INFO:     127.0.0.1:51234 - "POST {path} HTTP/1.1" {code} OK\n')
+
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_a_recently_active_session_is_refused(self):
+        """0.88.2: the refusal keys on log CONTENT — the last claude session POST answered
+        200 — not on a fresh mtime alone."""
         port, _ = self.start_old_session()
-        (self.rundir / f'proxy-{port}.log').touch()           # answered just now
+        self._session_line(port, 200)                         # last session POST answered 200
         r = self.swap(port, self.ALIAS_TO)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("ALIVE", r.stderr)
@@ -218,6 +238,8 @@ class SwapModelTests(unittest.TestCase):
         self.assertIn('nemotron-3-ultra', cfg)                 # the session's model is unchanged
         self.assertIn('refusing', r.stderr)
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_a_foreign_pid_is_refused(self):
         port, _ = self.start_old_session()
         (self.rundir / f'proxy-{port}.pid').write_text('999999')   # not one of ours
@@ -226,6 +248,8 @@ class SwapModelTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("not one of our proxies", r.stderr)
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_a_pidfile_with_a_wrong_start_time_is_not_trusted(self):
         """0.50.0 F5: pidfiles store 'pid start'; a recycled pid (right number, wrong
         start time) must be refused exactly like a foreign pid."""
@@ -240,13 +264,17 @@ class SwapModelTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("not one of our proxies", r.stderr)
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_force_swaps_a_recently_active_session(self):
         port, _ = self.start_old_session()
-        (self.rundir / f'proxy-{port}.log').touch()
+        self._session_line(port, 200)                         # genuinely alive: 200 session POST
         r = self.swap(port, self.ALIAS_TO, force=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"swapped :{port} to z-ai/glm-5.3-flash", r.stdout)
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_an_eol_alias_is_refused_before_anything_is_touched(self):
         """0.49.7 (H5-adjacent): a retired id (410 Gone, EOL) can never serve, so --swap-model
         must refuse it up front with the reason — not run a pre-flight that can only 410."""
@@ -264,6 +292,8 @@ class SwapModelTests(unittest.TestCase):
         self.assertFalse(list(self.rundir.glob(f'proxy-{port}.yaml.bak-*')))
         self.assertFalse(list(self.rundir.glob('swap-scratch-*')))
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_a_missing_broken_list_fails_open(self):
         """Planted positive for the refusal above: with LA_BROKEN_MODELS_FILE pointing at a
         missing file the EOL alias is NOT refused — the swap proceeds (fail-open, the same
@@ -275,8 +305,71 @@ class SwapModelTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"swapped :{port} to z-ai/glm-5.3 (", r.stdout)
 
+    # ---- the 0.88.2 log-content rule -------------------------------------------------------
+    # Each proxy start truncates the log (_spawn_proxy_on: > "$log") and the swap's own
+    # probe posts to plain /v1/messages, so "log is fresh" misreads a just-swapped idle
+    # proxy (only its own probe lines) AND a dead session in a 429 retry loop (last
+    # session line 429) as ALIVE. 0.88.2: ALIVE = fresh log AND the last
+    # "POST /v1/messages?beta=true HTTP/1.1" line is 200.
+
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
+    def test_a_just_swapped_proxy_with_no_session_traffic_swaps_again(self):
+        """0.88.2: a fresh log holding only startup + the swap's own probe lines is an
+        IDLE proxy, not an alive session — the next swap must not need --force (today
+        the swap's own revert made every following swap refuse)."""
+        port, _ = self.start_old_session()
+        self._session_line(port, 200, beta=False)             # the swap's own probe line
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"swapped :{port} to z-ai/glm-5.3-flash", r.stdout)
+
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
+    def test_a_429_retry_loop_is_not_alive(self):
+        """0.88.2: a dead session's retry loop ends on a 429 session POST — that is not
+        an alive session; the rescue swap must go through without --force."""
+        port, _ = self.start_old_session()
+        self._session_line(port, 429)
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"swapped :{port} to z-ai/glm-5.3-flash", r.stdout)
+
+    # ---- forensics (0.89.0): a respawn must not erase the log's history ----------------------
+
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
+    def test_a_swap_keeps_the_pre_swap_log_history_in_log_1(self):
+        """0.89.0: _spawn_proxy_on truncates proxy-<port>.log, so every swap erased the
+        evidence of what the old session did (the 2026-12-18 limiter-429 check lost it).
+        The old log is now appended to proxy-<port>.log.1 first; the live log still starts
+        fresh, because the 0.88.2 healthy check reads 'only startup lines' off it."""
+        port, _ = self.start_old_session()
+        self._session_line(port, 429)
+        marker = (self.rundir / f'proxy-{port}.log').read_text().strip().splitlines()[-1]
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        kept = (self.rundir / f'proxy-{port}.log.1').read_text()
+        self.assertIn(marker, kept)
+        self.assertNotIn(marker, (self.rundir / f'proxy-{port}.log').read_text())
+
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
+    def test_log_1_is_capped_to_the_last_20000_lines(self):
+        port, _ = self.start_old_session()
+        log = self.rundir / f'proxy-{port}.log'
+        log.write_text(''.join(f'old-{i}\n' for i in range(30000)))
+        r = self.swap(port, self.ALIAS_TO, force=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        kept = (self.rundir / f'proxy-{port}.log.1').read_text().splitlines()
+        self.assertLessEqual(len(kept), 20000)
+        self.assertIn('old-29999', kept)
+        self.assertNotIn('old-0', kept)
+
     # ---- the swap ------------------------------------------------------------------------
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_a_stalled_session_is_swapped_in_place(self):
         port, old_pid = self.start_old_session()
         self.age_log(port)
@@ -300,6 +393,8 @@ class SwapModelTests(unittest.TestCase):
         self.assertIn("PREFLIGHT ok", r.stdout)   # 0.62.0 C5: verdict line (was "pre-flight probe 200")
         self.assertIn("live probe PREFLIGHT ok", r.stdout)   # 0.62.0 C5: verdict line
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_a_sigterm_stubborn_proxy_is_escalated_to_kill_before_rebind(self):
         """2026-10-25 live dogfood, twice: LiteLLM exits GRACEFULLY on SIGTERM (uvicorn
         finishes in-flight work first), so a proxy mid-shutdown keeps its port past the
@@ -318,6 +413,45 @@ class SwapModelTests(unittest.TestCase):
         self.assertEqual(probe(port, master_key(
             (self.rundir / f'proxy-{port}.yaml').read_text())), 200)
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
+    def test_a_swap_writes_the_new_models_display_name_as_the_session_label(self):
+        """0.89.0: the title hook relabels a swapped session from proxy-<port>.label."""
+        port, _ = self.start_old_session()
+        self.age_log(port)
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        label = (self.rundir / f'proxy-{port}.label').read_text().strip()
+        self.assertIn("GLM 5.3", label)                        # the roster's readable name
+        self.assertNotIn("nvidia-", label)                     # never the provider alias
+
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
+    def test_a_fresh_session_on_a_reused_port_drops_the_previous_sessions_label(self):
+        """QC finding 2026-12-20: the label outlived its session, so a NEW session on a reused
+        port was titled with the previous session's swapped model (the label wins in the hook)."""
+        env = dict(self.env, LA_REMOTE_PROXY_PORT_MIN='47150', LA_REMOTE_PROXY_PORT_MAX='47150')
+        self.rundir.mkdir(exist_ok=True)
+        label = self.rundir / 'proxy-47150.label'
+        label.write_text('Previous Session Model')
+        r = sh(self.root, 'port="$(start_proxy nvidia nvidia/nemotron-3-ultra-550b-a55b false)" && echo "PORT=$port"', env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PORT=47150", r.stdout)
+        self.assertFalse(label.exists(), "a fresh launch must not inherit the old swap label")
+
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
+    def test_a_reverted_swap_leaves_no_label(self):
+        port, _ = self.start_old_session()
+        self.age_log(port)
+        (self.root / 'ctrl' / f'{port}.fail').write_text('500')
+        r = self.swap(port, self.ALIAS_TO)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertFalse((self.rundir / f'proxy-{port}.label').exists(),
+                         "the OLD model still serves: relabelling would lie")
+
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_a_failing_new_model_is_reverted(self):
         port, _ = self.start_old_session()
         old_cfg = (self.rundir / f'proxy-{port}.yaml').read_bytes()
@@ -334,6 +468,8 @@ class SwapModelTests(unittest.TestCase):
         self.assertEqual(probe(port, master_key(old_cfg.decode())), 200,
                          "the OLD model must answer again after the revert")
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_the_revert_waits_for_readiness(self):
         # MUTATION TARGET: if _swap_revert drops its readiness wait, this fails — the
         # relaunch is slow (3 s) and without the wait swap_model would return while the
@@ -355,6 +491,8 @@ class SwapModelTests(unittest.TestCase):
             (self.rundir / f'proxy-{port}.yaml').read_text())), 200,
             "the revert returns only once the old proxy ANSWERS — readiness, not just a pid")
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_the_swap_scratch_port_stays_outside_the_live_band(self):
         """2026-10-24 live dogfood: the pre-flight scratch landed on 4144 — inside the live
         band. The scratch port must come from a band PAST the configured live range, so a
@@ -375,6 +513,8 @@ class SwapModelCLIDispatch(unittest.TestCase):
     never reached swap_model — dead in the CLI (headless AND interactive). The stub tests
     called swap_model() directly, so only the live dogfood could catch it."""
 
+    # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
+    @pytest.mark.load_sensitive
     def test_the_cli_reaches_swap_model_not_the_picker(self):
         # Port 49999 has no session: swap_model's OWN refusal must be the output — not the
         # picker's TTY error (which is how the bug manifested headless).

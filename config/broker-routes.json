@@ -1,0 +1,24 @@
+{
+  "_doc": "Which session-roster models the Desktop broker offers. A row must also be free, keyed, not broken and have a known context window (config/provider-limits.json). Override the path with FA_BROKER_ROUTES. Local routes come from the dispatch ladder (config/dispatch-preferences.json local rungs); the old local_aliases key is no longer read.",
+  "exclude_providers": [
+    "gemini",
+    "groq"
+  ],
+  "exclude_aliases": [
+    "nvidia-step5-preview",
+    "cloudflare-qwen38",
+    "zai-glm-4.5-flash",
+    "zai-glm-4.7-flash",
+    "nvidia-nemotron-ultra"
+  ],
+  "exclude_model_substrings": [
+    "gpt-oss"
+  ],
+  "_why_excluded": {
+    "nvidia-step5-preview": "no answer in the 2026-12-27 probe (server side)",
+    "cloudflare-qwen38": "2026-12-27 broker smoke: 400 'Bad input: anyOf at / not met' — the provider rejects the translated body; qualify before offering",
+    "zai-glm-4.5-flash": "2026-12-27 broker smoke: 404 through LiteLLM, direct 429/529 overloaded; qualify before offering",
+    "zai-glm-4.7-flash": "same as zai-glm-4.5-flash",
+    "nvidia-nemotron-ultra": "2026-12-28: NVIDIA answers 404 'Function ... Not found for account' to this key (direct and via the broker)"
+  }
+}

@@ -9,9 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
-import sys
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,24 +29,6 @@ class OMLXManager(BackendManager):
     DEFAULT_VERSION = "0.7.0"
     PACKAGE_NAME = "omlx"
     PYPI_URL = ""  # Not on PyPI
-
-    def version_key(self, value: str) -> tuple[int, int, int, int, str, int]:
-        """Parse version into sortable key compatible with base class."""
-        match = VERSION_RE.fullmatch(value.lstrip('v'))
-        if not match:
-            # Try base class format
-            base_version_re = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:([a-zA-Z]+)(\d+))?$")
-            match = base_version_re.fullmatch(value)
-            if not match:
-                raise ValueError(value)
-            major, minor, patch, label, serial = match.groups()
-            return (
-                int(major), int(minor), int(patch),
-                1 if label is None else 0, label or "", int(serial or 0),
-            )
-        major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))
-        # No prerelease label in oMLX GitHub versions
-        return (major, minor, patch, 1, "", 0)
 
     def get_installed_versions(self) -> list[str]:
         versions = []
@@ -215,18 +195,5 @@ class OMLXManager(BackendManager):
         )
 
     # Helper methods
-    def choose_python(self, explicit: str | None) -> Path:
-        # Not used for oMLX, but required by base class
-        candidates = [sys.executable, "/opt/homebrew/bin/python3.12", "python3.12", "python3"]
-        for candidate in candidates:
-            resolved = shutil.which(candidate) if "/" not in candidate else candidate
-            if not resolved:
-                continue
-            path = Path(resolved).expanduser().resolve()
-            if os.access(path, os.X_OK):
-                if subprocess.run([str(path), "-c", "import venv"], capture_output=True).returncode == 0:
-                    return path
-        raise ManagerError("no Python with the stdlib venv module was found; pass --python")
-
     def cache_root(self) -> Path:
         return self.home / ".cache" / "local-agents" / "omlx-manager"

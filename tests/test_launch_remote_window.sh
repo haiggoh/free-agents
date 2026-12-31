@@ -94,6 +94,43 @@ max
 Read /tmp/handoff.md first and follow it exactly' "$(cat "$ARGVLOG")" \
   'csl was execed as: csl remote <alias> --effort max --prompt <text>'
 
+echo "== 5b. args after a bare -- pass through to the csl argv (0.82.2: -- --session-id reaches claude) =="
+pty_out="$(LAUNCH_REMOTE_WINDOW_CSL="$STUBCSL" python3 - "$SCRIPT" <<'PY'
+import os, pty, select, sys, time
+script = sys.argv[1]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execve("/bin/bash", ["bash", script, "nvidia-x", "--effort", "max",
+                             "--prompt", "Read /tmp/handoff.md first",
+                             "--", "--session-id", "TESTSID-0134"],
+              {**os.environ, "TERM": "xterm"})
+buf = b""
+end = time.time() + 15
+while time.time() < end:
+    r, _, _ = select.select([fd], [], [], 0.05)
+    if r:
+        try:
+            c = os.read(fd, 65536)
+        except OSError:
+            break
+        if not c:
+            break
+        buf += c
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if done:
+        break
+try:
+    _, status = os.waitpid(pid, 0)
+    print("EXIT=" + str(os.waitstatus_to_exitcode(status)))
+except ChildProcessError:
+    print("EXIT=" + str(os.waitstatus_to_exitcode(status)))
+PY
+)"
+assert_grep 'EXIT=0' "$pty_out" 'passthrough launch exits 0 under pty'
+assert_grep -- '--session-id' "$(cat "$ARGVLOG")" 'trailing --session-id reached the csl argv'
+assert_grep 'TESTSID-0134' "$(cat "$ARGVLOG")" 'the chosen session-id value reached the csl argv'
+awk '/^--$/{dd=NR} /--session-id/{sid=NR} /TESTSID-0134/{ts=NR} END{exit !(dd>0 && sid>dd && ts>sid)}' "$ARGVLOG"; check $? 'bare -- token survives and post--- ordering intact (-- then --session-id then value)'
+
 echo "== 6. SKILL.md uses the prompt-LINK form and names the launcher =="
 assert_grep 'launch-remote-window.sh <alias>' "$(cat "$SKILL")" 'SKILL.md launch step names launch-remote-window.sh'
 assert_grep -- '--prompt "Read <handoff.md> first' "$(cat "$SKILL")" 'SKILL.md passes the handoff as --prompt link text'

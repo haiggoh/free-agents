@@ -129,6 +129,15 @@ printf '%s|%s|auto=%s|blind=%s|telemetry=%s|stop=%s|mcp=%s\n' \
 CSL_STUB_LAUNCHER
 chmod +x "$SB/bin/session-picker" "$SB/bin/la-roles.sh" "$SB/bin/remote-keys.sh" "$SB/bin/stub-launcher"
 
+# The runtime gate (fa_picker_ok in bin/fa-runtime.sh) needs a picker venv whose python imports
+# textual; the sandboxed HOME has none, and a caller's LA_PICKER_VENV must not decide the result,
+# so provision a stub venv and export it for every child below (the real picker is stubbed anyway).
+# shortcut: the stub exits 0 for any argv, so it pins dispatch, not the gate's probe fidelity; upgrade if a fa-runtime suite should own that.
+mkdir -p "$SB/picker-venv/bin"
+printf '#!/bin/sh\nexit 0\n' > "$SB/picker-venv/bin/python"
+chmod +x "$SB/picker-venv/bin/python"
+export LA_PICKER_VENV="$SB/picker-venv"
+
 LOG="$SB/calls.log"
 # Scrub every CSL_*/LA_* toggle from the caller so the user's own shell cannot change a default.
 CLEAN_ENV=(-u CSL_WATCH -u CSL_AUTO_MODE_STATE -u CSL_TELEMETRY -u CSL_STOP_HOOK -u CSL_LOCAL_CAPABLE
@@ -267,26 +276,30 @@ chmod +x "$SB/bin/stub-remote"
 out="$(env "${CLEAN_ENV[@]}" HOME="$SB/home" TMPDIR="$SB/tmp" CSL_REMOTE_LAUNCHER="$SB/bin/stub-remote" CSL_TEST_LOG="$SB/result" bash "$SB/bin/csl" api --list 2>&1)"
 assert_eq "stub-remote --list" "$(cat "$SB/result" 2>/dev/null)" 'csl api passes args to remote-session.sh like csl remote'
 
-echo "== 7. the local-capable filter: HIDDEN by default, fail-open, f toggles, R reports =="
+echo "== 7. the local-capable filter: SHOWN by default (0.75.1), fail-open, f/l toggle, R reports =="
 out="$(remote_menu 'q\n')"
-assert_grep_flexible "\($REMOTE_VISIBLE available\)" "$out" "the header counts $REMOTE_VISIBLE visible of $REMOTE_TOTAL"
-assert_grep_flexible 'Local-capable: HIDDEN' "$out" 'the filter is HIDDEN by default'
-assert_no_grep "$REMOTE_HIDDEN_NAME" "$out" 'the classified model is absent from the roster by default'
+assert_grep_flexible "\($REMOTE_TOTAL available\)" "$out" "the header counts all $REMOTE_TOTAL by default"
+assert_grep_flexible 'Local-capable: SHOWN' "$out" 'the filter is SHOWN by default'
+assert_grep "$REMOTE_HIDDEN_NAME" "$out" 'the classified model is listed by default'
 assert_grep "$REMOTE_ONE_NAME" "$out" 'an unclassified model stays visible (fail-open)'
 assert_grep "$REMOTE_TWO_NAME" "$out" 'every unclassified model stays visible'
 assert_no_grep 'local-cap:' "$out" 'the ambiguous abbreviation is gone'
 assert_eq quit "$(nav_target)" 'q writes the quit nav token'
 
 out="$(remote_menu 'f\nq\n')"
-assert_grep_flexible "\($REMOTE_TOTAL available\)" "$out" "after f, all $REMOTE_TOTAL are counted"
-assert_grep_flexible 'Local-capable: SHOWN' "$out" 'f flips the filter to SHOWN'
-assert_grep "$REMOTE_HIDDEN_NAME" "$out" 'after f, the previously hidden model is listed'
-assert_eq 1 "$(nav_state LOCAL_CAPABLE)" 'the SHOWN state is handed back to csl'
+# Both renders stay in the captured stream, so assert the FILTERED render's unique marks (its
+# count and label) plus the exit state; a pre-f-only match would be vacuous.
+assert_grep_flexible "\($REMOTE_VISIBLE available\)" "$out" "after f, only $REMOTE_VISIBLE are counted"
+assert_grep_flexible 'Local-capable: HIDDEN' "$out" 'f flips the filter to HIDDEN'
+assert_eq 0 "$(nav_state LOCAL_CAPABLE)" 'the HIDDEN state is handed back to csl'
+out="$(remote_menu 'l\nq\n')"
+assert_eq 0 "$(nav_state LOCAL_CAPABLE)" 'l toggles the filter exactly like f'
 
-out="$(remote_menu 'q\n' CSL_LOCAL_CAPABLE=1)"
-# csl seeds the child through its own args; driving the child directly must still start HIDDEN,
-# so this documents that the child does NOT read CSL_LOCAL_CAPABLE itself.
-assert_no_grep "$REMOTE_HIDDEN_NAME" "$out" 'the remote child does not read CSL_LOCAL_CAPABLE on its own'
+out="$(remote_menu 'q\n' CSL_LOCAL_CAPABLE=0)"
+# 0.75.1: an explicit CSL_LOCAL_CAPABLE wins over the shown-by-default state, so a child driven
+# directly with 0 must start HIDDEN (the default would list the classified model).
+assert_no_grep "$REMOTE_HIDDEN_NAME" "$out" 'an explicit CSL_LOCAL_CAPABLE=0 hides the classified model'
+assert_grep_flexible 'Local-capable: HIDDEN' "$out" 'the env-hidden state renders as HIDDEN'
 
 out="$(remote_menu 'R\n\nq\n')"
 assert_no_grep '(report unavailable)' "$out" 'R renders the hidden-model report'
@@ -298,10 +311,10 @@ echo "== 8. a number resolves against the rows ON SCREEN, filtered or not =="
 # --dry-run prints the resolved model id and stops before launching, so the selection is observable.
 pick() { rm -f "$NAV"; printf '%b' "$1" | env "${CLEAN_ENV[@]}" HOME="$SB/home" TMPDIR="$SB/tmp" \
   bash "$SB/bin/remote-session.sh" --csl-owner --csl-nav-file "$NAV" --dry-run 2>&1; }
-assert_grep_flexible "model +: $REMOTE_TWO_MODEL\$" "$(pick '2\n')" \
-  "filtered row 2 is $REMOTE_TWO ($REMOTE_HIDDEN sits between it and row 1 in the unfiltered roster)"
-assert_grep_flexible "model +: $REMOTE_HIDDEN_MODEL\$" "$(pick 'f\n2\n')" \
-  "after f, unfiltered row 2 is $REMOTE_HIDDEN, not a stale filtered index"
+assert_grep_flexible "model +: $REMOTE_HIDDEN_MODEL\$" "$(pick '2\n')" \
+  "unfiltered row 2 is $REMOTE_HIDDEN (the classified model is shown by default)"
+assert_grep_flexible "model +: $REMOTE_TWO_MODEL\$" "$(pick 'f\n2\n')" \
+  "after f, filtered row 2 is $REMOTE_TWO, not a stale unfiltered index"
 
 echo "== 9. navigation tokens and state sync back to csl =="
 remote_menu 'h\n' >/dev/null

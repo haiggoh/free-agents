@@ -21,7 +21,6 @@ ROOT = Path(__file__).resolve().parent.parent
 DRIVER = ROOT / "tests" / "fixtures" / "spinner_driver_0541.py"
 import pytest  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 
 def _run_pty(delay: str, status: str = "200", timeout: float = 30):
@@ -82,15 +81,23 @@ class SpinnerPTY(unittest.TestCase):
         self.assertEqual(run.returncode, 0, out[-600:])
         self.assertIn(expect, out, out[-600:])
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_slow_api_reply_shows_spinner(self):
         self._pty_case("slow", "HAS-FRAME True")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_fast_api_reply_shows_no_spinner(self):
         self._pty_case("fast", "HAS-FRAME False")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_spinner_cleared_before_error_line(self):
         self._pty_case("error", "CLEARED-BEFORE-ERROR True")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_delay_zero_prints_immediately_delay_default_does_not(self):
         # deterministic unit form of the delay contract (the PTY fast test is racy on the
         # first frame): delay=0 prints a frame at once; the default 0.5 s prints nothing.
@@ -117,6 +124,8 @@ class SpinnerPTY(unittest.TestCase):
             self.assertEqual(("is working…" in fs.buf), expect_frame,
                              f"delay={delay}: buf={fs.buf!r}")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_local_path_uses_same_spinner(self):
         src = (ROOT / "bin" / "lowkey-cli.py").read_text()
         self.assertIn("class DelayedSpinner", src, "the shared class must exist")

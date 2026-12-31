@@ -48,8 +48,15 @@ fi
 
 # 3. Session aliases must name ROLES, not a hardcoded model — that is the whole point of the
 #    rewrite, and a regression would be silent (the alias would still work, on a stale model).
-if grep -qE '^alias local-operator=.*launch-claude-agent\.sh operator"?$' "$RC"   ; then ok "local-operator targets the ROLE, not a model name"   ; else bad "local-operator does not target a role"; fi
-if grep -qE '^alias local-(operator|fast|xhigh|thinking|validator)=.*(qwen|deepseek|llama|gemma|kat)' "$RC"; then
+grep -qE '^alias local-operator=.*launch-claude-agent\.sh operator"?$' "$RC" \
+  && ok "local-operator targets the ROLE, not a model name" \
+  || bad "local-operator does not target a role"
+# The model-name heuristic judges the alias's ARGUMENTS, not the installer's absolute path: a
+# checkout at a path containing a family substring (measured 2026-12-16: worktree named
+# fa-llamacpp-manifest — "llama" self-matched the BIN prefix and failed every run there, while
+# the canonical checkout passed) must not read as a hardcoded model.
+args_only="$(sed "s|$REPO/bin/launch-claude-agent.sh||" "$RC")"
+if grep -qE '^alias local-(operator|fast|xhigh|thinking|validator)=.*(qwen|deepseek|llama|gemma|kat)' <<<"$args_only"; then
   bad "a session alias still hardcodes a MODEL name"
 else
   ok "no session alias hardcodes a model name"

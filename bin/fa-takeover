@@ -4,31 +4,38 @@
 Subcommands: capture SESSION_ID|TRANSCRIPT --route ALIAS [--cwd DIR] [--allow-findings]
 [--dry-run] [--json] [--scan] · launch TAKEOVER_ID [--effort LEVEL] · auto TAKEOVER_ID
 [--effort LEVEL] (deterministic auto successor) · verify TAKEOVER_ID
-[--timeout SECS] · list · show TAKEOVER_ID
+[--timeout SECS] · list · show TAKEOVER_ID · takeback SESSION · handover SUCCESSOR [--from SID]
+(hand the driver role to a successor session, journal-recorded, 0.82.0)
 
 Exit codes: 0 ok · 2 usage · 3 refused (CaptureRefused) · 4 not found · 5 not
-delivered/not read · 6 needs a TTY.
+delivered/not read · 6 needs a TTY · 7 takeover held (a premature-wall hold is running).
 
 Environment: FA_TAKEOVER_DIR (takeover state root, override of the XDG default —
 an invalid value aborts loudly), FA_TAKEOVER_LAUNCHER (launch-remote-window.sh override),
-FA_TAKEOVER_ROUTE (default route for the hook), XDG_STATE_HOME. No model or route name
+FA_TAKEOVER_KEYSWITCH (joyia-keyswitch path for a fresh paid successor; set but not
+executable aborts loudly), FA_TAKEOVER_ROUTE (default route for the hook), XDG_STATE_HOME. No model or route name
 is hardcoded: routes resolve from the roster config/remote-agents.sh at run time.
 """
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import effort_resolve
+import emoji_constants
 import fa_capture
+import fa_lineage
 import fa_transcript
 import session_menu_state as sms
 # Route resolution and the external secret scanner live in fa_capture (the hook imports
@@ -36,17 +43,57 @@ import session_menu_state as sms
 from fa_capture import Route, external_secret_scanner, resolve_takeover_route  # noqa: F401
 
 DEFAULT_LAUNCHER = Path(__file__).resolve().parent / "launch-remote-window.sh"
+# 0.72.1: how long `auto` waits for another `auto` of the SAME source session to finish its
+# claim section before refusing (QC 2026-12-06: a blocking flock could hang the watcher).
+CLAIM_LOCK_WAIT_S = 30.0
+
+# 0.67.13: another session's identity — never handed to osascript. Terminal.app, when THIS call
+# cold-starts it, keeps the caller's environment and gives it to every later window (2026-12-01:
+# successors ran with transcript saving off). Identical to LA_SESSION_IDENTITY_VARS in
+# bin/la-scrub-inherited-session.sh (pinned by tests/test_session_identity_scrub.py).
+SESSION_IDENTITY_VARS = (
+    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_PROJECT_DIR")
 
 EXIT_OK, EXIT_USAGE, EXIT_REFUSED, EXIT_NOT_FOUND, EXIT_NOT_DELIVERED, EXIT_NO_TTY = 0, 2, 3, 4, 5, 6
+EXIT_HELD = fa_lineage.EXIT_HELD  # 0.75.0 Task 5: a premature-wall hold ran — nothing launched
 
 LAUNCH_PROMPT = ("Read {handoff} first and follow it exactly: adopt its standing rules, "
                  "produce the reconciliation, then wait.")
 
-# D3/D6: the AUTO successor's initial prompt leads with the source session's topic (D9) and
-# drops plan mode. The `session <8>` fallback renders WITHOUT quotes (see _auto_prompt).
-AUTO_LAUNCH_PROMPT = ('Continue "{topic}" — read {handoff} first and follow it exactly: '
-                      'adopt its standing rules for the whole session, write the reconciliation, '
-                      'then continue autonomously from its Next action.')
+# 0.71.0 Task 3 (M3 F7): the MANUAL launch prompt also leads with project (branch) + title,
+# so acceptance 6's "the launch prompt" holds on both paths.
+MANUAL_LAUNCH_PROMPT = ("Continue {loc} — {topic} — read {handoff} first and follow it "
+                        "exactly: adopt its standing rules, produce the reconciliation, "
+                        "then wait.")
+
+# D3/D6 + 0.71.0 Task 3: the AUTO successor's prompt leads with project (branch) and the
+# source session's title (Claude Code auto-names the successor from its first prompt, so
+# this also gives the session a readable name). The `session <8>` fallback renders
+# WITHOUT quotes (see _auto_prompt).
+AUTO_LAUNCH_PROMPT = ('Continue {loc} — {topic} — read {handoff}; follow it exactly: '
+                      'adopt its standing rules, write the reconciliation, continue '
+                      'autonomously from its Next action.')
+
+# 0.76.0 part B: what a stood-down successor reads when the work comes back to it
+RESUME_TEXT = ("⚠️ free-agents: the source session {src8} hit its budget wall again — YOU are the "
+               "driver again. Read {handoff} (what the source did since you stood down), reconcile "
+               "with the branch's git log, then continue autonomously from its Next action. Keep "
+               "your inbox watcher running (re-arm if it ended): {arm}")
+
+# 0.76.0: the successor arms its inbox watcher ONCE at launch (replaces the lineage Stop hook)
+# 0.85.2: the stand-down it wakes for must be verified against the source transcript TAIL —
+# mid-transcript evidence proves the decision, never that the source can still act (incident
+# 2026-12-16, mp-0-12-tui: the source walled again after sending its stand-down).
+# 0.86.1: the verify-source rule lives in standdown_text (it arrives WITH the stand-down). It
+# was also in this sentence, which pushed the typed Terminal line past the tty's 1024-byte
+# canonical limit (MAX_CANON): the line was cut mid-quote and every takeover window hung.
+ARM_SENTENCE = (" First, start your lineage inbox watcher with run_in_background "
+                "(wakes on delta, stand-down, resume): {arm}")
+
+# macOS tty canonical mode truncates a typed line at 1024 bytes; leave headroom for `cd … && `.
+TTY_LINE_MAX = 1000
 
 
 def _root() -> Path:
@@ -70,6 +117,111 @@ def _find_transcript(arg: str):
         raise ValueError(f"session id {arg!r} matches multiple transcripts: "
                          + ", ".join(str(m) for m in matches))
     return str(matches[0])
+
+
+def source_sid_of(manifest: dict) -> str:
+    return (manifest.get("source") or {}).get("session_id") or "unknown"
+
+
+# 0.75.0: a successor launched this recently has no registry file yet but IS the driver
+# (claude writes ~/.claude/sessions/<pid>.json only once it starts).
+STARTUP_GRACE_S = 300
+# A claim whose package wrote no launch.json this long after claiming is a dead launch (in-flight
+# launches write it within seconds); only then does the claim's mtime stand in for the launch time.
+CLAIM_STALE_S = 900
+
+
+def _lineage_of(root: Path, manifest: dict) -> str:
+    return manifest.get("lineage_root") or fa_lineage.lineage_root_for(root, source_sid_of(manifest))
+
+
+def _alive_fn(events):
+    """Liveness for the gate: a live registry pid for the id (fa_lineage.live_name), or a
+    launch of that id younger than STARTUP_GRACE_S."""
+    sessions = _home() / ".claude" / "sessions"
+    now = datetime.now(timezone.utc)
+    launched = {e["successor"]: _ts(e.get("ts")) for e in events
+                if e.get("kind") == "launch" and e.get("successor")}
+
+    def alive(sid):
+        if fa_lineage.live_name(sid, sessions) is not None:
+            return True
+        t = launched.get(sid)
+        return t is not None and (now - t).total_seconds() < STARTUP_GRACE_S
+    return alive
+
+
+def _gate(root: Path, manifest: dict):
+    """(lineage_root, events, decision, driver) — every launch route asks this ONE gate."""
+    lineage = _lineage_of(root, manifest)
+    events = fa_lineage.read(root, lineage)
+    decision, drv = fa_lineage.gate(events, source_sid_of(manifest), _alive_fn(events))
+    return lineage, events, decision, drv
+
+
+def _refuse_driver_alive(lineage: str, drv: str) -> int:
+    print(f"fa-takeover: lineage {lineage[:8]} is driven by live successor {drv[:8]} — not launching "
+          f"a second successor (fa_lineage show {lineage})", file=sys.stderr)
+    return EXIT_REFUSED
+
+
+# 0.75.0 Task 5: the premature-wall hold. AFTER the lineage gate (so a held package still
+# refuses a second successor) and BEFORE the claim lock — a claim here would make the later
+# `auto --released` find its own claim and refuse.
+HOLD_NOTICE = ("Takeover held: this looks like an early stop (the same key is still in use "
+               "by another session). It starts by {hhmm} at the latest.")
+
+
+def _hold_check(root: Path, lineage: str, events, source_sid: str, tk: str,
+                wall: str = "unknown") -> str:
+    """The hold notice when this wall looks premature, else "" (launch now).
+
+    0.77.0: keyswitch's gateway verdict decides first — `real` (the key really is at its cap)
+    never holds, `premature` (the gateway says it is not) always holds. Without a gateway
+    answer (`unknown`/absent) the evidence is today's: another session still spending on the
+    SAME key. No hint or nobody else on the key is no evidence, and no evidence launches.
+    """
+    if wall == "real":
+        return ""
+    hint = fa_lineage.wall_hint_for(events, tk)
+    if not hint:
+        return ""
+    ledger = fa_lineage.read_ledger(fa_lineage.ledger_dir(),
+                                    datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    others = fa_lineage.same_key_others(ledger, hint, source_sid)
+    if not others and wall != "premature":
+        return ""
+    cap_s = fa_lineage.hold_tunables()["cap"]
+    cap_at = (fa_lineage.first_wall_ts(events, tk) or datetime.now(timezone.utc)) \
+        + timedelta(seconds=cap_s)
+    # ruling 4: the snapshot is the watcher's baseline (capped: a line stays < 4000 bytes)
+    fa_lineage.append(root, lineage, {
+        "kind": "held", "tk": tk, "hint": hint, "sid": source_sid,
+        "cap_at": cap_at.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "snapshot": dict(list(others.items())[:fa_lineage.SNAPSHOT_MAX_SIDS])})
+    if os.environ.get("FA_HOLD_SPAWN") != "0":  # the test seam: record nothing, spawn nothing
+        log = open(root / "hold.log", "a", encoding="utf-8")
+        try:
+            subprocess.Popen([sys.executable,
+                              str(Path(__file__).resolve().parent / "takeover-hold.py"),
+                              "--hold", lineage, tk],
+                             start_new_session=True, stdout=log, stderr=log)
+        finally:
+            log.close()
+    return HOLD_NOTICE.format(hhmm=cap_at.strftime("%H:%M"))
+
+
+def _launch_event(tk: str, succ: str, route: str) -> dict:
+    return {"kind": "launch", "tk": tk, "successor": succ, "route": route,
+            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")}
+
+
+def _write_lineage_section(pkg_dir: Path, events, alive) -> None:
+    """Render the journal into handoff.md under `## Lineage` (replacing an older section)."""
+    h = pkg_dir / "handoff.md"
+    head = h.read_text(encoding="utf-8").split("\n## Lineage\n", 1)[0].rstrip("\n")
+    fa_capture._write_file_durable(h, head + "\n\n" + fa_lineage.render_lineage_section(events, alive))
+    os.chmod(h, 0o600)
 
 
 def cmd_capture(args) -> int:
@@ -132,16 +284,28 @@ def cmd_launch(args) -> int:
         print(f"fa-takeover: {args.takeover_id} was superseded by {sup} "
               f"(a newer wall of the same session) — launch {sup} instead", file=sys.stderr)
         return EXIT_NOT_FOUND
+    lineage, events, decision, drv = _gate(root, manifest)  # 0.75.0: the manual route is gated too
+    if decision == "deliver":
+        return _refuse_driver_alive(lineage, drv)
     route = manifest["dest"]["route"]
     effort = args.effort or "max"
     launcher = os.environ.get("FA_TAKEOVER_LAUNCHER") or str(DEFAULT_LAUNCHER)
+    topic, title_source, project, branch = _safe_topic(manifest, source_sid_of(manifest))
+    loc = f"{project} ({branch})" if branch else str(project)
+    prompt = MANUAL_LAUNCH_PROMPT.replace("{loc}", loc).replace("{handoff}", str(handoff))
+    prompt = prompt.replace("{topic}", topic if title_source == "id" else f'"{topic}"')
+    succ = str(uuid.uuid4())
+    prompt += ARM_SENTENCE.replace("{arm}", fa_lineage.arm_command(succ))
     cmd = [launcher, route, "--effort", effort,
-           "--prompt", LAUNCH_PROMPT.format(handoff=handoff),
-           "--", "--permission-mode", "plan"]
+           "--prompt", prompt,
+           "--", "--permission-mode", "plan", "--session-id", succ]
     if not sys.stdin.isatty():
         print("fa-takeover: launch needs a TTY — run this in Terminal.app, not from an agent:")
         print("  " + " ".join(shlex.quote(c) for c in cmd))
         return EXIT_NO_TTY
+    ev = _launch_event(args.takeover_id, succ, route)
+    _write_lineage_section(pkg_dir, events + [ev], _alive_fn(events + [ev]))
+    fa_lineage.append(root, lineage, ev)  # before the blocking run: the session lives inside it
     return subprocess.run(cmd).returncode
 
 
@@ -150,28 +314,277 @@ def _menu_config_dir() -> Path:
     return sms.config_dir()
 
 
-def _auto_prompt(topic: str, handoff: Path) -> str:
-    if topic.startswith("session "):
-        return AUTO_LAUNCH_PROMPT.replace('"{topic}"', "{topic}").format(topic=topic, handoff=handoff)
-    return AUTO_LAUNCH_PROMPT.format(topic=topic, handoff=handoff)
+def _auto_prompt(topic: str, handoff: Path, project: str = "unknown", branch=None,
+                 bare: bool = False, arm: str = "") -> str:
+    """0.71.0 Task 3: `Continue <project> (<branch>) — <title>`. The `session <8>` fallback
+    renders WITHOUT quotes — keyed on title_source=="id" when known (M3 F8), with the string
+    prefix as the only signal for re-derived old packages. (replace, not .format: the title
+    may contain braces.)"""
+    loc = f"{project} ({branch})" if branch else str(project)
+    body = AUTO_LAUNCH_PROMPT.replace("{loc}", loc).replace("{handoff}", str(handoff))
+    if arm:
+        body += ARM_SENTENCE.replace("{arm}", arm)
+    if bare or topic.startswith("session "):
+        return body.replace("{topic}", topic)
+    return body.replace("{topic}", f'"{topic}"')
 
 
-def _open_terminal_window(argv: list) -> None:
-    """The ONE window-open path: with FA_NOTIFY_SINK set, append {"kind":"window","argv":...}
-    to the sink (the test fence) and return; otherwise open a REAL Terminal window via
-    osascript (a launchd watcher has no TTY — launch-remote-window.sh refuses headless)."""
+def _safe_topic(manifest: dict, source_sid: str):
+    """M3 F1/F2: the launch-time title, whatever its provenance (--no-scan captures, old or
+    foreign packages): derive when missing, SCAN always, and fail CLOSED to `session <id8>`
+    on findings or a scanner error. Returns (topic, title_source, project, branch)."""
+    src = manifest.get("source") or {}
+    topic = src.get("title")
+    title_source = src.get("title_source")
+    if not topic:
+        topic = fa_capture.source_topic(src.get("transcript_path") or "", source_sid)
+        title_source = None
+    scan = fa_capture.external_secret_scanner()
+    if scan is not None:
+        try:
+            findings = scan(topic)
+        except Exception:
+            findings = ["<scanner error>"]  # fail closed
+        if findings:
+            topic, title_source = f"session {str(source_sid)[:8]}", "id"
+    return topic, title_source, src.get("project") or "unknown", src.get("branch")
+
+
+def _herdr_of(manifest: dict):
+    """(space, hc_bin) when the source ran in a live Herdr tab (verified at capture), else
+    (None, None). An invalid FA_HC_BIN is reported and falls back to a Terminal window."""
+    h = manifest.get("herdr") if isinstance(manifest.get("herdr"), dict) else {}
+    space = h.get("space")
+    if not space:
+        return None, None
+    try:
+        hc = fa_capture.resolve_hc_bin()
+    except ValueError as e:
+        print(f"fa-takeover: {e} — opening a Terminal window instead", file=sys.stderr)
+        return None, None
+    return (space, hc) if hc else (None, None)
+
+
+SPAWN_SH = Path(__file__).resolve().parent.parent / "lib" / "spawn" / "spawn.sh"
+
+
+def _kit_detect(env) -> str:
+    """K5a: `lib/spawn/spawn.sh detect` under the given env (CONTRACT §1); "none" when the
+    kit cannot answer."""
+    try:
+        r = subprocess.run([str(SPAWN_SH), "detect"], capture_output=True, text=True,
+                           timeout=10, env=env)
+        word = r.stdout.strip()
+        if r.returncode == 0 and word in ("desktop", "herdr", "terminal", "none"):
+            return word
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "none"
+
+
+def _open_terminal_window(argv: list, window_title=None, cwd=None, herdr_space=None,
+                          hc_bin=None, unattended: bool = False, space_name=None) -> str:
+    """The ONE window-open path — the vendored spawn kit (K5a: `lib/spawn/spawn.sh open`).
+    FA_NOTIFY_SINK is translated to the kit's SPAWN_SINK fence (the launchers' own fence, per
+    CONTRACT §1) and the legacy {"kind":"window",...} record is still appended for existing
+    consumers. The session-identity env scrub is kept for the kit's child. Returns the kit's
+    final line (SPAWNED …); raises RuntimeError on FAILED (nothing opened).
+    Desktop parent: the draft rung is K5b — for now take the kit's terminal/herdr route and
+    announce `FELL_BACK desktop <surf> draft-not-sent`."""
     sink = os.environ.get("FA_NOTIFY_SINK") or None  # an EMPTY sink is unset (env -i passthrough)
+    cwd_r = os.path.realpath(cwd) if cwd else None  # K5a: realpath'd before the kit sees it
+    detected = _kit_detect(os.environ)
+    fb_hc = None
+    if herdr_space and hc_bin:
+        surface = "herdr"  # the manifest says the source lived in a Herdr tab
+    elif detected == "desktop":
+        # Desktop cannot host the successor (the draft rung is K5b): prefer a Herdr tab
+        # when Herdr is detectable on this device, else the old Terminal default (user
+        # 2026-12-16). A set-but-broken FA_HC_BIN falls back to Terminal, never aborts.
+        try:
+            fb_hc = fa_capture.resolve_hc_bin()
+        except ValueError as e:
+            print(f"fa-takeover: {e} — opening a Terminal window instead", file=sys.stderr)
+        if fb_hc:
+            surface = "herdr"
+            print("fa-takeover: FELL_BACK desktop herdr draft-not-sent "
+                  "(the Desktop draft rung is K5b)", file=sys.stderr)
+        else:
+            surface = "terminal"
+            print("fa-takeover: FELL_BACK desktop terminal draft-not-sent "
+                  "(the Desktop draft rung is K5b)", file=sys.stderr)
+    else:
+        surface = "auto"
+    if fb_hc and not hc_bin:
+        hc_bin = fb_hc  # the kit's herdr route needs SPAWN_HC_BIN (exported below)
+    clean = {k: v for k, v in os.environ.items() if k not in SESSION_IDENTITY_VARS}
+    if sink is not None:
+        clean["SPAWN_SINK"] = sink
+    hc = hc_bin or os.environ.get("SPAWN_HC_BIN")
+    if hc:
+        clean["SPAWN_HC_BIN"] = hc
     if sink is not None:
         parent = Path(sink).parent
         if not parent.is_dir():
             raise SystemExit(f"fa-takeover: FA_NOTIFY_SINK={sink!r} — its directory does not exist")
+        rec = {"kind": "window", "argv": argv}
+        if cwd_r:
+            rec["cwd"] = cwd_r
+        if window_title:
+            rec["window_title"] = window_title
         with open(sink, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"kind": "window", "argv": argv}) + "\n")
-        return
-    script = " ".join(shlex.quote(c) for c in argv)
-    esc = script.replace("\\", "\\\\").replace('"', '\\"')
-    subprocess.run(["osascript", "-e", f'tell application "Terminal" to do script "{esc}"'], check=False)
-    subprocess.run(["osascript", "-e", 'tell application "Terminal" to activate'], check=False)
+            fh.write(json.dumps(rec) + "\n")
+    typed = len(shlex.join(["cd", cwd_r or os.getcwd()]).encode()) + 4 + \
+        len(shlex.join(argv).encode())
+    # A TERMINAL limit (typed keys). `auto` may now pick Herdr (argv, no limit) and the kit (>= 1.18.1)
+    # trampolines long terminal commands through a private script itself, so only an explicit
+    # terminal request is refused here — refusing `auto` would reject launches the kit can carry
+    if surface == "terminal" and typed > TTY_LINE_MAX:
+        raise RuntimeError(f"launch line is {typed} bytes > {TTY_LINE_MAX}: Terminal would "
+                           "truncate it at 1024 and hang on an open quote — shorten the prompt")
+    args = [str(SPAWN_SH), "open", "--surface", surface,
+            "--cwd", cwd_r or os.path.realpath(os.getcwd()),
+            "--title", window_title or "fa-takeover"]
+    if space_name:
+        args += ["--space", space_name]
+    if unattended:
+        args.append("--unattended")
+    args += ["--", *argv]
+    r = subprocess.run(args, capture_output=True, text=True, env=clean)
+    lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
+    for ln in lines:
+        if ln.startswith("FELL_BACK"):
+            print(f"fa-takeover: {ln}", file=sys.stderr)
+    final = lines[-1] if lines else f"FAILED spawn-no-output rc={r.returncode}"
+    if r.returncode != 0 or final.startswith("FAILED"):
+        raise RuntimeError(f"spawn kit did not open a window: {final}")
+    return final
+
+
+def _claim_holder(claim: Path):
+    try:
+        return claim.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def _wall_id_for_package(root: Path, pkg_dir: Path, manifest: dict, source_sid: str) -> str:
+    """The keyswitch wall-id for this package: the .seen claim file whose content is the
+    package id, else recomputed from the source transcript (last budget-wall record line,
+    mirrored from fa_transcript like keyswitch does)."""
+    seen_dir = Path(root) / ".seen"
+    if seen_dir.is_dir():
+        for f in seen_dir.glob("*"):
+            try:
+                if f.read_text(encoding="utf-8").strip() == pkg_dir.name:
+                    return f.name
+            except OSError:
+                continue
+    tp = (manifest.get("source") or {}).get("transcript_path")
+    if tp and os.path.isfile(tp):
+        try:
+            records, _m = fa_transcript.load_records(tp)
+            walls = [e for e in fa_transcript.api_errors(records) if e.kind == "budget_wall"]
+            if walls:
+                return f"{source_sid}-{walls[-1].line}"
+        except Exception:
+            pass
+    return f"{source_sid}-stop"
+
+
+def _keyswitch_verdict(wall_id: str):
+    """Read keyswitch's verdict file for this wall (KEYSWITCH_CONFIG_DIR or
+    ~/.config/<key-switch-helper>/verdicts/<wall-id>); None when absent/unreadable (fail-open)."""
+    cfg = os.environ.get("KEYSWITCH_CONFIG_DIR") or str(_home() / ".config" / "joyia-keyswitch")
+    try:
+        data = json.loads((Path(cfg) / "verdicts" / wall_id).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    v = data.get("verdict") if isinstance(data, dict) else None
+    return v if isinstance(v, str) else None
+
+
+def _ts(s):
+    try:  # py3.9's fromisoformat has no "Z"
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _resumed_since(prev_pkg: Path, transcript_path, claimed_at=None) -> bool:
+    """A NEW wall episode = the source session produced a real model reply after the previous
+    successor launched (it was resumed). Retrying into the wall adds only API-error records.
+    No launch time in the previous package (claimed but never launched, e.g. SUPERSEDED) -> the
+    claim's own time `claimed_at` is the episode start (2026-12-24: such a claim refused every
+    later wall of 748a88f9). No time at all, or an unreadable transcript -> False (keep refusing)."""
+    try:
+        since = _ts(json.loads((prev_pkg / "launch.json").read_text(encoding="utf-8"))["launched_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        since = claimed_at
+    try:
+        records, _malformed = fa_transcript.load_records(transcript_path)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if since is None:
+        return False
+    for _ln, rec in records:
+        msg = rec.get("message") or {}
+        if rec.get("type") != "assistant" or rec.get("isApiErrorMessage") or rec.get("apiErrorStatus") \
+                or msg.get("model") == "<synthetic>":
+            continue
+        t = _ts(rec.get("timestamp"))
+        if t is not None and t > since:
+            return True
+    return False
+
+
+def _claim_time(claim: Path):
+    """The claim's mtime as an aware UTC datetime — only for a STALE claim (older than
+    CLAIM_STALE_S): a fresh claim without launch.json may be a launch still in flight, which
+    must keep refusing (test_concurrent_new_episode_launches_once)."""
+    try:
+        mtime = claim.stat().st_mtime
+    except OSError:
+        return None
+    if time.time() - mtime < CLAIM_STALE_S:
+        return None
+    return datetime.fromtimestamp(mtime, timezone.utc)
+
+
+def _source_recovered_after_wall(transcript_path) -> bool:
+    """True when the source produced a real model reply AFTER its last budget-wall record
+    (it was resumed and is working again — a takeover now would be wrong)."""
+    return fa_transcript.recovered_after_wall(transcript_path)[0]
+
+
+def _try_resume(root: Path, pkg_dir: Path, manifest: dict, lineage: str, events, source_sid: str,
+                tk: str):
+    """EXIT_OK after resuming the stood-down successor, else None (launch as usual)."""
+    prev = fa_lineage.resumable(events, source_sid, _alive_fn(events))
+    if prev is None:
+        return None
+    handoff = pkg_dir / "handoff.md"
+    try:
+        tokens = fa_capture.estimate_tokens(handoff.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    window = int((manifest.get("dest") or {}).get("window_tokens") or 0)
+    if not window or not fa_lineage.fits(tokens, window, fa_lineage.successor_ctx_tokens(prev)):
+        return None
+    body = (RESUME_TEXT.replace("{src8}", str(source_sid)[:8]).replace("{handoff}", str(handoff))
+            .replace("{arm}", fa_lineage.arm_command(prev)))
+    fa_lineage.deliver(root, lineage, prev, "resume", body)
+    ev = _launch_event(tk, prev, "resume")
+    _write_lineage_section(pkg_dir, events + [ev], _alive_fn(events + [ev]))
+    route = manifest["dest"]["route"]
+    rec = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+           "route": "resume", "requested_route": route, "window": "resume", "verify": "await_ack",
+           "outcome": "RESUMED", "successor_session_id": prev, "actual_model": "unverified"}
+    fa_capture._write_file_durable(pkg_dir / "launch.json", json.dumps(rec, indent=2, sort_keys=True) + "\n")
+    os.chmod(pkg_dir / "launch.json", 0o600)
+    fa_lineage.append(root, lineage, ev)
+    print(f"fa-takeover: resumed stood-down successor {prev[:8]} — no new window")
+    return EXIT_OK
 
 
 def cmd_auto(args) -> int:
@@ -195,26 +608,188 @@ def cmd_auto(args) -> int:
         print(f"fa-takeover: auto-launch off (csl) — the auto_takeover setting is OFF; "
               f"manual: fa-takeover launch {args.takeover_id}", file=sys.stderr)
         return EXIT_REFUSED
+    # 0.75.0: one driver per lineage — refuse while a live successor other than the walled
+    # session drives (--released skips ONLY the hold, never this gate)
+    lineage, events, decision, drv = _gate(root, manifest)
+    stranded = None   # (driver, delta_md, room) when a too-big delta falls through to a launch
+
+    def _strand_guard():
+        # 0.105.x: the fall-through launch was REFUSED (claim held / held / lock busy): the
+        # live driver stays the driver, so it gets the delta — truncated to its room — instead
+        # of nothing (12-26: two re-walls delivered nothing and launched nobody)
+        if stranded:
+            s_drv, s_md, s_room = stranded
+            md = fa_lineage.truncate_delta(s_md, s_room)
+            if not md:
+                return
+            did = fa_lineage.deliver(root, lineage, s_drv, "delta", md)
+            print(f"fa-takeover: delta {did[:8]} delivered truncated to live driver "
+                  f"{s_drv[:8]} (launch refused)")
+
+    if decision == "deliver":
+        # 0.75.0 Task 6: a live driver gets the source's DELTA on a plain auto (never a second
+        # launch). --released skips ONLY the hold, NEVER this gate; --force-launch overrides.
+        if args.released and not args.force_launch:
+            return _refuse_driver_alive(lineage, drv)
+        if not args.force_launch:
+            delta_md, delta_tokens = fa_lineage.build_delta(manifest)
+            window = int((manifest.get("dest") or {}).get("window_tokens") or 0)
+            ctx = fa_lineage.successor_ctx_tokens(drv)
+            if window and fa_lineage.fits(delta_tokens, window, ctx):
+                delta_id = fa_lineage.deliver(root, lineage, drv, "delta", delta_md)
+                print(f"fa-takeover: delta {delta_id[:8]} ({delta_tokens} tok) delivered to live "
+                      f"driver {drv[:8]} — no launch")
+                return EXIT_OK
+            # 0.105.x: `superseded` is journalled only once the claim is WON (below); a refused
+            # launch must not leave the driver marked superseded with nothing delivered
+            stranded = (drv, delta_md, int(max(window - ctx, 0) * 0.85))
+            print(f"fa-takeover: live driver {drv[:8]}; delta {delta_tokens} tok does not fit "
+                  f"(window {window} - ctx {ctx}) — launching a fresh successor")
+            # fall through: the launch event below moves the driver
+        else:
+            print(f"fa-takeover: --force-launch: launching anyway; the journal's launch event "
+                  f"moves the driver off {drv[:8]}", file=sys.stderr)
+    # Task 5: a wall whose key is still spending elsewhere today looks premature — hold it
+    # (EXIT_HELD 7). --released is the watcher/backstop arriving: it skips ONLY this.
+    ks = manifest.get("keyswitch") if isinstance(manifest.get("keyswitch"), dict) else {}
+    paid = ks.get("verdict") == "switch" and bool(ks.get("key"))
+    if not args.released and not paid:  # D6: a paid switch never holds
+        notice = _hold_check(root, lineage, events, source_sid_of(manifest), args.takeover_id,
+                             wall=ks.get("wall") or "unknown")
+        if notice:
+            print(f"fa-takeover: {notice}")
+            _strand_guard()
+            return EXIT_HELD
     source_sid = (manifest.get("source") or {}).get("session_id") or "unknown"
     launched = root / ".launched"
+    claim = launched / source_sid
+    launched.mkdir(parents=True, exist_ok=True)
+    os.chmod(launched, 0o700)
+    # 0.72.1 (waypoint fa-launched-claim-rename): serialise read-holder → retire → create per
+    # source session. Without it, racers that all re-read the OLD holder each renamed the claim
+    # away — the later ones renamed the first winner's FRESH claim — and every racer launched.
+    # The lock lives in its own dir: .launched/ holds claims only (consumers count them).
+    lock_fd = None
     try:
-        launched.mkdir(parents=True, exist_ok=True)
-        os.chmod(launched, 0o700)
-        fd = os.open(str(launched / source_sid), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(args.takeover_id + "\n")
-    except FileExistsError:
-        print(f"fa-takeover: already launched for session {str(source_sid)[:8]} "
-              f"— one successor per source session", file=sys.stderr)
+        locks = root / ".locks"
+        locks.mkdir(mode=0o700, exist_ok=True)
+        lock_fd = os.open(str(locks / f"{source_sid}.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        deadline = time.monotonic() + CLAIM_LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    os.close(lock_fd)
+                    print(f"fa-takeover: another `auto` for session {str(source_sid)[:8]} is in "
+                          f"progress — not launching a second successor", file=sys.stderr)
+                    _strand_guard()
+                    return EXIT_REFUSED
+                time.sleep(0.05)
+    except OSError as e:
+        if lock_fd is not None:
+            os.close(lock_fd)
+            lock_fd = None
+        print(f"fa-takeover: claim lock unavailable ({e}) — claiming without it", file=sys.stderr)
+    try:
+        for attempt in (1, 2):
+            try:
+                fd = os.open(str(claim), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(args.takeover_id + "\n")
+                break
+            except FileExistsError:
+                prev = _claim_holder(claim)
+                if attempt == 1 and prev and prev != args.takeover_id and \
+                        _resumed_since(root / prev, manifest["source"].get("transcript_path"),
+                                       claimed_at=_claim_time(claim)):
+                    if _claim_holder(claim) != prev:
+                        continue  # M2 F2: the claim changed under us — re-evaluate, never steal
+                    try:  # retire the old episode's claim (under the lock: no racer in between)
+                        os.rename(claim, launched / f"{source_sid}.{prev}")
+                        continue
+                    except OSError:
+                        pass
+                print(f"fa-takeover: already launched for session {str(source_sid)[:8]} "
+                      f"— one successor per budget-wall episode", file=sys.stderr)
+                _strand_guard()
+                return EXIT_REFUSED
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)  # closing the descriptor releases the flock, before any window opens
+    # 0.71.0 Task 2: the source replied after its own wall -> it recovered; skip the launch
+    # and release the claim so a LATER wall can launch.
+    if _source_recovered_after_wall(manifest["source"].get("transcript_path")):
+        outcome = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                   "route": manifest["dest"]["route"], "requested_route": manifest["dest"]["route"],
+                   "outcome": "SOURCE_RECOVERED", "verify": "not_launched",
+                   "window": "none", "successor_session_id": None, "actual_model": "unverified"}
+        # M2 F5: record the outcome BEFORE releasing the claim (a crash between must not
+        # leave a released claim with no recorded outcome)
+        fa_capture._write_file_durable(pkg_dir / "launch.json",
+                                       json.dumps(outcome, indent=2, sort_keys=True) + "\n")
+        os.chmod(pkg_dir / "launch.json", 0o600)
+        try:
+            (launched / source_sid).unlink()
+        except OSError:
+            pass
+        print(f"fa-takeover: source session {str(source_sid)[:8]} recovered after its wall — "
+              f"no successor launched; claim released", file=sys.stderr)
         return EXIT_REFUSED
+    # 0.71.0 Task 1: re-read keyswitch's verdict for THIS wall immediately before opening
+    # the window — a swap/stop that landed between capture and launch aborts the launch,
+    # releases the claim (a later wall may launch) and records ABORTED_BY_KEYSWITCH.
+    wall_id = _wall_id_for_package(root, pkg_dir, manifest, source_sid)
+    verdict = _keyswitch_verdict(wall_id)
+    if verdict in ("swapped", "stop"):
+        abort = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                 "route": manifest["dest"]["route"], "requested_route": manifest["dest"]["route"],
+                 "wall_id": wall_id, "outcome": "ABORTED_BY_KEYSWITCH",
+                 "keyswitch_verdict": verdict, "verify": "aborted_by_keyswitch",
+                 "window": "none", "successor_session_id": None, "actual_model": "unverified"}
+        fa_capture._write_file_durable(pkg_dir / "launch.json",  # M2 F5: record before release
+                                       json.dumps(abort, indent=2, sort_keys=True) + "\n")
+        os.chmod(pkg_dir / "launch.json", 0o600)
+        try:
+            (launched / source_sid).unlink()
+        except OSError:
+            pass
+        print(f"fa-takeover: launch aborted — keyswitch verdict {verdict!r} for wall {wall_id}; "
+              f"claim released", file=sys.stderr)
+        return EXIT_REFUSED
+    # 0.76.0 part B: a source that recovered and walled again hands the work BACK to the
+    # successor it stood down (no new window). --force-launch (the missed-ack fallback) never
+    # resumes, so a dead resume falls through to a fresh window exactly as before.
+    if paid:
+        return _launch_paid(root, pkg_dir, manifest, lineage, events, source_sid, ks,
+                            args.takeover_id, launched)
+    if not args.force_launch:
+        resumed = _try_resume(root, pkg_dir, manifest, lineage, events, source_sid, args.takeover_id)
+        if resumed is not None:
+            return resumed
     route = manifest["dest"]["route"]
     effort = args.effort or effort_resolve._last_launch(route) or "max"
     handoff = pkg_dir / "handoff.md"
-    topic = fa_capture.source_topic(manifest["source"]["transcript_path"], source_sid)
+    # 0.71.0 Task 3: human-legible takeover — title/project/branch via _safe_topic (scanned
+    # at launch whatever the provenance); window title carries project (branch) and title.
+    topic, title_source, project, branch = _safe_topic(manifest, source_sid)
+    loc = f"{project} ({branch})" if branch else str(project)
+    window_title = f"{emoji_constants.SESSION_EMOJI_FREE_API_STR} takeover: {loc} — {topic}"
+    succ = str(uuid.uuid4())  # 0.75.0: the successor's id is fixed at launch, so the journal names it
     argv = [os.environ.get("FA_TAKEOVER_LAUNCHER") or str(DEFAULT_LAUNCHER),
-            route, "--effort", effort, "--prompt", _auto_prompt(topic, handoff), "--"]
+            route, "--effort", effort,
+            "--prompt", _auto_prompt(topic, handoff, project, branch, bare=(title_source == "id"),
+                                     arm=fa_lineage.arm_command(succ)),
+            "--", "--session-id", succ]
+    ev = _launch_event(args.takeover_id, succ, route)
+    _write_lineage_section(pkg_dir, events + [ev], _alive_fn(events + [ev]))  # before it can be read
     try:
-        _open_terminal_window(argv)  # no --permission-mode plan on the AUTO path (D6)
+        space, hc = _herdr_of(manifest)
+        _open_terminal_window(argv, window_title=window_title,  # no --permission-mode plan on the AUTO path (D6)
+                              cwd=(manifest.get("source") or {}).get("cwd") or None,
+                              herdr_space=space, hc_bin=hc, unattended=True,  # K5a: kit route, automatic takeover
+                              space_name="free")  # route 1 phase 2 (user 2026-12-21): free takeovers open in the `free` space; paid stays inherited
     except SystemExit:
         raise
     except Exception as e:
@@ -223,13 +798,19 @@ def cmd_auto(args) -> int:
         except OSError:
             pass
         print(f"fa-takeover: window open failed: {e}", file=sys.stderr)
+        _strand_guard()
         return EXIT_REFUSED
+    if stranded:   # 0.105.x: journalled WITH the launch, never on a path that launches nobody
+        fa_lineage.append(root, lineage, {"kind": "superseded", "sid": stranded[0],
+                                          "by": "pending"})
+        fa_lineage.ack_pending_deltas(root, lineage, stranded[0])
     launch = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
               "route": route, "requested_route": route, "effort": effort, "window": "terminal",
               "verify": "pending", "successor_session_id": None, "actual_model": "unverified"}
     lp = pkg_dir / "launch.json"
     fa_capture._write_file_durable(lp, json.dumps(launch, indent=2, sort_keys=True) + "\n")
     os.chmod(lp, 0o600)
+    fa_lineage.append(root, lineage, ev)
     if os.environ.get("FA_TAKEOVER_DETACHED_VERIFY", "1") != "0":
         # verification runs DETACHED so the watcher returns immediately; it writes its
         # result back into launch.json (cmd_verify -> _record_launch)
@@ -245,6 +826,109 @@ def cmd_auto(args) -> int:
     return EXIT_OK
 
 
+PAID_MAX_CTX_ENV = "FA_PAID_RESUME_MAX_CTX"
+DEFAULT_PAID_MAX_CTX = 400_000
+
+
+def _paid_max_ctx() -> int:
+    raw = os.environ.get(PAID_MAX_CTX_ENV)
+    if raw is None or raw == "":
+        return DEFAULT_PAID_MAX_CTX
+    try:
+        v = int(raw)
+    except ValueError:
+        v = 0
+    if v <= 0:
+        raise ValueError(f"{PAID_MAX_CTX_ENV}={raw!r} must be a positive integer (tokens)")
+    return v
+
+
+def _keyswitch_bin() -> str:
+    """Absolute joyia-keyswitch path (the window's fresh shell may lack this PATH).
+    FA_TAKEOVER_KEYSWITCH set but not executable → ValueError, never a fallthrough."""
+    override = os.environ.get("FA_TAKEOVER_KEYSWITCH")
+    if override:
+        if not os.access(override, os.X_OK):
+            raise ValueError(f"FA_TAKEOVER_KEYSWITCH={override!r} is not an executable file")
+        return override
+    found = shutil.which("joyia-keyswitch") or str(_home() / ".local" / "bin" / "joyia-keyswitch")
+    if not os.access(found, os.X_OK):
+        raise ValueError("joyia-keyswitch not found (PATH, ~/.local/bin); set FA_TAKEOVER_KEYSWITCH "
+                         "— a fresh paid successor needs it to pass its first prompt")
+    return found
+
+
+def _paid_argv(manifest: dict, source_sid: str, succ: str, handoff: Path) -> list:
+    """D5/D8/D10: resume the source on the new key as a FORK (the old window may still be
+    open: two drivers must never share one transcript); through claude-projects when the
+    source was launched with a profile; a fresh session reading handoff.md when the source
+    context is too big to resume. Raises ValueError for an invalid FA_PAID_RESUME_MAX_CTX."""
+    max_ctx = _paid_max_ctx()
+    resume = ["--resume", source_sid, "--fork-session", "--session-id", succ]
+    if fa_lineage.successor_ctx_tokens(source_sid) > max_ctx:
+        topic, title_source, project, branch = _safe_topic(manifest, source_sid)
+        # 0.78.1: `joyia agent claude <prompt>` parses the prompt as an unknown COMMAND (joyia
+        # 0.37.0; its -p means headless print mode), so a fresh successor goes through
+        # keyswitch's own launcher, which execs claude with the prompt positional.
+        return [_keyswitch_bin(), "launch", "--",
+                _auto_prompt(topic, handoff, project, branch, bare=(title_source == "id"),
+                             arm=fa_lineage.arm_command(succ)),
+                "--session-id", succ]
+    launch = manifest.get("launch") if isinstance(manifest.get("launch"), dict) else {}
+    cwd = (manifest.get("source") or {}).get("cwd") or str(_home())
+    if launch.get("profile"):
+        return ["claude-projects", cwd, "--profile", launch["profile"],
+                "--via", launch.get("via") or "joyia", "--exec", "--", *resume]
+    return ["joyia", "agent", "claude", *resume]
+
+
+def _launch_paid(root: Path, pkg_dir: Path, manifest: dict, lineage: str, events,
+                 source_sid: str, ks: dict, tk: str, launched: Path) -> int:
+    """0.77.0 (D4): keyswitch pointed the gateway CLI at a key with headroom — open a PAID successor
+    window on the same launch route. Callers already passed the lineage gate, the claim and
+    the recovered-source check; a refusal here releases the claim."""
+    succ = str(uuid.uuid4())
+    handoff = pkg_dir / "handoff.md"
+    route = f"paid:{ks.get('key')}"
+    cwd = (manifest.get("source") or {}).get("cwd") or None
+
+    def _release():
+        try:
+            (launched / source_sid).unlink()
+        except OSError:
+            pass
+    try:
+        argv = _paid_argv(manifest, source_sid, succ, handoff)
+    except ValueError as e:
+        _release()
+        print(f"fa-takeover: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    topic, _ts_src, project, branch = _safe_topic(manifest, source_sid)
+    loc = f"{project} ({branch})" if branch else str(project)
+    ev = _launch_event(tk, succ, route)
+    _write_lineage_section(pkg_dir, events + [ev], _alive_fn(events + [ev]))
+    try:
+        space, hc = _herdr_of(manifest)
+        _open_terminal_window(argv, window_title=f"paid takeover ({ks.get('key')}): {loc} — {topic}",
+                              cwd=cwd, herdr_space=space, hc_bin=hc, unattended=True)  # K5a: kit route
+    except SystemExit:
+        raise
+    except Exception as e:
+        _release()
+        print(f"fa-takeover: window open failed: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    rec = {"launched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+           "route": route, "requested_route": route, "window": "terminal",
+           "verify": "not_applicable", "successor_session_id": succ,
+           "actual_model": "unverified", "keyswitch": ks}
+    fa_capture._write_file_durable(pkg_dir / "launch.json", json.dumps(rec, indent=2, sort_keys=True) + "\n")
+    os.chmod(pkg_dir / "launch.json", 0o600)
+    fa_lineage.append(root, lineage, ev)
+    print(f"fa-takeover: paid successor launched on key {ks.get('key')} for session "
+          f"{str(source_sid)[:8]} — close the old window (D8: the successor is a fork)")
+    return EXIT_OK
+
+
 def _record_launch(pkg_dir: Path, succ, read_line, records) -> None:
     """D10/D11: for an auto-launched package, record the verification outcome, the successor
     session id, and the ACTUAL model from the successor transcript's identity marker (never
@@ -256,7 +940,10 @@ def _record_launch(pkg_dir: Path, succ, read_line, records) -> None:
         lj = json.loads(lp.read_text(encoding="utf-8"))
     except Exception:
         lj = {}
-    lj["verify"] = "DELIVERED+READ" if (succ and read_line is not None) else "timeout"
+    # M2 F3 / M5 F5: terminal values (not_launched / aborted_by_keyswitch) never change;
+    # a "timeout" may still upgrade to DELIVERED+READ when a late successor appears
+    if lj.get("verify") in (None, "pending", "timeout"):
+        lj["verify"] = "DELIVERED+READ" if (succ and read_line is not None) else "timeout"
     lj["successor_session_id"] = Path(succ).stem if succ else None
     mk = fa_transcript.identity_marker(records) if succ else None
     lj["actual_model"] = mk.model if (mk and mk.model) else "unverified"
@@ -290,6 +977,31 @@ def _successor_transcript(handoff_path: str, source_path: str):
     return best
 
 
+def _journal_launch_outcome(root: Path, manifest: dict, tk: str, started: bool) -> None:
+    """Tell the lineage journal what verify proved about package tk's launch (ghost successors,
+    2026-12-17): NOT_STARTED appends launch_failed, so fa_lineage.driver() stops naming a session
+    that never existed; a late start re-appends the launch, so it drives again. Idempotent (the
+    newest launch/launch_failed for tk already says so -> nothing written); a package with no
+    journalled launch (manual route) is left alone. A late start never re-asserts over a NEWER
+    launch (review F2: after the retraction auto may have launched another successor, which then
+    legitimately drives). Never raises: verify's verdict comes first."""
+    try:
+        lineage = _lineage_of(root, manifest)
+        events = fa_lineage.read(root, lineage)
+        mine = [i for i, e in enumerate(events)
+                if e.get("tk") == tk and e.get("kind") in ("launch", "launch_failed")
+                and e.get("successor")]
+        if not mine or (events[mine[-1]]["kind"] == "launch") == started:
+            return
+        if started and any(e.get("kind") == "launch" for e in events[mine[-1] + 1:]):
+            return
+        ev = dict(events[mine[-1]], kind="launch" if started else "launch_failed")
+        ev.pop("ts", None)
+        fa_lineage.append(root, lineage, ev)
+    except Exception as e:
+        print(f"fa-takeover: could not journal the launch outcome: {e}", file=sys.stderr)
+
+
 def cmd_verify(args) -> int:
     root = _root()
     pkg_dir = root / args.takeover_id
@@ -311,18 +1023,56 @@ def cmd_verify(args) -> int:
 
     deadline = time.monotonic() + args.timeout
     succ = None
+    read_line = None
+    records = []
     while True:
         succ = _successor_transcript(handoff, source_path)
-        if succ or time.monotonic() >= deadline:
+        if succ:
+            records = fa_transcript.load_records(succ)[0]
+            for ln, _tool_use_id, content in fa_transcript.tool_result_texts(records):
+                if nonce_line in content:
+                    read_line = ln  # the nonce entered the model's context via a tool_result
+                    break
+        # wait for the READ, not just the transcript: on a cold start the successor's
+        # transcript exists (launch prompt names the handoff) before the Read lands
+        if (succ and read_line is not None) or time.monotonic() >= deadline:
             break
         time.sleep(2)
-    records = fa_transcript.load_records(succ)[0] if succ else []
-    read_line = None
-    for ln, _tool_use_id, content in fa_transcript.tool_result_texts(records):
-        if nonce_line in content:
-            read_line = ln  # the nonce entered the model's context via a tool_result
     _record_launch(pkg_dir, succ, read_line, records)
+    if succ and read_line is not None:
+        # M5 F5: a late successor upgrades a previous NOT_STARTED record
+        try:
+            lp = pkg_dir / "launch.json"
+            if lp.exists():
+                lj2 = json.loads(lp.read_text(encoding="utf-8"))
+                if lj2.get("outcome") == "NOT_STARTED":
+                    lj2["outcome"] = "DELIVERED+READ"
+                    fa_capture._write_file_durable(lp, json.dumps(lj2, indent=2, sort_keys=True) + "\n")
+                    _journal_launch_outcome(root, manifest, args.takeover_id, started=True)
+        except Exception:
+            pass
     if not succ:
+        # 0.71.0 Task 2: the window opened but no successor session ever started — record
+        # NOT_STARTED and release the claim, but only when it still names THIS package.
+        # M2 F3: only stamp packages that were actually launched (verify pending/timeout);
+        # a SOURCE_RECOVERED / ABORTED_BY_KEYSWITCH outcome is terminal and must not be
+        # relabelled, and a manual launch (no launch.json) must not gain a bare one.
+        lp = pkg_dir / "launch.json"
+        if lp.exists():
+            try:
+                lj = json.loads(lp.read_text(encoding="utf-8"))
+                if lj.get("verify") in (None, "pending", "timeout"):
+                    lj["outcome"] = "NOT_STARTED"
+                    fa_capture._write_file_durable(lp, json.dumps(lj, indent=2, sort_keys=True) + "\n")
+                    _journal_launch_outcome(root, manifest, args.takeover_id, started=False)
+            except Exception:
+                pass
+        claim = root / ".launched" / ((manifest.get("source") or {}).get("session_id") or "unknown")
+        try:
+            if claim.is_file() and claim.read_text(encoding="utf-8").strip() == pkg_dir.name:
+                claim.unlink()  # M2 F1: only when the claim still names THIS package
+        except OSError:
+            pass
         print("DELIVERED: no")
         return EXIT_NOT_DELIVERED
     print(f"DELIVERED: yes ({succ})")
@@ -361,8 +1111,10 @@ def cmd_list(args) -> int:
         tag = f"\t(superseded by {sup})" if sup else ""
         try:
             m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+            src = m.get("source") or {}
             rows.append(f"{m['takeover_id']}\t{m.get('created_at', '?')}\t"
-                        f"{m['dest']['route']}\t{m.get('reason', '')[:80]}{tag}")
+                        f"{m['dest']['route']}\t{src.get('title', '?')}\t{src.get('project', '?')}\t"
+                        f"{src.get('branch') or '-'}\t{m.get('reason', '')[:60]}{tag}")
         except Exception:
             rows.append(f"{d.name}\t(unreadable manifest){tag}")
 
@@ -386,18 +1138,105 @@ def cmd_show(args) -> int:
     return EXIT_OK
 
 
+def cmd_takeback(args) -> int:
+    """0.75.0 Task 4: manual take-back — append recovered{why:"manual"} so the driver moves back
+    to this session; a live successor is stood down through the journal on its next hook turn."""
+    root = _root()
+    needle = args.session
+    found = None
+    try:
+        files = sorted((root / "lineage").glob("*.jsonl"))
+    except OSError:
+        files = []
+    for f in files:
+        if f.stem.startswith(needle):
+            found = (f.stem, f.stem)
+            break
+        for ev in fa_lineage.read(root, f.stem):
+            sid = ev.get("sid") or ev.get("successor")
+            if isinstance(sid, str) and sid.startswith(needle):
+                found = (f.stem, sid)
+                break
+        if found:
+            break
+    if found is None:
+        print(f"fa-takeover: no lineage session matches {needle!r}", file=sys.stderr)
+        return EXIT_NOT_FOUND
+    lineage, sid = found
+    events = fa_lineage.read(root, lineage)
+    drv_before = fa_lineage.driver(events)
+    fa_lineage.append(root, lineage, {"kind": "recovered", "sid": sid, "why": "manual"})
+    succ = None
+    if drv_before and drv_before != sid:
+        sessions = Path.home() / ".claude" / "sessions"
+        if fa_lineage.live_name(drv_before, sessions):
+            succ = drv_before
+    if succ:
+        # 0.76.0 part A: the stand-down reaches the successor's inbox (its armed watcher wakes
+        # it), not only its next prompt — the journal stays the one channel
+        fa_lineage.deliver(root, lineage, succ, "standdown", fa_lineage.standdown_text(
+            sid[:8], "manual take-back", fa_lineage.arm_command(succ)))
+        print(f"fa-takeover: {sid[:8]} is the driver again (manual take-back); its successor "
+              f"{succ[:8]} was asked to stand down.")
+    else:
+        print(f"fa-takeover: {sid[:8]} is the driver again (manual take-back); no live successor "
+              f"to stand down.")
+    return EXIT_OK
+
+
+def cmd_handover(args) -> int:
+    """0.82.0: manual hand-over — append launch{route:"handover"} so the driver moves to the named
+    successor (the fold already moves on any launch); the successor gets an inbox role notice."""
+    root = _root()
+    from_sid = getattr(args, "from") or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+    if not from_sid:
+        print("fa-takeover: no --from and CLAUDE_CODE_SESSION_ID is unset — pass the handing-over "
+              "session explicitly: fa-takeover handover <successor> --from <session>", file=sys.stderr)
+        return EXIT_USAGE
+    lineage = fa_lineage.lineage_root_for(root, from_sid)
+    events = fa_lineage.read(root, lineage)
+    if not events:
+        print(f"fa-takeover: no lineage journal for {from_sid[:8]} under {root}", file=sys.stderr)
+        return EXIT_NOT_FOUND
+    drv = fa_lineage.driver(events)
+    if drv != from_sid:
+        print(f"fa-takeover: lineage {lineage[:8]} is driven by {(drv or 'nobody')[:8]} — only the "
+              f"driver can hand the role away (take it back first: fa-takeover takeback {from_sid[:8]})",
+              file=sys.stderr)
+        return EXIT_REFUSED
+    members = fa_lineage.members(events)
+    matches = [m for m in members if m.startswith(args.successor)]
+    if len(matches) != 1 or matches[0] == from_sid:
+        print(f"fa-takeover: successor {args.successor!r} matches "
+              f"{[m[:8] for m in matches] or 'no member'} of lineage {lineage[:8]} "
+              f"(members: {[m[:8] for m in members]})", file=sys.stderr)
+        return EXIT_NOT_FOUND
+    succ = matches[0]
+    fa_lineage.append(root, lineage, {"kind": "launch", "successor": succ, "route": "handover",
+                                      "by": from_sid, "tk": fa_lineage.newest_tk(events) or ""})
+    fa_lineage.deliver(root, lineage, succ, "handover",
+                       fa_lineage.handover_text(from_sid[:8], fa_lineage.arm_command(succ)))
+    print(f"fa-takeover: driver handed over {from_sid[:8]} -> {succ[:8]}; handover notice "
+          f"delivered to its inbox (fa_lineage show {lineage[:8]})")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="fa-takeover",
         description="Deterministic budget-wall takeover: capture a transcript into a "
                     "package, launch a free successor in a real window, verify delivery "
                     "and reading. Exit codes: 0 ok, 2 usage, 3 refused, 4 not found, "
-                    "5 not delivered/not read, 6 needs a TTY.",
+                    "5 not delivered/not read, 6 needs a TTY, 7 held (premature-wall hold).",
         epilog="Env: FA_TAKEOVER_DIR (state root override; invalid aborts loudly), "
-               "FA_TAKEOVER_LAUNCHER, FA_TAKEOVER_ROUTE, XDG_STATE_HOME, "
+               "FA_TAKEOVER_LAUNCHER, FA_TAKEOVER_KEYSWITCH (joyia-keyswitch path for a fresh "
+               "paid successor; set but not executable aborts loudly), FA_TAKEOVER_ROUTE, XDG_STATE_HOME, "
                "FA_NOTIFY_SINK (record window opens instead of opening one), "
                "FA_TAKEOVER_DETACHED_VERIFY=0 (skip the detached verify spawn), "
-               "LA_SESSION_MENU_CONFIG_DIR, FA_AUTO_TAKEOVER (0/1; anything else aborts loudly).")
+               "LA_SESSION_MENU_CONFIG_DIR, FA_AUTO_TAKEOVER (0/1; anything else aborts loudly), "
+               "FA_HOLD_POLL_S/FA_HOLD_QUIET_S/FA_HOLD_CAP_S (30/300/600; positive integers, "
+               "anything else aborts loudly), FA_COST_LEDGER_DIR (default ~/.claude/cost-ledger), "
+               "FA_HOLD_SPAWN=0 (record no hold watcher — the test seam).")
     sub = p.add_subparsers(dest="command", required=True)
 
     c = sub.add_parser("capture", help="build a takeover package from SESSION_ID or a transcript path")
@@ -427,6 +1266,12 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("takeover_id")
     a.add_argument("--effort", default=None,
                    help="effort level (default: the route's recorded last-launch effort, else max)")
+    a.add_argument("--released", action="store_true",
+                   help="a premature-wall hold released this package: skip ONLY the hold (the "
+                        "one-driver-per-lineage gate still applies)")
+    a.add_argument("--force-launch", action="store_true",
+                   help="launch even though a live driver exists (Task 6 fallback: the journal's "
+                        "launch event moves the driver)")
     a.set_defaults(func=cmd_auto)
 
     v = sub.add_parser("verify", help="prove DELIVERED / READ / RECONCILED for a package")
@@ -440,6 +1285,18 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("show", help="show one package's manifest")
     s.add_argument("takeover_id")
     s.set_defaults(func=cmd_show)
+
+    tb = sub.add_parser("takeback", help="manual take-back: append recovered{why:manual} and move "
+                                          "the driver back to this session (0.75.0)")
+    tb.add_argument("session", help="session id or a unique prefix of one")
+    tb.set_defaults(func=cmd_takeback)
+
+    h = sub.add_parser("handover", help="hand the driver role to a successor session — records it "
+                                       "in the lineage journal, the channel the hook reads (0.82.0)")
+    h.add_argument("successor", help="successor session id or a unique prefix of one")
+    h.add_argument("--from", default=None,
+                   help="the handing-over session (default: $CLAUDE_CODE_SESSION_ID)")
+    h.set_defaults(func=cmd_handover)
     return p
 
 

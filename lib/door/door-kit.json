@@ -1,0 +1,10 @@
+{
+  "source": "run-to-completion",
+  "kit": "door",
+  "kit_version": "1.17.7",
+  "sha256": {
+    "door-uv.sh": "e8bf57a71654e61e74ffef810786cbbc12d105b8358ade85b5b03ba86a7796a8",
+    "door.sh": "11f8493f8c33e60a82f6886a9a57885e3661be9e1bf2ea4a1c807af9f4f05713",
+    "needs": "474ff562ee1a34a3563f1cc8020903cf79dce4ee19dfd9d6974de531b4cbfafa"
+  }
+}

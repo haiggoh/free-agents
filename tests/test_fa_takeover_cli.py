@@ -144,7 +144,8 @@ def test_launch_passes_plan_mode(tmp_path):
     argv = stub_out.read_text().splitlines()
     assert "--" in argv
     dd = argv.index("--")
-    assert argv[dd + 1:] == ["--permission-mode", "plan"]
+    assert argv[dd + 1:dd + 3] == ["--permission-mode", "plan"]
+    assert argv[dd + 3] == "--session-id" and len(argv[dd + 4]) == 36  # 0.75.0: id fixed at launch
     assert "--effort" in argv and argv[argv.index("--effort") + 1] == "max"
     prompt = argv[argv.index("--prompt") + 1]
     assert str(handoff) in prompt and "follow it exactly" in prompt
@@ -274,13 +275,14 @@ def test_resolve_takeover_route():
     r = fa_takeover.resolve_takeover_route("nvidia-glm53")
     assert r.alias == "nvidia-glm53" and r.provider == "nvidia"
     assert r.window_tokens == 200_000  # autocompact_default "-" -> conservative 200k
-    assert fa_takeover.resolve_takeover_route("nvidia-mistral-large4").window_tokens == 1_000_000
     with pytest.raises(Exception):
         fa_takeover.resolve_takeover_route("no-such-route")  # never falls back silently
     with pytest.raises(Exception):
         fa_takeover.resolve_takeover_route("nvidia-deepseek-v4")  # retired/hidden
+    with pytest.raises(Exception):
+        fa_takeover.resolve_takeover_route("nvidia-mistral-large4")  # retired/hidden 2026-12-18 (410 EOL 2026-12-15)
     first = fa_takeover.resolve_takeover_route(None)
-    assert first.alias == "nvidia-mistral-large4"  # first non-hidden roster entry
+    assert first.alias == "nvidia-glm53"  # first non-hidden roster entry (Le Chonk retired 2026-12-18)
 
 
 def test_wrapper_passthrough_of_double_dash():

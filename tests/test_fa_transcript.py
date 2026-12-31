@@ -202,3 +202,52 @@ def test_marker_system_string_content_wins_over_user_mention():
     m = ft.identity_marker(records)
     assert m is not None
     assert (m.line, m.kind, m.model) == (2, "free_api", "m-x")
+
+
+# --- recovered_after_wall (0.74.6 successor stand-down signal) ------------------
+
+WALL = {"type": "assistant", "timestamp": "2026-12-07T08:00:00Z", "isApiErrorMessage": True,
+        "apiErrorStatus": 422,
+        "message": {"role": "assistant",
+                    "content": [{"type": "text", "text": "API Error: 422 Budget has been exceeded!"}]}}
+REPLY = {"type": "assistant", "timestamp": "2026-12-07T08:15:00Z",
+         "message": {"role": "assistant", "model": "m-x",
+                     "content": [{"type": "text", "text": "ok"}]}}
+
+
+def _tr(tmp_path, recs):
+    p = tmp_path / "t.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    return str(p)
+
+
+def test_recovered_after_wall_true_with_wall_line(tmp_path):
+    assert ft.recovered_after_wall(_tr(tmp_path, [REPLY, WALL, REPLY])) == (True, 2)
+
+
+def test_recovered_after_wall_false_when_still_walled(tmp_path):
+    assert ft.recovered_after_wall(_tr(tmp_path, [WALL, WALL])) == (False, 2)
+
+
+def test_recovered_after_wall_false_without_any_wall(tmp_path):
+    assert ft.recovered_after_wall(_tr(tmp_path, [REPLY])) == (False, None)
+
+
+def test_recovered_after_wall_false_when_reply_precedes_wall(tmp_path):
+    assert ft.recovered_after_wall(_tr(tmp_path, [REPLY, WALL])) == (False, 2)
+
+
+def test_recovered_after_wall_ignores_synthetic_and_error_replies(tmp_path):
+    syn = dict(REPLY, message={"role": "assistant", "model": "<synthetic>",
+                               "content": [{"type": "text", "text": "x"}]})
+    assert ft.recovered_after_wall(_tr(tmp_path, [WALL, syn, WALL])) == (False, 3)
+
+
+def test_recovered_after_wall_non_budget_error_is_not_a_wall(tmp_path):
+    rl = dict(WALL, apiErrorStatus=429,
+              message={"role": "assistant", "content": [{"type": "text", "text": "429 rate limit"}]})
+    assert ft.recovered_after_wall(_tr(tmp_path, [rl, REPLY])) == (False, None)
+
+
+def test_recovered_after_wall_missing_file(tmp_path):
+    assert ft.recovered_after_wall(str(tmp_path / "nope.jsonl")) == (False, None)

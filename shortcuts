@@ -1,0 +1,7 @@
+# Commands get-haiggoh's shim installer puts on PATH (get_haiggoh_shims.read_shortcuts reads
+# this file; each name needs an executable bin/<name> — free-agents/free-agent are symlinks
+# to bin/csl). The SessionStart hook (hooks/ensure-path-wrappers.sh) writes the same names as
+# newest-copy wrappers into ~/.local/bin when they are missing.
+csl
+free-agents
+free-agent

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: bash>=4 (door: bin/fa-door) — launcher-store internals: run through the door, which re-execs under a modern bash or prints one reason
 # lowkey — CSL-style front-end for lowkey-cli.py (local MLX model dispatcher)
 #
 #   lowkey                          -> interactive conversation mode (no args = convo)

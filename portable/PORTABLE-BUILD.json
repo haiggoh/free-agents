@@ -49,33 +49,70 @@
         "code": true,
         "cowork": true
       }
+    },
+    {
+      "adaptation_class": "mechanical",
+      "evidence_level": "source-inspected",
+      "kind": "script",
+      "notes": "the generic POSIX floor door (host bin/fa-door); kept hooks/ entries route through it via hooks.json, rewritten to door/fa-door (no top-level bin/ in portable) with lib/door/ vendored alongside",
+      "path": "door/fa-door",
+      "surfaces": {
+        "chat": false,
+        "code": true,
+        "cowork": true
+      }
+    },
+    {
+      "adaptation_class": "native-unchanged",
+      "evidence_level": "source-inspected",
+      "kind": "data",
+      "notes": "vendored run-to-completion door kit (door-kit.json sha256 manifest)",
+      "path": "lib/door/",
+      "surfaces": {
+        "chat": false,
+        "code": true,
+        "cowork": true
+      }
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "ff09604443add9de5eda954e2d449170671fc00358528a3e9a1dfbf6815f09ef",
-    "hooks/cloud-agent-intercept.py": "4c48d87089572be2da779f9f36fd2d4ef6265d7403396ff478f7d65470a2b84c",
-    "hooks/guard-own-endpoint.py": "115edffa2d925641fb06c7a80acc8941120d2c193e25e6c9b847b49bbdffee19",
-    "hooks/guard-tool-owned-state.py": "5f63e99b938b3d3b7c46e0270b0f6d2f3a85f3202350c19754b3e03bd6c489ac",
-    "hooks/hooks.json": "2c65a01096a9c5626152a0d3b654c1c409350148358a7343e8fb344b0ac1fd5c",
-    "hooks/knowledge-primer.py": "9c1a0d92a79cf8efaa501d9744152bfa9ccd922ec9eff11c88e7e525e4c49b66",
-    "hooks/midstream-nudge.py": "00ebb5787b7a1dcf6e11c74a51fb6cf46b600348300b55de6645fd9fa43c0b02",
-    "hooks/offload-nudge.py": "64629c4aa8b554c033bd26a957fd4d8e6e1eecb461e59023071ff2f50b35cb05",
-    "hooks/plan-route-guard.py": "638113c8c8bec5c6d820744e0f31b9a4aae1cf324903fcc426a78e4e76c5099d",
+    ".claude-plugin/plugin.json": "4e797a5282f5292ac2984833df18eb0929c2c2891a708c8c483dd3ae34bc5e12",
+    "door/fa-door": "7fc8a11dc110d035707b43531f0baa1204d5f02a32684592944b4df3c1c28dd0",
+    "hooks/broker-ensure-running.py": "780556e0f64e2e8b1e38b0a21dc88d83e730e8b47f158b0658bf9bf17d15e6da",
+    "hooks/broker-setup.py": "5a94ea117fb9d55df7bab6957d99a78b7d70a4edcbc0408d077d17322808bd8c",
+    "hooks/cloud-agent-intercept.py": "9bd61954aa959af7dcc8d5089a39bc4457b200816252fd5aefd2311caab8d8b8",
+    "hooks/ensure-path-wrappers.sh": "596c9bd8dd44d57e337eb36ec819c009aab736339d1d09343c152cac6fe771cf",
+    "hooks/guard-own-endpoint.py": "dd392b0d879a7b4895474009f21eb5ec1ca49ae2cc360c54ba68d1ce8a6d0e7a",
+    "hooks/guard-tool-owned-state.py": "c0b58f48a89dd252701cbe1e34da5f64d191f08a44ccbb12ec3dd899d0b2abbd",
+    "hooks/hooks.json": "35a2b3102b299a125073638cd7a290de4a455cdca5cd128a1f389ab72028441a",
+    "hooks/inbox-notice.py": "1aebf51e909345d2f074730005501213db613ca3e5eeb38bec3d4071361ce393",
+    "hooks/knowledge-primer.py": "d0a787b447601144a781a663393fe7bc868163a84ae05e223da535bd00d06dec",
+    "hooks/lineage-message-log.py": "e1afb899fc01e7f4e58dbc7dd1a79d76ff3b4bd456a4350082d1a49ef7e0e1d7",
+    "hooks/midstream-nudge.py": "6f4bbba6fa61c1bdb863f6a6ee7e4586e487479a661abe1cbc4bef51af0b7f6b",
+    "hooks/offload-nudge.py": "cd005f22dcf698853ef7c040a26e1495504d4f95773067c750aaf861d3364e6e",
+    "hooks/plan-route-guard.py": "a0892ae9ca5c71720eb74c2868c33f000a645ac77295c76632d4ce65f8a607ef",
     "hooks/read-pages-guard.py": "b83026eba0f623c87ca2cd0ff844f159629f5be4424414c2ce66459861ddd267",
-    "hooks/session-title-prefix.py": "6cc1c79242391db3e09d8910c6b6461dcdc0973f978a9e306c7a90938a4506f6",
+    "hooks/reap-holders.sh": "5bd1c9eeb240fed21898517e62e9a243fbcc2869d18ace2bf69fe545de540542",
+    "hooks/release-run-holders.py": "1c81b639aafc39ce7e2eda3ba84a6efb28792869177da86bf83d2c08e7089813",
+    "hooks/session-title-prefix.py": "a7f170da6b4978183372a3c76bee97ff148bd4d531eb473d452994db778c8b04",
+    "hooks/superseded-notice.py": "35526cb5e0f42315ac37a8601ccb9adc7234bd127f4be8e4d6be991f1ac42c05",
     "hooks/transcript-identity.py": "2ce181688f6408debb8fd82c5c08eb17d56ea8403b4ebdacb15e38e53dad99f6",
-    "skills/brief-the-delegate/SKILL.md": "e36e8879b16fc6c75fe2e52dce4485d5c25ea7f7d6efb6a938bc43d5098c7e6e",
+    "lib/door/door-kit.json": "c90770be56fd3f2f2e69f3548fb4d5a4ff85088c87b60cb6c4d7c89fca6d4d7f",
+    "lib/door/door-uv.sh": "e8bf57a71654e61e74ffef810786cbbc12d105b8358ade85b5b03ba86a7796a8",
+    "lib/door/door.sh": "11f8493f8c33e60a82f6886a9a57885e3661be9e1bf2ea4a1c807af9f4f05713",
+    "lib/door/needs": "474ff562ee1a34a3563f1cc8020903cf79dce4ee19dfd9d6974de531b4cbfafa",
+    "skills/brief-the-delegate/SKILL.md": "22f198947449bc6f3a5f5fd17685859a80d65b33515a6dae349052a6f3acf4be",
     "skills/compose-the-payload/SKILL.md": "7767fb462df602e709594d79b2c0b9a401cbd659b3e5dd20be810e2006f4ffc0",
-    "skills/continue-on-fallback/SKILL.md": "4d26683f7cdc5d584bc656fe93e6e78c4f41e013ec21bacf4b82e587752a836b",
-    "skills/free-agents/SKILL.md": "3479598aa6bbbdaeb8bffefd80d36186dc63cbd5804e6eb6548028448f96face",
-    "skills/free-session-handover/SKILL.md": "16131dfa1d941e3023b37c640d8a00a84f4f4022b5d5da1a5610f9c5dd50bb64",
+    "skills/continue-on-fallback/SKILL.md": "70f2d8abb8ca004f6b36fbbad07f7ee9f1c80dd172782cada6b8b717efe7d64c",
+    "skills/free-agents/SKILL.md": "d5f79494e0eafa485a3afd43a52b3eb1e04ee6bb0522c3eb6da22b73ffe3e990",
+    "skills/free-session-handover/SKILL.md": "91be6a8d5afe2f5fa831558ca5aeb256555b74da883cd8d71c9d318f9f44ee5e",
     "skills/guard-shared-runtime/SKILL.md": "4fe64d49be987acc604265442a2709817fa78de99460e28160958c815f91976c",
     "skills/isolate-parallel-work/SKILL.md": "111529ceb72fcae06c218f5c256f85296f8bb7d0620396ff71d1a60d378c2d77",
-    "skills/offload/SKILL.md": "07c750fc2782ed6bbc538eb4797d732d72677e14c5f5f868040669f14a36f500",
-    "skills/verify-delegated-work/SKILL.md": "bca40230e044016a7f50a7656c87b0e3dacd008d67cb8afe8bf84f33800c6474"
+    "skills/offload/SKILL.md": "05f1c94bd887dee2c990401abe9eaa9b5789c3e7a76ea82044f9985a45cd59d9",
+    "skills/verify-delegated-work/SKILL.md": "84a75f05b51f8979639232afc153108a210470d2b2f8f6fdd687e7b8c031970e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "cce14a413b9f299c69262205c47e21834b260afa",
+  "source_commit": "023d5bb9dec21ca00e726b4e0e792258bd661018",
   "source_repo": "haiggoh/free-agents",
-  "transform_version": "1"
+  "transform_version": "2"
 }

@@ -56,11 +56,11 @@ def extract_readme_commands():
             line = line.strip()
             if 'manage-backend.py' in line:
                 # Extract subcommand after backend
-                match = re.search(r'manage-backend\.py\s+(?:--backend\s+\S+\s+)?(\w+)', line)
+                match = re.search(r'manage-backend\.py\s+(?:--backend\s+\S+\s+)?([\w-]+)', line)
                 if match:
                     commands.append(('manage-backend.py', match.group(1)))
             elif 'manage-rapid-mlx.py' in line:
-                match = re.search(r'manage-rapid-mlx\.py\s+(\w+)', line)
+                match = re.search(r'manage-rapid-mlx\.py\s+([\w-]+)', line)
                 if match:
                     commands.append(('manage-rapid-mlx.py', match.group(1)))
 
@@ -68,11 +68,11 @@ def extract_readme_commands():
     backtick_commands = re.findall(r'`([^`]+)`', content)
     for cmd in backtick_commands:
         if 'manage-backend.py' in cmd:
-            match = re.search(r'manage-backend\.py\s+(?:--backend\s+\S+\s+)?(\w+)', cmd)
+            match = re.search(r'manage-backend\.py\s+(?:--backend\s+\S+\s+)?([\w-]+)', cmd)
             if match:
                 commands.append(('manage-backend.py', match.group(1)))
         elif 'manage-rapid-mlx.py' in cmd:
-            match = re.search(r'manage-rapid-mlx\.py\s+(\w+)', cmd)
+            match = re.search(r'manage-rapid-mlx\.py\s+([\w-]+)', cmd)
             if match:
                 commands.append(('manage-rapid-mlx.py', match.group(1)))
 
@@ -91,17 +91,13 @@ def test_readme_commands_registered():
         if cmd not in registered:
             missing.append(f"{source}: {cmd}")
 
-    if missing:
-        print(f"FAIL: Commands in README not registered: {missing}")
-        print(f"Registered subcommands: {sorted(registered)}")
-        return False
+    assert not missing, f"Commands in README not registered: {missing} (registered: {sorted(registered)})"
 
     print(f"PASS: All {len(readme_commands)} README commands are registered subcommands")
     return True
 
 
 if __name__ == "__main__":
-    import argparse
     passed = 0
     failed = 0
 

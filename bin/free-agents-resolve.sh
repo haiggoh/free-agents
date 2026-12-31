@@ -75,8 +75,10 @@ _dotted_to_int() {
 }
 
 _d_ge() {
-    _a=$(_dotted_to_int "${1##*/}")
-    _b=$(_dotted_to_int "${2##*/}")
+    # strip the trailing "/" first: "${x##*/}" of ".../0.104.0/" is EMPTY, which made every
+    # version compare equal and the lexically last dir (0.99.1) win (2026-12-24)
+    _a=${1%/}; _a=$(_dotted_to_int "${_a##*/}")
+    _b=${2%/}; _b=$(_dotted_to_int "${_b##*/}")
     [ "$_a" -ge "$_b" ]
 }
 

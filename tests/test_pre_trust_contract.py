@@ -94,6 +94,10 @@ class PreTrustContractDynamicAutoMode(unittest.TestCase):
         for rel in ('bin/launch-local-auto-mode.sh', 'bin/fa_pre_trust.py',
                     'config/config-lib.sh', 'config/emoji.sh'):
             shutil.copy2(ROOT / rel, r / rel)
+        # K5a: fa_pre_trust.py / fa_tls.py load the vendored kits from lib/
+        for rel in ('lib/spawn/pretrust.py', 'lib/tls/tls_trust.py'):
+            (r / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, r / rel)
         (r / 'live' / 'config.local.sh').write_text(
             'la_register testmodel models/testmodel rapid "" "" "" "claude-opus-5" medium\n')
         (r / 'bin' / 'local-llm-hotswap.sh').write_text('#!/bin/sh\necho "SUCCESS_PORT=8000"\n')

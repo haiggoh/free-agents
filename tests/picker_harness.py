@@ -103,14 +103,22 @@ class _StubbedEnv(unittest.TestCase):
                     "LA_URL_OPENER": str(stubs / "url-opener"),
                     "LA_API_KEYS_DIR": str(self.keys),
                     "FREE_AGENTS_CONFIG_DIR": str(self.cfg),
+                    "FA_CSL_SWEEP_OFF": "1",
                     "LA_THEME_CONFIG_DIR": str(self.themes),
                     # Catalog rows never reach Hugging Face from a test, nor its real cache.
                     "LA_PICKER_HF_LOOKUP": "0",
+                    # 0.67.10: the hardware the estimator judges by, as a launcher exports it —
+                    # never a real la-hw-detect.sh run (a 1-2 s bash child that delayed the
+                    # roster past settle's window) and never the host's own RAM. The values
+                    # are the authoring Mac's, so verdict-dependent tests keep their outcomes.
+                    "LA_HARDWARE": "mlx", "LA_SYSTEM_RAM_GB": "128", "LA_VRAM_GB": "",
                     "LA_HF_PARAMS_CACHE": str(t / "hf-params.json"),
                     # Nor does the eager per-provider catalog warm-up run: a dozen PTY
                     # contract tests assert what a picker start may call, and the warm-up
                     # IS calls. The eager tests re-enable it in their own setUp.
                     "LA_EAGER_CATALOGS": "0",
+                    # Nor may a picker start run la-evict (the Home orphan poll): tests inject counts.
+                    "LA_ORPHAN_POLL": "0",
                     # The catalog disk cache (T2) reads and writes at picker runtime: tests
                     # must never see nor poison the user's real ~/.local/state catalogs.
                     "LA_REMOTE_CATALOG_CACHE_DIR": str(t / "catalog-cache"),

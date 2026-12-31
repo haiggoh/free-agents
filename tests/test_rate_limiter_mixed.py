@@ -188,6 +188,19 @@ class ObservabilityCliTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(BIN / "rate_limiter.py"), *args],
                               capture_output=True, text=True, env=self.env, **kw)
 
+    def test_cli_survives_a_none_limiter(self):
+        # T3a: get_limiter() returns None for a provider with no limits entry — the CLI
+        # must not crash with AttributeError on .status() (pyright flagged the call sites).
+        import contextlib
+        import io
+        import unittest.mock as mock
+        with mock.patch.object(rl, "get_limiter", return_value=None):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = rl.main(["status"])
+        self.assertEqual(rc, 1)
+        self.assertIn("no limiter", err.getvalue())
+
     def test_help_status_owners_probe_set_owner(self):
         r = self.run_cli("--help")
         self.assertEqual(r.returncode, 0)

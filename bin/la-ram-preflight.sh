@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: bash>=4 (door: bin/fa-door) — launcher-store internals: run through the door, which re-execs under a modern bash or prints one reason
 # la-ram-preflight.sh — decide whether a model can be loaded WITHOUT stalling the machine.
 #
 # Why this exists: booting a session for a model while other model servers already hold RAM has

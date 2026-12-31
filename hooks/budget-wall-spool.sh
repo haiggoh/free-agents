@@ -4,7 +4,8 @@
 # Measured 2026-11-19 (probes q1hook7/8/9/10/11, engine 2.1.327): at StopFailure the engine
 # gives the hook only a small, variable window (~100 ms; probes 10/11 showed it winning and
 # losing the same race across runs) and kills anything it spawns (same-group backgrounded
-# python AND setsid grandchildren both died before their first write). StopFailure hooks
+# python AND setsid grandchildren both died before their first write; "setsid" = a child
+# detached with os.setsid(): macOS has no `setsid` command, Linux does). StopFailure hooks
 # run in PARALLEL (measured 2026-11-20), so list order is irrelevant; this hook does the
 # minimum: mkdir the pending dir, then consume stdin with
 # BASH BUILTINS ONLY (no cat, no date, no subshell — every fork narrows the window), and
@@ -46,8 +47,50 @@ f="$d/$$.json"
     else
         printf '#fa-endpoint-unset\n'
     fi
+    # 0.72.1: a probe launcher's opt-out, recorded HERE because the consumer runs later in
+    # another process that does not have this session's env (budget-wall-capture.py reads it)
+    if [ -n "${FA_NO_TAKEOVER+x}" ]; then
+        v=${FA_NO_TAKEOVER//$'\n'/ }  # a raw newline would inject extra spool lines
+        printf '#fa-no-takeover %s\n' "$v"
+    fi
+    # and its temp root: the watcher's own TMPDIR (often unset under launchd) says nothing about
+    # where THIS session's probe projects live
+    if [ -n "${TMPDIR:-}" ]; then
+        v=${TMPDIR//$'\n'/ }
+        printf '#fa-tmpdir %s\n' "$v"
+    fi
+    # 0.77.0: the launch route + profile, so a paid successor reopens the SAME way (D7/D10)
+    if [ -n "${JOYIA_KEYSWITCH_SESSION:-}" ]; then
+        v=${JOYIA_KEYSWITCH_SESSION//$'\n'/ }
+        printf '#fa-keyswitch-session %s\n' "$v"
+    fi
+    if [ -n "${CLAUDE_PROJECTS_PROFILE:-}" ]; then
+        v=${CLAUDE_PROJECTS_PROFILE//$'\n'/ }
+        printf '#fa-launch-profile %s\n' "$v"
+    fi
+    # 0.77.0: a Herdr tab's terminal id + this hook's parent pid, so the successor opens in a
+    # Herdr tab of the same space (the capture verifies both: the id alone can be stale)
+    if [ -n "${HC_TERMINAL_ID:-}" ]; then
+        v=${HC_TERMINAL_ID//$'\n'/ }
+        printf '#fa-hc-terminal %s\n#fa-hc-ppid %s\n' "$v" "$PPID"
+    fi
+    if [ -n "${CLAUDE_PROJECTS_VIA:-}" ]; then
+        v=${CLAUDE_PROJECTS_VIA//$'\n'/ }
+        printf '#fa-launch-via %s\n' "$v"
+    fi
     while IFS= read -r line || [ -n "$line" ]; do
         printf '%s\n' "$line"
     done
 } > "$f"
+# Floor contract (plan 2026-12-09, Task 7): this hook is a pure-bash builtins job that works
+# at the base floor (no Python, no CLT), and it must never classify SILENT (exit 0 + empty
+# stdout). ONE line per session — `[ -e ]`, printf and `:` are builtins and the marker write
+# happens once, so the ~100 ms StopFailure teardown window keeps every fork out of the hot
+# path (measured 2026-11-19/20; the fork-free pin also keeps hooks.json invoking this script
+# DIRECTLY under bash — a sh door wrapper would add one fork, so the script IS its own door).
+_spool_mark=${TMPDIR:-/tmp}/fa-spool-clear-$PPID
+if [ ! -e "$_spool_mark" ]; then
+    printf 'free-agents: budget-wall-spool — spooled with bash builtins only (works at the base floor, no dependency)\n'
+    : > "$_spool_mark" 2>/dev/null
+fi
 exit 0

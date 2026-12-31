@@ -15,18 +15,28 @@ DRIVER="$HOME/.claude/scripts/sudo-in-terminal.sh"
 SB="$(mktemp -d "${TMPDIR:-/tmp}/la-driver-test.XXXXXX")"
 trap 'rm -rf "$SB"' EXIT
 mkdir -p "$SB/shim"
+# The driver opens its window through the vendored spawn kit (no-hidden-changes >= 2.3.0),
+# which counts a Terminal open as done only when osascript returns a window id: the stub
+# prints one, or the kit reports FAILED and the driver never reaches its --verify polling.
 cat > "$SB/shim/osascript" <<SHIM
 #!/bin/bash
 printf '%s\n' "\$*" >> "$SB/osascript.log"
+echo 4242
 exit 0
 SHIM
 chmod +x "$SB/shim/osascript"
+# Every other driver the kit can reach is faked too, so no real tab or window can open.
+for d in open hc; do printf '#!/bin/sh\nexit 0\n' > "$SB/shim/$d"; chmod +x "$SB/shim/$d"; done
+printf '#!/bin/sh\necho Aqua\n' > "$SB/shim/launchctl"; chmod +x "$SB/shim/launchctl"
 
 PASS=0; FAIL=0
 check() { if [ "$1" -eq 0 ]; then PASS=$((PASS+1)); printf '  PASS: %s\n' "$2"; else FAIL=$((FAIL+1)); printf '  FAIL: %s\n' "$2"; fi; }
 
 run_driver() {  # run_driver <verify-predicate> <timeout> -> stdout+stderr, exit code in $RC
-  OUT=$(PATH="$SB/shim:$PATH" bash "$DRIVER" --command "true" --verify "$1" --timeout "$2" 2>&1)
+  # The caller's own surface (a live Herdr id, iTerm/WezTerm) is an input of the kit's auto
+  # path: scrub it so every run takes the stubbed Terminal.app branch.
+  OUT=$(env -u HC_TERMINAL_ID -u TERM_PROGRAM -u CLAUDE_CODE_ENTRYPOINT PATH="$SB/shim:$PATH" \
+        bash "$DRIVER" --command "true" --verify "$1" --timeout "$2" 2>&1)
   RC=$?
 }
 

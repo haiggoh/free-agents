@@ -9,6 +9,7 @@ on a corrupt settings layer, and the Agent matcher in hooks.json. Config dir, ma
 and plugin root are temp paths; the user's real ~/.claude is never read for a verdict."""
 import json
 import os
+import pytest
 import shutil
 import subprocess
 import sys
@@ -180,6 +181,7 @@ def cse_key():
 
 
 class SelfTestHermeticTests(unittest.TestCase):
+    @pytest.mark.load_sensitive  # 0.92.1 gate 2026-12-21 (load ~21): --self-test subprocess hit the 30 s cap; passes solo
     def test_self_test_ignores_a_poisoned_real_settings_layer(self):
         # The in-file --self-test resolves the mode via cloud_session_env.route, whose
         # settings.json env is authoritative over the case env. Without isolation the
@@ -308,6 +310,232 @@ class RoutingMessage(unittest.TestCase):
                   "  3   keyed-z    Model Z   free   ✓ gemini\n")
         self.assertEqual(offload_routing.first_available_alias(sample), "keyed-y")
         self.assertEqual(offload_routing.first_available_alias("no rows here"), "")
+
+
+class GrantRouting(unittest.TestCase):
+    """Plan 2026-12-12 Task 4: a per-session paid-agent grant (bin/fa_paid_grant.py) opens the guard
+    for ITS session only, in free-first AND free-only; everything else keeps the normal deny."""
+    setUp = Hook.setUp
+    run_hook = Hook.run_hook
+    write_settings = Hook.write_settings
+    GW = {"ANTHROPIC_BASE_URL": "https://gw.example"}
+
+    def arm(self, sid="sess-g1", models=None):
+        import fa_paid_grant as pg
+        old = os.environ.get("FA_FALLBACK_MARK_DIR")
+        os.environ["FA_FALLBACK_MARK_DIR"] = str(self.marks)
+        try:
+            pg.write_grant(sid, source="chat", quote="use sonnet agents please", models=models,
+                           estimate=None)
+        finally:
+            if old is None:
+                os.environ.pop("FA_FALLBACK_MARK_DIR", None)
+            else:
+                os.environ["FA_FALLBACK_MARK_DIR"] = old
+
+    def call(self, tool="Agent", sid="sess-g1", model=None, **env):
+        ti = {"prompt": "review", "description": "probe"}
+        if model:
+            ti["model"] = model
+        return self.run_hook({"tool_name": tool, "tool_input": ti, "session_id": sid,
+                              "tool_use_id": "tu-1"}, **{**self.GW, **env})
+
+    def test_grant_lets_agent_through_free_first(self):
+        self.arm()
+        self.assertIsNone(self.call(model="sonnet"))
+        self.assertIn("sess-g1", (self.marks / "grants.log").read_text())
+
+    def test_grant_overrides_free_only(self):
+        self.write_settings({cse_key(): "free-only"})
+        self.arm()
+        self.assertIsNone(self.call())
+
+    def test_other_session_still_denied(self):
+        self.arm(sid="sess-g1")
+        out = self.call(sid="sess-other")
+        self.assertEqual(out["permissionDecision"], "deny")
+
+    def test_filtered_grant_wrong_model_denied_with_hint(self):
+        self.arm(models={"sonnet": 2})
+        out = self.call(model="opus")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("pass model: sonnet", out["permissionDecisionReason"])
+        self.assertIsNone(self.call(model="sonnet"))
+
+    def test_cap_reached_message_names_the_grant_once(self):
+        # 0.81.1: live dogfood showed "⚠ paid-agent grant: paid-agent grant: haiku cap reached"
+        self.arm(models={"haiku": 1})
+        self.assertIsNone(self.call(model="haiku"))
+        reason = self.call(model="haiku")["permissionDecisionReason"]
+        first = reason.splitlines()[0]
+        self.assertIn("haiku cap reached", first)
+        self.assertEqual(first.count("paid-agent grant"), 1, first)
+
+    def test_workflow_through_under_grant(self):
+        self.arm(models={"sonnet": 1})
+        self.assertIsNone(self.call(tool="Workflow"))
+
+    def test_no_grant_keeps_normal_deny(self):
+        out = self.call(model="sonnet")
+        self.assertEqual(out["permissionDecision"], "deny")
+
+    def test_deny_text_names_grant_cli(self):
+        reason = self.call()["permissionDecisionReason"]
+        self.assertIn("fa_paid_grant.py", reason)
+        self.assertIn("--quote", reason)
+        self.assertIn("--plan", reason)
+        self.assertIn("Never paraphrase", reason)
+
+    @pytest.mark.load_sensitive  # 0.92.1 gate 2026-12-21 (load ~21): hook subprocess hit the 10 s cap; passes solo
+    def test_corrupt_grant_fails_closed_to_normal_deny(self):
+        (self.marks / "sess-g1.grant.json").write_text("{nope")
+        self.assertEqual(self.call()["permissionDecision"], "deny")
+
+    def test_grant_deny_keeps_the_full_redirect_text(self):
+        # QC gap 3: a grant denial is PREPENDED to the normal deny — the free-lane redirect survives
+        self.arm(models={"sonnet": 2})
+        out = self.call(model="opus")
+        self.assertEqual(out["permissionDecision"], "deny")
+        reason = out["permissionDecisionReason"]
+        self.assertIn("pass model: sonnet", reason)
+        self.assertIn("free-agent-tool.py", reason)
+        self.assertIn("fa_paid_grant.py", reason)
+
+    def test_free_only_deny_text_also_names_grant_cli(self):
+        # QC gap 4: the grant CLI line appears in BOTH modes, free-only included
+        self.write_settings({cse_key(): "free-only"})
+        out = self.call(sid="sess-none")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("never", out["permissionDecisionReason"].lower())
+        self.assertIn("fa_paid_grant.py", out["permissionDecisionReason"])
+
+    def test_hook_call_consumes_the_cap(self):
+        # QC gap 6: a hook-mediated call actually SPENDS the grant (decrement + slide), not just reads it
+        import fa_paid_grant as pg
+        self.arm(models={"sonnet": 1})
+        self.assertIsNone(self.call(model="sonnet"))
+        old = os.environ.get("FA_FALLBACK_MARK_DIR")
+        os.environ["FA_FALLBACK_MARK_DIR"] = str(self.marks)
+        try:
+            self.assertEqual(pg.read_grant("sess-g1")["models"], {"sonnet": 0})
+        finally:
+            if old is None:
+                os.environ.pop("FA_FALLBACK_MARK_DIR", None)
+            else:
+                os.environ["FA_FALLBACK_MARK_DIR"] = old
+        out = self.call(model="sonnet")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("cap reached", out["permissionDecisionReason"])
+
+    def test_grant_path_error_fails_open_to_normal_deny(self):
+        # QC gap 5: if the grant path raises, the hook still returns the NORMAL deny (never blocks,
+        # never passes) — exercised in-process so use_grant can be made to raise
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("cai_under_test", HOOK)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        real = mod.pg.use_grant
+
+        def boom(*a, **k):
+            raise RuntimeError("grant path exploded")
+        mod.pg.use_grant = boom
+        try:
+            out = mod.decide({"tool_name": "Agent", "tool_input": {"prompt": "p"},
+                              "session_id": "sess-g1"},
+                             {"ANTHROPIC_BASE_URL": "https://gw.example", "FA_ROUTE_AGENT": "free-first",
+                              "CLAUDE_CONFIG_DIR": str(self.cfg),
+                              "FA_FALLBACK_MARK_DIR": str(self.marks),
+                              "CLAUDE_PLUGIN_ROOT": str(self.root)})
+        finally:
+            mod.pg.use_grant = real
+        self.assertIsNotNone(out)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("free-agent-tool.py", out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_cli_to_hook_end_to_end_same_session_key(self):
+        # the plan's false-success guard: the CLI arms CLAUDE_CODE_SESSION_ID's grant and the hook
+        # spends payload["session_id"] — pin the seam through BOTH real entry points (subprocesses)
+        import subprocess
+        tdir = Path(self.tmp.name) / "proj" / "-p"
+        tdir.mkdir(parents=True)
+        q = "go ahead and use sonnet agents for the review"
+        (tdir / "sess-e2e.jsonl").write_text(json.dumps(
+            {"type": "user", "message": {"role": "user", "content": q}}) + "\n")
+        env = {**os.environ, "CLAUDE_CODE_SESSION_ID": "sess-e2e",
+               "FA_FALLBACK_MARK_DIR": str(self.marks), "FA_TRANSCRIPTS_DIR": str(tdir.parent),
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        r = subprocess.run([sys.executable, str(ROOT / "bin" / "fa_paid_grant.py"),
+                            "--quote", q], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNone(self.call(sid="sess-e2e"), "the hook must spend the grant the CLI wrote")
+        self.assertIn("sess-e2e", (self.marks / "grants.log").read_text())
+
+
+class PartialDeploy(unittest.TestCase):
+    """0.81.2 (waypoint free-agents-lane-mark): the _lane_mark fallback must be bound by the
+    SAME except block that catches the emoji_constants import — a partial deploy must deny
+    cleanly, not crash with NameError, and a missing grant module must not shadow the real
+    lane_mark. The hook is copied into a temp plugin root whose bin/ is selectively populated,
+    so the hook's own sys.path insertion (_BIN) resolves against the temp bin only."""
+
+    def _run_partial_plugin(self, drop, extra_env=None):
+        # the temp bin/ is the REAL bin/ minus `drop` — fa_paid_grant imports
+        # fa_fallback_mark itself, so dropping fa_fallback_mark would fail the pg import and
+        # accidentally trigger the fallback; drop exactly the module under test.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        t = Path(tmp.name)
+        root = t / "plugin"
+        (root / "hooks").mkdir(parents=True)
+        (root / "bin").mkdir()
+        shutil.copy(HOOK, root / "hooks" / "cloud-agent-intercept.py")
+        for mod in (ROOT / "bin").glob("*.py"):
+            if mod.name not in drop:
+                shutil.copy(mod, root / "bin" / mod.name)
+        (root / "bin" / "free-agent-tool.py").write_text("print('{\"content\":\"ok\"}')\n")
+        sk = root / "skills" / "offload"
+        sk.mkdir(parents=True)
+        shutil.copy(ROOT / "skills" / "offload" / "SKILL.md", sk / "SKILL.md")
+        cfg = t / "cfg"
+        cfg.mkdir()
+        marks = t / "marks"
+        marks.mkdir()
+        e = {k: v for k, v in os.environ.items()
+             if k not in ("ANTHROPIC_BASE_URL", "FA_REPLACE_AGENTS", "FA_ROUTE_AGENT",
+                          "FA_ROUTE_WORKFLOW", "FA_FALLBACK_MARK_DIR", "CLAUDE_CONFIG_DIR",
+                          "FA_ROUTE_SESSION_ALIAS", "LA_SESSION_KIND_EMOJI")}
+        e.update(CLAUDE_CONFIG_DIR=str(cfg), FA_FALLBACK_MARK_DIR=str(marks),
+                 CLAUDE_PLUGIN_ROOT=str(root), ANTHROPIC_BASE_URL="https://gw.example",
+                 **(extra_env or {}))
+        payload = {"tool_name": "Agent",
+                   "tool_input": {"prompt": "probe", "description": "d"},
+                   "session_id": "sess-partial"}
+        return subprocess.run([sys.executable, str(root / "hooks" / "cloud-agent-intercept.py")],
+                              input=json.dumps(payload), capture_output=True, text=True,
+                              env=e, timeout=10)
+
+    def test_emoji_constants_missing_but_grant_module_present_denies_cleanly(self):
+        # pg imports fine, emoji_constants does not: _lane_mark must still be bound (fallback)
+        # and the deny must be a clean JSON verdict, not a NameError traceback.
+        r = self._run_partial_plugin(drop={"emoji_constants.py"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("free-agents:", out["permissionDecisionReason"])
+
+    def test_grant_module_missing_keeps_the_real_lane_mark(self):
+        # reverse direction: with emoji_constants present, a missing fa_paid_grant must NOT
+        # redefine _lane_mark to the literal — set LA_SESSION_KIND_EMOJI=local so the real
+        # lane_mark returns 🦾 while the fallback would return 📡.
+        import emoji_constants
+        local = emoji_constants.SESSION_EMOJI_LOCAL_STR
+        r = self._run_partial_plugin(drop={"fa_paid_grant.py"},
+                                     extra_env={"LA_SESSION_KIND_EMOJI": local})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn(local, out["permissionDecisionReason"])
+        self.assertNotIn("📡", out["permissionDecisionReason"].splitlines()[0])
 
 
 if __name__ == "__main__":

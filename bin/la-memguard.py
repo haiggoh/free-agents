@@ -25,6 +25,7 @@ Environment Variables:
   LA_MEMGUARD_AUTO_CONTINUE   Set to 0 to compact after a memory-limit abort without typing
                               `continue` afterwards (default: 1).
 """
+from __future__ import annotations
 
 import fcntl
 import importlib.util

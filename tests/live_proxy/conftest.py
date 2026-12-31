@@ -107,6 +107,13 @@ class FakeUpstream:
             s.close()
 
 
+PORT_ATTEMPTS = 3
+
+
+class _PortTaken(Exception):
+    pass
+
+
 class LiveProxy:
     """One real LiteLLM proxy child (bin/litellm-with-trust.py), progress-based readiness."""
 
@@ -121,7 +128,6 @@ class LiveProxy:
         hook_target = tmp / "la_proxy_hooks.py"
         if not hook_target.exists():
             hook_target.symlink_to(BIN / "la_proxy_hooks.py")
-        self.port = free_port()
         env = dict(os.environ)
         env.update({
             "LITELLM_LOCAL_MODEL_COST_MAP": "True",
@@ -136,12 +142,21 @@ class LiveProxy:
         self.env_json.write_text(json.dumps(env))   # before exec: the sandbox is auditable
         self.log_path = tmp / "proxy.log"
         self.ready_seconds: float | None = None
-        self._logf = open(self.log_path, "wb")
-        self.proc = subprocess.Popen(
-            [LITELLM_PY, str(BIN / "litellm-with-trust.py"),
-             "--config", str(self.cfg), "--port", str(self.port)],
-            cwd=tmp, env=env, stdout=self._logf, stderr=subprocess.STDOUT)
-        self._wait_ready(ready_cap, ready_window)
+        # free_port() releases its probe socket before the child binds, so on a busy box
+        # another process can take the number first (Errno 48, 2026-12-05): retry on a fresh port
+        for attempt in range(1, PORT_ATTEMPTS + 1):
+            self.port = free_port()
+            self._logf = open(self.log_path, "wb")
+            self.proc = subprocess.Popen(
+                [LITELLM_PY, str(BIN / "litellm-with-trust.py"),
+                 "--config", str(self.cfg), "--port", str(self.port)],
+                cwd=tmp, env=env, stdout=self._logf, stderr=subprocess.STDOUT)
+            try:
+                self._wait_ready(ready_cap, ready_window, port_retry=attempt < PORT_ATTEMPTS)
+                return
+            except _PortTaken:
+                print(f"live_proxy rig: port {self.port} taken before bind, retrying "
+                      f"({attempt}/{PORT_ATTEMPTS})", flush=True)
 
     # -- readiness -------------------------------------------------------------
     def _health_ok(self) -> bool:
@@ -165,7 +180,7 @@ class LiveProxy:
             return -1.0
         return sum(v * m for v, m in zip(reversed(parts), (1.0, 60.0, 3600.0)))
 
-    def _wait_ready(self, ready_cap: int, ready_window: int) -> None:
+    def _wait_ready(self, ready_cap: int, ready_window: int, port_retry: bool = False) -> None:
         started = time.monotonic()
         deadline = started + ready_cap
         window_end = started + ready_window
@@ -178,6 +193,9 @@ class LiveProxy:
                       f"in {self.ready_seconds:.1f}s", flush=True)
                 return
             if self.proc.poll() is not None:
+                if port_retry and "address already in use" in self.log_text():
+                    self._logf.close()  # not stop(): the port is held by someone else
+                    raise _PortTaken(self.port)
                 self.stop()
                 raise RuntimeError(
                     f"proxy exited rc={self.proc.returncode} while starting; log tail:\n"

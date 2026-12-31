@@ -22,19 +22,19 @@
       "tpd": null,
       "dispatch_only": false,
       "reserves_on_request": false,
-      "measured_at": "2026-11-20",
-      "source": "docs/measurements/2026-11-20-remote-quota-probe.md (2 req/min + 40 000 tok/min on codestral; per-minute caps only)"
+      "measured_at": "2026-12-02",
+      "source": "docs/measurements/2026-12-02-session-sized-probe.md (2 req/min + 40 000 tok/min on codestral; cached prompt tokens are NOT charged against the TPM cap: a 44 640-token request cost 14 946)"
     },
     "groq": {
-      "rpm": 1000,
+      "rpm": 30,
       "tpm": 8000,
-      "rpd": null,
+      "rpd": 1000,
       "rpw": null,
-      "tpd": null,
+      "tpd": 200000,
       "dispatch_only": false,
       "reserves_on_request": false,
-      "measured_at": "2026-11-20",
-      "source": "docs/measurements/2026-11-20-remote-quota-probe.md (x-ratelimit headers: 1000 req/min, 8000 tok/min, reset per minute)"
+      "measured_at": "2026-12-02",
+      "source": "docs/measurements/2026-12-02-session-sized-probe.md (Groq docs: x-ratelimit-limit-requests is requests per DAY, not per minute; gpt-oss-120b free: 30 RPM / 1K RPD / 8K TPM / 200K TPD; a 29 839-token request answered 413 'Request too large')"
     },
     "gemini": {
       "rpm": null,
@@ -60,6 +60,94 @@
     }
   },
   "models": {
+    "meta:muse-ember-1.1": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "Meta Model API docs (dev.meta.ai), read 2026-12-20: muse-ember-1.1, 1M context, $0.07 in / $0.35 out per million tokens",
+      "reason": "paid-only BY DESIGN (Plan A Task 5); not probed — no key on this machine"
+    },
+    "meta:SELECT": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "Meta Model API provider-level pick-model row",
+      "reason": "provider-level row; catalog ids vary by team access, not probed without a key"
+    },
+    "unorouter:SELECT": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "UnoRouter provider-level pick-model row (unorouter.com docs, read 2026-12-30)",
+      "reason": "provider-level row; 108 :free ids of 242, no key on this machine: untested"
+    },
+    "unorouter:gpt-oss-120b:free": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "UnoRouter public /models 2026-12-30 (keyless 200) + quickstart example; free cap 1 req/min per user per model",
+      "reason": "no key on this machine: untested"
+    },
+    "moonshot:SELECT": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "Moonshot Kimi API provider-level pick-model row (platform.kimi.ai docs, read 2026-12-30)",
+      "reason": "provider-level row; paid by design ($1 minimum top-up), no key on this machine: untested"
+    },
+    "moonshot:kimi-k3.1-pro": {
+      "context": 1048576,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "platform.kimi.ai docs (quickstart + pricing), read 2026-12-30: 1M context, $2.00 in / $10.00 out per million tokens",
+      "reason": "paid by design ($1 minimum top-up); max_output not documented; no key on this machine: untested"
+    },
+    "radeon:SELECT": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "AMD Token Factory provider-level pick-model row (amd-aim.github.io/radeon-cloud-docs, read 2026-12-30)",
+      "reason": "provider-level row; /models needs a key, no key on this machine: untested"
+    },
+    "radeon:DeepSeek-V4.1-Flash": {
+      "context": 1048576,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "amd-aim.github.io/radeon-cloud-docs/models/deepseek-v4-1-flash, read 2026-12-30: 1,048,576-token window (prompt plus output)",
+      "reason": "max_output not documented separately; no key on this machine: untested"
+    },
+    "radeon:GLM-5.3-Flash": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "amd-aim.github.io/radeon-cloud-docs/models/glm-5-3-flash, read 2026-12-30",
+      "reason": "context not stated on the card (a directory lists 262K, unverified); no key on this machine: untested"
+    },
+    "extensa:extensa-qwen4": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "self-hosted extensa v0.7.0 (github.com/dialectmaterial/extensa); no catalog",
+      "reason": "self-hosted: context is the server's own --ctx flag, there is no fixed catalog value; released/broken do not apply to a box you run yourself"
+    },
+    "extensa:SELECT": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "self-hosted extensa v0.7.0 (github.com/dialectmaterial/extensa); no catalog",
+      "reason": "provider-level pick-model row for the self-hosted box; the model is whatever the server was compiled for, so there is no fixed context value"
+    },
     "nvidia:bigcode/starcoder2-15b": {
       "context": null,
       "max_output": null,
@@ -253,20 +341,20 @@
       "reason": "no catalog field/broken-list entry for: context, max_output, broken"
     },
     "nvidia:nvidia/nemotron-3.5-lightning-30b-a3b": {
-      "context": null,
+      "context": 262144,
       "max_output": null,
       "released": null,
       "broken": null,
-      "source": "catalog https://integrate.api.nvidia.com/v1/models 2026-11-22",
-      "reason": "no catalog field/broken-list entry for: context, max_output, broken"
+      "source": "huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 config.json max_position_embeddings 262144 (read 2026-12-27); agrees with openrouter.ai/api/v1/models nvidia/nemotron-3.5-lightning context_length 262144 on 2026-12-27",
+      "reason": "NVIDIA's catalogue has no context field: the model's own config is the source"
     },
     "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b": {
-      "context": null,
-      "max_output": null,
+      "context": 1000000,
+      "max_output": 1048576,
       "released": null,
       "broken": null,
-      "source": "catalog https://integrate.api.nvidia.com/v1/models 2026-11-22",
-      "reason": "no catalog field/broken-list entry for: context, max_output, broken"
+      "source": "OpenRouter catalogue 2026-12-18 (1M listing, same model id) + tournament probe floor 2026-12-18 (probes/nemotron-3.5-super-vl-120b-a12b.json: 469,283-token prompt accepted); NVIDIA 400 validation 'Max tokens must not exceed 1048576' (max_output ceiling)",
+      "reason": "tournament-verified 2026-12-18/19: context from the OpenRouter listing corroborated by the accepted-prompt floor; max_output is the request-validator bound (the model's real output limit is unknown); session pass is contended-day n=1, membership a user question — see docs/tournament-nvidia-2026-12.md"
     },
     "nvidia:nvidia/nv-embedqa-mistral-7b-v2": {
       "context": null,
@@ -4924,6 +5012,22 @@
       "source": "roster alias",
       "reason": "no catalog entry fetched for this provider and no HF value; filter treats unknown context as shown-tagged"
     },
+    "nvidia:qwen/qwen4-35b-a3b": {
+      "context": 490000,
+      "max_output": 1048576,
+      "released": null,
+      "broken": false,
+      "source": "tournament probes 2026-12-18 (probes/qwen4-35b-a3b.json): 489,850-token prompt accepted (context floor, conservative); NVIDIA 400 validation 'Max tokens must not exceed 1048576' (max_output ceiling)",
+      "reason": "tournament-verified 2026-12-18/19: context is the accepted-prompt floor (NVIDIA catalogue fields null), max_output is the request-validator bound (NVIDIA accepts max_tokens <= 1048576; the model's real output limit is unknown); session evidence contested, user question pending — see docs/tournament-nvidia-2026-12.md"
+    },
+    "nvidia:thinkingmachines/inkling-2-small": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": false,
+      "source": "direct POST /v1/chat/completions 2026-12-19 (via the shared rate limiter)",
+      "reason": "live tool-call probe (HTTP 200 in 11.3 s, structured tool_call) but context/max_output/released unverified; broken=false because the probe answered"
+    },
     "nvidia:moonshotai/kimi-k2.6": {
       "context": null,
       "max_output": null,
@@ -5059,6 +5163,22 @@
       "broken": null,
       "source": "roster alias",
       "reason": "no catalog entry fetched for this provider and no HF value; filter treats unknown context as shown-tagged"
+    },
+    "zai:glm-4.5-flash": {
+      "context": 128000,
+      "max_output": null,
+      "released": null,
+      "broken": false,
+      "source": "docs.z.ai/guides/llm/glm-4.5 (lists GLM-4.5-Flash): 'context length has been extended to 128k' (read 2026-12-27)",
+      "reason": "zai's /models catalog does not list this free id; the provider's own docs page is the source"
+    },
+    "zai:glm-4.7-flash": {
+      "context": 200000,
+      "max_output": null,
+      "released": null,
+      "broken": false,
+      "source": "docs.z.ai/guides/llm/glm-4.7 GLM-4.7-Flash tab, Context Length card 200K (read 2026-12-27); the HF config zai-org/GLM-4.7-Flash says 202752, the smaller provider figure is kept",
+      "reason": "zai's /models catalog does not list this free id; the provider's own docs page is the source"
     },
     "siliconflow:SELECT": {
       "context": null,

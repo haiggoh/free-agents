@@ -519,7 +519,10 @@ def _render_roster_block(data: dict[str, Any], yaml_text: str) -> str:
                         str(e.get("notes", "")), str(e["autocompact_default"])])
         lines.append('  "' + row.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
                      .replace("`", "\\`") + '"')
-    lines += [")", ROSTER_END]
+    # 0.69.0: providers whose registry tier is `paid`; remote-session.sh hides and labels their
+    # rows. Emitted here so the bash side needs no registry module at runtime.
+    paid = sorted(p for p, v in (data.get("providers") or {}).items() if v.get("tier") == "paid")
+    lines += [")", f'LA_PAID_PROVIDERS="{" ".join(paid)}"', ROSTER_END]
     return "\n".join(lines) + "\n"
 
 

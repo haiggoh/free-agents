@@ -19,3 +19,6 @@ backups/
 /dist/
 dist/
 __pycache__/
+
+# graphify output (local knowledge graphs; regenerable, never published)
+graphify-out/

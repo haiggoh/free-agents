@@ -59,7 +59,12 @@ class LocalCapableVerdictReal(unittest.TestCase):
         s.catalog_local_capable = sp.catalog_local_capable
         scr = m.RemoteScreen(s, agents=agents)
         ids = [i.id for g in scr.accordion.groups for i in g.items]
-        self.assertEqual(ids, ["nvidia-a"], f"capable pinned rows hidden by default: {ids}")
+        # 0.75.1: capable pinned rows are SHOWN by default
+        self.assertEqual(ids, ["nvidia-a", "laguna", "arctic"], f"capable rows shown by default: {ids}")
+        s.local_capable_shown = False   # explicit hide still works
+        scr._regroup()
+        ids = [i.id for g in scr.accordion.groups for i in g.items]
+        self.assertEqual(ids, ["nvidia-a"], f"capable rows hidden when explicitly off: {ids}")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# requires: bash>=4 (door: bin/fa-door)
+# launcher-store internals: run through the door, which re-execs under a modern
+# bash or prints one reason
 # csl — "Claude Code Free-Agents: Session Launcher"
 #
 #   csl              -> session picker Home (Local / Remote / tools), arrow keys + letters
@@ -21,8 +24,61 @@ set -uo pipefail
 # Resolve symlinks so `csl` on PATH (a symlink into this repo) finds the config (portable).
 _s="${BASH_SOURCE[0]}"; while [ -h "$_s" ]; do _d="$(cd -P "$(dirname "$_s")" && pwd)"; _s="$(readlink "$_s")"; case "$_s" in /*) ;; *) _s="$_d/$_s";; esac; done
 CSL_DIR="$(cd -P "$(dirname "$_s")" && pwd)"
+
+# 0.58.3: move an existing local model-catalog overlay to the per-user store, from any install
+# layout (this copy, old plugin-cache or Homebrew versions). Same call as the plugin's
+# SessionStart hook; silent and idempotent when there is nothing to do; never fatal. It runs
+# BEFORE the relaunch below (pinned: the migration must happen before csl relaunches anything).
+"$CSL_DIR/la-catalog-overlay.sh" migrate || true
+
+# --- runtime bootstrap (bash-3.2-safe): re-exec under bash 4+, ensure the runtime ----------
+# Every launch route passes here: the PATH wrapper, the get-haiggoh menu (<installPath>/bin/csl
+# run directly), and a direct invocation. Probes (--help/--dry-run*/--inventory) never install.
+# shellcheck source=bin/fa-runtime.sh
+. "$CSL_DIR/fa-runtime.sh"
+if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ]; then
+    if [ -n "${FA_CSL_REEXEC:-}" ]; then
+        printf 'csl: re-exec under bash 4+ did not take (still bash %s)\n' "$BASH_VERSION" >&2
+        exit 1
+    fi
+    if _fa_bash="$(fa_find_bash)"; then
+        FA_CSL_REEXEC=1 exec "$_fa_bash" "$_s" "$@"
+    fi
+    # No bash 4+ anywhere: probes answer without installing; launch modes try to install it.
+    _fa_probe=""
+    for _fa_a in "$@"; do
+        case "$_fa_a" in
+            -h|--help) _fa_probe="help" ;;
+            --dry-run|--dry-run-skip-preflight|--inventory) _fa_probe="probe" ;;
+        esac
+    done
+    if [ "$_fa_probe" = "help" ]; then
+        printf 'csl: bash 4+ is needed. Run: %s/fa-runtime.sh ensure\nthen: csl --help\n' "$CSL_DIR"
+        exit 0
+    fi
+    if [ "$_fa_probe" = "probe" ]; then
+        printf 'csl: bash 4+ is needed. Run: %s/fa-runtime.sh ensure\n' "$CSL_DIR" >&2
+        exit 3
+    fi
+    fa_ensure_runtime --only bash || exit $?
+    if _fa_bash="$(fa_find_bash)"; then
+        FA_CSL_REEXEC=1 exec "$_fa_bash" "$_s" "$@"
+    fi
+    printf 'csl: no bash 4+ available and install failed. Run: %s/fa-runtime.sh ensure --yes\n' "$CSL_DIR" >&2
+    exit 1
+fi
+
 LAUNCHER="${CSL_LAUNCHER:-$CSL_DIR/launch-claude-agent.sh}"
 WATCHER="$CSL_DIR/local-watch.sh"
+
+# The shared flag gate: refuses launcher-owned claude flags (--model, --settings, ...)
+# on EVERY route through csl; also used to take a flag's value in the loop below.
+. "$CSL_DIR/fa-claude-flags.sh"
+
+# Claude flags collected ahead of the picker (resume passthrough): handed to the picker
+# as CSL_CLAUDE_ARGS (JSON) and appended to exactly one launch.
+_CLAUDE_FLAGS=()
+_RESUME_ID=""
 
 # Source emoji constants for dry-run output (single source of truth)
 # shellcheck source=../config/emoji.sh
@@ -61,6 +117,19 @@ Flags:
   --inventory  Print session-capable local models as TSV for the picker, then exit
   --enable-mcp               Enable MCPs in blind-trust mode
 
+Resume / claude flags:
+  csl --resume <id>          Resume a session (menu asks first: Relaunch on the last model,
+  csl --continue             Pick another, or Cancel; Esc cancels)
+  csl <alias> [effort] --resume <id>   Direct launch, resumed
+  csl --fork-session|--session-id <uuid>|-n/--name <name>|--add-dir <dirs…>|-w/--worktree [name]|--from-pr [value]|--agent <agent>|-d/--debug [filter]|--verbose
+  Forwarded to claude verbatim. Refused - the launcher sets these itself, a passthrough
+  copy would silently override the free lane: --model, --settings, --permission-mode,
+  --tools, --system-prompt(-file), --append-system-prompt(-file), --strict-mcp-config,
+  --mcp-config, --plugin-dir, --dangerously-skip-permissions.
+  Resume is folder-scoped: an id from another folder is refused with the folder to run
+  csl from. A paid or unavailable last model never blocks the resume - the question
+  offers Pick / Cancel instead.
+
 Subcommands:
   roles              Show which on-disk model fills each role (operator, reasoner, etc.)
   setup-remote       Install / set up remote API keys (csl setup-remote [providers])
@@ -74,7 +143,8 @@ Environment:
   CSL_AUTO_MODE_STATE=0|1|2  Initial auto-mode: 0=blind-trust, 1=classifier, 2=off
   CSL_TELEMETRY=1        Default telemetry ON (default OFF)
   CSL_STOP_HOOK=1        Default stop hook ON (default OFF since 0.22.3)
-  CSL_LOCAL_CAPABLE=1    Show local-capable models in remote picker (default hidden)
+  CSL_LOCAL_CAPABLE=0    Hide local-capable models in remote picker (default SHOWN since 0.75.1;
+                         an explicit value is kept when the default changes)
 
 Examples:
   csl                                    # Interactive picker
@@ -109,7 +179,31 @@ HELP
     --register-model|--unregister-model|--register-models|--unregister-models)
       break   # internal: picker registry hygiene; handled after config load
       ;;
+    -n|--name)
+            # a session NAME is always this flag's value, even when it looks like a flag
+            _CLAUDE_FLAGS+=("$1")
+            if [ $# -ge 2 ]; then _CLAUDE_FLAGS+=("$2"); shift; fi
+            shift ;;
+        -r|--resume|--session-id|--add-dir|-w|--worktree|--from-pr|--agent|-d|--debug)
+            _take="$(fa_claude_flags_value_take "${2:-}")"
+            _CLAUDE_FLAGS+=("$1")
+            if [ "$_take" = "2" ]; then
+                _CLAUDE_FLAGS+=("$2")
+                case "$1" in -r|--resume) _RESUME_ID="$2" ;; esac
+                shift
+            fi
+            shift ;;
+        -c|--continue|--fork-session|--verbose)
+            _CLAUDE_FLAGS+=("$1")
+            shift ;;
+        --name=*|--resume=*|--session-id=*|--add-dir=*|--worktree=*|--from-pr=*|--agent=*|--debug=*)
+            # the = form of the forwarded set: one word, value after the first '='
+            _CLAUDE_FLAGS+=("$1")
+            case "$1" in --resume=*) _RESUME_ID="${1#*=}" ;; esac
+            shift ;;
     -?*)
+      # a launcher-owned flag gets the gate's reason, not a generic "unrecognised"
+      fa_claude_flags_check csl "$1" || exit $?
       printf 'csl: unrecognised option: %s\n' "$1" >&2
       printf "Try 'csl --help'.\n" >&2
       exit 2
@@ -121,10 +215,17 @@ HELP
   esac
 done
 
-# 0.58.3: move an existing local model-catalog overlay to the per-user store, from any install
-# layout (this copy, old plugin-cache or Homebrew versions). Same call as the plugin's
-# SessionStart hook; silent and idempotent when there is nothing to do; never fatal.
-"$CSL_DIR/la-catalog-overlay.sh" migrate || true
+# --- runtime ensure: install what the chosen mode needs (probes and helper modes never do) --
+if [ "${DRY_RUN:-0}" != "1" ] && [ "${INVENTORY:-0}" != "1" ]; then
+    case "${1:-}" in
+        ""|remote) _fa_need="bash python picker litellm" ;;  # Home picker; the remote lane
+        roles|setup-remote) _fa_need="" ;;                   # helper modes, no launch here
+        *) _fa_need="bash python" ;;                         # local/lowkey/download/--picker-launch/alias
+    esac
+    if [ -n "$_fa_need" ] && [ -n "$(fa_missing)" ]; then
+        fa_ensure_runtime --only "$_fa_need" || exit $?
+    fi
+fi
 
 if [ "${1:-}" = "roles" ]; then shift; exec "$CSL_DIR/la-roles.sh" "$@"; fi
 if [ "${1:-}" = "setup-remote" ]; then
@@ -414,13 +515,16 @@ TELEMETRY="${CSL_TELEMETRY:-0}"
 STOP_HOOK="${LA_QUEUE_STOP_HOOK:-${CSL_STOP_HOOK:-0}}"
 
 # Local-capable filter state for the remote roster.
-# 0 = HIDDEN (default): local-capable models are hidden in the remote picker.
-# 1 = SHOWN: local-capable models are visible and selectable.
+# 1 = SHOWN (default since 0.75.1): local-capable models are visible and selectable.
+# 0 = HIDDEN: local-capable models are hidden in the remote picker.
+# An EXPLICIT CSL_LOCAL_CAPABLE in the user's env/config always wins — a manually changed value is
+# never overridden when the default changes in an update (user 2026-12-08). This shell never
+# writes the variable, so "set" always means "the user set it".
 # Deliberately NOT shown on the home screen (removed 0.15.1): the filter only ever affects the
 # REMOTE roster, so it is remote-lane state, and an abbreviated "Local-cap" sat confusingly next
 # to the Local LANE on the same menu. The variable still lives here because it is owned by this
 # shell and synced both ways with remote-session.sh -- it is state, not a home-screen control.
-LOCAL_CAPABLE="${CSL_LOCAL_CAPABLE:-0}"
+LOCAL_CAPABLE="${CSL_LOCAL_CAPABLE:-1}"
 
 # Subagents (0.27.0): free sessions keep the native Agent and Workflow tools; their subagents run on
 # the session's own free endpoint (LA_SUBAGENT_ROUTING, see launch-claude-agent.sh). Replacing paid
@@ -447,15 +551,12 @@ if [ "${1:-}" = "--picker-launch" ]; then
   _apply_session_profile "$1"
   if [ "${CSL_WATCH:-0}" = "1" ]; then
     if [ "$(uname -s)" = "Darwin" ] && [ -z "${CSL_NO_WATCH_WINDOW:-}" ]; then
-      _osa='tell application "Terminal"
-  do script "'$WATCHER' --attach $$"
-end tell'
-      if [ -n "${FA_NOTIFY_SINK:-}" ]; then
-        # 0.55.8 Task 0 (R14): tests record window opens instead of opening them.
-        python3 "$CSL_DIR/fa_notify.py" window "${_osa:0:120}" --caller "$0" >/dev/null 2>&1 || true
-      else
-        osascript >/dev/null 2>&1 <<<"$_osa"
-      fi
+      # K5a: the watcher window opens through the vendored spawn kit (surface auto, cwd
+      # realpath'd). FA_NOTIFY_SINK (tests) is translated to the kit's SPAWN_SINK fence.
+      [ -n "${FA_NOTIFY_SINK:-}" ] && export SPAWN_SINK="$FA_NOTIFY_SINK"
+      _cwd="$(cd -P "$PWD" && pwd)"
+      "$CSL_DIR/../lib/spawn/spawn.sh" open --surface auto --cwd "$_cwd" \
+        --title "csl watcher (pid $$)" -- "$WATCHER" --attach $$
       echo "$EMOJI_WATCHER watcher window opened (following pid $$)"
     else
       echo "$EMOJI_WATCHER watcher (run in another terminal): $WATCHER --attach $$"
@@ -630,4 +731,32 @@ fi
 # No arguments: the shared picker, starting at Home. Zero on-disk local models is a valid
 # first run (Remote, the downloader and the key wizard are all reachable from Home), so this
 # no longer exits early the way the numbered menu did.
+# Claude flags collected ahead of the picker (resume passthrough): refuse
+# launcher-owned flags here too, then hand the set to the picker as JSON.
+if [ ${#_CLAUDE_FLAGS[@]} -gt 0 ]; then
+    fa_claude_flags_check csl ${_CLAUDE_FLAGS[@]+"${_CLAUDE_FLAGS[@]}"} || exit $?
+    _args_json="$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' \
+        ${_CLAUDE_FLAGS[@]+"${_CLAUDE_FLAGS[@]}"})" || exit $?
+    export CSL_CLAUDE_ARGS="$_args_json"
+    _intent="$(fa_claude_flags_resume_intent ${_CLAUDE_FLAGS[@]+"${_CLAUDE_FLAGS[@]}"})"
+    case "$_intent" in
+        resume)
+            if [ -n "$_RESUME_ID" ]; then
+                # a wrong-folder id fails HERE (exit 2, folder named) — never inside the picker
+                _resume_json="$(python3 "$CSL_DIR/fa_resume.py" --json "$_RESUME_ID")" || exit $?
+                export CSL_RESUME_INFO="$_resume_json"
+            else
+                export CSL_RESUME_BANNER=1    # no id: claude lists the sessions itself
+            fi
+            ;;
+        continue)
+            _resume_json="$(python3 "$CSL_DIR/fa_resume.py" --continue --json)" || exit $?
+            export CSL_RESUME_INFO="$_resume_json"
+            ;;
+        from-pr)
+            export CSL_RESUME_BANNER=1
+            ;;
+    esac
+fi
+
 exec "$CSL_DIR/session-picker" home

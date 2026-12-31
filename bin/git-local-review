@@ -147,6 +147,15 @@ def main():
     base, model_id = found
     model = args.model or model_id
     eprint(f"🔎 reviewing via {base}  model={model}")
+    # R3.6: hold the discovered reviewer port `once` for this review; released at exit WITHOUT
+    # --stop (this route reuses an existing server and must not stop one it did not start).
+    _pm = re.match(r"https?://(?:localhost|127\.0\.0\.1):(\d+)/", base.rstrip("/") + "/")
+    if _pm:
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        import atexit as _atexit
+        import server_holders as _sh
+        _hold = _sh.add(int(_pm.group(1)), "once", os.getpid())
+        _atexit.register(_sh.release, int(_pm.group(1)), _hold)
 
     user_msg = ("Review this diff" + (" (TRUNCATED)" if truncated else "") + ":\n\n" + diff)
     payload = {

@@ -50,7 +50,7 @@ def agents():
             m.RemoteAgent("zai", "zai", "ZAI general API (choose model)", "unknown", model_id="SELECT"),
             m.RemoteAgent("gemini-flash", "gemini", "Gemini Flash", "renewing_free",
                           model_id="gemini-3.8-flash"),
-            m.RemoteAgent("cerebras-oss", "cerebras", "Cerebras OSS", "trial", model_id="gpt-oss-120b")]
+            m.RemoteAgent("sambanova-oss", "sambanova", "SambaNova OSS", "trial", model_id="gpt-oss-120b")]  # 0.69.0: a trial provider whose registry tier is NOT paid (cerebras became paid)
 
 
 def cat(*ids, tools=True):
@@ -60,6 +60,7 @@ def cat(*ids, tools=True):
 class CatalogAccordionTests(unittest.TestCase):
     def screen(self, **settings):
         s = m.Settings()
+        s.remote_filters = {"paid_shown": True}   # 0.70.0: the fixture provider (mistral) is tier: paid
         for k, v in settings.items():
             setattr(s, k, v)
         lane = m.RemoteScreen(s, agents(), owner=m.DIRECT_ROOT)
@@ -131,7 +132,7 @@ class CatalogAccordionTests(unittest.TestCase):
 
     def test_placeholder_not_counted_as_visible_or_hidden(self):
         # The placeholder is replaced, not hidden: neither count may include it.
-        lane = self.screen(include_trials=False)   # cerebras (trial) is the one hidden row
+        lane = self.screen(include_trials=False)   # sambanova (trial) is the one hidden row
         self.assertEqual(lane.policy, "2 model(s) visible  (hidden: 1)")
 
     def test_error_row_instead_of_empty_group(self):
@@ -169,23 +170,24 @@ class CatalogAccordionTests(unittest.TestCase):
         lane.catalog_kind_needed()
         lane.set_catalog("mistral", cat("devstral-small", "mistral-medium"), None)
         ids = self.ids(lane, "mistral")
-        self.assertNotIn("cat:mistral:devstral-small", ids)
+        # 0.75.1: local-capable models are SHOWN by default
+        self.assertIn("cat:mistral:devstral-small", ids)
         self.assertIn("cat:mistral:mistral-medium", ids)
-        lane.settings.local_capable_shown = True
+        lane.settings.local_capable_shown = False   # explicit hide still works
         lane._regroup()
-        self.assertIn("cat:mistral:devstral-small", self.ids(lane, "mistral"))
+        self.assertNotIn("cat:mistral:devstral-small", self.ids(lane, "mistral"))
 
     def test_trial_catalog_rows_follow_the_trial_filter(self):
         lane = self.screen()
-        lane.accordion.expand("cerebras")
-        self.assertEqual(lane.catalog_kind_needed(), "rcat:cerebras-oss")
-        lane.set_catalog("cerebras-oss", cat("qwen-3.8-27b"), None)
-        self.assertIn("cat:cerebras:qwen-3.8-27b", self.ids(lane, "cerebras"))
-        lane.accordion.select("cat:cerebras:qwen-3.8-27b")
+        lane.accordion.expand("sambanova")
+        self.assertEqual(lane.catalog_kind_needed(), "rcat:sambanova-oss")
+        lane.set_catalog("sambanova-oss", cat("qwen-3.8-27b"), None)
+        self.assertIn("cat:sambanova:qwen-3.8-27b", self.ids(lane, "sambanova"))
+        lane.accordion.select("cat:sambanova:qwen-3.8-27b")
         self.assertIn("--include-trials", lane.activate_selected().argv)
         lane.settings.include_trials = False
         lane._regroup()
-        self.assertNotIn("cerebras", [g.id for g in lane.groups()])
+        self.assertNotIn("sambanova", [g.id for g in lane.groups()])
 
     def test_tools_untested_label_is_gone(self):
         # The per-row "tools untested" suffix is stale noise on nearly every row (user
@@ -202,6 +204,7 @@ class CatalogAccordionTests(unittest.TestCase):
 
     def lane_screen(self, agents):
         s = m.Settings()
+        s.remote_filters = {"paid_shown": True}   # 0.70.0: the fixture provider (mistral) is tier: paid
         lane = m.RemoteScreen(s, agents, owner=m.DIRECT_ROOT)
         lane._choose_model_visible = True
         return lane
@@ -268,6 +271,7 @@ class CatalogStaleIterationTests(unittest.TestCase):
 
     def screen(self):
         s = m.Settings()
+        s.remote_filters = {"paid_shown": True}   # 0.70.0: the fixture provider (mistral) is tier: paid
         lane = m.RemoteScreen(s, agents(), owner=m.DIRECT_ROOT)
         lane._choose_model_visible = True
         return lane
@@ -277,7 +281,7 @@ class CatalogStaleIterationTests(unittest.TestCase):
         lane.catalogs.clear()
         # Every real provider is in flight, so the earlier loops in catalog_kind_needed fire
         # nothing and we reach the stale loop; 'groq' has no agent at all.
-        lane._catalog_pending = {"mistral", "zai", "gemini", "cerebras"}
+        lane._catalog_pending = {"mistral", "zai", "gemini", "sambanova"}
         lane._catalog_stale = {"groq", "mistral2"}     # a second entry AFTER the one discarded
         try:
             lane.catalog_kind_needed()

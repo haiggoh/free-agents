@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: bash>=4 (door: bin/fa-door) — launcher-store internals: run through the door, which re-execs under a modern bash or prints one reason
 # la-disk-inventory.sh — DISK-FIRST inventory: what is actually in your models dir, and
 # does anything know about it?
 #

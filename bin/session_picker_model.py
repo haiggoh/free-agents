@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -39,18 +40,30 @@ except ImportError:
 
 import session_menu_state as sms
 import emoji_constants as ec
+import paid_lane_policy
 import cloud_session_env as cse
+
+
+_FP_FORMAT_CONTEXT: list = []
 
 
 def _format_context(n) -> str:
     """2026-11-22 hotfix: short context label ('1M', '256k', '200k'); '' when unknown. Delegates to
     estimate-model-footprint.format_context when that module is importable (bin/ is on sys.path
-    inside the picker), else a local equivalent so this module never fails on the import."""
-    try:
-        import estimate_model_footprint as _fp  # bin/ is on sys.path in the picker process
-        return _fp.format_context(n)
-    except Exception:
-        pass
+    inside the picker), else a local equivalent so this module never fails on the import.
+    0.67.11: the import is attempted ONCE — Python never caches a failed import, and this one
+    fails (the file name has hyphens), so it re-scanned sys.path on every row of a regroup."""
+    if not _FP_FORMAT_CONTEXT:
+        try:
+            import estimate_model_footprint as _fp  # bin/ is on sys.path in the picker process
+            _FP_FORMAT_CONTEXT.append(_fp.format_context)
+        except Exception:
+            _FP_FORMAT_CONTEXT.append(None)
+    if _FP_FORMAT_CONTEXT[0] is not None:
+        try:
+            return _FP_FORMAT_CONTEXT[0](n)
+        except Exception:
+            pass
     try:
         if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
             return ""
@@ -118,12 +131,15 @@ class Action:
     head: str | None = None
     value_prefix: object | None = None
     value_suffix: object | None = None
+    # 2026-12-15: the row's READ accessor (setting() fills it). The knob's ON state must
+    # come from this, never from parsing the label text: a suffix like "(agent: loaded)"
+    # contains ": " and the last-colon split would misread the value chip.
+    value: Callable[[], object] | None = None
     # Task 5 (nicegui plan): typed setting metadata so GUI adapters render a real control
     # (select/toggle) instead of parse-the-label or cycle-a-button. name = label without the
     # current value; empty id ⇒ adapters derive f"{type(screen).__name__}.{key}".
     # (rebase union: `choices` keeps main's `()` default; adapters treat an empty tuple as
     # "no choices", same as None.)
-    value: Callable[[], object] | None = None
     put: Callable[[object], object] | None = None
     name: str = ""
     choice_label: Callable[[object], str] | None = None
@@ -342,22 +358,41 @@ def catalog_cache_fresh(provider: str, max_age_hours: float = 6.0) -> "list[Cata
     return rows if age_h <= max_age_hours else None
 
 
-def read_catalog_cache(provider: str) -> "list[CatalogModel] | None":
-    """Cached rows for a provider, or None when missing/corrupt — never raises. Rows whose
-    id is not a string are dropped (a corrupt entry must not poison the whole file)."""
+_CATALOG_READ_MEMO: dict = {}
+
+
+def _parse_catalog_rows(text: str) -> tuple:
     try:
-        data = json.loads((catalog_cache_dir() / f"{provider}.json").read_text())
-    except (OSError, ValueError):
-        return None
+        data = json.loads(text)
+    except ValueError:
+        return ()
     rows = data.get("rows") if isinstance(data, dict) else None
     if not isinstance(rows, list):
-        return None
+        return ()
     out = []
     for r in rows:
         if isinstance(r, list) and r and isinstance(r[0], str):
             meta = r[1] if len(r) > 1 and isinstance(r[1], dict) else {}
-            out.append(CatalogModel(r[0], meta.get("tools", "unknown"), meta.get("pricing", "unknown")))
-    return out or None
+            out.append((r[0], meta.get("tools", "unknown"), meta.get("pricing", "unknown")))
+    return tuple(out)
+
+
+def read_catalog_cache(provider: str) -> "list[CatalogModel] | None":
+    """Cached rows for a provider, or None when missing/corrupt — never raises. Rows whose
+    id is not a string are dropped (a corrupt entry must not poison the whole file).
+    0.67.11: parsed once per FILE CHANGE ((st_mtime_ns, st_size)) — it runs on the picker's UI
+    thread per provider; every call still builds NEW CatalogModel objects (they are mutable)."""
+    p = catalog_cache_dir() / f"{provider}.json"
+    try:
+        st = p.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+        hit = _CATALOG_READ_MEMO.get(str(p))
+        if hit is None or hit[0] != stamp:
+            hit = (stamp, _parse_catalog_rows(p.read_text()))
+            _CATALOG_READ_MEMO[str(p)] = hit
+    except OSError:
+        return None
+    return [CatalogModel(*r) for r in hit[1]] or None
 
 
 # --- per-model lane (T3) ------------------------------------------------------------------
@@ -635,7 +670,7 @@ PROVIDER_LABELS = {"nvidia": "NVIDIA", "gemini": "Gemini", "groq": "Groq",
                    "mistral": "Mistral", "zai": "Z.ai", "siliconflow": "SiliconFlow",
                    "llm7": "LLM7", "kilo": "Kilo", "vercel": "Vercel", "sambanova": "SambaNova",
                    "modelscope": "ModelScope", "streamlake": "Streamlake",
-                   "huggingface": "Hugging Face"}
+                   "huggingface": "Hugging Face", "extensa": "Extensa"}
 
 # Provider-wide notes for every model's info box (catalog rows included), after the model note.
 # Gemini (user 2026-10-29): the free daily quota cannot carry a full session — loading one eats
@@ -701,7 +736,9 @@ PROVIDER_INFOS = {
     "nvidia": NVIDIA_GROUP_NOTE,
     "gemini": ("Gemini's free tier is recommended for offload dispatch only: its free daily "
                "quota is too small to carry a full session — a session's first prompt alone "
-               "eats much of it. Every Gemini model's info box says the same."),
+               "eats much of it. Every Gemini model's info box says the same. You can also "
+               "sign in with your Google account on the Antigravity row below: use the API key, "
+               "the sign-in, or both, since each has its own separate quota."),
     "google": ("Google AI Studio free tier: recommended for offload dispatch only — the free "
                "daily quota is too small for full sessions."),
 }
@@ -731,28 +768,100 @@ def strip_leading_name(display: str, note: str) -> str:
     return note
 
 
+_LOCAL_NOTES_PATH = Path(__file__).resolve().parent.parent / "config" / "model-notes.json"
+
+
+def local_model_note(subdir: str, path: Path | None = None) -> str:
+    """Short note for the local info box, keyed by the weights subdir (aliases and profiles
+    vary per registration; the directory is the stable identity — Task 10, 2026-12-20).
+    Same contract as model_note(): a missing or malformed file, an unlisted subdir or a
+    non-string value yields "" — the box is an aid, never a reason the picker fails."""
+    import json
+    if not subdir:
+        return ""
+    try:
+        notes = json.loads((path or _LOCAL_NOTES_PATH).read_text())
+    except (OSError, ValueError):
+        return ""
+    note = notes.get(subdir)
+    return note if isinstance(note, str) else ""
+
+
+PAID_TIERS = ("paid", "paid_only")
+PAID_LABEL = f"{ec.EMOJI_PAID_STR} paid — fails without credits"   # same text as remote-session.sh PAID_LABEL
+
+
+def _paid_providers() -> frozenset:
+    """Registry providers whose tier is `paid` (config/remote-registry.json), read once."""
+    global _PAID_PROVIDERS
+    if _PAID_PROVIDERS is None:
+        import json
+        from pathlib import Path
+        data = json.loads((Path(__file__).resolve().parent.parent / "config" / "remote-registry.json").read_text())
+        _PAID_PROVIDERS = frozenset(p for p, v in data.get("providers", {}).items() if v.get("tier") == "paid")
+    return _PAID_PROVIDERS
+
+
+_PAID_PROVIDERS = None
+
+
+def _catalog_tier(prov: str, pinned) -> str:
+    """The tier a catalog row of `prov` is judged and labelled by: `paid` for a registry-paid
+    provider (even with no pinned roster row), else the first pinned row's tier, else unknown."""
+    if prov in _paid_providers():
+        return "paid"
+    return pinned.tier if pinned else "unknown"
+
+
+def paid_tag(tier: str) -> str:
+    """'  · ' + PAID_LABEL for a paid row, else '' — the suffix every row
+    builder that does not go through tier_label (catalog rows, Lowkey's API list) appends."""
+    return f"  · {PAID_LABEL}" if tier in PAID_TIERS else ""
+
+
 def tier_label(tier: str, provider: str) -> str:
     # Quota facts moved to the infobox (user 2026-10-30) — inline row tags are noise.
+    # 0.69.0 exception: a paid model must say so on the row, or users retry a lane that only fails.
+    if tier in PAID_TIERS:
+        return PAID_LABEL
     if tier == "trial":
         return "trial — possible cost"
     return "" if tier == "unknown" else tier
 
 
 # --- R5: catalog-listed-but-unreachable models (probe results, expiring marks) --------------
+_CSL_PROBE = None
+
+
+def _load_csl_probe():
+    """Load bin/csl-model-probe.py BY PATH. The dash filename can never be
+    import_module'd, and the picker shipped `import_module("csl_model_probe")` for months
+    — masked in tests only by the shim in test_csl_model_probe.py, dead in production
+    (waypoint free-agents-left-in-mutant, 2026-12-11 note). Cached."""
+    global _CSL_PROBE
+    if _CSL_PROBE is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "csl_model_probe", Path(__file__).resolve().parent / "csl-model-probe.py")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["csl_model_probe"] = mod
+        spec.loader.exec_module(mod)
+        _CSL_PROBE = mod
+    return _CSL_PROBE
+
+
 def _unreachable_marks() -> dict:
     """The ONE marks reader for the picker (R5): probe results under the R1-A config dir,
     TTL-expired entries already dropped by the probe module. Never reads the env directly."""
     try:
-        import importlib
-        import session_menu_state as sms
-        probe = importlib.import_module("csl_model_probe")
+        probe = _load_csl_probe()
         cfg = sms.config_dir()
         return probe.load_marks(cfg)
     except Exception:
         return {}
 
 
-def unreachable_sentence(mark, key: str = "P") -> str:
+def unreachable_sentence(mark, key: str = "R") -> str:
     """The infobox sentence for a marked model (no-hidden-changes: say WHY it is greyed)."""
     if not isinstance(mark, dict):
         return ""
@@ -814,7 +923,7 @@ class Settings:
     enable_mcp: bool = True   # default ON (user 2026-10-15): new users missing MCPs they never disabled is worse than the reverse
     include_trials: bool = True      # interactive visibility only; direct CLI keeps its guard
     remote_filters: dict = None      # 0.62.0 C9: set from sms.State (defaults ON) at load
-    local_capable_shown: bool = False
+    local_capable_shown: bool = True   # default SHOWN since 0.75.1; CSL_LOCAL_CAPABLE=0 hides
     show_broken: bool = False        # unworking models; in-memory, like the CLI flag
     show_old: bool = False           # models over the age cutoff; in-memory, like the CLI flag
                                      # (--show-old seeds it; the picker filter toggle re-reveals)
@@ -941,9 +1050,12 @@ def _load_key_providers():
     assert spec is not None and spec.loader is not None   # our own file always loads
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    global _KEY_MODULE
+    _KEY_MODULE = mod
     return mod.PROVIDERS
 
 
+_KEY_MODULE = None   # set by _load_key_providers; T3 needs Store, not just PROVIDERS
 KEY_PROVIDERS = _load_key_providers()
 
 
@@ -960,8 +1072,8 @@ def _registry_provider_note(slug: str) -> str:
 
 
 def _key_provider_order():
-    """NVIDIA, Gemini, Groq first (the proven and most-used), then the rest alphabetically."""
-    first = ("nvidia", "gemini", "groq")
+    """NVIDIA, Gemini, agy, Groq first (the proven and most-used), then the rest alphabetically."""
+    first = ("nvidia", "gemini", "agy", "groq")   # agy: the sign-in lane sits beside Gemini (Task 4)
     return sorted(KEY_PROVIDERS, key=lambda p: (first.index(p.slug) if p.slug in first else len(first),
                                                 p.name.lower()))
 PROVIDER_SIGNUP_URLS = {p.slug: p.url for p in KEY_PROVIDERS}
@@ -981,12 +1093,41 @@ def provider_has_key(slug: str) -> bool:
     return all((d / f).exists() for f in files)
 
 
+def provider_deletable_files(slug: str) -> list:
+    """T3 (harmonica plan): the files a Delete-key row may offer — primaries in a deletable
+    state plus MANAGED secondary keys (the wizard's ownership manifest). Protected files and
+    files the wizard did not create are never listed; [] means the provider gets no row."""
+    prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+    if prov is None or _KEY_MODULE is None:
+        return []
+    try:
+        with _KEY_MODULE.Store(api_keys_dir()) as store:
+            out = [n for n in prov.files if store.state(n) in ("saved", "empty (kept)")]
+            out += [s for s in store.secondary_names(slug)
+                    if store.state(s) in ("saved", "empty (kept)")]
+    except Exception:
+        return []          # fail closed: an unreadable store offers nothing to delete
+    return out
+
+
 def open_url(url: str) -> None:
-    """Open url in the browser without blocking. LA_URL_OPENER overrides the macOS `open`
-    command (tests point it at a recorder so no real browser window appears)."""
+    """Open url in the browser without blocking. LA_URL_OPENER overrides the platform opener
+    (tests point it at a recorder so no real browser window appears); the platform choice
+    (macOS open, WSL wslview/explorer.exe, Linux xdg-open) is setup-api-keys.url_opener."""
     import os
-    opener = os.environ.get("LA_URL_OPENER") or "open"
-    subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    opener = _KEY_MODULE.url_opener() if _KEY_MODULE is not None else None
+    if opener is None:
+        override = os.environ.get("LA_URL_OPENER")
+        if override:
+            opener = [override]
+        elif sys.platform == "darwin":
+            opener = ["open"]
+        else:
+            return   # Linux /usr/bin/open is openvt, not a browser opener
+    try:
+        subprocess.Popen(opener + [url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass   # no opener on this host; the URL is shown beside the row
 
 
 def effort_choices(lane: str) -> tuple:
@@ -1020,6 +1161,29 @@ class Group:
     label: str
     items: list
     style: str = ""     # a Rich style for the header; a styled empty group is an ACTION row
+
+
+_R5_SWEEP_DONE = False
+
+
+def run_sweeper(listed, cfg=None):
+    """R5 Task 3: the startup sweep, in a worker thread — AT MOST ONE per process (the
+    nav handler fires on every entry into the remote screen; overlapping sweeps would
+    double-probe the same providers, review N-2b F5). Probes the listed-but-unmarked
+    models through the real probe module in the HIGH limiter-priority lane, which travels
+    as a per-call argument — the process environment is never touched (F6: launched
+    children must not inherit the probe lane). Writes marks to disk; never touches the
+    UI (the next render reads the marks file).
+    Test seam: FA_CSL_SWEEP_OFF=1 disables the sweep (the PTY harness drives the real
+    picker and must touch no provider)."""
+    global _R5_SWEEP_DONE
+    if os.environ.get("FA_CSL_SWEEP_OFF"):
+        return
+    if _R5_SWEEP_DONE:
+        return
+    _R5_SWEEP_DONE = True
+    csl = _load_csl_probe()
+    csl.sweep(listed, cfg=cfg or sms.config_dir(), priority=True)
 
 
 class Accordion:
@@ -1207,19 +1371,30 @@ def takeover_watch_module():
         return None
 
 
-def _takeover_watch_state_label() -> str:
+_TAKEOVER_STATE = ["checking…"]
+
+
+def refresh_takeover_watch_state() -> str:
+    """Read the watch agent's real state and remember it for the settings row. 0.67.11: never
+    from a render — status() runs `launchctl list` (~0.25 s), and the row's label ran it on the
+    picker's UI thread on EVERY render; the picker calls this in a background thread at start,
+    and save_auto_takeover_with_watch after a toggle."""
     tw = takeover_watch_module()
     if tw is None:
-        return "n/a"
-    try:
-        st = tw.status()
-    except Exception:
-        return "unknown"
-    if st.get("loaded"):
-        return "loaded"
-    if st.get("installed"):
-        return "installed"
-    return "not installed"
+        label = "n/a"
+    else:
+        try:
+            st = tw.status()
+        except Exception:
+            st = None
+        label = ("unknown" if st is None else "loaded" if st.get("loaded")
+                 else "installed" if st.get("installed") else "not installed")
+    _TAKEOVER_STATE[0] = label
+    return label
+
+
+def _takeover_watch_state_label() -> str:
+    return _TAKEOVER_STATE[0]
 
 
 def save_auto_takeover_with_watch(config_dir, value: bool) -> str | None:
@@ -1233,6 +1408,7 @@ def save_auto_takeover_with_watch(config_dir, value: bool) -> str | None:
         except Exception as exc:
             if warning is None:
                 warning = f"takeover watch agent: {exc}"
+    refresh_takeover_watch_state()      # the row shows the RESULTING state, read once here
     return warning
 
 
@@ -1241,11 +1417,13 @@ def _auto_takeover_setting(s: Settings):
         s.auto_takeover = v
         if s.on_auto_takeover_saved:
             s.on_auto_takeover_saved(v)
-    label = (f"{ec.gap(ec.SESSION_EMOJI_FREE_API_STR)}Auto-launch a free successor after a "
-             f"budget wall: {'ON' if s.auto_takeover else 'OFF'} "
+    label = (f"{ec.gap(ec.SESSION_EMOJI_FREE_API_STR)}{sms.AUTO_HANDOVER_LABEL}: "
+             f"{'ON' if s.auto_takeover else 'OFF'} "
              f"(agent: {_takeover_watch_state_label()})")
-    # key 'i': free on both lane screens and not a filter-submenu key (h/f/u/x are reserved)
-    return setting("i", label, (False, True), lambda: s.auto_takeover, put, labels=("OFF", "ON"))
+    # key from the shared constant: 'i' is free on both lane screens and not a filter-submenu
+    # key (h/f/u/x are reserved) — never name it twice
+    return setting(sms.AUTO_HANDOVER_KEY, label, (False, True), lambda: s.auto_takeover, put,
+                   labels=("OFF", "ON"))
 
 
 def _common_toggles(s: Settings, include_watcher: bool):
@@ -1441,6 +1619,29 @@ class AboutScreen(Screen):
         return [Action("b", f"{ec.EMOJI_HOME_STR} Back to home", lambda: Nav("home", HOME_OWNED), section="nav", nav_target="home")]
 
 
+def _spawn_label(key: str) -> str:
+    """Shared UI wording from the vendored spawn kit (lib/spawn/labels.json): csl and the
+    NiceGUI app read the same constant, never a retyped copy."""
+    path = Path(__file__).resolve().parents[1] / "lib" / "spawn" / "labels.json"
+    return json.loads(path.read_text(encoding="utf-8"))[key]
+
+
+EVICT_SH = Path(__file__).resolve().parent / "la-evict.sh"
+
+
+def count_orphans(run=subprocess.run) -> int | None:
+    """How many unattached (orphaned) model servers `la-evict.sh --orphans` would stop right
+    now, read from its --dry-run (which never writes escalation state). None = could not tell."""
+    try:
+        r = run(["bash", str(EVICT_SH), "--orphans", "--dry-run"],
+                capture_output=True, text=True, timeout=90)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return sum("would evict" in ln for ln in r.stdout.splitlines())
+
+
 class HomeScreen(Screen):
     # The plugin's identity, not "home": both lanes' icons (user, 2026-10-04).
     # Remote (antenna) first, then local (robot arm) — user, 2026-10-28.
@@ -1464,6 +1665,9 @@ class HomeScreen(Screen):
         if os.environ.get("LA_FALLBACK_CONFIG") == "1":
             line += (f"\n{ec.EMOJI_WARNING_STR}  Using public fallback defaults. Private models "
                      "are not present in this installed copy.")
+        # K6: where a launch opens. Info only in Phase K — the toggle (and its key) arrives with
+        # the broker in Phase K2 (user 2026-12-13: no free Home letter, no dead key shipped).
+        line += "\n" + _spawn_label("surface_line").format(current="Terminal/Herdr")
         return line
 
     def __init__(self, settings: Settings, local_count: int | None = None, remote_count: int | None = None,
@@ -1475,6 +1679,33 @@ class HomeScreen(Screen):
         # roster count this label showed before was stale fiction — it never matched what
         # the provider groups actually list. None = not known yet ("?").
         self.catalog_total = catalog_total
+        # Server clean-up rows. orphan_count None = not measured yet (the row stays clickable:
+        # --orphans only ever stops unattached servers). The escalation row stays hidden until
+        # the orphan row has run once, or until the count reads 0 (nothing harmless left to try).
+        # evict_next_tier is what the escalation row's NEXT press
+        # runs: 1 spares live sessions; a held-back tier 1 (exit 3) arms 2, and any run of
+        # tier 2 drops back to 1, so the emergency step is never one repeat-click away.
+        self.orphan_count: int | None = None
+        self.evict_ran_once = False
+        self.evict_busy = False
+        self.evict_next_tier = 1
+        self.on_evict: Callable[[str, list], None] | None = None   # (mode, la-evict argv tail)
+
+    def _evict(self, mode: str, argv: list):
+        if self.evict_busy or self.on_evict is None:
+            return None
+        self.evict_busy = True
+        self.on_evict(mode, argv)
+        return None
+
+    def note_evict_done(self, mode: str, rc: int):
+        self.evict_busy = False
+        if mode == "orphans":
+            self.evict_ran_once = True
+        elif rc == 3 and self.evict_next_tier == 1:
+            self.evict_next_tier = 2
+        else:
+            self.evict_next_tier = 1
 
     def _format_count(self, count: int | None, fallback: str) -> str:
         return str(count) if count is not None else fallback
@@ -1496,6 +1727,22 @@ class HomeScreen(Screen):
         acts.append(Action("d", f"{ec.EMOJI_DOWNLOAD_STR} Download local models", lambda: Nav("tool:download"), section="tools", nav_target="tool:download"))  # … download directly after
         acts.append(tools[1])                     # Backend manager (blank line after it)
         acts.append(Action("c", f"{ec.gap(ec.EMOJI_CLOUD_CONFIG_STR)}Cloud session configuration…", lambda: Nav("cloud_config", HOME_OWNED), section="tools", nav_target="cloud_config"))  # ☁️ only — 🔧 is the backend manager's, adjacent now (user 2026-10-30)
+        # Server clean-up (la-evict). Row 1 is orphans-only and safe to run any time; it greys out
+        # while none are left. Row 2 (escalation) appears once row 1 has run, or immediately when
+        # no orphans exist (2026-12-22, free-agents-38: a greyed row 1 must not dead-end a user
+        # under memory pressure — there is nothing harmless left to try first).
+        n = self.orphan_count
+        tail = " — working…" if self.evict_busy else (" — none left" if n == 0 else (f" ({n} found)" if n else ""))
+        acts.append(Action("x", f"{ec.gap(ec.EMOJI_REMOVE_STR)}Active local model servers: Clean up orphans — stop idle ones{tail}",
+                           lambda: self._evict("orphans", ["--orphans"]),
+                           enabled=not self.evict_busy and n != 0, section="tools"))
+        if self.evict_ran_once or n == 0:
+            t = self.evict_next_tier
+            label = ("Free more RAM — stop 1 server, sparing live sessions" if t == 1 else
+                     "EMERGENCY — stop 1 server even if a live session is using it")
+            acts.append(Action("e", f"{ec.gap(ec.EMOJI_WARNING_STR)}{label}",
+                               lambda: self._evict("tier", ["--tier", str(t)]),
+                               enabled=not self.evict_busy, section="tools"))
         # Theme last before About (user 2026-10-30).
         # Key i for About, not a: a is the lanes' Auto-mode key, and Home never reuses a lane key.
         acts.append(Action("h", f"{ec.EMOJI_THEME_STR} Theme colors", lambda: Nav("theme_config", HOME_OWNED), section="appearance", nav_target="theme_config"))
@@ -1504,6 +1751,67 @@ class HomeScreen(Screen):
         acts.append(Action("q", f"{ec.gap(ec.quit_label())}Quit", lambda: QUIT, section="nav", nav_target="quit"))  # user 2026-11-09: ⏻ icon (GUI port)
         check_action_table(acts)
         return acts
+
+    # 2026-12-21 (user): Home never had the per-row infobox the lane screens got in R5 — the
+    # front end opts in via info_text, keyed by the ACTION KEY each row is looked up by.
+    HOME_ROW_INFO = {
+        "l": "Open the local lane: sessions served by local MLX models on this Mac. The count is sessions on disk.",
+        "r": "Open the remote lane: sessions on free cloud APIs (NVIDIA, Gemini, Groq, Mistral, ...). The count is what the catalog lists.",
+        "o": "Open Lowkey: a chat to evaluate local models before committing to one.",
+        "k": "Set up and check the API keys the remote lane draws on.",
+        "d": "Download local models to this Mac so they can serve sessions.",
+        "v": "Install, update and inspect the local serving backends (Rapid-MLX, llama.cpp, vLLM-MLX, ...).",
+        "c": "Cloud session configuration: keyswitch, role routing, provider exclusions.",
+        "x": "Sweep the active local model servers for orphans — servers still holding VRAM/RAM but serving no session — and stop those. Safe: idle ones only, a live session's server is never touched. Greys out while none are left.",
+        "e": "Escalation under memory pressure: stop one server. Appears once the orphan sweep ran, or when no orphans exist (nothing harmless left to try). Tier 1 spares servers that live sessions use; the EMERGENCY tier does not.",
+        "h": "Pick the picker's accent colors.",
+        "i": "Version, repo and config paths of this install.",
+        "q": "Leave the picker. Sessions and model servers keep running.",
+    }
+
+    def info_text(self, item_id: str | None) -> str:  # R5
+        if item_id in self.HOME_ROW_INFO:
+            return self.HOME_ROW_INFO[item_id]
+        return "csl Home — pick a lane or a tool. Hover a row (or move with the arrows) for what it does."
+
+
+@dataclass
+class ResumeOffer:
+    """The confirm question csl shows before a resume launch. The last model is a
+    HINT, never a requirement: when it cannot be launched from csl, the question
+    offers only Pick / Cancel and never raises."""
+    question: str
+    detail: str
+    choices: list
+    lane: str | None = None
+    alias: str | None = None
+    effort: str | None = None
+
+
+def resume_offer(info: dict, launchable: Callable[[str, str], bool]) -> ResumeOffer:
+    title = info.get("title") or f"session {str(info.get('session_id') or '')[:8]}"
+    display = info.get("display") or "the last model"
+    effort = info.get("effort") or None
+    kind = info.get("kind") or "unknown"
+    lane = info.get("lane")
+    alias = info.get("model_alias") or None
+    question = f'↻ Resume "{title}"'
+    try:
+        can = bool(alias) and kind != "paid" and bool(launchable(lane, alias))
+    except Exception:
+        can = False                        # a probe failure is never a crash
+    if can:
+        detail = f"last ran on {display} @ {effort}" if effort else f"last ran on {display}"
+        choices = [("relaunch", f"Relaunch on {display} @ {effort}" if effort
+                    else f"Relaunch on {display}"),
+                   ("pick", "Pick another model…"), ("cancel", "Cancel")]
+    else:
+        paid = " (paid)" if kind == "paid" else ""
+        detail = f"last ran on {display}{paid} — not available in csl"
+        choices = [("pick", "Pick a model…"), ("cancel", "Cancel")]
+        alias = None                       # never preselect an unlaunchable model
+    return ResumeOffer(question=question, detail=detail, choices=choices,
+                       lane=lane, alias=alias, effort=effort)
 
 
 @dataclass
@@ -1686,9 +1994,13 @@ class LocalScreen(Screen):
             return "Highlight a model to see its alias and backend."
         serve = (f"Backend: {mdl.backend}" + (", thinking" if mdl.thinking else "")
                  if mdl.backend else "Backend: not registered yet")
-        # Roles omitted from the session picker's info box too (user 2026-10-31) — they only
-        # matter for delegate dispatch, not for choosing a session launch model.
-        return f"{model_names.readable(mdl.alias)}\nAlias: {mdl.alias}\n{serve}"
+        body = f"{model_names.readable(mdl.alias)}\nAlias: {mdl.alias}\n{serve}"
+        # Task 10 (2026-12-20): the tournament verdict rides along as the last line, keyed by
+        # the weights subdir; no note -> exactly the old three lines.
+        note = local_model_note(mdl.subdir)
+        if note:
+            note = strip_leading_name(model_names.readable(mdl.alias), note)   # 0.49.3 (H4)
+        return f"{body}\n{note}" if note else body
 
     def actions(self):
         s = self.settings
@@ -1834,6 +2146,9 @@ def _agent_remote_filters(settings, agent) -> bool:
     if (s.remote_filters or {}).get("large_context_only") and agent.context is not None \
             and agent.context <= LARGE_CONTEXT_THRESHOLD:
         return False
+    # 0.69.0: paid models (a registry-paid provider, or a paid_only row) are HIDDEN by default.
+    if agent.tier in PAID_TIERS and not (s.remote_filters or {}).get("paid_shown"):
+        return False
     return True
 
 
@@ -1912,7 +2227,7 @@ def remote_visibility_counts(settings, agents, catalogs) -> tuple[int, int]:
         have = {a.model_id for a in agents if a.provider == prov
                 and a.model_id != "SELECT" and _agent_visible(settings, a)}
         pinned0 = next((a for a in agents if a.provider == prov and a.model_id != "SELECT"), None)
-        tier = pinned0.tier if pinned0 else "unknown"
+        tier = _catalog_tier(prov, pinned0)
         for c in cat:
             if c.model_id in have:
                 continue
@@ -1959,6 +2274,10 @@ class RemoteScreen(Screen):
         self._catalog_stale: set = set()
         self.catalog_refresh_error: dict = {}
         self.search = ""                     # the live model filter; "" = show every provider
+        # R5 Task 3: the expiry re-probe trigger (maybe_reprobe_expired) is once-per-alias
+        # per session, and one re-probe batch in flight at a time.
+        self._reprobed_expired: set = set()
+        self._reprobing_expired = False
         if agents is not None:
             self.agents = agents
             self._regroup()
@@ -2006,9 +2325,15 @@ class RemoteScreen(Screen):
             # The rebuild iterates the AGENTS (pinned) — never the built Item list,
             # which has no .alias (2026-11-28: R5 regression, 44 picker tests red on main).
             marks = _unreachable_marks()
-            items = [Item(a.alias, self._pin_row_label(prov, a) + "  · not reachable"
-                         if marks.get(a.alias) else self._pin_row_label(prov, a))
-                     for a in pinned]
+            # Only a probe that SAW the target and found silence greys the row: an
+            # "unknown" mark (limiter refused / 429) is not evidence of unreachability.
+            def _greyed(a):
+                mark = marks.get(a.alias)
+                if mark is not None and mark.get("state") == "unreachable":
+                    return Item(a.alias, self._pin_row_label(prov, a) + "  · not reachable",
+                                style="dim")
+                return Item(a.alias, self._pin_row_label(prov, a))
+            items = [_greyed(a) for a in pinned]
             items += self._catalog_items(prov, pinned)
             # 0.51.0 (user): when local-capable rows ARE shown, they sit at the very BOTTOM
             # of their provider group (by default they are filtered out entirely by
@@ -2095,7 +2420,7 @@ class RemoteScreen(Screen):
         if not cat:
             return []
         have = {a.model_id for a in pinned if a.model_id}
-        tier = pinned[0].tier if pinned else "unknown"
+        tier = _catalog_tier(prov, pinned[0] if pinned else None)
         rows = []
         # Largest first (T6), unknowns last in catalog order; the dedup below is by id
         # membership, so a display-only reordering cannot change which rows survive.
@@ -2113,7 +2438,8 @@ class RemoteScreen(Screen):
             # the model's own name with its MAKER, not the provider's raw id (user
             # 2026-10-22: the group header already names the provider); the info box keeps
             # the exact id.
-            rows.append(Item(probe.alias, f"{name}{self._size_suffix(prov, c.model_id, name)}{lane_tag(prov, c.model_id)}"))
+            rows.append(Item(probe.alias, f"{name}{self._size_suffix(prov, c.model_id, name)}{lane_tag(prov, c.model_id)}"
+                                          f"{paid_tag(probe.tier)}"))
         return rows
 
     def _catalog_local_capable(self, prov: str, model_id: str) -> bool:
@@ -2316,6 +2642,7 @@ class RemoteScreen(Screen):
         return "Choose model…" if not self._choose_model_visible else "Choose model (shown)"
 
     def actions(self):
+        self.maybe_reprobe_expired()         # R5 Task 3: the once-per-alias expiry trigger
         s = self.settings
         acts = [
             *model_settings_rows(s, effort_get=lambda: s.remote_effort, effort_set=self._set_effort,
@@ -2332,6 +2659,8 @@ class RemoteScreen(Screen):
             setting("m", f"{ec.gap(ec.EMOJI_MCP_STR)}Load MCPs in session: {'ENABLED' if s.enable_mcp else 'DISABLED'}",
                     *_toggle(s, "enable_mcp"), labels=("DISABLED", "ENABLED")),
         ]
+        acts.append(Action("x", f"{ec.EMOJI_TOURNAMENT_STR} Model tournament — battery exams, results, how-to",
+                   lambda: Nav("tool:tournament"), section="settings"))
         # Add "Launch last model" if we have a saved last model
         last_remote = s.last_launched_model.get("remote_api_session") if s.last_launched_model else None
         # No visible-row check: the agent list is lazy. The tier needed for --include-trials is
@@ -2346,6 +2675,12 @@ class RemoteScreen(Screen):
         # user 2026-11-09 (ported from the GUI): API keys setup comes BEFORE filter settings,
         # so filter settings lands on the second row together with the NVIDIA rate limiter
         acts.append(Action("y", f"{ec.gap(ec.EMOJI_FILTER_STR)}Filter settings…", lambda: Nav("remote_filters", self.owner), section="settings", nav_target="remote_filters"))
+        # R5: re-check key for a marked unreachable model (only shows when the selected row is marked)
+        marks = _unreachable_marks()
+        sel = self.accordion.selected_id
+        if sel in marks:
+            acts.append(Action("r", f"{ec.gap(ec.EMOJI_REGISTRY_SYNC_STR)}Re-check reachability",
+                               lambda: self._trigger_recheck(sel), section="models"))
         acts += self.nav_actions()
         check_action_table(acts)
         return acts
@@ -2367,19 +2702,54 @@ class RemoteScreen(Screen):
     def _cycle_effort(self):
         self._set_effort(_next(effort_choices("remote_api_session"), self.settings.remote_effort))
 
+    def maybe_reprobe_expired(self):
+        """R5 Task 3: an expired mark re-probes ONCE per session (no periodic sweep) —
+        cheap expiry check on the render path, re-probe in a worker thread."""
+        if getattr(self, "_reprobing_expired", False):
+            return
+        try:
+            csl = _load_csl_probe()
+            gone = [a for a in csl.expired_aliases(sms.config_dir())
+                    if a not in self._reprobed_expired]
+        except Exception:
+            return
+        if not gone:
+            return
+        self._reprobed_expired.update(gone)
+        self._reprobing_expired = True
+        def _work():
+            try:
+                for alias in gone:
+                    self._probe_and_mark(alias)
+            finally:
+                self._reprobing_expired = False
+        threading.Thread(target=_work, daemon=True).start()
+
     def _trigger_recheck(self, model: str):
         """Re-probe a single model on demand (the re-check key). Runs the probe, updates the
         mark (or drops it if reachable), and refreshes the screen."""
-        import probe
-        st = probe.probe_provider(model, gate_provider=None, deadline_s=20.0)
-        if st["state"] == "reachable":
-            # drop the mark
-            probe.delete_mark(config_dir=None, alias=model)
-        else:
-            # update the mark with the fresh state (and TTL)
-            import csl_model_probe as probe_mod
-            probe_mod.save_mark(None, model, st["state"], ttl_s=900.0, now=time.time())
+        st = self._probe_and_mark(model)
         self._regroup()
+        return st
+
+    def _probe_and_mark(self, model):
+        """One re-probe through the real probe module (the re-check key AND the TTL-expiry
+        re-probe share this). Reachable drops the mark at once; anything else refreshes it.
+        Returns the state, or None when the alias is not a known row."""
+        csl = _load_csl_probe()
+        agent = next((a for a in self.agents if a.alias == model), None)
+        if agent is None:
+            return None
+        st = csl.probe_alias(
+            model,
+            send=lambda: csl.send_for_provider(agent.provider, agent.model_id, deadline_s=20.0),
+            gate=lambda: csl.limiter_gate(agent.provider), deadline_s=20.0)
+        cfg = sms.config_dir()
+        if st["state"] == "reachable":
+            csl.delete_mark(cfg, model)          # recovered: the hint must go at once
+        else:
+            csl.save_mark(cfg, model, st["state"], ttl_s=900.0, now=time.time())
+        return st["state"]
 
     def _set_effort(self, value):
         s = self.settings
@@ -2412,6 +2782,9 @@ class RemoteScreen(Screen):
         return self._request_for(agent.alias, agent.tier)
 
     def _request_for(self, alias: str, tier: str, remote_model: str = ""):
+        mark = _unreachable_marks().get(alias)
+        if mark is not None and mark.get("state") == "unreachable":
+            return None                      # greyed alias: EVERY launch route refuses here
         s = self.settings
         # A catalog pick is remembered as "<alias>@<model>" so Go launch repeats the same model.
         remembered = f"{alias}@{remote_model}" if remote_model else alias
@@ -2516,6 +2889,11 @@ class RemoteFiltersScreen(Screen):
                     lambda: bool((s.remote_filters or {}).get("large_context_only")),
                     lambda v: self._put_remote_filter("large_context_only", bool(v)),
                     labels=("OFF", "ON")),   # 0.62.0 C9, persisted, default ON
+            setting("p", f"{ec.EMOJI_PAID_STR}  Paid models: {'SHOWN' if (s.remote_filters or {}).get('paid_shown') else 'HIDDEN'}",
+                    (False, True),
+                    lambda: bool((s.remote_filters or {}).get("paid_shown")),
+                    lambda v: self._put_remote_filter("paid_shown", bool(v)),
+                    labels=("HIDDEN", "SHOWN")),   # 0.69.0, persisted, default HIDDEN
             Action("x", f"{ec.EMOJI_HIDDEN_REPORT_STR}  Hidden-model report", lambda: Nav("tool:report"), section="tools", nav_target="tool:report"),
         ]
         acts += self.nav_actions()
@@ -2556,10 +2934,41 @@ class RemoteFiltersScreen(Screen):
         return []
 
 
+class TournamentScreen(Screen):
+    """Model tournament — battery exams, results, how-to.
+
+    Three actions: run the Stage B battery on a model, show the latest receipt,
+    open the how-to doc. Runs route through harness/tournament/run_battery.py.
+    Receipts stay machine-local in ~/.claude/logs/tournament-*/.
+    """
+    title = f"{ec.SESSION_EMOJI_FREE_API_STR}{ec.EMOJI_TOURNAMENT_STR} Model tournament"
+
+    def __init__(self, settings: Settings, owner: str = DIRECT_ROOT):
+        super().__init__(settings, owner)
+        self.accordion = None   # action-only screen
+
+    def actions(self):
+        s = self.settings
+        run_label = (f"Run battery exam on {s.tournament_model}"
+                     if getattr(s, "tournament_model", None)
+                     else "Run battery exam on a model…")
+        acts = [
+            Action("r", run_label,
+                   lambda: Nav("prompt:tournament-model"), section="tools"),
+            Action("l", "Show latest results", lambda: Nav("tool:tournament-results"), section="tools"),
+            Action("h", "Open how-to doc", lambda: Nav("tool:tournament-docs"), section="tools"),
+        ]
+        acts += self.nav_actions()  # provides Back ('b', SUB) / Back to Home ('b', HOME_OWNED) / Quit ('q', else)
+        check_action_table(acts)
+        return acts
+
+    def groups(self):
+        """No accordion — action-only screen."""
+        return []
+
+
 class CloudConfigScreen(Screen):
     """Cloud session configuration settings.
-
-    Reaches EVERY cloud session — native Anthropic login or an LLM gateway, any launcher — because
     it is kept in Claude Code's own ~/.claude/settings.json `env` (bin/cloud_session_env.py):
     - Security Review: security-guidance plugin reviews — default / sonnet-4-6 / off. Listed only
       when that plugin is installed and enabled (or an override is still set, so it can be cleared).
@@ -2623,11 +3032,24 @@ class CloudConfigScreen(Screen):
                    labels=("auto", "bypassPermissions"), enabled=bypass_reason is None),
             Action("e", "Check whether auto mode's safety checks are free here "
                         "(sends one small request)", self._run_probe),
-            # 0.56.14 (user, opt-in): in LOCAL sessions, Agent/Workflow use only local models.
-            setting("l", f"{ec.SESSION_EMOJI_LOCAL_STR}  Local sessions: ONLY local agents (opt-in): "
+            # csl local-only toggles (user 2026-12-06, both opt-in; policy: bin/local_only_policy.py)
+            setting("l", f"{ec.SESSION_EMOJI_LOCAL_STR}  Local sessions: ONLY local agents + handovers: "
                         f"{'ON' if s.local_registry.get('agents_local_only') else 'OFF'}",
                     (False, True), lambda: bool(s.local_registry.get("agents_local_only")),
-                    self._put_agents_local_only, labels=("OFF", "ON"), section="settings"),
+                    lambda v: self._put_local_registry_flag("agents_local_only", v),
+                    labels=("OFF", "ON"), section="settings"),
+            setting("c", f"{ec.SESSION_EMOJI_CLOUD_STR}  Cloud sessions: ONLY local dispatches: "
+                        f"{'ON' if s.local_registry.get('cloud_dispatch_local_only') else 'OFF'}",
+                    (False, True), lambda: bool(s.local_registry.get("cloud_dispatch_local_only")),
+                    lambda v: self._put_local_registry_flag("cloud_dispatch_local_only", v),
+                    labels=("OFF", "ON"), section="settings"),
+            # server lifecycle switch (R3.5): OFF records holders but stops nothing —
+            # read by bin/server_holders.py lifecycle_enabled(); default ON
+            setting("k", f"{ec.EMOJI_BOLT_STR}  Stop local servers when their purpose ends: "
+                        f"{'ON' if s.local_registry.get('server_lifecycle', True) is not False else 'OFF'}",
+                    (True, False), lambda: s.local_registry.get("server_lifecycle", True) is not False,
+                    lambda v: self._put_local_registry_flag("server_lifecycle", v),
+                    labels=("ON", "OFF"), section="settings"),
         ]
         acts += self.nav_actions()
         check_action_table(acts)
@@ -2643,12 +3065,12 @@ class CloudConfigScreen(Screen):
         if s.on_cloud_saved:
             s.on_cloud_saved({"route": (path, s.routes[path])})
 
-    def _put_agents_local_only(self, v):
-        """0.56.14 (user, opt-in): 'no remote API agents in local sessions' — stored in the
-        local_registry section (free-form dict, no schema bump) via on_local_registry_saved."""
-        self.settings.local_registry["agents_local_only"] = bool(v)
+    def _put_local_registry_flag(self, key: str, v):
+        """A csl local-only toggle — stored in the local_registry section (free-form dict, no
+        schema bump) via on_local_registry_saved."""
+        self.settings.local_registry[key] = bool(v)
         if self.settings.on_local_registry_saved:
-            self.settings.on_local_registry_saved({"agents_local_only": bool(v)})
+            self.settings.on_local_registry_saved({key: bool(v)})
 
     def _cycle_timeout_tier(self, d: int = 1):
         """Cycle the dispatch timeout tier snappy -> balanced -> patient (key t) and persist."""
@@ -3191,10 +3613,11 @@ class MemoryGuardScreen(Screen):
 # without adding it here leaves the picker unable to name it, and the contract test below is the
 # only guard (it caught `moespresso` missing here for three releases — 0.45.0/0.45.1/0.45.5).
 RUNTIME_BACKENDS = ("rapid-mlx", "vllm-mlx", "omlx", "llama-cpp", "litellm", "moespresso",
-                    "cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang")
-# The CUDA four (0.49.0 Task 14) cycle only on NVIDIA hardware; elsewhere the Backend manager
-# shows them as ONE dim "not applicable on this hardware" row, never silently absent.
-CUDA_BACKENDS = ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang")
+                    "mlx-vlm", "prism",
+                    "cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang", "cuda-extensa")
+# The CUDA five (0.49.0 Task 14; extensa added 0.87.0) cycle only on NVIDIA hardware; elsewhere
+# the Backend manager shows them as ONE dim "not applicable on this hardware" row, never silently absent.
+CUDA_BACKENDS = ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang", "cuda-extensa")
 MAC_ONLY_BACKENDS = tuple(b for b in RUNTIME_BACKENDS if b not in CUDA_BACKENDS)
 
 
@@ -3212,9 +3635,11 @@ def _backend_choices(hw: str) -> tuple:
 BACKEND_VERSION_OPS = {"rapid-mlx": ("snapshot", "promote", "remove", "repair"),
                        "vllm-mlx": ("snapshot", "promote", "remove", "repair"),
                        "litellm": ("remove",),
+                       "mlx-vlm": ("promote", "remove", "repair"),
+                       "prism": ("remove",),  # binary install, no promote yet (the serve wiring's job)
                        **{b: ("snapshot", "promote", "remove", "repair") for b in CUDA_BACKENDS}}
 # Backends whose manager keeps at least one COMPLETE version (REMOVE_KEEPS_ONE).
-KEEP_ONE_BACKENDS = ("rapid-mlx", "vllm-mlx")
+KEEP_ONE_BACKENDS = ("rapid-mlx", "vllm-mlx", "mlx-vlm")
 
 
 @dataclass
@@ -3565,13 +3990,48 @@ class APIKeysScreen(Screen):
 
     def _get_provider_status(self, slug: str, key_files: tuple) -> str:
         """Get status of a provider by checking actual key files in ~/.api_keys"""
+        prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+        if prov is not None and getattr(prov, "auth", "key") == "login":
+            return self._login_status()
         status = f"{ec.EMOJI_OK_STR} Saved" if provider_has_key(slug) else f"{ec.EMOJI_MISSING_STR} Missing"
+        # T5: a provider whose only credentials are legacy (pre-PAT) files is in a keyless-boot
+        # state — mark it with "!" and it offers no Delete row (provider_deletable_files
+        # excludes legacy files, so nothing is offered for deletion).
+        if not provider_has_key(slug):
+            prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+            if prov is not None and any(
+                    (api_keys_dir() / f).exists() for f in prov.legacy_files):
+                status += " !"
         warning = self.ACCOUNT_WARNINGS.get(slug)
         if warning:
             status = f"{status}  {warning}"
         # 0.56.5 (user): the keys list must NOT change when a provider is hidden from the
         # model list — the Hide/Show item inside the provider's group states the toggle.
         return status
+
+    def _login_status(self) -> str:
+        """Status label for an auth="login" provider (Plan A Task 4) — from the CLI's own
+        subcommand, never from key files. agy_client.usage_cached caches on disk (600 s),
+        so one screen build costs at most one live probe no matter how often it renders."""
+        import os
+        import agy_client
+        # every glyph from config/emoji.sh (the picker's single emoji source); ⚠️ is a narrow
+        # base + VS16 that draws 2 columns, so it takes two spaces (test_narrow_vs16_*)
+        if agy_client.agy_bin(dict(os.environ)) is None:
+            return f"{ec.EMOJI_INSTALL_STR} Not installed"
+        try:
+            st = agy_client.usage_cached(dict(os.environ))
+        except Exception:
+            return f"{ec.EMOJI_UNCHECKED_STR} Could not check"
+        if st.state == "ready" and st.remaining_pct is not None:
+            return f"{ec.EMOJI_OK_STR} Ready ({st.remaining_pct}% of the weekly quota left)"
+        if st.state == "not_signed_in":
+            return f"{ec.EMOJI_KEY_STR} Not signed in"
+        if st.state == "not_eligible":
+            return f"{ec.EMOJI_WARNING_STR}  Not eligible: verify your Google account in the browser"
+        if st.state == "not_installed":
+            return f"{ec.EMOJI_INSTALL_STR} Not installed"
+        return f"{ec.EMOJI_UNCHECKED_STR} Could not check"
 
     def _hide_item(self, slug: str) -> tuple:
         """(item_id, label) for the hide/show toggle — the id flips with the state so
@@ -3607,34 +4067,83 @@ class APIKeysScreen(Screen):
     def actions(self):
         # No static actions - all actions are via accordion items
         # Add Back at bottom (matching other menus - Back to Home for HOME_OWNED, BACK for SUB)
+        acts = []
+        if any(getattr(p, "paid", False) for p in KEY_PROVIDERS):
+            # user 2026-12-04: a top-level ON/OFF row beside Back, outside the harmonica —
+            # no longer a harmonica group with a "Show paid providers" sub-entry.
+            # Plan A Task 7: the paid-FALLBACK opt-in, a separate key from the display switch below
+            # (Review Focus 4). It sits directly ABOVE that
+            # switch so the 0.70.0 rule holds (user 2026-12-04: the display toggle sits right above
+            # Back) while both paid rows stay together. A plain Action, not setting(): setting() drops its setter's return
+            # value, and turning ON must open the consent panel instead of saving.
+            pf = paid_lane_policy.paid_fallback_enabled()
+            acts.append(Action("f", f"{ec.EMOJI_PAID_STR} Allow paid models as fallback when free "
+                                    f"lanes are blocked: {'ON' if pf else 'OFF'}", self._toggle_paid_fallback,
+                               section="nav"))
+            on = getattr(self, "_show_paid_providers", False)
+            acts.append(setting("p", f"{ec.EMOJI_PAID_STR} Paid providers (need credits): {'ON' if on else 'OFF'}",
+                                (False, True), lambda: getattr(self, "_show_paid_providers", False),
+                                self._set_show_paid, section="nav", labels=("OFF", "ON")))
         if self.owner == HOME_OWNED:
-            acts = [Action("b", f"{ec.EMOJI_HOME_STR} Back to Home", lambda: Nav("home", HOME_OWNED), section="nav", nav_target="home")]
+            acts.append(Action("b", f"{ec.EMOJI_HOME_STR} Back to Home", lambda: Nav("home", HOME_OWNED), section="nav", nav_target="home"))
         else:
-            acts = [Action("b", f"{ec.EMOJI_HOME_STR} Back", lambda: BACK, section="nav", nav_target="back")]
+            acts.append(Action("b", f"{ec.EMOJI_HOME_STR} Back", lambda: BACK, section="nav", nav_target="back"))
         check_action_table(acts)
         return acts
+
+    def _set_show_paid(self, value: bool) -> None:
+        self._show_paid_providers = bool(value)
+        self._rebuild_groups()
+
+    def _toggle_paid_fallback(self):
+        """Turning OFF saves at once; turning ON asks first (prompt:paid-fallback) and saves only
+        on Yes, so nothing is stored before the answer."""
+        if paid_lane_policy.paid_fallback_enabled():
+            paid_lane_policy.set_enabled(False)
+            return None
+        return Nav("prompt:paid-fallback", self.owner)
 
     def _rebuild_groups(self):
         """Rebuild accordion groups based on _show_all_providers flag."""
         groups = []
+        paid = {p.slug for p in KEY_PROVIDERS if getattr(p, "paid", False)}
+        show_paid = getattr(self, "_show_paid_providers", False)
         for i, (slug, name, _shortcut, _url, key_files) in enumerate(self.PROVIDERS):
             # Skip providers after NVIDIA if not showing all
             if i > 0 and not getattr(self, '_show_all_providers', False):
                 continue
+            # 0.69.0: paid providers are hidden until "Paid providers" is toggled, then labelled.
+            if slug in paid and not show_paid:
+                continue
             status = self._get_provider_status(slug, key_files)
-            label = f"{name}: {status}"
+            label = f"{name}: {status}" + (f"  {PAID_LABEL}" if slug in paid else "")
             # Visual separator AFTER NVIDIA (before Google): a Group with no items
             # and an empty label renders as a blank row. Placed at index 1 (after NVIDIA).
             if i == 1:
                 groups.append(Group("__sep__", "", []))
             # Each provider group has three items: Open page, Add key, Hide/Show
             # (0.50.0 api-keys-provider-hide-toggle).
+            prov = next((p for p in KEY_PROVIDERS if p.slug == slug), None)
+            if prov is not None and getattr(prov, "auth", "key") == "login":
+                # Plan A Task 4: a sign-in provider signs in instead of saving keys. The
+                # Install item appears only while the binary is missing and runs nothing —
+                # its info box shows the brew command (the steps text carries it too).
+                import os
+                import agy_client
+                items = [Item(f"login:{slug}", f"Sign in with Google ({prov.login_cmd[0]} login)")]
+                if agy_client.agy_bin(dict(os.environ)) is None:
+                    items.append(Item(f"install:{slug}",
+                                      "Install Antigravity CLI (brew install --cask antigravity-cli)"))
+                groups.append(Group(slug, label, items))
+                continue
             groups.append(Group(
                 slug,
                 label,
                 [
                     Item(f"open:{slug}", f"Open {name} signup page"),
                     Item(f"add:{slug}", f"Add {name} key"),
+                    *([Item(f"delete:{slug}", f"{ec.gap(ec.EMOJI_REMOVE_STR)}Delete saved key")]
+                      if provider_deletable_files(slug) else []),
                     Item(*self._hide_item(slug)),
                 ]
             ))
@@ -3670,6 +4179,15 @@ class APIKeysScreen(Screen):
         elif sel.startswith("add:"):
             # Inline key entry in the picker (the app opens a hidden Input), not the old wizard
             return Nav(f"tool:keys:wizard:{sel[4:]}", self.owner)
+        elif sel.startswith("delete:"):
+            # T3: the app opens the double-confirmed delete question for this provider
+            return Nav(f"tool:keys:delete:{sel[7:]}", self.owner)
+        elif sel.startswith("login:"):
+            # Plan A Task 4: hand the terminal to the sign-in command via the app (D1: the
+            # app's run_child is the one suspend path; tests stub it, never the real login)
+            return Nav(f"tool:keys:login:{sel[6:]}", self.owner)
+        elif sel.startswith("install:"):
+            return None   # info-box only: the steps carry the brew command; runs nothing
         elif sel.startswith("more:"):
             # Toggle more providers visibility
             self._show_all_providers = not getattr(self, '_show_all_providers', False)
@@ -3842,10 +4360,11 @@ class LowkeyScreen(Screen):
                           if matches_query(self.search, a.model_id or a.alias, a.display)]
             items = [Item(f"{a.provider}:{a.model_id or a.alias}",
                           f"{a.display or a.model_id or a.alias} ({PROVIDER_LABELS.get(prov, prov)})"
-                          f"{param_size_suffix(self.settings, prov, a.model_id or a.alias, a.display)}")
+                          f"{param_size_suffix(self.settings, prov, a.model_id or a.alias, a.display)}"
+                          f"{paid_tag(a.tier)}")
                      for a in pinned]
             have = {a.model_id for a in pinned if a.model_id}
-            tier = pinned[0].tier if pinned else "unknown"
+            tier = _catalog_tier(prov, pinned[0] if pinned else None)
             cat = self.api_catalogs.get(prov) or []
             for c in size_sorted(list(cat), lambda c: catalog_param_size(self.settings, prov, c.model_id)):
                 if c.model_id in have:
@@ -3858,7 +4377,8 @@ class LowkeyScreen(Screen):
                 if self.search and not matches_query(self.search, c.model_id, name):
                     continue
                 items.append(Item(f"{CATALOG_PREFIX}{prov}:{c.model_id}",
-                                  f"  {name}{param_size_suffix(self.settings, prov, c.model_id, name)}"))
+                                  f"  {name}{param_size_suffix(self.settings, prov, c.model_id, name)}"
+                                  f"{paid_tag(probe.tier)}"))
             if self.search and not items:
                 continue                         # a search shows only providers with a match
             if items:

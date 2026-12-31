@@ -13,7 +13,7 @@ You can also run a **whole Claude Code session** on a free model:
 - **Remote** sessions run on a free provider tier (NVIDIA, Gemini, Groq and a dozen more). They
   need only a provider key, no local models, and for interactive work they are the faster lane.
 - **Local** sessions run on a model served on your machine. Inference stays on the machine and works
-  offline. They are slower per turn, which suits privacy-sensitive work and long unattended runs.
+  offline. They are slower per turn, which suits long unattended runs.
 
 Every provider in the key-setup helper has a free tier; that is why it is on the list. Free tiers
 differ: some are renewable daily allowances, others are trials or conditional credits (see
@@ -21,6 +21,29 @@ differ: some are renewable daily allowances, others are trials or conditional cr
 but nothing here requires it.
 
 This is power-user tooling, not a one-click app.
+
+## Automatic free-session takeovers
+
+Automatic takeovers keep your work going when a paid session hits the budget wall: a free
+model picks up where the paid one stopped, without you starting anything.
+
+- **Key rotation runs first**: When a paid key runs out, key rotation (`keyswitch` (the optional key-rotation helper))
+  is tried first. Only when every key is spent does a free successor take over
+  automatically, with the work context handed over.
+- **Launch surface: Herdr first** (0.89.0): a successor opens as a **Herdr tab whenever Herdr is
+  installed and answering**, whatever the parent's surface (Terminal windows from takeovers pile
+  up and are hard to track). It needs no parent terminal id, so a takeover started by the
+  launchd watcher gets a tab too. Without Herdr, or with its server down, you get an announced
+  Terminal window. A Claude Desktop parent gets the same Herdr tab until in-place Desktop
+  takeovers arrive with the broker (plan v2 Increment 2). Every step down is announced, never
+  silent.
+- **Single active driver**: Lineage tracking ensures exactly one session drives at a time,
+  and a superseded session is told so. After a budget reset, the previous session can
+  take the work back (`fa-takeover takeback <sid>`).
+
+The master on/off switch is the existing auto-takeover setting in csl; csl's settings
+screen also holds the takeover settings (mode, return behaviour, launch surface). See the detailed sections
+[Budget-wall takeover](#budget-wall-takeover-0600-auto-launch-0640) and [Automatic handover (📡)](#automatic-handover-) below for the mechanics.
 
 ## Project documentation
 
@@ -44,9 +67,37 @@ This is power-user tooling, not a one-click app.
 Local inference is **optional**. If you only want remote sessions or remote dispatch, skip every
 backend and model-download step below.
 
+## Requirements and floor
+
+Base floor = an untouched Mac: `/bin/sh`, `/bin/bash` 3.2, **no** Command Line Tools
+(`/usr/bin/python3` is then only Apple's installer shim, which the door never executes), no
+Homebrew. Every user-facing entry point is a *door* routed through the POSIX sh wrapper
+`bin/fa-door` (vendored `lib/door/`, drift-gated by `bin/door-kit check`): at the floor a door
+either works, or prints ONE reason naming the dependency and its root-free route (it never
+exits 0 with no output, and a non-interactive door never downloads).
+
+| door | needs | on the floor | root-free route |
+|---|---|---|---|
+| every `hooks/hooks.json` command (`sh "…/bin/fa-door" --hook <entry>`) | Python ≥ 3.9 for `.py` entries, POSIX sh | no Python: ONE reason once per session on stdout, exit 0 (the session never breaks, curl is never invoked); a no-op entry prints an all-clear line once per session | `xcode-select --install`, or run the same command on a terminal — it fetches a private Python via pinned, checksum-verified uv (~20 MB, no admin rights) |
+| Python CLI doors (`sh "…/bin/fa-door" bin/<entry>.py …`) | Python ≥ 3.9, POSIX sh | no Python, no TTY: ONE reason on stderr, exit 1; on a TTY: offers the private-uv fetch once per session; with Python: the real CLI (it owns its own `--help`) | same as above |
+| bash-4 launchers (`sh "…/bin/fa-door" bin/council-router.sh …`, `bin/local-watch.sh`, `bin/lowkey`) | bash ≥ 4 (the config store uses associative arrays, declared by their `# requires:` header) | the door re-execs the entry under a modern bash when one is present; with only bash 3.2: ONE reason on stderr (hook: stdout, exit 0) — never the raw `config-lib:` crash | `brew install bash` (root-free at `/opt/homebrew/bin/bash` on Apple Silicon) |
+| launcher-store internals — `config/config-lib.sh`, `config/config.example.sh`, `install/download-models.sh`, `bin/csl`, `bin/la-disk-inventory.sh`, `bin/la-ram-preflight.sh`, `bin/local-capable-filter.sh`, `bin/la-memguard-run.sh` | bash ≥ 4 | reached only through a door, so they carry `# requires: bash>=4 (door: bin/fa-door)` instead of a 3.2 rewrite | same as above |
+| undocumented-entry findings — `bin/takeover_watch.py`, `bin/fa-eligibility-probe.py`, `bin/la-catalogue-generate.py`, `bin/la-memguard-run.sh` | Python ≥ 3.9 / bash ≥ 4 | marked internal with a `requires:` header naming `bin/fa-door` (the door-first marker), not promoted to standalone doors | same as above |
+
+Full compatibility at the floor: **partial** — every door WORKS or prints ONE reason (the floor
+contract holds), but the bash-4 launcher family genuinely needs a modern bash: under `/bin/bash`
+3.2 it explains instead of running. `rtc-ship.json` declares `python_floor: "3.9"` and
+`shell_floor: "3.2"`, enforced at ship time by `tests/test_doors.sh` (one floor probe per
+hooks.json command plus the CLI/bash-4/installed-route probes — WORKS or REASON, never CRASH or
+SILENT) and `tests/test_doors.py` (routing pin, reason path, once-per-session, never-downloads,
+via-symlink / broken-install / bare-relative-link).
+
 ## Install
 
-Pick **one** of these. They are listed in order of preference.
+Pick **one** of these — by platform: **macOS** → A (marketplace) or B (Homebrew). **Linux and
+Windows via WSL2** → C (the one-line installer) or A inside Claude Code; B is macOS-only. On a
+fresh Windows box, set up WSL2 first (option C's companion script does it: see
+[Linux, WSL2 and CUDA](#linux-wsl2-and-cuda) below).
 
 ### A. Claude Code marketplace (recommended)
 
@@ -81,9 +132,11 @@ free-agents-install          # runs `claude plugin install` for you (once per us
 
 Homebrew puts `csl`, `lowkey` and `lk` on your PATH. They run the **newest** free-agents release that
 Claude Code has installed; before the plugin is installed they fall back to Homebrew's own copy.
-`FREE_AGENTS_ROOT` points them at any checkout instead. After `brew upgrade free-agents`, also run
-`claude plugin update free-agents@haiggoh` so both stay on the same release. A command of the same
-name earlier on your PATH (for example `~/.local/bin/csl`) still wins.
+`FREE_AGENTS_ROOT` points them at any checkout instead. After `brew update && brew upgrade
+free-agents`, also run `claude plugin update free-agents@haiggoh` so both stay on the same
+release. (`brew upgrade` alone only refreshes the tap when Homebrew's last update is more than
+24 hours old, so right after a release it can still report the old version as current.) A
+command of the same name earlier on your PATH (for example `~/.local/bin/csl`) still wins.
 
 ### C. One-line installer
 
@@ -91,11 +144,16 @@ name earlier on your PATH (for example `~/.local/bin/csl`) still wins.
 curl -fsSL https://github.com/haiggoh/free-agents/releases/latest/download/install-free-agents.sh | bash
 ```
 
-Run it in Terminal. Nothing is saved to disk first, so macOS Gatekeeper never sees a downloaded file.
-It needs only Claude Code and Python 3. It installs the plugin through `claude plugin install` (so it
-lands exactly where option A puts it), writes `csl`, `lowkey` and `lk` wrappers to `~/.local/bin` that
-always run the newest installed copy, then offers LiteLLM, the picker UI and an API key. Local
-inference is offered last and is off unless you say yes. `--remote-only`, `--local`, `--yes`,
+Run it in a terminal (macOS, Linux or WSL2). Nothing is saved to disk first, so macOS Gatekeeper
+never sees a downloaded file. It needs only Python 3 and installs Claude Code itself when missing. It
+installs the plugin through `claude plugin install` (so it lands exactly where option A puts it),
+writes `csl`, `lowkey` and `lk` wrappers to `~/.local/bin` that always run the newest installed copy,
+and adds `~/.local/bin` to your shell rc file. The runtime (bash 4+, Python 3.10-3.14, the picker venv
+and LiteLLM) installs without asking — through Homebrew when present, otherwise user-level pipx or uv,
+never sudo. Then it walks you through the three recommended free accounts: NVIDIA, Antigravity and
+Google Gemini; every other provider is optional, later, via `csl setup-remote`. Local inference is
+offered last and is off unless you say yes. A failed step is listed at the end with its re-run
+command, and the installer then exits 1. `--remote-only`, `--local`, `--yes`,
 `--bin-dir DIR` and `--help` work through the pipe: `curl … | bash -s -- --remote-only --yes`. It
 never replaces a `csl`, `lowkey` or `lk` that it did not write.
 
@@ -104,6 +162,45 @@ System Settings → Privacy & Security), so use the one-liner, or `bash install-
 
 Each release also ships `free-agents-<version>.tar.gz`, the same files as the plugin, for offline
 inspection.
+
+### Linux, WSL2 and CUDA
+
+free-agents runs inside WSL2 the same way it runs on macOS: the one-line installer (option C) works
+under `curl … | bash`, detects the distribution, and since 0.98.0 **offers to install Claude Code
+itself** when it is missing (via the official native installer, which lands it in `~/.local/bin` —
+`claude.com/download` has no Linux answer and no `apt-get install claude` exists). It offers
+`python3` the same way on the distributions it knows. Prompts are read from `/dev/tty`, so they work
+through the pipe; with `--yes` (or no terminal at all) the defaults are taken silently.
+
+For the CUDA engine path on WSL2 or Linux:
+
+```bash
+./install/install-backend.sh --backend cuda-extensa   # source build; prereqs checked before the clone
+```
+
+On a fresh Windows machine, `install/setup-wsl-cuda.ps1` (run in PowerShell) bootstraps the Windows
+side first: WSL2 itself, the NVIDIA driver check (it is never installed), the in-WSL CUDA toolkit
+and the build prerequisites — then hands off to the installer above. The full hardware-receipt
+procedure lives in [docs/measurements/extensa-task7-runbook.md](docs/measurements/extensa-task7-runbook.md).
+Speed figures remain "per upstream README" until that receipt exists.
+
+### Dependencies: checked and installed at launch (0.68.0)
+
+Whichever route you picked, you end up running `csl` — and `csl` now checks its own runtime
+before launching: bash 4+, a Python 3.10–3.14, the session-picker venv, and `litellm[proxy]`
+(the remote-session proxy). Whatever is missing is installed automatically: Homebrew first when
+it is present, otherwise without Homebrew (micromamba for bash, uv for Python and LiteLLM, pipx
+for LiteLLM when available). No sudo is ever needed, and no-brew installs go under
+`~/.local/share/free-agents/` — user data, never the versioned plugin cache. On an interactive
+terminal you are asked once before anything installs (`--yes` or `FA_AUTO_INSTALL=1` skips the
+question); a non-interactive run prints the exact command to run and exits 3 instead.
+`--help`, `--dry-run` and `--inventory` never install anything. Every route is verified by its
+outcome, not by the installer's exit code, and a failed install exits non-zero naming the item.
+
+The same launch also puts the `free-agents` and `free-agent` aliases of `csl` on your PATH:
+declared in the plugin's `shortcuts` file for get-haiggoh, written by the one-line installer, or
+created on first session start by the plugin's SessionStart hook (newest-copy wrappers in
+`~/.local/bin`; files not written by free-agents are never overwritten).
 
 ## First run
 
@@ -124,6 +221,26 @@ csl remote                                  # pick a provider and model, then la
 so it does not need the picker venv.
 
 To **offload** from your normal session without a full remote session, no proxy is needed:
+
+### Resume a session
+
+```bash
+csl --resume <session-id>          # menu asks first: Relaunch on the last model, Pick another, Cancel
+csl --continue                     # same, for the newest session in the current folder
+csl <alias> [effort] --resume <id> # direct launch, resumed
+```
+
+The picker first shows which model the session **last ran on** (read from the session's
+own identity marker) and whether it can be relaunched. A paid or unavailable model never
+blocks the resume: the question degrades to *Pick a model…* / *Cancel*, and the
+conversation continues on whichever model you pick. Claude flags after the alias go to
+`claude` verbatim (`--resume`, `--continue`, `--fork-session`, `--session-id`, `-n/--name`,
+`--add-dir`, `-w/--worktree`, `--from-pr`, `--agent`, `-d/--debug`, `--verbose`); the flags
+the launcher sets itself (`--model`, `--settings`, `--permission-mode`, `--tools`,
+`--system-prompt(-file)`, `--append-system-prompt(-file)`, `--strict-mcp-config`,
+`--mcp-config`, `--plugin-dir`, `--dangerously-skip-permissions`) are refused with a
+message naming the flag. Resume is folder-scoped: run `csl` from the session's own folder
+(a wrong-folder id is refused, naming the folder to run it from).
 
 ```bash
 "$FA/bin/librarian-dispatch.py" --provider nvidia \
@@ -250,7 +367,7 @@ Linux are the same idea on other backends ([docs/CUDA.md](docs/CUDA.md)).
 
 ## Budget-wall takeover (0.60.0, auto-launch 0.64.0)
 
-When a paid session hits the JoyIA budget wall, the session dies — and until now nothing captured
+When a paid session hits the gateway budget wall, the session dies — and until now nothing captured
 its context, because the handover skills need a working model on the outgoing side. 0.60.0 adds a
 **deterministic, no-model** takeover path:
 
@@ -266,16 +383,15 @@ its context, because the handover skills need a working model on the outgoing si
   "OUTCOME UNKNOWN", files touched, and a bounded recent exchange. It is idempotent per (session,
   error line). It is **always secret-scanned** (audit-loose-ends `redact-secret.py`, or
   `FA_SECRET_SCANNER`): a finding refuses the package, and no scanner at all refuses it too.
-  A payload whose capture crashed is kept in `takeovers/.failed/`.
+  A payload whose capture crashed is kept in `takeovers/.failed/`. Claim locks live in
+  `takeovers/.locks/<session-id>.lock` — one small file per source session, safe to delete
+  when no takeover is running.
 - The successor route defaults to the first live alias of `config/session-preferences.json`
   (the measured full-session order); `FA_TAKEOVER_ROUTE` / `--route` override it.
 - One notice per wall, marked 📡; repeat walls of one session supersede (newest package wins).
 - Since 0.64.0 a free successor launches **automatically** in its own Terminal window
-  (`fa-takeover auto`), and a launchd agent (`com.haiggoh.free-agents.takeover-watch`,
-  WatchPaths on the takeover `.pending/` dir) reacts to the spool immediately. One successor
-  per source session, ever; plan mode is dropped on the auto path only. Turn it off in csl
-  settings (key `f` on a lane screen: "📡 Auto-launch a free successor after a budget wall")
-  or with `FA_AUTO_TAKEOVER=0`; remove the agent with `python3 bin/takeover_watch.py uninstall`.
+  (`fa-takeover auto`) — see "Automatic handover (📡)" below for the opt-out, the keyswitch
+  interplay, and exactly what gets installed.
 - Manual launch still works: `bin/fa-takeover launch <id>` runs
   `launch-remote-window.sh <route> --effort max --prompt "Read <handoff.md> first …" -- --permission-mode plan`
   in a real Terminal window. `bin/fa-takeover verify <id>` then proves DELIVERED (the successor's
@@ -286,6 +402,212 @@ its context, because the handover skills need a working model on the outgoing si
 - Resuming a free-lane conversation on a paid route (Desktop, or a terminal without the launcher)
   now warns at session start (not again on compaction):
   `⚠️ free-agents: this conversation started on a free lane …`.
+
+### Takeover lineage (0.75.0)
+
+When several sessions share one gateway key, the gateway can kill ONE of them early (a
+"premature" wall whose quoted `Current cost` overstates real spend). 0.75.0 makes the whole
+lineage — source plus every successor — explicit and keeps exactly ONE driver:
+
+- Every capture appends a `wall` event to the lineage journal
+  (`<root>/lineage/<root-sid>.jsonl`, append-only, 0600); every launch appends `launch`. Every
+  handoff gets a rendered `## Lineage` section (members, parents, alive/ended, ← driver).
+- `fa-takeover auto` / `launch` pass one gate: no second successor while a live driver exists
+  (`--released` skips only the hold, never the gate).
+- A wall whose key still spends elsewhere **today** (cost-ledger evidence) is **held**, not
+  launched: `bin/takeover-hold.py --hold` releases on quiet (`FA_HOLD_QUIET_S`), at the cap
+  (`FA_HOLD_CAP_S` from the first wall), or on cancellation; the newest package is launched.
+  SessionStart and every capture run the backstop, so a dead watcher never strands a hold.
+  Tunables abort loudly when set but invalid.
+- A revived session is classified once per wall (`hooks/superseded-notice.py`): same key and no
+  reset → short revival (driver unchanged, the notice names `fa-takeover takeback <sid>`); new key
+  or UTC reset → true recovery (driver moves back, held packages cancelled, a live successor is
+  asked — as a request — to stand down). `fa-takeover takeback <sid>` is the manual take-back.
+- `fa-takeover handover <sid> [--from SID]` (0.82.0) is the reverse: run by the current driver,
+  it records the hand-over in the lineage journal (`launch{route:"handover"}` — the channel the
+  hook reads), delivers a role notice to the successor's inbox, and the stood-down session is
+  told on its next hook turn.
+- With a live driver, a plain `auto` delivers the source's post-wall records as a delta
+  (`<root>/inbox/<sid>/<delta_id>.md`) when it fits the driver's window; otherwise it supersedes
+  and force-launches S2. Delivery is proven by the successor's own `ack`, delivered to a busy
+  successor by `hooks/inbox-notice.py` (PostToolUse) and to an idle one by the inbox watcher it
+  arms at launch (`fa_lineage.py watch <sid>`).
+
+## Auto-continue after a key switch (0.104.0)
+
+When keyswitch heals a budget wall by switching the key (verdict `swapped`), the walled session
+still sits on the error until something sends it input. `bin/fa-auto-continue.py` closes that gap:
+the wall capture starts it detached; it waits out the key helper's TTL (`FA_AUTO_CONTINUE_DELAY_S`,
+default 75 s), re-checks the verdict, that the session is alive and has not answered since the wall,
+then a one-shot headless free-lane session sends it ONE "continue" message by `SendMessage` (addressed
+by the session's own messaging socket). One message per wall, at most one headless run per lane tried
+(`FA_AUTO_CONTINUE_LANES`). Delivery counts only when the message's nonce appears in the walled
+transcript. If no lane delivers you get one notice ("send it any message") and a MISSED line in
+`<takeover root>/auto-continue/auto-continue.log`. Turn it off with `FA_AUTO_CONTINUE=0`. At most one continue
+is sent per session per new key: a Desktop process can keep the OLD key for hours after a switch (measured
+2026-12-24), and a continue that lands there walls again.
+
+**Watchdog.** If the session still has not answered `FA_SWAP_WATCHDOG_S` (default 300 s) after a `swapped` wall,
+the wall is treated like an unswapped one: its kept spool is replayed through `budget-wall-capture.py
+--watchdog-replay` and the usual takeover successor is launched (once per session per new key, with a notice and
+a `WATCHDOG FIRED` log line). Turn it off with `FA_SWAP_WATCHDOG=0`.
+
+## Automatic handover (📡)
+
+The budget-wall takeover above launches a free successor **automatically** — the feature is ON
+by default for every install. Turn it off in csl's session settings (the row "Auto-launch a
+free successor after a budget wall", key `i` on a lane screen) or with `FA_AUTO_TAKEOVER=0`.
+Turning it off removes the launchd agent at the next session start
+(`python3 bin/takeover_watch.py uninstall` removes it at once); with the setting ON the agent
+is (re)installed at the next session start on any machine — one visible notice, then silent.
+
+- Trigger: a budget wall on a non-loopback endpoint spools a payload, and the launchd agent
+  `com.haiggoh.free-agents.takeover-watch`
+  (`~/Library/LaunchAgents/com.haiggoh.free-agents.takeover-watch.plist` + the versionless
+  runner `takeover-watch-runner.sh` under `${XDG_STATE_HOME:-~/.local/state}/free-agents/`)
+  runs the capture immediately instead of at the next SessionStart.
+- keyswitch interplay: before claiming a wall, the capture consults
+  `<key-switch-helper> check --from-payload` with a hard timeout (`FA_KEYSWITCH_TIMEOUT_S`, default
+  5, range [2, 5]; binary override `FA_KEYSWITCH_BIN`, else PATH, else `~/.local/bin`). A `swapped`
+  (lean session: the notice names the new key) or Team= `stop` verdict means no successor is
+  launched; `switch` (rc 5, keyswitch 0.3.0+) opens a PAID successor on the new key
+  (`--resume <id> --fork-session`, through `claude-projects --profile` when the source had one);
+  `handover` (rc 4) or any fail-open case behaves as if keyswitch were absent, except that the
+  gateway's wall verdict (`real` / `premature`) decides the hold. `fa-takeover auto` re-reads the verdict right before opening the
+  window, and aborts the launch if a swap/stop landed in between. The launchd watcher retries a
+  consult that timed out or errored (3 tries, 20 s each) before failing open; SessionStart does not.
+- One successor per source session per budget-wall episode. A source that recovered after its
+  own wall is skipped (its claim released so a later wall can launch); a successor that never
+  started releases the claim (`NOT_STARTED`); a wall naming `Team=` is skipped outright.
+- Throwaway and probe sessions never get a successor (0.72.1). A launcher that starts a
+  disposable session (a dogfood probe, a smoke test) sets `FA_NO_TAKEOVER=1`. Any value other
+  than `1` or `0` also opts out, with a warning. A session whose working directory is under the
+  user's temp dir (`$TMPDIR`, where dogfood projects live) is skipped too. Each skip is one
+  `skipped: throwaway session (…)` line in `hook.log`, and it happens before the keyswitch
+  consult, so a probe never triggers a key swap.
+- A walled session that comes back to life after its successor launched (a background-task
+  notification, a new key) is told so, once per successor (0.74.5). The UserPromptSubmit hook
+  `hooks/superseded-notice.py` prints a notice. It names the takeover, the successor and whether
+  that successor is still alive, and asks the session to check the successor's `handoff.md`
+  and coordinate before acting. It only warns and never stops anything. A launch that never
+  opened a window (`"window": "none"`) does not count.
+- The mirror direction, once per wall episode (0.74.6): when the running session IS the launched
+  successor and its source has recovered after the wall (a real reply after the last
+  budget-wall record) and is alive now, the same hook tells the successor to stand down —
+  finish only the in-flight step, commit+push, append one stand-down line to the handoff, start
+  nothing new. Warn-only; a source that walled again or ended does not trigger it.
+- Manual commands stay available: `fa-takeover capture / launch / verify / list / show`.
+
+## Desktop broker (📡, opt-in)
+
+A second Desktop configLibrary entry routes Desktop's `claude-*` routes through a local
+LiteLLM **broker** instead of straight at the paid gateway: strict-free admission decides per request
+whether it may go to a free provider, `count_tokens` is answered locally (one Desktop request
+fires ~60 of them — observed in the U7 probe), and a per-request ledger records the real
+upstream outcome. The entry is additive: the Default entry is never modified, and rollback is
+re-selecting Default in Desktop's settings.
+
+Setup needs nothing from you. With Claude Desktop (3P) and a usable paid Default profile, the first
+session after installing or updating free-agents sets the broker up by itself (hook `broker-setup.py`):
+it installs the keep-alive LaunchAgent, adds the **Free routes (broker)** profile the next time
+Desktop is closed (Desktop rewrites its profiles while it runs, so it is never written then; at the
+latest at the next login), and restarts an older running broker on the new version as soon as no
+request is in flight (`bin/fa-broker-restart.sh --if-stale --wait-idle 600`). Then pick the profile in
+Desktop once. The installer writes only that profile (its own file plus one `_meta.json` row, each
+backed up first); Default and the applied profile stay as they were, so picking Default always
+gives the unaltered paid setup. The profile carries no model list: Desktop asks the broker's
+`GET /v1/models` at launch, so route changes show up with no new entry to install. Turn all of it
+off with `FA_BROKER_AUTO=0`. The same steps stay available by hand: `fa-broker install-profile`,
+`bin/fa-broker-restart.sh`.
+
+Commands (`bin/fa-broker`, exit codes: 0 ok, 1 refused/failed at runtime, 2 usage/config):
+
+```bash
+bin/fa-broker start [--port N] [--strict-free]
+bin/fa-broker stop
+bin/fa-broker status
+bin/fa-broker install-profile [--dry-run] # write the broker profile once (Desktop closed; Default untouched)
+bin/fa-broker render-entry --out FILE [--with-model-list]   # the same entry as a file; the flag adds the old static list
+bin/fa-broker run [--port N]            # start (or adopt) the broker and stay in the foreground
+bin/fa-broker install-agent [--dry-run]    # opt-in keep-alive LaunchAgent (0.91.0)
+bin/fa-broker uninstall-agent [--dry-run]
+bin/fa-broker agent-status
+```
+
+- The broker binds 127.0.0.1 only and refuses any port in 4141–4190 — the band the live
+  remote-session proxies run on. State lives in
+  `${FA_BROKER_STATE_DIR:-~/.local/state/free-agents/broker}/state.json`, directory 0700 and
+  files 0600 (old loose modes are tightened on start).
+- Process control is by the recorded pid + `procStart` only — never by name or port band, so a
+  live session's proxy is unreachable by mistake. `start` refuses while a recorded broker is
+  alive and fails if the proxy dies immediately; `stop` sends SIGTERM and escalates to SIGKILL
+  after `FA_BROKER_STOP_GRACE_S` (default 5; an invalid value aborts with exit 2), keeping
+  state and exiting 1 if the proxy survived.
+- Credentials: paid routes take their key only from `FA_BROKER_HELPER` (default
+  `keyswitch-helper` (the helper's `…-helper` command); a missing or failing helper aborts `start` with exit 2 before
+  anything is written. The gateway key is **never in LiteLLM's environment or config** (0.90.0),
+  and helper output (keys, prompt text) is never printed or logged. Free upstreams receive
+  nothing client-supplied; the paid lane (below) forwards Default's wire but never a
+  credential-bearing header of the client.
+- **The paid lane (0.90.0)** — `bin/fa_broker_paid.py`. Paid models do not go through LiteLLM
+  any more (measured: it dropped `x-claude-code-session-id`/`x-app`, fixed the gateway key at
+  start so the first keyswitch flip left every paid request on a dead key, and cannot retry).
+  A `/v1/messages` front route carries them to the Default entry's gateway instead:
+  - **The wire is Default's**, except host and credential: every client header is forwarded
+    but `authorization`/`x-api-key`/cookies/`x-forwarded-*`/hop-by-hop; exactly ONE credential
+    is added, in the scheme the request arrived with; `accept-encoding` is pinned to `identity`
+    (a compressed stream would hide token usage from the ledger). The body is forwarded as
+    received and the answer streams back untouched.
+  - **The key is fetched per request** (`<helper> desktop`, cached `FA_BROKER_KEY_TTL_S`
+    seconds, default 60, range 5–300, invalid aborts `start` with exit 2): a keyswitch flip
+    reaches running Desktop sessions within the TTL, no restart, no new session. If the helper
+    fails the last good key serves for up to 10 minutes, then the broker answers 503.
+  - **Rotate and retry**: when the gateway answers 422 *"Budget has been exceeded"*, the broker
+    runs `keyswitch refused --app desktop` (refusal on stdin, 8 s limit; `FA_BROKER_KEYSWITCH`,
+    else PATH, else `~/.local/bin`) under one lock and retries **once** on the new key — Desktop
+    never sees the wall. Concurrent refusals rotate once. Everything else (keyswitch cannot rotate:
+    exit 3/4/1 or timeout, a second refusal, a non-budget 422) returns the **original answer
+    byte-identical**, so the existing StopFailure → takeover chain still works.
+  - A paid `count_tokens` goes to the paid gateway and degrades to the local estimate on any failure.
+  - The ledger gains `retry` (`null` | `none` | `rotated` | `already-rotated` | `gave-up:<why>`)
+    and records usage for paid requests (read from the stream by a byte-faithful tap).
+
+  | Failure | Desktop sees | Recovery |
+  |---|---|---|
+  | broker process down | connection refused on every request of the broker entry | `fa-broker start` (no Desktop restart), or nothing to do with the keep-alive agent installed (launchd restarts it within ~10 s); rollback = re-select Default in Desktop (restarts it) |
+  | helper fails (and no key ≤ 10 min old) | 503 `paid key unavailable: credential helper failed (exit N)` | fix keyswitch; the Default entry is unaffected |
+  | keyswitch cannot rotate | the original 422 | the takeover chain |
+  | the paid gateway down / 5xx | passed through unchanged | — |
+
+  Opt-in: nothing changes for Desktop until you apply the broker entry yourself (it restarts
+  Desktop once). Not yet exercised against the real gateway: that a budget refusal arrives as a
+  422 before any byte and costs nothing is *assumed* from the gateway's behaviour and is the first
+  thing the live dogfood must confirm.
+- **Keep-alive (0.91.0, opt-in)** — `fa-broker install-agent` writes the LaunchAgent
+  `com.haiggoh.free-agents.broker` (`RunAtLoad`, `KeepAlive` only on a non-zero exit, 10 s throttle)
+  and a stable runner `~/.local/state/free-agents/broker-runner.sh` that resolves the *current*
+  installed plugin at every launch, so a plugin update never strands it. It runs `fa-broker run`,
+  which starts the broker, or adopts one you already started, and exits 1 when the broker dies on
+  its own (launchd restarts it) but 0 after `fa-broker stop` (it stays stopped). It is **never
+  installed implicitly**, not by the marketplace install and not by get-haiggoh. `--dry-run`
+  writes nothing and calls no launchctl; `uninstall-agent` unloads and removes both files, and a
+  broker the agent started stops with it. Desktop cannot fall back to the Default entry by itself
+  when the broker is down (that is a Desktop setting that restarts it), so the agent narrows the
+  outage to the restart gap. Overrides: `FA_BROKER_LAUNCHAGENTS_DIR`, `FA_BROKER_LAUNCHCTL` (set
+  but invalid aborts with exit 2). A crash of LiteLLM itself still takes the paid lane down with
+  it; splitting a tiny always-up front from LiteLLM is a recorded later hardening, not done.
+- Admission: a request that does not fit a route's context window is refused with exact text —
+  never trimmed silently; `--strict-free` (default OFF) additionally refuses any unbound paid
+  request. The local `count_tokens` front fails closed: if it cannot install, the proxy does
+  not boot.
+- Route names follow Desktop's own validation (U7 probe): `claude-free-<slug>` with a
+  `labelOverride` — spaces, emoji or other shapes make Desktop mark the whole list invalid and
+  disable Apply. `render-entry` only emits valid shapes.
+- Known limits: after a broker restart only a FREE model name re-binds a session (a paid name
+  alone cannot); a free upstream answering 200 without usage is passed through as-is.
+- Restarts keep the entry working: `start` defaults to port 4135 and reuses the existing
+  `broker.key` (both are baked into a rendered entry); rotate the key by deleting
+  `broker.key` before the next start, or pick a one-off port with `--port`.
 
 ## Recent releases
 
@@ -346,6 +668,14 @@ that hangs times out after `LA_SUBAGENT_POOL_TIMEOUT` (120 s) and is retried on 
   permits paid.
 - **Free only**: every `Agent` call is denied and the hook never falls back to paid.
 - **Paid**: the hook stays out; the native Agent runs as usual.
+
+**Per-session paid-agent grant (0.81.0):** when you explicitly ask for paid agents in one
+session, that session can arm a grant — `bin/fa_paid_grant.py --quote '<your exact words>'`
+(optionally `--model sonnet`, `--calls N`) — instead of flipping the global
+`set route agent paid`. The quote is verified against your own messages in this session's
+transcript, the grant applies to this session only, every paid call is logged to
+`grants.log`, and every other session stays guarded. Airtight plans can arm it via a
+`paid-subagents:` authority row (`--plan <plan>`).
 
 Change the mode in `csl` → Cloud Session Configuration → `x`, or with
 `bin/cloud_session_env.py set route agent free-first|free-only|paid`. Undecided users get the
@@ -626,7 +956,7 @@ in [`docs/ROADMAP.md`](docs/ROADMAP.md).
   [Auto Mode with a local classifier](#auto-mode-with-a-local-classifier-triple-toggle): it warms a server that has
   a free slot for the classifier, launches straight into `--permission-mode auto`, and hands the
   session a first action deliberately chosen to exercise the classifier, so a run either proves local
-  routing or fails closed. Opt-in (`JOYIA_LOCAL_AUTO_CLASSIFIER=1`) because it is a probe; for
+  routing or fails closed. Opt-in (`FA_LOCAL_AUTO_CLASSIFIER=1`) because it is a probe; for
   everyday use the `csl` toggle covers the same ground.
 - **`bin/local-llm-hotswap.sh`** — land a registered model on the first free port; safe (never kills
   a healthy model on another port); bounded readiness with diagnostics.
@@ -808,7 +1138,7 @@ The filter uses an **exact** catalogue match (a normalised id, never fuzzy) as e
 unclassified remote model with an acquisition row is marked `potentially-local-capable`, with its
 size in the reason. It stays visible on purpose — the GREY ZONE: such near-line models may run
 locally but not reliably, and where reliable local operation ends has not been pinned down. A broken catalogue changes nothing (fail-open); `LA_LC_ACQUISITION_EVIDENCE=0`
-turns the evidence off. A JoyIA export saved as `foo.psv.md` is found too.
+turns the evidence off. A gateway export saved as `foo.psv.md` is found too.
 
 ## Downloading models
 
@@ -1280,7 +1610,7 @@ environment on macOS and is not evidence either way here.
 
 **What this does not cover.** It silences *Claude Code's* nonessential traffic. It does not touch
 anything **you** have configured: if your `settings.json` runs hooks that call out — this repo's
-maintainer has four `joyia ping` hooks on session/input/task/stop — those still fire, in separate
+maintainer has four `<gateway-cli> ping` hooks on session/input/task/stop — those still fire, in separate
 short-lived processes, which also means a per-process socket check will not see them. Turning your
 own instrumentation off is your call, not the launcher's.
 
@@ -1308,7 +1638,7 @@ that isn't explicitly allowlisted would prompt. To make MCP tools work without p
 the shipped `config/launch-profiles/allowlist-master.example.json`, a modest non-destructive set,
 is used and the launcher says so) is merged with the active lean profile (`lean-local-general.json` or
 `lean-cloud-general.json`) at runtime. The profiles add the `mcp__*` wildcard, which admits **any**
-MCP tool (current: blender, davinci-resolve, joyia, adobe-for-creativity, filesystem, github — and
+MCP tool (current: blender, davinci-resolve, an internal company server, adobe-for-creativity, filesystem, github — and
 any future ones). This replaces the previous inline 400+ line allowlist duplicated in each launcher.
 
 **Default is OFF:** MCPs are disabled by default in free-API sessions to conserve provider quota.
@@ -1477,7 +1807,7 @@ Rendered, it lands on line 1 beside the context figure, colour escalating as the
 approaches:
 
 ```
-JoyIA · Opus 5 (1M) · ctx 34% · ram 74.0/103.9G 71%
+<gateway-mark> · Opus 5 (1M) · ctx 34% · ram 74.0/103.9G 71%
 ```
 
 ## The fork patches (required for direct routing)
@@ -1552,12 +1882,14 @@ The full suite runs in PARALLEL by default (pytest-xdist, 2026-10-20: 692+ tests
 - **Model won't load / `hotswap` times out** — check the log tail it prints; confirm the model dir
   exists and matches your `la_register` subdir; ensure enough free RAM.
 - **HF downloads hang** — some networks black-hole the CDN's IPv6 and `hf` sits in `SYN_SENT`
-  at 0 bytes. Force IPv4 with the shim that ships here, or switch networks:
+  at 0 bytes. `install/download-models.sh` now runs `hf` with the shipped shim
+  (`install/hf-ipv4/sitecustomize.py`) switched on: IPv4-first resolution (`FA_HF_IPV4=1`) and
+  the macOS Keychain for TLS (`FA_TLS_INJECT=1`). Set either to `0` to turn it off. If a
+  download still stalls, switch networks. For your own `hf` commands, set both switches too.
+  Since 2026-12-22 the shim does nothing on `PYTHONPATH` alone:
   ```sh
-  PYTHONPATH="$CLAUDE_PLUGIN_ROOT/install/hf-ipv4:$PYTHONPATH" ./install/download-models.sh ...
+  PYTHONPATH="$CLAUDE_PLUGIN_ROOT/install/hf-ipv4:$PYTHONPATH" FA_HF_IPV4=1 FA_TLS_INJECT=1 hf download ...
   ```
-  `install/hf-ipv4/sitecustomize.py` is picked up automatically by any Python on that path and
-  pins address resolution to IPv4; it affects only processes you launch with it.
 - **A session edits a long file as if it only saw the top** (a CHANGELOG or README loses most of
   its entries) — two causes, neither visible from the command's exit code. Claude Code caps Bash
   output: a `cat` of a large file returns a short preview plus "Output too large … saved to …".
@@ -1831,3 +2163,5 @@ request reused 13,824. Measured latency fell from 75.8 seconds cold to 9.7 and
 The cache is persistent under
 `~/.cache/local-agents/omlx-auto` by default. Set
 `LA_AUTO_MODE_RUNTIME=rapid` to retain the existing Rapid path.
+
+

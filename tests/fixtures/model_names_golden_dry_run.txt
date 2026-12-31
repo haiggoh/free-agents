@@ -1,0 +1,19 @@
+<BLIND-TRUST-SETTINGS-FILE>
+   DRY RUN  : would start a LiteLLM proxy and exec claude against it.
+              nothing started, no network call made.
+     model          : mistralai/mistral-large-4-1t-a52b
+     spoof          : claude-opus-5-5
+     provider       : nvidia
+     cost note      : no known daily quota (measured 2026-09-19); ceiling is 40 requests per minute -- pace bursts
+
+   resolved toggles:
+     auto-mode      : blind-trust (bypassPermissions + DESTRUCTIVE_DENY, no classifier)
+     permission-mode: --permission-mode bypassPermissions
+     mcps           : DISABLED (blind-trust auto-mode; set LA_REMOTE_ENABLE_MCP=1 to enable)
+     settings       : --settings <BLIND-TRUST-SETTINGS-FILE> (generated blind-trust via blind-trust-settings.py, bypassPermissions + DESTRUCTIVE_DENY)
+     telemetry      : OFF (CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1)
+     effort         : <provider default>
+     proxy band   : 4141-4190 (exported as LA_REMOTE_PROXY_PORT_MIN/MAX)
+     thinking       : false
+     autocompact    : --autocompact 1m
+

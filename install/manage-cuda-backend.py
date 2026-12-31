@@ -23,8 +23,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MANAGE_BACKEND = HERE / "manage-backend.py"
 
-NAME_MAP = {"vllm": "cuda-vllm", "llama-cpp": "cuda-llama-cpp"}
-CUDA_BACKENDS = ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang")
+NAME_MAP = {"vllm": "cuda-vllm", "llama-cpp": "cuda-llama-cpp",
+            # install-backend.sh's legacy display names route through here too (Task 4):
+            "vllm-cuda": "cuda-vllm", "llama-cpp-cuda": "cuda-llama-cpp"}
+CUDA_BACKENDS = ("cuda-vllm", "cuda-llama-cpp", "cuda-exllamav2", "cuda-sglang", "cuda-extensa")
 
 VERB_MAP = {"uninstall": "remove", "switch": "promote", "info": "installed", "list": "installed",
             "detect-cuda": "detect-cuda"}
@@ -57,6 +59,8 @@ def main() -> int:
         p.add_argument("--all", action="store_true")
         p.add_argument("--json", action="store_true")
         p.add_argument("--cuda-version", default=None, help="override CUDA detection (e.g. 12.8)")
+        p.add_argument("--dry-run", action="store_true",
+                       help="show what would be installed, do nothing (passed through)")
     args = parser.parse_args()
 
     backend = NAME_MAP.get(args.backend, args.backend) if args.backend else None
@@ -77,6 +81,8 @@ def main() -> int:
         return 0
 
     argv = [sys.executable, str(MANAGE_BACKEND)]
+    if args.dry_run:
+        argv.append("--dry-run")
     if backend:
         argv += ["--backend", backend]
     argv.append(cmd)

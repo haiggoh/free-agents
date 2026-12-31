@@ -1,11 +1,11 @@
-# DRAFT — JoyIA gateway feature request: pass `safeguards` / `safeguard_results` through unchanged
+# DRAFT — the company LLM gateway feature request: pass `safeguards` / `safeguard_results` through unchanged
 
 **Status: DRAFT — not sent.** Prepared 2026-10-25 per the [decided] rule in
 `docs/superpowers/specs/2026-10-23-cloud-screen-and-token-profiles-design.md` (§A3): the
 pass-through request is drafted once the eligibility probe reads "not-eligible" — and it does
 (verdict cached at `~/.local/state/free-agents/eligibility.json`, 2026-10-24).
 
-**For the user:** review, edit, and send through the JoyIA team's channel (the same one as the
+**For the user:** review, edit, and send through the gateway team's channel (the same one as the
 two tunnel defects — see waypoint `file-the-two-reproducible`). Nothing below is submitted
 anywhere by this session.
 
@@ -14,7 +14,7 @@ anywhere by this session.
 **Subject: Gateway drops Anthropic auto-mode `safeguards` fields — auto mode's safety checks get
 billed as normal token usage on our gateway sessions**
 
-Hi JoyIA team,
+Hi gateway team,
 
 When a Claude Code session runs in **auto permission mode** through your gateway, every
 non-read-only tool call triggers a second model request: Claude Code's server-side safety check

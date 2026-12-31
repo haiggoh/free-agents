@@ -368,8 +368,8 @@ WARMUP_LOG4="$SB/home/.stub/warmup_log.jsonl"; rm -f "$WARMUP_LOG4"
 # Need LA_HOTSWAP_FORCE_FRESH so meta from test 2 doesn't cause reuse on 8101.
 ARGV_FILE="$SB/argv4.json"; rm -f "$ARGV_FILE"
 OUT=$(LA_HOTSWAP_FORCE_FRESH=1 run local-llm-hotswap.sh rapid-qwen-fast)
-assert_grep "Preflight warmup OK" "$OUT" "warmup prints success when stub responds"
-if [ -f "$ARGV_FILE" ]; then check 0 "fresh launch records argv"; else check 1 "fresh launch records argv"; fi
+assert_grep "ready — a real generation answered" "$OUT" "warmup prints success when stub responds"
+[ -f "$ARGV_FILE" ]; check $? "fresh launch records argv"
 # The warmup probe targets /v1/chat/completions with a tiny completion payload.
 if [ -f "$WARMUP_LOG4" ]; then check 0 "warmup probe logged to warmup_log"; else check 1 "warmup probe logged to warmup_log"; fi
 # Grep the logged probe body for the spoof the caller asked for.

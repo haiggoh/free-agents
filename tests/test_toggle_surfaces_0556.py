@@ -15,7 +15,6 @@ import pytest  # noqa: E402
 
 import session_picker_model as m  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 
 def assert_stepper(t, action, n_labels=None):
@@ -44,6 +43,8 @@ def _action_option(h, key):
 
 
 class LocalAndLowkeyRows(PilotCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_local_autosync_is_a_toggle(self):
         s = m.Settings()
         calls = []
@@ -59,6 +60,8 @@ class LocalAndLowkeyRows(PilotCase):
         self.assertEqual(calls, [{"auto_sync": not before}],
                          "the on_local_registry_saved callback must persist the flip")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_lowkey_effort_uses_short_phrasing(self):
         scr = m.LowkeyScreen(m.Settings(), [], api_agents=[])
         row = by_key(scr.actions(), "e")
@@ -68,6 +71,8 @@ class LocalAndLowkeyRows(PilotCase):
         self.assertEqual(tuple(row.labels),
                          tuple(m._effort_label(c) for c in m.effort_choices("lowkey")))
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_lowkey_remote_filters_is_a_toggle(self):
         s = m.Settings()
         scr = m.LowkeyScreen(s, [], api_agents=[])
@@ -85,6 +90,8 @@ class LocalAndLowkeyRows(PilotCase):
 
 
 class RemoteFiltersRows(PilotCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_remote_filters_rows_are_toggles(self):
         scr = m.RemoteFiltersScreen(m.Settings(), owner=m.DIRECT_ROOT)
         acts = scr.actions()
@@ -109,6 +116,8 @@ class CloudConfigRows(PilotCase):
             setattr(s, k, v)
         return s, m.CloudConfigScreen(s, owner=m.DIRECT_ROOT)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_cloud_rows_are_steppers(self):
         import cloud_session_env as cse
         s, scr = self._screen(security_review_offered=True)
@@ -121,6 +130,8 @@ class CloudConfigRows(PilotCase):
         assert_stepper(self, by_key(acts, "s"))
         self.assertIsNone(by_key(acts, "e").step, "the probe row stays a plain tool")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_cloud_left_steps_backward(self):
         import cloud_session_env as cse
         calls = []
@@ -136,12 +147,16 @@ class CloudConfigRows(PilotCase):
         self.assertEqual(s.routes["agent"], start, "Left must step BACKWARD")
         self.assertIn({"route": ("agent", start)}, calls)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_bypass_note_is_outside_the_value(self):
         s, scr = self._screen()
         row = by_key(scr.actions(), "p")
         self.assertNotIn(m.NOT_GATEWAY_NOTE, " ".join(row.labels))
         self.assertIn(m.NOT_GATEWAY_NOTE, str(row.value_suffix))
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_default_mode_row_inert_when_policy_blocks(self):
         import cloud_session_env as cse
         s, scr = self._screen()
@@ -169,6 +184,8 @@ class RateLimiterRows(PilotCase):
         scr = m.RateLimiterScreen(s, owner=m.DIRECT_ROOT, on_save=lambda d: calls.append(d))
         return s, scr, calls
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_rate_limiter_rows_are_steppers(self):
         s, scr, calls = self._screen(mode="smooth_bucket")
         acts = scr.actions()
@@ -189,6 +206,8 @@ class RateLimiterRows(PilotCase):
         self.assertIsNone(by_key(acts, "i").step)
         self.assertIsNone(by_key(acts, "x").step)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_rate_limiter_left_steps_backward(self):
         s, scr, calls = self._screen(mode="smooth_bucket")
         s.rate_limiter["rpm"] = 40
@@ -207,6 +226,8 @@ class MemoryGuardRows(PilotCase):
             s.memguard["enabled"] = False
         return s, scr, calls
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_memguard_rows_are_steppers(self):
         s, scr, calls = self._screen()
         acts = scr.actions()
@@ -223,6 +244,8 @@ class MemoryGuardRows(PilotCase):
         self.assertEqual(tuple(by_key(acts, "s").labels), ("≥75%", "≥80%", "≥85%", "≥90%"))
         self.assertEqual(tuple(by_key(acts, "w").labels), ("2s", "3s", "5s", "10s"))
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_memguard_pair_never_breaks_either_direction(self):
         s, scr, calls = self._screen()
         s.memguard["soft_pct"] = 75
@@ -238,6 +261,8 @@ class MemoryGuardRows(PilotCase):
                 self.assertLess(s.memguard["soft_pct"], s.memguard["hard_pct"],
                                 f"soft {s.memguard['soft_pct']} >= hard {s.memguard['hard_pct']} after h.step({direction})")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_memguard_rows_inert_when_guard_off(self):
         s, scr, calls = self._screen(on=False)
         acts = scr.actions()
@@ -252,6 +277,8 @@ class ThemeColumnAlignment(PilotCase):
         for name in ("local-theme.json", "remote-theme.json"):
             shutil.copy(ROOT / "config" / name, self.themes / name)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_theme_rows_share_one_value_column(self):
         from rich.cells import cell_len
         async def s(app, pilot, h):
@@ -276,6 +303,8 @@ class ThemeColumnAlignment(PilotCase):
                 self.assertLessEqual(right, left + 1, text)
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_other_screens_keep_per_row_width(self):
         async def s(app, pilot, h):
             await h.press("l")
@@ -318,6 +347,8 @@ class RenderProof(PilotCase):
             text = _action_option(h, key)[1]
             assert_glyphs_for(self, text, action_by_key(h.app, key))   # knob for toggles, ❮❯ otherwise
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_every_setting_row_renders_glyphs(self):
         async def s(app, pilot, h):
             self.seed()
@@ -369,6 +400,8 @@ class ReviewFixPass(PilotCase):
         for name in ("local-theme.json", "remote-theme.json"):
             shutil.copy(ROOT / "config" / name, self.themes / name)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_hotkey_letter_steps_the_row(self):
         # F-5/F-17: pressing the row's LETTER (the hotkey path: key -> run -> step(+1))
         # advances a converted row — the route the user actually presses.
@@ -383,6 +416,8 @@ class ReviewFixPass(PilotCase):
             self.assertEqual(after, not before, "the letter hotkey must step the row")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_disabled_row_letter_is_inert(self):
         # F-14: with the guard OFF, pressing a disabled row's letter changes nothing
         # (the UI refuses; the render dims the row).
@@ -400,6 +435,8 @@ class ReviewFixPass(PilotCase):
                              "a disabled row's hotkey must not mutate the guard config")
         self.run_picker(s, start="local")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_lane_suffix_renders_after_the_glyphs(self):
         # F-8: the accent row's #hex (value_suffix) is user-visible text after ❯.
         async def s(app, pilot, h):
@@ -411,6 +448,8 @@ class ReviewFixPass(PilotCase):
                           f"the hex suffix must render after the glyphs: {text!r}")
         self.run_picker(s)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_lowkey_steppers_persist_through_callbacks(self):
         # F-16: the lowkey effort and filter steppers fire the same save callbacks the
         # old toggles did (the file path, not just the in-memory attribute).

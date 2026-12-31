@@ -129,3 +129,29 @@ def test_hit_log_records_has_hint(fake_upstream):
     assert len(hits) == 2, hits
     assert hits[0].get("has_hint") is False, hits
     assert hits[1].get("has_hint") is True, hits
+
+
+def test_rig_retries_when_its_port_is_taken_before_bind(fake_upstream, live_proxy, two_tier_config,
+                                                       monkeypatch):
+    """2026-12-05 ship of 0.70.2: free_port() releases its probe socket, and on a busy box another
+    process bound the number before the proxy did (Errno 48 on 0.0.0.0:62097). The rig must
+    pick a fresh port and retry instead of failing the gate."""
+    import socket
+    squat = socket.socket()
+    squat.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+    squat.bind(("0.0.0.0", 0))
+    squat.listen(1)
+    taken = squat.getsockname()[1]
+    real_free_port = live_proxy.__globals__["free_port"]
+    picks = iter([taken])
+    monkeypatch.setitem(live_proxy.__globals__, "free_port", lambda: next(picks, None) or real_free_port())
+    fake = fake_upstream("ok")
+    try:
+        proxy = live_proxy(two_tier_config(fake.port, None, hooks=False))
+        try:
+            assert proxy.port != taken, proxy.port
+            assert proxy.proc.poll() is None
+        finally:
+            proxy.stop()
+    finally:
+        squat.close()

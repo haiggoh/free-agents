@@ -24,6 +24,10 @@ sys.path.insert(0, str(Path(__file__).parent))
 # every caller passes through this script; exported so its pip/venv children get it too.
 NETWORK_SHIM = Path(__file__).resolve().parent / "hf-ipv4"
 if (NETWORK_SHIM / "sitecustomize.py").is_file():
+    # The shim's patches are opt-in (46099c03); the manager is the one choke point that wants both,
+    # and the exported env carries the opt-in to its pip/venv children. An explicit "0" still wins.
+    os.environ.setdefault("FA_HF_IPV4", "1")
+    os.environ.setdefault("FA_TLS_INJECT", "1")
     _loaded = getattr(sys.modules.get("sitecustomize"), "__file__", "") or ""
     if Path(_loaded).resolve().parent != NETWORK_SHIM:
         runpy.run_path(str(NETWORK_SHIM / "sitecustomize.py"))
@@ -53,6 +57,14 @@ except ImportError:
     pass
 try:
     import managers.litellm  # noqa: F401
+except ImportError:
+    pass
+try:
+    import managers.mlx_vlm  # noqa: F401
+except ImportError:
+    pass
+try:
+    import managers.prism  # noqa: F401
 except ImportError:
     pass
 # CUDA backends (0.49.0 Task 14): registered managers like the Mac ones, venvs under
@@ -260,19 +272,25 @@ def cmd_install(args: argparse.Namespace) -> int:
         if version is None:
             # Interactive selection
             available = mgr.get_available_versions(include_prereleases=args.pre)
-            installed_set = {v for v, _, _ in mgr.installed_versions()}
-            print(f"Available {mgr.BACKEND_NAME} releases:")
-            for idx, ver in enumerate(available[:30], 1):
-                marker = " (installed)" if ver in installed_set else ""
-                print(f"  {idx:2}. {ver:14}{marker}")
+            if not available:
+                print(f"ERROR: no {mgr.BACKEND_NAME} releases found; pass a version explicitly", file=sys.stderr)
+                return 2
             if not sys.stdin.isatty():
-                print("ERROR: interactive selection needs a TTY; pass a version explicitly", file=sys.stderr)
-                return 2
-            raw = input("Choose version number: ").strip()
-            if not raw.isdigit() or not 1 <= int(raw) <= len(available):
-                print("ERROR: invalid release selection", file=sys.stderr)
-                return 2
-            version = available[int(raw) - 1]
+                # No terminal (e.g. `curl … | bash`): the documented default, latest stable.
+                version = available[0]
+                print(f"No terminal to choose from: installing the latest {mgr.BACKEND_NAME} release, {version}",
+                      file=sys.stderr)   # stdout stays machine-readable (--dry-run JSON)
+            else:
+                installed_set = {v for v, _, _ in mgr.installed_versions()}
+                print(f"Available {mgr.BACKEND_NAME} releases:")
+                for idx, ver in enumerate(available[:30], 1):
+                    marker = " (installed)" if ver in installed_set else ""
+                    print(f"  {idx:2}. {ver:14}{marker}")
+                raw = input("Choose version number: ").strip()
+                if not raw.isdigit() or not 1 <= int(raw) <= len(available):
+                    print("ERROR: invalid release selection", file=sys.stderr)
+                    return 2
+                version = available[int(raw) - 1]
 
         mgr.require_version(version)
 

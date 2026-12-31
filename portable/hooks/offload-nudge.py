@@ -25,13 +25,27 @@ import sys
 from pathlib import Path
 
 
-def is_free_session(base_url: str) -> bool:
+def _behind_paid_proxy(base_url, env=None) -> bool:
+    """0.105.36: a loopback URL served by a LIVE local proxy to a paid gateway (the broker's
+    llm-proxies/<port>.json) is not free. Fail-open: no reader beside us = the old loopback rule."""
+    try:
+        bin_dir = str(Path(__file__).resolve().parent.parent / "bin")
+        if bin_dir not in sys.path:
+            sys.path.insert(0, bin_dir)
+        import fa_local_proxy
+        return fa_local_proxy.paid_proxy(base_url, env) is not None
+    except Exception:
+        return False
+
+
+def is_free_session(base_url: str, env=None) -> bool:
     """A localhost base URL is a free session (local model or a free-API proxy)."""
     from urllib.parse import urlparse
     try:
-        return (urlparse(base_url).hostname or "") in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+        loopback = (urlparse(base_url).hostname or "") in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
     except ValueError:
         return False
+    return loopback and not _behind_paid_proxy(base_url, env)
 
 
 def lane_mark() -> str:
@@ -118,8 +132,9 @@ def free_nudge(root: str) -> str:
         "session's own model misses. For that, run a stateless dispatch: "
         f"`python3 {tool}` with {{\"prompt\": ..., \"files\": [paths], \"role\": \"validator\", "
         "\"avoid_family\": \"<this session's model family>\"} (attach the files; a dispatch cannot "
-        "read the disk). Announce the model and route before offloading. Guidance: the offload "
-        "skill (council routing)."
+        "read the disk). Announce the ROUTE and the ladder's first rung before offloading, and "
+        "report model_used/family from the result envelope after (obs 0227). Guidance: the "
+        "offload skill (council routing)."
     )
 
 

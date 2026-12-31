@@ -391,6 +391,10 @@ schema_version=1
 
 MODEL_SPOOF_ESC=$(json_escape "${MODEL_SPOOF:-unknown}")
 ACTUAL_MODEL_ID_ESC=$(json_escape "$actual_model_id")
+# model_alias: the launcher alias, recorded directly so csl can preselect the
+# same model on resume (remote sessions overwrite actual_model_id with the
+# provider model id, losing the alias). Additive field, schema stays V1.
+MODEL_ALIAS_ESC=$(json_escape "${MODEL_ALIAS:-}")
 ACTUAL_MODEL_DISPLAY_ESC=$(json_escape "$actual_model_display")
 PROVIDER_DISPLAY_ESC=$(json_escape "$provider_display")
 BACKEND_DISPLAY_ESC=$(json_escape "${BACKEND:-unknown}")
@@ -419,12 +423,13 @@ LAUNCHER_ESC=$(json_escape "${LA_SESSION_LAUNCHER:-unknown}")
 SESSION_ID_ESC=$(json_escape "$session_id")
 # transition_json is already a valid JSON string (null or object), don't escape it
 
-printf '{"schema_version":%d,"session_kind":"%s","session_emoji":"%s","compatibility_model_id":"%s","actual_model_id":"%s","actual_model_display":"%s","provider_display":"%s","backend_display":"%s","role_profile":"%s","effort":"%s","thinking_mode":"%s","context_policy":"%s","theme_identifier":"%s","spinner_profile_id":"%s","transcript_marker_version":%d,"evidence":"%s","unknown_fallback":%s,"launcher":"%s","session_id":"%s","transition":%s}\n' \
+printf '{"schema_version":%d,"session_kind":"%s","session_emoji":"%s","compatibility_model_id":"%s","actual_model_id":"%s","model_alias":"%s","actual_model_display":"%s","provider_display":"%s","backend_display":"%s","role_profile":"%s","effort":"%s","thinking_mode":"%s","context_policy":"%s","theme_identifier":"%s","spinner_profile_id":"%s","transcript_marker_version":%d,"evidence":"%s","unknown_fallback":%s,"launcher":"%s","session_id":"%s","transition":%s}\n' \
   "$schema_version" \
   "$SESSION_KIND_ESC" \
   "$SESSION_EMOJI_ESC" \
   "$MODEL_SPOOF_ESC" \
   "$ACTUAL_MODEL_ID_ESC" \
+  "$MODEL_ALIAS_ESC" \
   "$ACTUAL_MODEL_DISPLAY_ESC" \
   "$PROVIDER_DISPLAY_ESC" \
   "$BACKEND_DISPLAY_ESC" \

@@ -228,7 +228,7 @@ def load(paths: Optional[list[Path]] = None) -> tuple[list[Row], list[Problem]]:
         # Try .psv, then .psv.md, then .psv.txt
         candidates = [path]
         if path.suffix == ".psv":
-            candidates.append(path.with_name(path.name + ".md"))   # JoyIA exports arrive as foo.psv.md
+            candidates.append(path.with_name(path.name + ".md"))   # gateway exports arrive as foo.psv.md
             candidates.append(path.with_name(path.name + ".txt"))
 
         found = None

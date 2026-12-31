@@ -61,12 +61,10 @@ hard thinking the free remote lane often beats the free local one outright — a
 | **Reach for it when** | the work needs *reasoning*: analysis, review, planning, tricky code, long synthesis | the work needs *volume*: extraction, classification, reformatting, mechanical edits, first drafts |
 | **Latency** | fast (provider GPUs); no model load | fast once warm; first call pays a model load |
 | **Limits** | a **daily quota per provider** — and quotas are **independent**, so exhausting one leaves the others untouched | none — unlimited, offline, runs all night |
-| **Privacy** | ⚠️ the prompt **leaves the machine**; `--files` needs explicit `--allow-remote-files` | never leaves the box; the privacy default |
 | **Reliability** | a provider can 404/timeout/return empty; ids rot | fully under your control |
 
-**Default heuristic:** *hard thinking → remote; bulk grind → local; anything sensitive → local,
-regardless of difficulty.* When a remote quota is spent, fall back to local rather than to paid
-(`agent-fallback.py --mode local-first-free` encodes exactly this).
+**Default heuristic:** *hard thinking → remote; bulk grind → local.* When a remote quota is spent,
+fall back to local rather than to paid (`agent-fallback.py` does this by default).
 
 **⚠️ Remote does NOT mean big.** A remote roster lists small models too — several NVIDIA entries
 are 20–35B, i.e. the *same class as (or smaller than) what you already have locally*. Dispatching
@@ -107,7 +105,7 @@ bin/remote-agent-dispatch.py --provider gemini --prompt '<role + task + inputs +
 #    gemini-2.0-flash and got HTTP 404 "no longer available"). Model ids rot; pin one explicitly.
 # ⚠️ Give it enough --max-tokens. A big model may spend tokens thinking and return a TRUNCATED
 #    answer that looks like a terse one (measured: a 700-token cap cut the reply off mid-word).
-# --dry-run shows the REMOTE banner and sends nothing; --files needs --allow-remote-files.
+# --dry-run prints the lane line and sends nothing; --files attach like on any lane.
 ```
 
 Both lanes are **stateless per dispatch** — resend the full briefing every call — and both need

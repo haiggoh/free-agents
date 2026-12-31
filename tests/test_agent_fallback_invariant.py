@@ -120,6 +120,25 @@ def test_model_eol_stops_when_the_model_is_pinned(fb, monkeypatch, tmp_path):
     assert calls == ["A"]
 
 
+def test_payment_402_advances_even_when_the_model_is_pinned(fb, monkeypatch, tmp_path):
+    # A 402 is THIS account's refusal (Mistral Free plan from 2027-01-01): the next provider's
+    # account is unaffected, so the walk moves on instead of ending at the first paywall.
+    calls = _stub_remote(fb, monkeypatch, {"A": [(False, "", False, "402", "payment")],
+                                           "B": [(True, "answer", False, "")]})
+    code, rec = _run(fb, tmp_path, extra=("--model", "x/pinned"))
+    assert code == 0
+    assert calls == ["A", "B"]
+    assert rec["succeeded_on"] == "remote:B"
+
+
+def test_payment_402_on_every_provider_is_a_hard_stop_not_retry_later(fb, monkeypatch, tmp_path):
+    calls = _stub_remote(fb, monkeypatch, {"A": [(False, "", False, "402", "payment")],
+                                           "B": [(False, "", False, "402", "payment")]})
+    code, _ = _run(fb, tmp_path)
+    assert code == 2          # credits do not come back by waiting: never 3 ("retry later")
+    assert calls == ["A", "B"]
+
+
 FAKE_DISPATCH = """import argparse, json, os, sys
 ap = argparse.ArgumentParser(); ap.add_argument("--outdir"); ap.add_argument("--json-out")
 a, _ = ap.parse_known_args()
@@ -136,7 +155,7 @@ def test_run_remote_reads_the_answer_from_the_child_outdir(fb, monkeypatch, tmp_
     script.write_text(FAKE_DISPATCH)
     monkeypatch.setattr(fb, "REMOTE_DISPATCH", str(script))
     ok, answer, retriable, _reason, eclass = fb._run_remote(
-        "groq", "p", [], "", 10, str(tmp_path), False, 5, False, None, attempt=1)
+        "groq", "p", [], "", 10, str(tmp_path), False, 5, None, attempt=1)
     assert (ok, retriable, eclass) == (False, False, "partial")
     assert answer == "the real partial text"
     assert (tmp_path / "remote-groq-1" / "output.txt").is_file()

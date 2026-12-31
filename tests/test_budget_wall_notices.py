@@ -58,7 +58,9 @@ def base_env(tmp_path):
             "ANTHROPIC_BASE_URL": "https://llmgw.example/v1",
             "FA_SECRET_SCANNER": str(REPO / "tests" / "fixtures" / "stub_redact_secret.py"),
             # R4: pin the MANUAL path in the Task-1 tests — auto-launch off via env override
-            "FA_AUTO_TAKEOVER": "0"}
+            "FA_AUTO_TAKEOVER": "0",
+            # 0.71.0 Task 4 fence: never reach the real launchctl from hook tests
+            "FA_ENSURE_WATCHER": "0"}
 
 
 def packages(tmp_path):

@@ -13,6 +13,9 @@
 #   remote-session.sh --list               # print the remote roster and key status
 #   remote-session.sh --verify <alias>     # check credential + model id live, launch nothing
 #   remote-session.sh --dry-run <alias>    # print the plan and the env, start nothing
+#   remote-session.sh --result-file F ...   # write ONLY the result envelope JSON to F; exit 1
+#                                           # when the provider closed the stream mid-response
+#                                           # (obs 0226: the [free-agents] marker in result text)
 #   remote-session.sh --stop               # stop ORPHANED proxies (their session has exited)
 #   remote-session.sh --stop <port> [--force]  # one proxy; --force even if its session is alive
 #   remote-session.sh --swap-model <port> <alias> [--force]
@@ -30,7 +33,15 @@
 #   remote-session.sh <alias> --prompt-file <path>  # the launch's first prompt, from a file
 #   remote-session.sh <alias> --prompt <text>       # the launch's first prompt, inline
 #                             # (C0: a launch without its first prompt yields an idle session)
-#   remote-session.sh --inventory          # machine-readable roster for the picker (TSV)
+#   remote-session.sh <alias> [-- claude-flags…]  # anything after the alias (or --) goes
+#                             # to claude VERBATIM (e.g. --resume <id> to continue a session,
+#                             # --continue, --fork-session). Launcher-owned flags --model,
+#                             # --settings, --permission-mode, --tools, --system-prompt(-file),
+#                             # --append-system-prompt(-file), --strict-mcp-config, --mcp-config,
+#                             # --plugin-dir, --dangerously-skip-permissions are REFUSED with a
+#                             # message before any work. Resume is folder-scoped.
+#   remote-session.sh --inventory [ALIAS ...]  # machine-readable roster for the picker (TSV);
+#                             # with aliases: only those rows, in that order (unknown alias = exit 2)
 #
 # Environment:
 #   LA_API_KEYS_DIR             credential dir (default ~/.api_keys)
@@ -41,7 +52,7 @@
 #   LA_PORT_LOCK_WAIT_S           seconds to wait for the port-allocation lock held by a
 #                                 concurrent launcher (default 60; whole seconds, else an error)
 #   LA_STREAM_TIMEOUT             seconds a model may stay SILENT before its request fails over
-#                                 to the fallback chain (default 600; 0 disables; time queued in
+#                                 to the fallback chain (default 1200; 0 disables; time queued in
 #                                 the rate limiter is never counted; invalid = launch refused)
 #   LA_REMOTE_ENABLE_MCP=1        enable MCPs for free-API sessions (default: 0, disabled)
 #   LA_REMOTE_CLAUDE_SETTINGS     path to per-session settings JSON (merged with blind-trust settings
@@ -51,9 +62,14 @@
 #   LA_CLASSIFIER_MODEL=prov:model  auto-mode classifier (-a once) on a DEDICATED free model, e.g.
 #                                 nvidia:nvidia/nemotron-3-super-120b-a12b (recommended; measured 3s/8s)
 #                                 unset = the session model answers claude-sonnet-5 (works, slower)
-#   LA_THINKING_OVERRIDE=true|false  session thinking toggle (picker `j`); unset = thinking follows
-#                                 the alias suffix (-thinking = on). A model constraint may
+#   LA_THINKING_OVERRIDE=true|false  session thinking toggle (picker `j`); unset = thinking OFF
+#                                 (a CLI/headless launch; the -thinking alias variants were removed
+#                                 2026-11-02, so the alias suffix no longer selects the mode).
+#                                 A model constraint may
 #                                 override the choice; the banner says so when it does.
+#   LA_MODEL_NAMES=real|spoofed   K6b: set from --model-names / the stored setting; real adds the
+#                                 real provider id as the proxy's first entry and launches claude
+#                                 with it; spoofed (default) = the claude-* spoof ids only
 #   LA_SUBAGENT_ROUTING=same|hybrid, LA_SUBAGENT_POOL=prov:model,…  subagent routing (see README)
 #   FA_PRE_TRUST=0              skip pre-accepting folder trust for handover launches
 #                               (default 1: a launch with a first prompt pre-trusts its folder)
@@ -193,8 +209,10 @@ INCLUDE_TRIALS=0
 MODE="launch"
 ALIAS=""
 REMOTE_MODEL=""
-# Local-capable filter: 0=hidden (default), 1=shown.
-LOCAL_CAPABLE_SHOWN=0
+# Local-capable filter: 1=shown (default since 0.75.1), 0=hidden. Per-launch state, synced from
+# csl's LOCAL_CAPABLE; an explicit CSL_LOCAL_CAPABLE in the env wins directly too (a manually
+# changed value is kept across updates when the default changes — user 2026-12-08).
+LOCAL_CAPABLE_SHOWN="${CSL_LOCAL_CAPABLE:-1}"
 # Show broken models: 0=hidden (default), 1=shown.
 SHOW_BROKEN_MODELS=0
 # Show models over the age cutoff (LA_REMOTE_MAX_MODEL_AGE_MONTHS, default 18): 0=hidden (default).
@@ -225,6 +243,7 @@ usage() {
     echo "  --enable-mcp          Enable MCPs for this free-API session (sets LA_REMOTE_ENABLE_MCP=1)"
     echo "  --priority            Register this session in the limiter's priority lane (evals bin/rl-lane-env.sh --priority; sets LA_LIMITER_PRIORITY=1 — queue-jump, share-capped under contention)"
     echo "  --print-spoof         Print the spoofed model id claude will be launched with, then exit"
+    echo "  --model-names MODE    real: launch + route under the REAL model id; spoofed (default): the claude-* spoof ids"
 }
 
 _valid_model() {
@@ -310,10 +329,22 @@ _entry_for() { # _entry_for <alias>  -> the roster line, or empty
     done
     return 1
 }
-_visible() { # tier filter: hide trials and paid_only unless asked
+# 0.69.0: providers whose registry tier is `paid` (measured refusing free use). The generated
+# roster (config/remote-agents.sh, from remote-registry.yaml) sets LA_PAID_PROVIDERS; a
+# space-wrapped match needs no subprocess and no registry module at runtime.
+PAID_LABEL="${EMOJI_PAID:-💳} paid — fails without credits"   # EMOJI_PAID: config/emoji.sh (sourced above)
+_provider_paid() {
+    [[ -n "$1" && " ${LA_PAID_PROVIDERS:-} " == *" $1 "* ]]
+}
+# _effective_tier <tier> <provider> -> `paid` for every row of a paid provider, else the row tier.
+_effective_tier() {
+    if _provider_paid "$2"; then printf 'paid'; else printf '%s' "$1"; fi
+}
+_visible() { # _visible <tier> [provider]: hide trials, paid and paid_only unless asked
     local tier="$1"
+    [[ -n "${2:-}" ]] && tier="$(_effective_tier "$tier" "$2")"
     [[ "$tier" != "trial" ]] || [[ $INCLUDE_TRIALS -eq 1 ]] || return 1
-    [[ "$tier" != "paid_only" ]] || [[ $SHOW_PAID_ONLY_MODELS -eq 1 ]] || return 1
+    [[ "$tier" != "paid_only" && "$tier" != "paid" ]] || [[ $SHOW_PAID_ONLY_MODELS -eq 1 ]] || return 1
     return 0
 }
 
@@ -331,7 +362,9 @@ _visible() { # tier filter: hide trials and paid_only unless asked
 # generalised to Gemini/Groq/others, which have their own (smaller) quotas.
 _tier_label() {
     local tier="$1" prov="$2"
-    if [[ "$prov" == nvidia && "$tier" == unknown ]]; then
+    if [[ "$tier" == paid || "$tier" == paid_only ]] || _provider_paid "$prov"; then
+        printf '%s' "$PAID_LABEL"
+    elif [[ "$prov" == nvidia && "$tier" == unknown ]]; then
         printf 'no daily cap/40/min'
     else
         printf '%s' "$tier"
@@ -389,7 +422,7 @@ _filtered_aliases() {
     for e in "${LA_REMOTE_AGENTS[@]}"; do
         alias="$(_field "$e" 1)"; prov="$(_field "$e" 2)"; model="$(_field "$e" 3)"
         disp="$(_field "$e" 4)"; tier="$(_field "$e" 5)"
-        _visible "$tier" || continue
+        _visible "$tier" "$prov" || continue
         if [[ $LOCAL_CAPABLE_SHOWN -eq 0 ]]; then
             _lc_is_hidden "$prov" "$model" && continue
         fi
@@ -476,7 +509,11 @@ _sync_state() {
 # Unfiltered on purpose: the picker applies the trial / local-capable visibility toggles
 # itself, so flipping one never needs a re-run. Reads key PRESENCE only, never a secret.
 print_inventory() {
-    local e alias prov model disp tier lc key br
+    # [ALIAS ...] (2026-12-03): a caller that shows only a few models (motion-pipeline's 4-model
+    # ladder) asks only for those — their rows in the REQUESTED order, keys checked only for
+    # THEIR providers; an unknown alias is a usage error (exit 2, nothing printed). No aliases =
+    # the full roster, unchanged.
+    local e alias prov model disp tier lc key br want
     # Broken status is reported regardless of SHOW_BROKEN_MODELS (the picker owns the toggle).
     local SHOW_BROKEN_MODELS=0
     # Fields project in ONE cut, and the key check runs once per PROVIDER in parallel
@@ -484,17 +521,31 @@ print_inventory() {
     # agent — ~30s of subprocess wall time on this roster (measured 2026-10-29). The
     # parallel form pays max(check) instead of sum(checks).
     local tmpd; tmpd=$(mktemp -d) || return 1
-    printf '%s\n' "${LA_REMOTE_AGENTS[@]}" | cut -d'|' -f2 | sort -u > "$tmpd/providers"
+    if [[ $# -gt 0 ]]; then
+        : > "$tmpd/roster"
+        for want in "$@"; do
+            e=$(printf '%s\n' "${LA_REMOTE_AGENTS[@]}" | awk -F'|' -v a="$want" '$1 == a { print; exit }')
+            if [[ -z "$e" ]]; then
+                echo "remote-session: unknown alias: $want (see remote-session.sh --list)" >&2
+                rm -rf "$tmpd"
+                return 2
+            fi
+            printf '%s\n' "$e" >> "$tmpd/roster"
+        done
+    else
+        printf '%s\n' "${LA_REMOTE_AGENTS[@]}" > "$tmpd/roster"
+    fi
+    cut -d'|' -f2 "$tmpd/roster" | sort -u > "$tmpd/providers"
     while IFS= read -r prov; do
         [[ -n "$prov" ]] || continue
         ( "$KEYS" --check "$prov" >/dev/null 2>&1; echo "$?" > "$tmpd/key.$prov" ) &
     done < "$tmpd/providers"
     wait
-    printf '%s\n' "${LA_REMOTE_AGENTS[@]}" | cut -d'|' -f1-5 | while IFS='|' read -r alias prov model disp tier; do
+    cut -d'|' -f1-5 "$tmpd/roster" | while IFS='|' read -r alias prov model disp tier; do
         lc=0; _lc_is_hidden "$prov" "$model" && lc=1
         key=0; case "$(cat "$tmpd/key.$prov" 2>/dev/null)" in 0) key=1 ;; esac
         br=0; _is_broken_hidden "$alias" && br=1
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$alias" "$prov" "$disp" "$tier" "$lc" "$key" "$br" "$model"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$alias" "$prov" "$disp" "$(_effective_tier "$tier" "$prov")" "$lc" "$key" "$br" "$model"
     done
     rm -rf "$tmpd"
 }
@@ -503,7 +554,7 @@ print_list() {
     printf '\n\033[1m%s  REMOTE cloud-API agents\033[0m  (provider quotas/billing apply; catalog listing is not a tool-use test)\n\n' "$SESSION_EMOJI_FREE_API"
     printf '  %-3s %-25s %-37s %-15s %s\n' '#' 'ALIAS' 'DISPLAY' 'TIER' 'KEY'
     local i=0 e alias prov model disp tier keystate
-    local hidden_count=0
+    local hidden_count=0 paid_hidden=0
     # Same treatment as print_inventory (2026-10-29): one cut for the field projection and
     # one parallel keys check per PROVIDER, not per agent.
     local tmpd; tmpd=$(mktemp -d) || return 1
@@ -516,7 +567,7 @@ print_list() {
     # Process substitution, not a pipe: the while must run in THIS shell or the
     # hidden_count counter dies in the subshell and the trailer below lies.
     while IFS='|' read -r alias prov model disp tier; do
-        _visible "$tier" || continue
+        _visible "$tier" "$prov" || { [[ $SHOW_PAID_ONLY_MODELS -eq 0 ]] && [[ "$(_effective_tier "$tier" "$prov")" == paid* ]] && paid_hidden=$((paid_hidden+1)); continue; }
         # This is the same presentation-only filter the interactive menu applies (see
         # session picker) — --list is a display surface too, so it must not show a
         # local-capable model by default just because it bypasses the interactive picker.
@@ -527,10 +578,11 @@ print_list() {
         _is_broken_hidden "$alias" && continue
         i=$((i+1))
         case "$(cat "$tmpd/key.$prov" 2>/dev/null)" in 0) keystate="✓ $prov";; *) keystate="✗ $prov (no key)";; esac
-        printf '  %-3s %-25s %-37s %-15s %s\n' "$i" "$alias" "$disp" "$(_tier_label "$tier" "$prov")" "$keystate"
+        printf '  %-3s %-25s %-37s %-32s %s\n' "$i" "$alias" "$disp" "$(_tier_label "$tier" "$prov")" "$keystate"
     done < <(printf '%s\n' "${LA_REMOTE_AGENTS[@]}" | cut -d'|' -f1-5)
     rm -rf "$tmpd"
     [[ $INCLUDE_TRIALS -eq 0 ]] && printf '\n  (trial-tier agents hidden — pass --include-trials to show them)\n'
+    [[ $paid_hidden -gt 0 ]] && printf '  (%d paid models hidden — pass --show-paid-only to show them, labelled "%s")\n' "$paid_hidden" "$PAID_LABEL"
     if [[ $hidden_count -gt 0 ]]; then
         printf '  (%d local-capable model(s) hidden — pass --local-capable-shown to show them)\n' "$hidden_count"
     fi
@@ -726,8 +778,27 @@ _alloc_lock() { # the lock is a FILE created with noclobber (O_EXCL) — the cre
 }
 _alloc_unlock() { rm -f "$RUNDIR/.port-alloc.lock"; return 0; }
 
+_port_attached() { # _port_attached <port> -> 0 if a LIVE claude process has ANTHROPIC_BASE_URL on it
+    # (ps -Eww exposes a same-user process's environment; only the port is ever matched, never printed)
+    local cpid p="$1" env_lines
+    for cpid in $(pgrep -x claude 2>/dev/null); do
+        if ! env_lines="$(ps -Eww -p "$cpid" 2>/dev/null)"; then
+            # Exited between pgrep and ps = gone, not a blind spot (2026-12-22 review F1).
+            kill -0 "$cpid" 2>/dev/null || continue
+            return 0
+        fi
+        # A FAILED ps read (load, sandbox) is a blind spot, not an absence: assume attached —
+        # the reclaim path must never act on one (2026-12-21 outage: pidless corpses).
+        env_lines="$(printf '%s\n' "$env_lines" | tr ' ' '\n')"
+        if grep -qxE "ANTHROPIC_BASE_URL=https?://(localhost|127\.0\.0\.1|\[::1\]):$p(/.*)?" <<<"$env_lines"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 _scan_free_port() { # called UNDER the alloc lock: echo a free port (claimed) or return 1
-    local p
+    local p listener owner pf pid waited
     for ((p=LA_REMOTE_PROXY_PORT_MIN; p<=LA_REMOTE_PROXY_PORT_MAX; p++)); do
         # A port is NOT free while the session that owned it still runs, even if its proxy died:
         # that session's ANTHROPIC_BASE_URL still points here, and a new proxy for another
@@ -738,6 +809,28 @@ _scan_free_port() { # called UNDER the alloc lock: echo a free port (claimed) or
         if ! lsof -ti tcp:"$p" >/dev/null 2>&1; then
             echo "$$ $(_proc_start $$)" > "$RUNDIR/proxy-$p.owner"   # the CLAIM, still inside the lock
             echo "$p"; return 0
+        fi
+        # R3.7 (2026-12-06): a listener on a port whose recorded launcher is DEAD is a crashed
+        # launch's leftover — reclaim it here, at allocation time, but ONLY when it is OUR proxy
+        # (pid record matches the live listener), no live claude session points at the port, and
+        # it is not a deliberate LA_REMOTE_KEEP_PROXY=1 keep. No owner record = unknown = kept.
+        listener="$(lsof -ti tcp:"$p" 2>/dev/null | head -1)"
+        owner="$(head -1 "$RUNDIR/proxy-$p.owner" 2>/dev/null)"
+        if [[ -n "$listener" && -n "$owner" ]] && ! _owner_alive "$owner" \
+           && [[ ! -e "$RUNDIR/proxy-$p.keep" ]] && ! _port_attached "$p"; then
+            pf="$RUNDIR/proxy-$p.pid"
+            pid="$(awk '{print $1}' "$pf" 2>/dev/null)"
+            if [[ -n "$pid" && "$pid" == "$listener" ]] && _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$p"; then
+                kill "$pid" 2>/dev/null
+                waited=0
+                while lsof -ti tcp:"$p" >/dev/null 2>&1 && (( waited < 50 )); do sleep 0.1; waited=$((waited + 1)); done
+                echo "remote-session: reclaimed :$p — dead launcher, no session attached (proxy pid $pid)" >&2
+                _tombstone "$p" "alloc-reclaim"
+                rm -f "$pf" "$RUNDIR/proxy-$p.owner"
+                echo "$$ $(_proc_start $$)" > "$RUNDIR/proxy-$p.owner"   # the CLAIM, still inside the lock
+                echo "$p"; return 0
+            fi
+            continue   # pid mismatch/foreign listener on a dead-owner port: never touch it
         fi
     done
     return 1
@@ -932,17 +1025,39 @@ _band_full_report() {
 # started from OUR config path before signalling it.
 _is_our_proxy() { # _is_our_proxy <"pid [start]"> <port> — 0.50.0 F5: a stored start time
     # must match the live process; a recycled pid (same number, different start) is refused.
-    local content="${1:-}" port="${2:-}" pid start cmd
+    # rc 0 = ours, 1 = not ours (gone / recycled / foreign), 2 = UNKNOWN: the pid runs but ps
+    # could not be read (load, sandbox) — callers must never clear records or kill on 2.
+    local content="${1:-}" port="${2:-}" pid start cmd now
     pid="${content%% *}"; start="${content#* }"
     [[ -n "$pid" && -n "$port" ]] || return 1
     kill -0 "$pid" 2>/dev/null || return 1
-    if [[ "$start" != "$content" && -n "$start" ]] && [[ "$(_proc_start "$pid")" != "$start" ]]; then
-        return 1
+    if [[ "$start" != "$content" && -n "$start" ]]; then
+        now="$(_proc_start "$pid")"
+        if [[ -z "$now" ]]; then kill -0 "$pid" 2>/dev/null && return 2; return 1; fi
+        [[ "$(_start_key "$now")" == "$(_start_key "$start")" ]] || return 1
     fi
-    cmd="$(ps -o command= -p "$pid" 2>/dev/null)" || return 1
+    cmd="$(ps -o command= -p "$pid" 2>/dev/null)" || { kill -0 "$pid" 2>/dev/null && return 2; return 1; }
     # Match either the wrapper or a bare litellm (older running proxies predate the
     # wrapper). The config path is what actually identifies OUR proxy on THIS port.
     [[ ( "$cmd" == *litellm* || "$cmd" == *litellm-with-trust* ) && "$cmd" == *"proxy-$port.yaml"* ]]
+}
+
+_is_our_proxy_cmd() { # _is_our_proxy_cmd <pid> <port> — cmdline-only identity, for a proxy whose
+    # pid record is GONE (a flap leftover): the pidfile checks of _is_our_proxy cannot apply.
+    local cmd
+    cmd="$(ps -o command= -p "$1" 2>/dev/null)" || return 1
+    [[ "$cmd" == *litellm* && "$cmd" == *"proxy-$2.yaml"* ]]
+}
+
+_tombstone() { # _tombstone <port> <reason> — dated audit line for every proxy kill / record clear
+    # 2026-12-21 outage: 15 proxies died leaving NO trace anywhere (stop output dies with the
+    # session, the reaper pipes to /dev/null, the kernel logged nothing) and the pidless corpses
+    # cost an afternoon plus 9 stranded sessions. Every kill leaves one grep-able line here.
+    local port="${1:-}" reason="${2:-}" owner
+    [[ -n "$port" && -n "$RUNDIR" ]] || return 0
+    owner="$(head -1 "$RUNDIR/proxy-$port.owner" 2>/dev/null)"
+    printf '%s port=%s killer_pid=%s owner=%s reason=%s\n' \
+        "$(date -u +%FT%TZ)" "$port" "$$" "${owner:-none}" "$reason" >> "$RUNDIR/stops.log" 2>/dev/null || true
 }
 
 stop_one_proxy() { # stop_one_proxy <port> — the EXIT-trap teardown: only the proxy THIS run owns
@@ -957,15 +1072,31 @@ stop_one_proxy() { # stop_one_proxy <port> — the EXIT-trap teardown: only the 
     fi
     pf="$RUNDIR/proxy-$port.pid"
     pid="$(awk '{print $1}' "$pf" 2>/dev/null)"
-    if _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port"; then
+    local ident_rc=0
+    _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port" || ident_rc=$?
+    if [[ $ident_rc -eq 2 ]]; then
+        # 2026-12-22 review: a blind read (pid alive, ps unreadable) is UNKNOWN — deleting the
+        # records here manufactured the pidless corpses of the 2026-12-21 outage. Keep them;
+        # the next stop attempt (or the pidless rescue) re-decides with a readable ps.
+        echo "   proxy    : left running on port $port — the process read was blind (rc 2, pid $pid); records kept"
+        return 0
+    fi
+    if [[ $ident_rc -eq 0 ]]; then
         kill "$pid" 2>/dev/null && echo "   proxy    : stopped (pid $pid, port $port)"
     fi
-    rm -f "$pf" "$RUNDIR/proxy-$port.owner"
+    _tombstone "$port" "exit-trap"
+    rm -f "$pf" "$RUNDIR/proxy-$port.owner" "$RUNDIR/proxy-$port.keep"
     return 0
 }
 
 _proc_start() { # _proc_start <pid> -> the process's start time, compact; empty if it is gone
-    ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_'
+    LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_'
+}
+
+_start_key() { # _start_key <lstart record> -> its digits only (day, time, year): locale-free.
+    # 0.88.2: records written before the LC_ALL=C above carry the LAUNCH shell's locale
+    # ("Fr._18_Dez._01:44:06_2026_"); a C-locale caller must still match them.
+    local -a w; read -ra w <<< "${1//[!0-9:]/ }"; echo "${w[*]}"
 }
 
 _write_pidf() { # _write_pidf <pidfile> <pid> — 0.50.0 F5: store "pid start" so a recycled
@@ -983,7 +1114,16 @@ _owner_alive() { # _owner_alive "<pid> <start>" -> 0 only if THAT process (not a
     # Hours after a session ends macOS may reuse its pid for an unrelated process; the start time
     # tells them apart. An owner line without a start time (pid only) falls back to kill -0.
     [[ "$start" == "$1" || -z "$start" ]] && return 0
-    [[ "$(_proc_start "$pid")" == "$start" ]]
+    # 0.88.2: compare DIGITS ONLY (_start_key), never the raw lstart text — _proc_start writes
+    # the C locale, but an owner record can come from a German-locale launcher ("Fr._18_Dez_…").
+    # A byte compare there read a LIVE owner as dead, and the allocator then reclaimed its port
+    # (tests/remote/test_dead_launcher_reclaim.py, red on the 0.88.2 base).
+    local now; now="$(_proc_start "$pid")"
+    # A FAILED start read (ps under load / sandbox) is a blind spot, not a mismatch: kill -0
+    # says the pid runs and it is no zombie, so keep it alive — reclaim must never act on a
+    # blind read (same rule as _port_attached since the 2026-12-21 outage).
+    [[ -z "$now" ]] && return 0
+    [[ "$(_start_key "$now")" == "$(_start_key "$start")" ]]
 }
 
 stop_proxy() { # stop_proxy [<port>] [--force]
@@ -996,7 +1136,7 @@ stop_proxy() { # stop_proxy [<port>] [--force]
     #   --stop <port>       that one proxy, and it too refuses while its owner is alive
     #   --stop <port> --force   the explicit override
     # A proxy with NO owner record (started by an older launcher) is kept: unknown is not orphaned.
-    local want="" force=0 a killed=0 kept=0 pf port pid owner
+    local want="" force=0 a killed=0 kept=0 pf port pid owner rc stopped_want=0
     for a in "$@"; do
         case "$a" in --force) force=1 ;; *) want="$a" ;; esac
     done
@@ -1007,7 +1147,14 @@ stop_proxy() { # stop_proxy [<port>] [--force]
         [[ -n "$want" && "$port" != "$want" ]] && continue
         pid="$(awk '{print $1}' "$pf" 2>/dev/null)"
         owner="$(cat "$RUNDIR/proxy-$port.owner" 2>/dev/null)"
-        if ! _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port"; then
+        _is_our_proxy "$(cat "$pf" 2>/dev/null)" "$port"; rc=$?
+        if [[ $rc -eq 2 ]]; then
+            # A blind read is not "not ours": clearing here manufactured pidless corpses (2026-12-22).
+            echo "remote-session: kept proxy on port $port: its process (pid $pid) could not be read" \
+                 "(ps failed — load?); records kept, retry shortly" >&2
+            kept=$((kept+1)); continue
+        elif [[ $rc -ne 0 ]]; then
+            _tombstone "$port" "stale-records-cleared"
             rm -f "$pf" "$RUNDIR/proxy-$port.owner"; continue
         fi
         if [[ $force -eq 0 ]]; then
@@ -1023,10 +1170,40 @@ stop_proxy() { # stop_proxy [<port>] [--force]
             fi
         fi
         kill "$pid" 2>/dev/null && killed=$((killed+1))
+        [[ "$port" == "$want" ]] && stopped_want=1
         echo "remote-session: stopped proxy pid $pid (port $port)"
-        rm -f "$pf" "$RUNDIR/proxy-$port.owner"
+        if [[ $force -eq 1 ]]; then _tombstone "$port" "force"
+        elif [[ -n "$want" ]]; then _tombstone "$port" "explicit-stop"
+        else _tombstone "$port" "orphan-sweep"; fi
+        rm -f "$pf" "$RUNDIR/proxy-$port.owner" "$RUNDIR/proxy-$port.keep"
     done
     shopt -u nullglob
+    # 2026-12-21: a flap can leave a LISTENING proxy with no pid record (an earlier kill
+    # removed its pidfile) — the loop above iterates pidfiles and cannot see the port at
+    # all. An explicit --stop <port> still reaches it: kept without --force (unknown is
+    # not orphaned — it may serve a live session), stopped with --force after its command
+    # line identifies it as one of ours.
+    # stopped_want: the loop just killed this port's tracked proxy (and removed its pidfile) —
+    # a SIGTERM-slow proxy still listening is NOT pidless (2026-12-22 review F2).
+    if [[ -n "$want" && $stopped_want -eq 0 ]] && [[ ! -e "$RUNDIR/proxy-$want.pid" ]]; then
+        local listener="" cand
+        # LISTEN only: plain `lsof -ti tcp:<port>` also lists CLIENT sockets of the port (F3).
+        for cand in $(lsof -ti tcp:"$want" -sTCP:LISTEN 2>/dev/null); do
+            listener="$cand"; _is_our_proxy_cmd "$cand" "$want" && break
+        done
+        if [[ -n "$listener" ]]; then
+            if [[ $force -eq 1 ]] && _is_our_proxy_cmd "$listener" "$want"; then
+                kill "$listener" 2>/dev/null && killed=$((killed+1))
+                echo "remote-session: stopped pidless proxy listener pid $listener (port $want)"
+                _tombstone "$want" "force-pidless"
+                rm -f "$RUNDIR/proxy-$want.keep"
+            else
+                echo "remote-session: kept proxy on port $want: LISTENING with no pid record" \
+                     "— it may serve a live session; verify, then retry with --force" >&2
+                kept=$((kept+1))
+            fi
+        fi
+    fi
     [[ $killed -eq 0 && $kept -eq 0 ]] && echo "remote-session: no proxy of ours was running"
     return 0
 }
@@ -1138,8 +1315,9 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
     # backend unless the caller explicitly asked for thinking.
     # ONLY for Nemotron models; other NVIDIA models (Kimi, DeepSeek, GLM) have
     # different behavior and this setting breaks them or does nothing useful.
-    # EXPLICIT CONTROL: the -thinking suffix means enable_thinking: true,
-    # the default (no suffix) means enable_thinking: false. Effort does NOT
+    # EXPLICIT CONTROL: thinking ON means enable_thinking: true, thinking OFF means
+    # enable_thinking: false (the -thinking alias variants were removed 2026-11-02; the
+    # `j` toggle / LA_THINKING_OVERRIDE owns the mode). Effort does NOT
     # change this - it only sets reasoning_effort for non-Nemotron models.
     if [[ "$prov" == "nvidia" && "$model" == *nemotron* ]]; then
         if [[ "$thinking" == "true" ]]; then
@@ -1166,8 +1344,9 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
     #   * reasoning_effort (low|medium|high) -- the OpenAI-compatible spelling. LiteLLM
     #     translates it per provider, so it is the right default for OpenAI-compatible routes.
     #   * NVIDIA Nemotron does NOT take reasoning_effort; it gates reasoning with
-    #     enable_thinking inside chat_template_kwargs, controlled by the -thinking suffix,
-    #     not by effort. So effort has no request-body field to travel in for Nemotron.
+    #     enable_thinking inside chat_template_kwargs, controlled by the thinking mode
+    #     (the `j` toggle / LA_THINKING_OVERRIDE), not by effort. So effort has no
+    #     request-body field to travel in for Nemotron.
     #     Other NVIDIA models DO accept reasoning_effort.
     # Claude Code offers five levels; xhigh/max fold to high for reasoning_effort (OpenAI
     # only accepts low/medium/high).
@@ -1183,12 +1362,13 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
         xhigh)            mapped_effort="xhigh" ;;
         max)              mapped_effort="max" ;;
         "")               mapped_effort="" ;;
-        *)                printf 'remote-session: unknown effort '\''%s'\'', ignoring\n' "$effort" >&2 ;;
+        *)                printf '%s\n' "remote-session: unknown effort '$effort', ignoring" >&2 ;;
     esac
     # GLM on NIM has no chat_template thinking control (inert in every shape, measured
-    # 2026-10-13), so the -thinking suffix must express itself through reasoning_effort:
-    # default high for -thinking, low for the base alias (low -> 0 reasoning tokens on
-    # NIM, verified direct). An explicit --effort still wins.
+    # 2026-10-13), so the thinking mode expresses itself through reasoning_effort:
+    # high when thinking is ON, low otherwise (low -> 0 reasoning tokens on
+    # NIM, verified direct; the -thinking alias variants were removed 2026-11-02).
+    # An explicit --effort still wins.
     if [[ "$prov" == "nvidia" && "$model" == *glm* && -z "$mapped_effort" ]]; then
         if [[ "$thinking" == "true" ]]; then
             mapped_effort="high"
@@ -1226,35 +1406,37 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
 # THINKING RESOLUTION (waypoint fa-thinking-toggle): one place that turns (alias, provider,
 # model, env) into the session's thinking mode and the notice the banner must show. Sets
 # RV_THINKING ("true"|"false") and RV_NOTICE ("" or one line). Order of precedence:
-#   1. the alias suffix (today's behavior, unchanged when no override is set);
-#   2. LA_THINKING_OVERRIDE=true|false (the picker's remembered session choice) — an invalid
-#      value is ignored LOUDLY, never silently honored or silently dropped;
-#   3. the model-constraint table LAST: GLM on NIM always runs its thinking template
+#   1. LA_THINKING_OVERRIDE=true|false (the picker's remembered session choice; the picker
+#      always exports it — None means ON) — an invalid value is ignored LOUDLY, never
+#      silently honored or silently dropped; unset = thinking OFF (a CLI/headless launch);
+#   2. the model-constraint table LAST: GLM on NIM always runs its thinking template
 #      (chat_template_kwargs inert, measured 2026-10-13, docs/nvidia-nim-serving-notes.md),
 #      so OFF cannot disable it — reasoning_effort low (≈0 reasoning tokens, verified
 #      direct) is the closest the session gets, and the notice says exactly that instead
 #      of claiming an off it cannot deliver. Nemotron honors enable_thinking both ways;
 #      Gemini is disabled unless asked; other families take the choice as given.
+# (The alias suffix used to seed the value before the 2026-11-02 one-entry-per-model
+# dedupe removed the -thinking variants; 0.44.0's `j` toggle owns the mode.)
 _resolve_thinking() { # _resolve_thinking <alias> <provider> <model>
     local alias="$1" prov="$2" model="$3"
-    local thinking="false"; [[ "$alias" == *-thinking ]] && thinking="true"
+    # 2026-12-14: the alias suffix no longer seeds this value. The roster carried
+    # `-thinking` variants until the one-entry-per-model dedupe (2026-11-02) removed
+    # them — the `j` toggle (LA_THINKING_OVERRIDE) owns the mode now, and a suffix match
+    # against a name that no roster has was dead legacy that could silently re-enable
+    # thinking for any alias somebody happened to name that way.
+    local thinking="false"
     RV_NOTICE=""
     local override="${LA_THINKING_OVERRIDE:-}"
     if [[ -n "$override" ]]; then
         case "$override" in
-            true)   if [[ "$thinking" == "false" ]]; then
-                        thinking="true"
-                        RV_NOTICE="thinking override: ON (alias '$alias' has no -thinking suffix)"
-                    fi ;;
-            false)  if [[ "$thinking" == "true" ]]; then
-                        thinking="false"
-                        RV_NOTICE="thinking override: OFF (alias '$alias' is a -thinking variant)"
-                    fi ;;
+            true)   thinking="true" ;;
+            false)  thinking="false" ;;
             *)      echo "remote-session: ignoring invalid LA_THINKING_OVERRIDE '$override' (use true|false)" >&2 ;;
         esac
-        # The constraint answers the USER'S choice, not the alias: an alias-derived false on
-        # GLM is the alias's own long-standing meaning (no notice); the toggle asking OFF on
-        # GLM is a choice the model cannot honor, so the banner says what the session gets.
+        # The constraint answers the USER'S choice: a default OFF on GLM (nothing asked,
+        # no override set) is not a choice the model failed to honor, so it stays silent;
+        # the toggle asking OFF on GLM is a choice the model cannot honor, so the banner
+        # says what the session gets.
         if [[ "$override" == "false" && "$prov" == "nvidia" && "$model" == *glm* ]]; then
             local constraint="GLM on NIM always runs its thinking template — OFF cannot disable it; reasoning_effort low is used unless you set an explicit --effort (≈0 reasoning tokens at low, measured 2026-10-13)"
             RV_NOTICE="${RV_NOTICE:+$RV_NOTICE — }$constraint"
@@ -1306,7 +1488,10 @@ _session_fallbacks() { # _session_fallbacks <provider> <model> -> "provider:mode
         [[ -n "$line" ]] || continue
         fprov="${line%%:*}"; fmodel="${line#*:}"
         _valid_model "$fmodel" 2>/dev/null || continue
-        "$KEYS" --check "$fprov" >/dev/null 2>&1 || continue
+        # 0.93.0: the local member is keyless by design — the key check must not drop it.
+        if [ "$fprov" != "local" ]; then
+            "$KEYS" --check "$fprov" >/dev/null 2>&1 || continue
+        fi
         echo "$line"
     done < <(python3 "$SCRIPT_DIR/session-fallbacks.py" "$1" "$2" 2>/dev/null)
 }
@@ -1320,11 +1505,12 @@ _stream_timeout_line() { # sets LA_STREAM_TIMEOUT_LINE ("" = disabled); invalid 
     # time queued in our own rate limiter (tests/live_proxy/test_stream_timeout.py proves both).
     # Default 600 s (0.67.3, was 300): a large Write/Edit's arguments are silent until the whole
     # call lands, so 300 s cut legitimate long tool calls mid-stream. A first reply on a large
-    # prompt was measured at 210 s.
-    local v="${LA_STREAM_TIMEOUT-600}"
+    # prompt was measured at 210 s. 0.68.1: 1200 s (user 2026-12-02) — fewer cuts of long silent
+    # tool calls; the cost is a truly hung provider now fails over after 20 min instead of 10.
+    local v="${LA_STREAM_TIMEOUT-1200}"
     LA_STREAM_TIMEOUT_LINE=""
     if [[ ! "$v" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-        echo "remote-session: LA_STREAM_TIMEOUT='$v' is not a number of seconds (0 disables; default 600)" >&2
+        echo "remote-session: LA_STREAM_TIMEOUT='$v' is not a number of seconds (0 disables; default 1200)" >&2
         return 1
     fi
     if [[ "$v" =~ ^0+([.]0+)?$ ]]; then
@@ -1339,15 +1525,28 @@ _write_fallbacks() { # _write_fallbacks <cfg> <provider> <model> <thinking> [eff
     FALLBACK_NAMES=()
     while IFS= read -r line; do
         fprov="${line%%:*}"; fmodel="${line#*:}"
-        route="$(_litellm_route "$fprov" "$fmodel")" || continue
-        key="$("$KEYS" --names "$fprov")" || continue; key="${key%%$'\n'*}"
+        if [ "$fprov" = "local" ]; then
+            # 0.93.0: the local member is keyless; its api_base comes from
+            # local-fallback.json via the single reader (exit 3 = loud skip).
+            _lfb="$(python3 "$SCRIPT_DIR/local-fallback-config.py" --field base_url)" || continue
+            [ -n "$_lfb" ] || continue
+            route="openai/$fmodel|$_lfb"
+            key=""
+        else
+            route="$(_litellm_route "$fprov" "$fmodel")" || continue
+            key="$("$KEYS" --names "$fprov")" || continue; key="${key%%$'\n'*}"
+        fi
         _model_param_lines "$fprov" "$fmodel" "$thinking" "$effort"
         n=$((n+1)); FALLBACK_NAMES+=("la-fallback-$n")
         {
             echo "  - model_name: \"la-fallback-$n\""
             echo "    litellm_params:"
             echo "      model: ${route%%|*}"
-            echo "      api_key: os.environ/$key"
+            if [ -n "$key" ]; then
+                echo "      api_key: os.environ/$key"
+            else
+                echo "      api_key: local-fallback"
+            fi
             [[ -n "${route#*|}" ]] && echo "      api_base: ${route#*|}"
             [[ -n "$MP_THINK_LINE" ]] && echo "$MP_THINK_LINE"
             [[ -n "$MP_EFFORT_LINE" ]] && echo "$MP_EFFORT_LINE"
@@ -1356,6 +1555,14 @@ _write_fallbacks() { # _write_fallbacks <cfg> <provider> <model> <thinking> [eff
             [[ -n "${LA_STREAM_TIMEOUT_LINE:-}" ]] && echo "$LA_STREAM_TIMEOUT_LINE"
         } >> "$cfg"
     done < <(_session_fallbacks "$prov" "$model")
+    return 0
+}
+
+# K6b: the REAL model id a RUNNING session asks the proxy for, read from its live config; empty =
+# a spoofed session. Real entries are quoted and are neither a claude-* spoof/classifier name nor a
+# la-fallback-* entry. --swap-model uses it: the claude process keeps asking for ITS id.
+_cfg_real_model_id() { # _cfg_real_model_id <cfgpath>
+    sed -n 's/^  - model_name: "\(.*\)"$/\1/p' "$1" | grep -v -E '^(claude-|la-fallback-)' | head -1
     return 0
 }
 
@@ -1399,11 +1606,19 @@ write_proxy_config() { # write_proxy_config <cfgpath> <provider> <model> <thinki
     local spoof
     IFS=',' read -r -a _spoofs <<< "$LA_REMOTE_SPOOF_IDS"
     SUBAGENT_POOL_PROVIDERS=""
+    # K6b real mode: the REAL provider id gets its own FIRST entry (quoted — ids contain "/"),
+    # with the same litellm_params as the spoof entries, so the proxy answers the real id too.
+    # Spoofed mode: no change.
+    local _real_entry=()
+    if [[ "${LA_MODEL_NAMES:-spoofed}" == "real" ]]; then
+        # LA_REAL_MODEL_ID: a --swap-model keeps the id the running session already asks for
+        _real_entry=("\"${LA_REAL_MODEL_ID:-$model}\"")
+    fi
     _write_classifier_entry "$cfg" "$prov" "$key_env" || return 1
     # The exact spoof ids first, then the "claude-*" catch-all for subagent ids (same params). A
     # dedicated classifier owns claude-sonnet-5*, so the session group must not ALSO claim it:
     # two groups under one name are load-balanced by LiteLLM, not prioritised.
-    for spoof in "${_spoofs[@]}" '"claude-*"'; do
+    for spoof in ${_real_entry+"${_real_entry[@]}"} "${_spoofs[@]}" '"claude-*"'; do
         [[ "$CLASSIFIER_DEDICATED" == 1 && "$spoof" == claude-sonnet-5* ]] && continue
         {
             echo "  - model_name: $spoof"
@@ -1523,6 +1738,13 @@ _spawn_proxy_on() { # _spawn_proxy_on <port> <cfg> <log> <prov> -> background pi
     # all launch through here, so a swapped session runs exactly what a fresh one would.
     # Only THIS provider's credential (plus the subagent pool's) enters the proxy env.
     local port="$1" cfg="$2" log="$3" prov="$4"
+    # 0.89.0 forensics: the redirect below truncates the live log, so first append what it
+    # holds to <log>.1 (capped at the last 20000 lines). The live log must still start fresh:
+    # the 0.88.2 swap healthy check reads "only startup lines" off it.
+    if [[ -s "$log" ]]; then
+        cat "$log" >> "$log.1" 2>/dev/null \
+            && tail -n 20000 "$log.1" > "$log.1.tmp.$$" 2>/dev/null && mv -f "$log.1.tmp.$$" "$log.1"
+    fi
     local -a cmd=()
     if [[ -n "${LA_LITELLM_CMD:-}" ]]; then
         # shellcheck disable=SC2206
@@ -1587,17 +1809,26 @@ _ready_is_ours() { # _ready_is_ours <port> <pid>
     return 1
 }
 
-_wait_proxy_ready() { # _wait_proxy_ready <port> <pid> <secs> [progress]
-    # progress mode (0.62.0 C5): <secs> is the NO-PROGRESS window (default 60); the hard cap
-    # is LA_PROXY_READY_CAP (default 420 — cold LiteLLM starts measured ~180-200 s). Progress =
-    # the health endpoint answers, OR the log grew, OR the child burned CPU (a silent loaded
-    # import can outlast the window while working hard — measured 2026-11-22).
-    local port="$1" pid="$2" secs="$3" mode="${4:-}"
+_wait_proxy_ready() { # _wait_proxy_ready <port> <pid> <secs> [progress] [probe-cfg]
+    # progress mode (0.62.0 C5): <secs> is the NO-PROGRESS window (the swap pre-flight passes
+    # 120; the hard cap is LA_PROXY_READY_CAP (default 420 — cold LiteLLM starts measured
+    # ~180-200 s). Progress = the health endpoint answers, OR the log grew, OR the child
+    # burned CPU (a silent loaded import can outlast the window while working hard —
+    # measured 2026-11-22).
+    # E4: when [probe-cfg] is given, an answered (HTTP 200) minimal /v1/messages probe to
+    # THIS port also counts as ready — a scratch proxy whose /health stays silent but serves
+    # requests is reachable. The probe runs at most once per 10 s and only ever targets the
+    # port passed in (the pre-flight passes its SCRATCH port, never a live-band one).
+    local port="$1" pid="$2" secs="$3" mode="${4:-}" probe_cfg="${5:-}"
     if [[ "$mode" == "progress" ]]; then
         local cap start now size cpu last_size=-1 last_cpu="" window_end i
+        local msgkey="" last_msg msgcode
         cap="${LA_PROXY_READY_CAP:-420}"
         start=$(date +%s); now=$start
         window_end=$(( start + secs ))
+        [[ -n "$probe_cfg" ]] && msgkey="$(_swap_master_key "$probe_cfg")"
+        last_msg="$start"   # cadence >= 10 s: the first probe fires at ~10 s, giving the
+                            # health endpoint the first 10 s of startup before any probe
         for i in $(seq 1 "$cap"); do
             if curl -s -m 2 "http://127.0.0.1:$port/health/liveliness" >/dev/null 2>&1; then
                 _ready_is_ours "$port" "$pid"; return $?
@@ -1606,6 +1837,13 @@ _wait_proxy_ready() { # _wait_proxy_ready <port> <pid> <secs> [progress]
                 echo "remote-session: proxy died during startup; inspect the private log locally: $RUNDIR/proxy-$port.log" >&2
                 return 1; }
             now=$(date +%s)
+            if [[ -n "$msgkey" && $(( now - last_msg )) -ge 10 ]]; then
+                last_msg="$now"
+                msgcode="$(_swap_messages_code "$port" "$msgkey" 5)"
+                if [[ "$msgcode" == "200" ]]; then
+                    _ready_is_ours "$port" "$pid"; return $?
+                fi
+            fi
             # the scratch pre-flight logs to swap-scratch-$port.log, the live proxy to
             # proxy-$port.log — progress = either grew
             size=$(stat -f %z "$RUNDIR/proxy-$port.log" 2>/dev/null || echo 0)
@@ -1669,6 +1907,7 @@ start_proxy() { # start_proxy <provider> <model> <thinking> [effort] [temperatur
     _prepare_runtime_dir || return 1
     port="$(free_port)" || return 1
     cfg="$RUNDIR/proxy-$port.yaml"; log="$RUNDIR/proxy-$port.log"; pidf="$RUNDIR/proxy-$port.pid"
+    rm -f "$RUNDIR/proxy-$port.label"   # 0.89.0: a reused port must not inherit the last session's swap label
     _decide_native_route "$prov" "$model"
     write_proxy_config "$cfg" "$prov" "$model" "$thinking" "$effort" "$temperature" || return 1
     # 0.40.0: the hooks fast-fail a cooling model to this chain instead of queueing; with no
@@ -1704,18 +1943,26 @@ print(m.group(1) if m else "")
 PY
 }
 
-_swap_probe() { # _swap_probe <port> <cfg> <timeout> -> echoes "PREFLIGHT ok|refused <code>|throttled|timeout"
-    # 0.62.0 C5: ONE STREAMING request (also exercises the bridge path). The verdict line is
-    # what callers parse: ok / refused <code> / throttled / timeout.
-    local port="$1" cfg="$2" tmo="$3" key out code
-    key="$(_swap_master_key "$cfg")"
-    [[ -n "$key" ]] || { echo "PREFLIGHT refused 000-no-key"; return 1; }
-    out="$RUNDIR/swap-probe-$port.out"
+_swap_messages_code() { # _swap_messages_code <port> <key> <timeout> [outfile] -> echoes the HTTP code (000 on transport error)
+    # ONE minimal /v1/messages request — the shared body for the pre-flight verdict
+    # (_swap_probe) and the E4 readiness probe (_wait_proxy_ready). It always targets the
+    # port it is given; the pre-flight passes its SCRATCH port, never a live-band one.
+    local port="$1" key="$2" tmo="$3" out="${4:-/dev/null}" code
     code="$(curl -s -m "$tmo" -o "$out" -w '%{http_code}' \
         -H "x-api-key: $key" -H 'content-type: application/json' \
         -H 'anthropic-version: 2023-06-01' \
         -d '{"model":"claude-opus-5-5","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"ping"}]}' \
         "http://127.0.0.1:$port/v1/messages" 2>/dev/null)" || code="000"
+    echo "$code"
+}
+
+_swap_probe() { # _swap_probe <port> <cfg> <timeout> -> echoes "PREFLIGHT ok|refused <code>|throttled|timeout"
+    # 0.62.0 C5: ONE STREAMING request (also exercises the bridge path). The verdict line is
+    # what callers parse: ok / refused <code> / throttled / timeout.
+    local port="$1" cfg="$2" tmo="$3" key code
+    key="$(_swap_master_key "$cfg")"
+    [[ -n "$key" ]] || { echo "PREFLIGHT refused 000-no-key"; return 1; }
+    code="$(_swap_messages_code "$port" "$key" "$tmo" "$RUNDIR/swap-probe-$port.out")"
     case "$code" in
         200) echo "PREFLIGHT ok"; return 0 ;;
         429) echo "PREFLIGHT throttled"; return 1 ;;
@@ -1776,13 +2023,20 @@ swap_model() { # swap_model <port> <alias> [force]
     _is_our_proxy "$(cat "$pidf" 2>/dev/null)" "$port" || {
         echo "remote-session: --swap-model: pid ${pid:-<none>} on :$port is not one of our proxies; refusing." >&2
         return 2; }
-    # HEALTHY REFUSAL: a log written inside the window means the proxy answered something
-    # recently — a swap would drop an in-flight turn. Refuse unless --force.
-    local log_age
+    # HEALTHY REFUSAL (0.88.2): ALIVE only when the log was written inside the window AND
+    # the LAST claude session POST ("POST /v1/messages?beta=true HTTP/1.1" <code>) answered
+    # 200. Every proxy start truncates the log (_spawn_proxy_on) and the swap's own probe
+    # posts to plain /v1/messages, so a fresh log alone misreads a just-swapped idle proxy
+    # (no session line) and a 429 retry loop (last line 429) as alive; both must swap.
+    local log_age last_post code
     log_age=$(( $(date +%s) - $(stat -f %m "$log") ))
     if [[ "$log_age" -le "$LA_SWAP_HEALTHY_WINDOW" && "$force" != "force" ]]; then
-        echo "remote-session: --swap-model: :$port was active ${log_age}s ago (<${LA_SWAP_HEALTHY_WINDOW}s window) — the session looks ALIVE; refusing. --force overrides." >&2
-        return 2
+        last_post="$(grep 'POST /v1/messages?beta=true HTTP/1\.1"' "$log" 2>/dev/null | tail -n 1)"
+        code="$(printf '%s\n' "$last_post" | sed -n -E 's/.*HTTP\/1\.1"[[:space:]]+([0-9]{3}).*/\1/p')"
+        if [[ "$code" == "200" ]]; then
+            echo "remote-session: --swap-model: :$port was active ${log_age}s ago (<${LA_SWAP_HEALTHY_WINDOW}s window) and its last session POST answered 200 — the session looks ALIVE; refusing. --force overrides." >&2
+            return 2
+        fi
     fi
     entry="$(_entry_for "$alias")"
     [[ -n "$entry" ]] || { echo "remote-session: --swap-model: unknown remote alias: $alias" >&2; return 2; }
@@ -1806,6 +2060,15 @@ swap_model() { # swap_model <port> <alias> [force]
     [[ -n "$RV_NOTICE" ]] && echo "remote-session: --swap-model: $RV_NOTICE" >&2
     effort="$(python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"^\s+reasoning_effort: (\S+)", t, re.M); print(m.group(1) if m else "")' "$cfg")"
     temperature="$(python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"^\s+temperature: (\S+)", t, re.M); print(m.group(1) if m else "")' "$cfg")"
+    # K6b: the model-names mode belongs to the RUNNING session, not to the stored setting or the
+    # target: a real-mode claude keeps asking for its old id, so the rewritten config must still
+    # answer it (routed to the new target). Spoofed sessions: nothing changes.
+    LA_REAL_MODEL_ID="$(_cfg_real_model_id "$cfg")"
+    if [[ -n "$LA_REAL_MODEL_ID" ]]; then
+        export LA_MODEL_NAMES=real LA_REAL_MODEL_ID
+    else
+        export LA_MODEL_NAMES=spoofed; unset LA_REAL_MODEL_ID
+    fi
 
     # --- PRE-FLIGHT: prove the TARGET alone on a scratch port; nothing live is touched -------
     # 0.62.0 C5: the scratch proxy KEEPS the limiter (it books the target's provider bucket
@@ -1813,11 +2076,14 @@ swap_model() { # swap_model <port> <alias> [force]
     # NO fallback chain + num_retries 0 (LA_CFG_TARGET_ONLY=1), so a 200 can only come from
     # the target model. Readiness is progress-based (a cold start ~3 min is not an abort).
     local scratch scratch_cfg scratch_log scratch_pid scratch_pidf probe verdict
-    local fast=0 ready_window=60
+    local fast=0 ready_window=120
+    # E4 (b): the non-fast no-progress window for the scratch proxy is 120 s (was 60) —
+    # a cold target under load can outlast 60 s of silence; the swap then aborted a
+    # reachable model ("did not become ready"). The test knob stays 45 s.
     # 0.62.3: under the test knob the stub sleeps 15 s while logging — the no-progress window
     # was also 15 s, so one scheduling hiccup on a loaded box aborted a healthy slow start
     # (flaked twice in the 0.62.3 ship gate, passed serial). Give it cadence headroom: 45 s is
-    # still well under the real 60 s default and 4x faster than the 150 s stub sleep.
+    # still well under the real 120 s default and 4x faster than the 150 s stub sleep.
     [[ -n "${LA_SWAP_TEST_FAST:-}" ]] && { fast=1; ready_window=45; }
     # Dead-route rule (waypoint point 3): when the CURRENT route is dead (402/410/long 429),
     # a paid_only target is allowed, labelled as such.
@@ -1839,7 +2105,7 @@ swap_model() { # swap_model <port> <alias> [force]
     LA_CFG_TARGET_ONLY=1 write_proxy_config "$scratch_cfg" "$prov" "$model" "$thinking" "$effort" "$temperature" || return 2
     scratch_pid="$(_spawn_proxy_on "$scratch" "$scratch_cfg" "$scratch_log" "$prov")" || return 2
     _write_pidf "$scratch_pidf" "$scratch_pid"
-    if ! _wait_proxy_ready "$scratch" "$scratch_pid" "$ready_window" progress; then
+    if ! _wait_proxy_ready "$scratch" "$scratch_pid" "$ready_window" progress "$scratch_cfg"; then
         echo "remote-session: --swap-model: pre-flight proxy did not become ready -> ABORT, nothing changed." >&2
         kill "$scratch_pid" 2>/dev/null; rm -f "$scratch_pidf" "$scratch_cfg" "$scratch_log"
         return 1
@@ -1867,6 +2133,16 @@ swap_model() { # swap_model <port> <alias> [force]
     cp -p "$cfg" "$bak"                      # keeps mode 0600; the paper trail stays on disk
     write_proxy_config "$cfg" "$prov" "$model" "$thinking" "$effort" "$temperature" || {
         cp -p "$bak" "$cfg"; return 1; }
+    # audit #13: hold the port-allocation lock from the kill until this function returns —
+    # with a dead session owner a concurrent free_port could otherwise claim + bind :$port
+    # in the death window, and the respawn would fail to bind (probe-000 auto-revert).
+    # Released on every return path below; the traps cover a signal or exit mid-swap.
+    _alloc_lock || {
+        echo "remote-session: --swap-model: port-allocation lock busy -> ABORT, nothing changed." >&2
+        cp -p "$bak" "$cfg"; return 1; }
+    trap '_alloc_unlock_ours' EXIT
+    trap '_alloc_unlock_ours; trap - INT; exit 130' INT
+    trap '_alloc_unlock_ours; trap - TERM; exit 143' TERM
     kill "$pid" 2>/dev/null
     # LiteLLM exits GRACEFULLY on SIGTERM (uvicorn finishes in-flight work before
     # exiting), so a proxy mid-shutdown can hold its port for minutes. Give the
@@ -1883,27 +2159,33 @@ swap_model() { # swap_model <port> <alias> [force]
         sleep 1
     done
     newpid="$(_spawn_proxy_on "$port" "$cfg" "$log" "$prov")" || {
-        _swap_revert "$port" "$bak" "$cfg" "$log" "$pidf" "" "$prov"; return 1; }
+        _swap_revert "$port" "$bak" "$cfg" "$log" "$pidf" "" "$prov"; _alloc_unlock_ours; trap - EXIT INT TERM; return 1; }
     # The .owner file is NOT touched: the session keeps its launcher identity, so --stop and
     # stale-cleanup still recognize this proxy as theirs.
     _write_pidf "$pidf" "$newpid"
     if ! _wait_proxy_ready "$port" "$newpid" 300; then
         _swap_revert "$port" "$bak" "$cfg" "$log" "$pidf" "$newpid" "$prov"
+        _alloc_unlock_ours; trap - EXIT INT TERM
         return 1
     fi
     probe2="$(_swap_probe "$port" "$cfg" "$LA_SWAP_PROBE_TIMEOUT")"
     echo "remote-session: --swap-model: live probe $probe2"
     if [[ "$probe2" != "PREFLIGHT ok" ]]; then
         _swap_revert "$port" "$bak" "$cfg" "$log" "$pidf" "$newpid" "$prov"
+        _alloc_unlock_ours; trap - EXIT INT TERM
         return 1
     fi
     local tty=""
     if [[ -r "$ownerf" ]]; then
         tty="$(ps -o tty= -p "$(awk '{print $1}' "$ownerf")" 2>/dev/null | tr -d ' ')"
     fi
+    # 0.89.0: the title hook reads this on the session's next prompt and relabels it (only on a
+    # SUCCESSFUL swap: after a revert the old model still serves). Best effort.
+    _field "$entry" 4 > "$RUNDIR/proxy-$port.label" 2>/dev/null || true
     echo "remote-session: swapped :$port to $model ($alias). The session there is idle: press Enter (or send any message) in it to resume."
     [[ -n "$tty" && "$tty" != "?" && "$tty" != "??" ]] && \
         echo "  (its terminal: $tty)"
+    _alloc_unlock_ours; trap - EXIT INT TERM
     return 0
 }
 
@@ -1918,6 +2200,7 @@ SELECTED_EFFORT=""
 EFFORT_CHOICE=""
 PERMISSION_MODE="auto"   # resolved from AUTO_MODE_STATE below
 STOP_ARGS=()
+MODEL_NAMES=""   # K6b: real|spoofed; resolved after the arg loop (arg > stored setting > spoofed)
 # C0: the launch's first prompt. Deliberately NOT initialised — the ${VAR+set} sentinel
 # in the validation below distinguishes "flag seen" from "flag empty", which a
 # pre-initialised empty string would erase.
@@ -1925,6 +2208,11 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help)        usage; exit 0 ;;
         --print-spoof)    printf '%s\n' "$(_select_spoof_primary)"; exit 0 ;;
+        --model-names)    [[ $# -ge 2 ]] || { echo 'remote-session: --model-names needs real|spoofed' >&2; exit 2; }
+                          case "$2" in
+                              real|spoofed) MODEL_NAMES="$2" ;;
+                              *) echo "remote-session: --model-names must be real|spoofed, got '$2'" >&2; exit 2 ;;
+                          esac; shift 2 ;;
         --list)           MODE="list"; shift ;;
         --stop)           MODE="stop"; shift
                           while [[ $# -gt 0 && ( "$1" == --force || "$1" =~ ^[0-9]+$ ) ]]; do
@@ -1940,6 +2228,8 @@ while [[ $# -gt 0 ]]; do
         --remote-model)   [[ $# -ge 2 ]] || { echo 'remote-session: --remote-model needs an ID' >&2; exit 2; }
                           REMOTE_MODEL="$2"; _valid_model "$REMOTE_MODEL" || exit 2; shift 2 ;;
         --dry-run)        DRY_RUN=1; shift ;;
+        --result-file)    [[ $# -ge 2 ]] || { echo 'remote-session: --result-file needs a path' >&2; exit 2; }
+                          LA_RESULT_FILE="$2"; shift 2 ;;
         --include-trials) INCLUDE_TRIALS=1; shift ;;
         --local-capable-shown) LOCAL_CAPABLE_SHOWN=1; shift ;;
         --show-paid-only) SHOW_PAID_ONLY_MODELS=1; shift ;;
@@ -1993,6 +2283,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Refuse launcher-owned claude flags before any catalog/proxy work: a passthrough
+# copy of --model or --settings would silently override what the free lane depends on.
+if [ ${#PASSTHRU[@]} -gt 0 ]; then
+    . "$SCRIPT_DIR/fa-claude-flags.sh"
+    fa_claude_flags_check remote-session ${PASSTHRU[@]+"${PASSTHRU[@]}"} || exit $?
+fi
+
 # C0 (v0.46.0): a launch can carry its first prompt. Validation happens HERE — before any
 # catalog read or proxy work — because a prompt-less launch yields an idle session
 # (measured twice on 2026-10-25), and a bad prompt file must never cost a proxy start.
@@ -2029,7 +2326,7 @@ fi
 
 case "$MODE" in
     list) print_list; exit 0 ;;
-    inventory) print_inventory; exit 0 ;;
+    inventory) print_inventory ${ALIAS:+"$ALIAS"} ${PASSTHRU[@]+"${PASSTHRU[@]}"}; exit $? ;;   # [ALIAS ...] = only those rows
     stop) stop_proxy "${STOP_ARGS[@]+"${STOP_ARGS[@]}"}"; exit 0 ;;
     models)
         ENTRY="$(_entry_for "$ALIAS")" || { echo 'remote-session: --models needs a known alias' >&2; exit 2; }
@@ -2042,6 +2339,26 @@ case "$MODE" in
         echo
         exit $rc ;;
 esac
+
+# K6b: model-names mode. Precedence: explicit --model-names > the stored setting
+# (session_menu_state.py get-model-names) > the default "spoofed" (unchanged behaviour).
+# An invalid value — arg or stored — aborts naming it (exit 2). Only the modes that write
+# a proxy config or launch claude resolve it.
+if [[ "$MODE" == "launch" || "$MODE" == "swap-model" ]]; then
+    if [[ -z "$MODEL_NAMES" ]]; then
+        _mn_out="$(python3 "$SCRIPT_DIR/session_menu_state.py" get-model-names 2>&1)"; _mn_rc=$?
+        if [[ $_mn_rc -ne 0 ]]; then
+            echo "remote-session: stored model_names is invalid: $_mn_out" >&2
+            exit 2
+        fi
+        case "$_mn_out" in
+            real|spoofed) MODEL_NAMES="$_mn_out" ;;
+            *) echo "remote-session: stored model_names '$_mn_out' must be real|spoofed" >&2; exit 2 ;;
+        esac
+    fi
+    export LA_MODEL_NAMES="$MODEL_NAMES"
+    unset LA_REAL_MODEL_ID   # only --swap-model sets it, from the running config
+fi
 
 # ---- launch ----------------------------------------------------------------
 # No alias: open the shared session picker at the Remote screen as a DIRECT ROOT (Quit, no
@@ -2077,7 +2394,7 @@ if [[ -z "$ALIAS" && "$MODE" == "launch" ]]; then
                 # Rebuild the visible roster each render.
                 choices=()
                 for e in "${LA_REMOTE_AGENTS[@]}"; do
-                    tier="$(_field "$e" 5)"; _visible "$tier" || continue
+                    tier="$(_field "$e" 5)"; _visible "$tier" "$(_field "$e" 2)" || continue
                     if [[ $LOCAL_CAPABLE_SHOWN -eq 0 ]]; then
                         alias="$(_field "$e" 1)"; prov="$(_field "$e" 2)"; model="$(_field "$e" 3)"
                         _lc_is_hidden "$prov" "$model" && continue
@@ -2110,7 +2427,7 @@ if [[ -z "$ALIAS" && "$MODE" == "launch" ]]; then
                 _box row "  k) Install/set up keys    a) Auto-mode: $(case "$AUTO_MODE_STATE" in 0) echo "blind-trust" ;; 1) echo "classifier" ;; 2) echo "off" ;; esac)"
                 _box row "  t) Telemetry: $( [[ "$TELEMETRY_ENABLED" -eq 1 ]] && echo "ON" || echo "OFF" )    l) Local-capable: $( [[ "$LOCAL_CAPABLE_SHOWN" -eq 1 ]] && echo "SHOWN" || echo "HIDDEN" )"
                 _box row "  m) MCPs: $( [[ "${LA_REMOTE_ENABLE_MCP:-0}" -eq 1 ]] && echo "ENABLED" || echo "DISABLED" )    u) $EMOJI_BROKEN_MODELS Unworking: $( [[ "${SHOW_BROKEN_MODELS:-0}" -eq 1 ]] && echo "SHOWN" || echo "HIDDEN" )"
-                _box row "  p) Paid-only models: $( [[ "$SHOW_PAID_ONLY_MODELS" -eq 1 ]] && echo "SHOWN" || echo "HIDDEN" )"
+                _box row "  p) Paid models: $( [[ "$SHOW_PAID_ONLY_MODELS" -eq 1 ]] && echo "SHOWN" || echo "HIDDEN" )"
                 _box row "  y) Copy a row's launch command    q) Quit"
                 _box bottom
                 printf "Select [1-%d] (h/e/s/f/R/k/a/t/l/m/u/p/q): " "${#choices[@]}" >&2
@@ -2333,6 +2650,9 @@ if [[ "$MODE" == "launch" ]]; then
         echo "   auto-mode: classifier → ${LA_CLASSIFIER_MODEL:-the session model} (fail-closed; an upstream error refuses the action)"
     fi
 
+    # LA_GH_RELEASE_DENIED=1 only where the deny entry is really installed (blind-trust + the
+    # setting): rtc-ship reads it — the deny rule alone misses `gh release create` inside a script
+    export LA_GH_RELEASE_DENIED=0
     # Blind-trust auto mode (AUTO_MODE_STATE=0): generate settings via the single source of truth.
     if [[ "$AUTO_MODE_STATE" -eq 0 ]]; then
         BLIND_TRUST_SETTINGS_FILE="${TMPDIR:-/tmp}/claude-blind-trust-settings-remote-$$.json"
@@ -2350,13 +2670,17 @@ if [[ "$MODE" == "launch" ]]; then
         MCP_FLAG=()
         [[ "${LA_REMOTE_ENABLE_MCP:-0}" -eq 1 ]] && MCP_FLAG=(--enable-mcp)
         EXTRA_BT_FLAGS=()
-        [[ "${LA_DENY_GH_RELEASE:-0}" -eq 1 ]] && EXTRA_BT_FLAGS+=(--deny-gh-release)
+        if [[ "${LA_DENY_GH_RELEASE:-0}" -eq 1 ]]; then
+            EXTRA_BT_FLAGS+=(--deny-gh-release)
+            export LA_GH_RELEASE_DENIED=1
+            echo "   releases: blocked — rtc-ship stops after the tag (\"Always block Github releases in blind-trust mode\")"
+        fi
         python3 "$SCRIPT_DIR/blind-trust-settings.py" \
             --master "$MASTER_ALLOWLIST_FILE" \
             --profile "$PROFILE_ALLOWLIST_FILE" \
             --out "$BLIND_TRUST_SETTINGS_FILE" \
-            "${MCP_FLAG[@]}" \
-            "${EXTRA_BT_FLAGS[@]}" \
+            ${MCP_FLAG[@]+"${MCP_FLAG[@]}"} \
+            ${EXTRA_BT_FLAGS[@]+"${EXTRA_BT_FLAGS[@]}"} \
             --mechanism bypass || {
             echo "remote-session: failed to generate blind-trust settings" >&2; exit 1; }
     fi
@@ -2427,6 +2751,17 @@ elif [[ "$MODEL" == SELECT ]]; then
     MODEL="$(choose_model "$PROV")" || exit $?
 fi
 _valid_model "$MODEL" || exit 2
+
+# 2026-12-22 (retirement ADDENDUM): refuse a retired (410 EOL) id on the LAUNCH path too.
+# --swap-model has refused since 0.49.3 and --verify reports rc 3, but a plain launch (and
+# --dry-run) printed a full plan and only 410'd at runtime — silently served by the fallback
+# chain. Fail-open on an unreadable list, same contract as _eol_reason. (Restored 2026-12-30:
+# the 0.105.8 proxy-band change dropped this block; its test is load_sensitive, so the gate missed it.)
+eol="$(_eol_reason "$MODEL")"
+[[ -z "$eol" ]] || {
+    echo "remote-session: '$ALIAS' ($MODEL) is $eol — a discontinued id only ever 410s; pick a live alias (--list)." >&2
+    exit 2
+}
 
 # 0.49.3: when --effort is omitted, default to the effort stored from this alias's LAST launch
 # (user 2026-10-31, revised 2026-11-22 C6: omitting --effort resolves through the ONE choke
@@ -2502,6 +2837,8 @@ if [[ "$TIER" == "trial" && $INCLUDE_TRIALS -eq 0 ]]; then
     exit 2
 fi
 
+_provider_paid "$PROV" && echo "remote-session: $PAID_LABEL — provider '$PROV' refused free use when re-probed; launching because you named it (see the registry notes)." >&2
+
 "$KEYS" --check "$PROV" >/dev/null 2>&1 || {
     echo "remote-session: no credential for provider '$PROV'." >&2
     echo "  expected: ${LA_API_KEYS_DIR:-$HOME/.api_keys}/$PROV" >&2
@@ -2522,11 +2859,19 @@ case "$TIER" in
        fi ;;
 esac
 SPOOF_PRIMARY="$(_select_spoof_primary)"
+# K6b: in real mode the session speaks the REAL provider id everywhere the spoof id was
+# used (claude --model, LA_SPOOF_MODEL_ID, __LA_REMOTE_SPOOF__, the dry-run line) — one
+# assignment here; every later use picks it up. Spoofed mode: untouched.
+[[ "${MODEL_NAMES:-spoofed}" == "real" ]] && SPOOF_PRIMARY="$MODEL"
 if [[ $DRY_RUN -eq 1 ]]; then
     echo "   DRY RUN  : would start a LiteLLM proxy and exec claude against it."
     echo "              nothing started, no network call made."
     echo "     model          : $MODEL"
-    echo "     spoof          : $SPOOF_PRIMARY"
+    if [[ "${MODEL_NAMES:-spoofed}" == "real" ]]; then
+        echo "     model names    : real ($SPOOF_PRIMARY)"
+    else
+        echo "     spoof          : $SPOOF_PRIMARY"
+    fi
     echo "     provider       : $PROV"
     echo "     cost note      : $COST_NOTE"
     # C0: name the prompt SOURCE, never its content — the handoff path is operational
@@ -2864,6 +3209,9 @@ _teardown() {
     _port_wait_record_rm      # 0.67.0: a port-wait record must not outlive its launcher
     _alloc_unlock_ours        # ...and neither may a lock dir this process still holds
     if [[ "${LA_REMOTE_KEEP_PROXY:-0}" == "1" ]]; then
+        # R3.7: mark the deliberate keep so the allocator's dead-launcher reclaim never
+        # touches this proxy (proxy-<port>.keep).
+        [[ -n "${PORT:-}" ]] && touch "$RUNDIR/proxy-$PORT.keep" 2>/dev/null
         echo
         echo "   proxy    : left running on port $PORT (LA_REMOTE_KEEP_PROXY=1)"
         echo "              stop it with: $0 --stop"
@@ -2880,11 +3228,14 @@ trap _teardown EXIT INT TERM HUP
 # bug was invisible: the session launched correctly while emitting an error line.
 
 # By default, remote free-API sessions disable MCPs (--mcp-config '{"mcpServers":{}}')
-# to save cost on paid gateway. For free API sessions, allow enabling MCPs via
-# LA_REMOTE_ENABLE_MCP=1. Blind-trust mode (AUTO_MODE_STATE=0) still disables them
-# by default since the sandbox allowlist doesn't include MCP tools.
-if [[ "${LA_REMOTE_ENABLE_MCP:-0}" -eq 1 && "${AUTO_MODE_STATE:-0}" -ne 0 ]]; then
-    # MCPs enabled for free-API non-blind-trust sessions
+# to save prompt cost (measured: tool defs dominate prefill). LA_REMOTE_ENABLE_MCP=1
+# opts in for EVERY auto-mode state — in blind-trust it also routes --enable-mcp to
+# blind-trust-settings.py above, which keeps the user's mcp__* allow rules, so this
+# gate and the dry-run banner agree. 0.83.1 fix: blind-trust used to strip the
+# servers anyway, so /mcp showed "No MCP servers loaded" while the banner said
+# ENABLED (incident 2026-12-13/14).
+if [[ "${LA_REMOTE_ENABLE_MCP:-0}" -eq 1 ]]; then
+    # MCPs enabled for free-API sessions (any auto-mode state)
     claude_cmd=(claude --model "$SPOOF_PRIMARY" --append-system-prompt "$AGENT_PROMPT")
 else
     # Default: disable MCPs (original behavior for cost savings)
@@ -3030,6 +3381,9 @@ fi
 # See bin/la-git-credential-env.sh and memory: git-keychain-100001-and-gh-tls-under-sandbox
 # shellcheck source=la-git-credential-env.sh
 . "$SCRIPT_DIR/la-git-credential-env.sh"
+# 0.67.13: an interactive session never inherits another session's identity (see the helper).
+# shellcheck source=la-scrub-inherited-session.sh
+. "$SCRIPT_DIR/la-scrub-inherited-session.sh"
 
 # rtk OFF for free-API sessions. rtk's global PreToolUse hook (`rtk hook claude`) condenses Bash
 # output to save tokens; a free lane has no token bill, and the condensing truncated
@@ -3046,13 +3400,32 @@ fi
 # portability: cost-tracker must not require free-agents installed.
 export LA_REMOTE_PROXY_PORT_MIN LA_REMOTE_PROXY_PORT_MAX
 
-# For free_api sessions, wrap claude with telemetry wrapper to capture streaming token rate
-if [[ "${LA_SESSION_KIND:-}" == "free_api" && -x "$SCRIPT_DIR/la-remote-telemetry-wrapper.sh" ]]; then
-    # The wrapper expects: session_id followed by claude args
-    wrapped_cmd=("$SCRIPT_DIR/la-remote-telemetry-wrapper.sh" "$LA_SESSION_ID" "${claude_cmd[@]}")
-    ( _clear_provider_env
-    "${wrapped_cmd[@]}" )
-else
-    ( _clear_provider_env
-    "${claude_cmd[@]}" )
+_run_final_claude() {
+    # For free_api sessions, wrap claude with telemetry wrapper to capture streaming token rate
+    if [[ "${LA_SESSION_KIND:-}" == "free_api" && -x "$SCRIPT_DIR/la-remote-telemetry-wrapper.sh" ]]; then
+        # The wrapper expects: session_id followed by claude args
+        wrapped_cmd=("$SCRIPT_DIR/la-remote-telemetry-wrapper.sh" "$LA_SESSION_ID" "${claude_cmd[@]}")
+        ( _clear_provider_env
+        la_scrub_session_identity "${claude_cmd[@]}"
+        "${wrapped_cmd[@]}" )
+    else
+        ( _clear_provider_env
+        la_scrub_session_identity "${claude_cmd[@]}"
+        "${claude_cmd[@]}" )
+    fi
+}
+
+if [[ -n "${LA_RESULT_FILE:-}" ]]; then
+    # obs 0226: capture stdout, keep the human output on stdout, write ONLY the result
+    # envelope to --result-file, and exit non-zero when the provider closed the stream
+    # mid-response (the [free-agents] marker in the result text) instead of reporting success.
+    _cap="$(mktemp "${TMPDIR:-/tmp}/la-rs-cap.XXXXXX")"
+    _run_final_claude > "$_cap"
+    _rc=$?
+    cat "$_cap"
+    python3 "$SCRIPT_DIR/la-result-envelope.py" --input "$_cap" --result-file "$LA_RESULT_FILE" --child-exit "$_rc"
+    _prc=$?
+    rm -f "$_cap"
+    exit "$_prc"
 fi
+_run_final_claude

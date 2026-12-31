@@ -18,13 +18,13 @@ csl (the session picker) is where a free-agents user configures how their sessio
 its promises are not kept today:
 
 1. **The Cloud Session Configuration screen** says it holds settings that change cloud sessions
-   (native Anthropic login or an LLM gateway such as JoyIA). An audit on 2026-10-23 found only two of
+   (native Anthropic login or a company LLM gateway). An audit on 2026-10-23 found only two of
    its four rows did that; 0.42.0 removed or fixed the misleading ones. What remains is to make the
    screen *complete*: per-path control over which subagents run on free models, and a way to get
    bypass-permissions mode in cloud sessions.
 2. **Token-saving profiles exist but are invisible.** The maintainer's private launchers pass lean
    settings profiles and flags that cut a session's prefill a lot, but csl exposes none of it, except
-   one MCP on/off toggle on the free lanes. A fresh plain `joyia agent claude` session measured
+   one MCP on/off toggle on the free lanes. A fresh plain `<gateway-cli> agent claude` session measured
    **286,955 tokens of context and $0.81** after one trivial command, with **397 MCP tools loaded**
    (magnific alone 222). Users need to see what each lever costs and turn it down from the menu.
 
@@ -65,10 +65,10 @@ token lever saves, and every row does exactly what its label says on the lane it
   cycle only with `--permission-mode bypassPermissions`, `--dangerously-skip-permissions`,
   `--allow-dangerously-skip-permissions`, or `permissions.defaultMode: "bypassPermissions"` in user,
   `--settings` or managed settings. **No settings key makes it available without also starting in it**;
-  only the `--allow-` flag does, and JoyIA 0.28.0's option parser rejects that flag ("Unknown option")
+  only the `--allow-` flag does, and the gateway CLI 0.28.0's option parser rejects that flag ("Unknown option")
   while accepting `--dangerously-skip-permissions`. `skipDangerousModePermissionPrompt` only skips the
   warning dialog.
-- **No org policy reaches JoyIA sessions**: `/status` reads "Managed settings (remote): not fetched —
+- **No org policy reaches gateway sessions**: `/status` reads "Managed settings (remote): not fetched —
   not available with a custom ANTHROPIC_BASE_URL"; no managed-settings file exists on disk.
 - **Settings precedence**: managed > `--settings` (command line) > project local > shared project > user
   (`~/.claude/settings.json`). `permissions.defaultMode` values `auto`/`bypassPermissions` are honoured
@@ -80,7 +80,7 @@ token lever saves, and every row does exactly what its label says on the lane it
   `CLAUDE_CODE_AUTO_MODE_MODEL` (≥ 2.1.302) picks the classifier model; `CLAUDE_CODE_AUTO_MODE_SERVER=0`
   stops asking the server. If the provider cannot serve the classifier model, auto mode denies every
   checked action.
-- **JoyIA eligibility is unresolved**: in an auto-mode JoyIA session, after an unallowlisted `curl`, the
+- **Gateway eligibility is unresolved**: in an auto-mode gateway session, after an unallowlisted `curl`, the
   row read `Disabled`, yet the session's usage listed only the main model and no notice appeared. Two
   hand tests were inconclusive (the first command never reached the classifier: `wc`/`date` are among
   the maintainer's 1,001 allow rules). Every "isn't eligible" notice in the transcripts so far came
@@ -88,11 +88,11 @@ token lever saves, and every row does exactly what its label says on the lane it
 - **Subagent interception today**: `hooks/hooks.json` intercepts only `PreToolUse` on `Agent`
   (`hooks/cloud-agent-intercept.py`). Workflow / ultracode runs are not intercepted.
 - **Where the lean levers live**: the maintainer's `claude-cloud-lean` script runs
-  `joyia agent claude --strict-mcp-config --tools "<11 tools>" --settings
+  `<gateway-cli> agent claude --strict-mcp-config --tools "<11 tools>" --settings
   ~/.claude/launch-profiles/lean-cloud-general.json --permission-mode bypassPermissions`. The profile
   sets `enabledPlugins` (25 entries, 10 off), `promptCacheTtl`, `enableWorkflows: false`,
   `crossSessionInbound: "hold"`, MCP allow rules, sandbox off. `lean-local-general.json` is the local
-  counterpart (16 plugins off). A plain `joyia agent claude` passes none of it. MCP and tool limits are
+  counterpart (16 plugins off). A plain `<gateway-cli> agent claude` passes none of it. MCP and tool limits are
   **launch flags**, which a settings file cannot express.
 - **csl's current MCP toggle**: `enable_mcp` (default ON), rows at `bin/session_picker_model.py` (Local
   and Remote lane screens), exported as `LA_ENABLE_MCP` to the launchers.
@@ -179,12 +179,12 @@ words what it does, since the names alone were not clear enough:
     "unknown" shows no cost claim.
   - Cost: one small request on the user's account, run on demand from the screen and cached with its
     date [my call]; never run automatically on a free lane.
-- The JoyIA feature request (pass the fields through) is drafted only once the probe reads
+- The gateway feature request (pass the fields through) is drafted only once the probe reads
   "not eligible" [decided].
 
 ## 8b. Spike outcomes (dated facts, 2026-10-24)
 
-- **V3 eligibility — VERDICT: NOT-ELIGIBLE on the JoyIA gateway.** Auto mode's safety check is a
+- **V3 eligibility — VERDICT: NOT-ELIGIBLE on the company LLM gateway.** Auto mode's safety check is a
   second billed `claude-sonnet-5` request per non-read-only tool call: budget-tally's 9-day
   least-squares fit against the gateway's own cost counter puts it at $0.0265/call (rms $2.85/day,
   2026-09-15..26), with auto-mode-classifier-error dumps measuring 60–97k tokens per call. The
@@ -192,7 +192,7 @@ words what it does, since the names alone were not clear enough:
   classifier round-trip leaves no notice, so the stream alone is not a sufficient detector; the
   daily ledger's `estimated_classifier_usd: 0.0795` = exactly 3 × $0.0265 confirms live calls.
   Consequences: the gateway cost box (A3) now shows for this machine (verdict cached at
-  ~/.local/state/free-agents/eligibility.json); the JoyIA pass-through feature request may be
+  ~/.local/state/free-agents/eligibility.json); the gateway pass-through feature request may be
   drafted (per the [decided] rule); and a POSITIVE eligibility signal remains unfound —
   stream-json, the init message and the debug log carry no server-review state, so "eligible"
   is unreachable by the probe on this gateway, only not-eligible/unknown.
@@ -270,12 +270,12 @@ until a measurement exists].
   session, but the only readers (`hooks/cloud-agent-intercept.py`, `hooks/offload-nudge.py`) already
   pass FREE sessions through (`is_free_session`, localhost base URL). The effect is cloud-only.
 - **Probe representativeness** [my call, revised by the maintainer 2026-10-23]: eligibility depends on
-  the endpoint and account, not on plugins or tools, but the endpoint is set at launch (JoyIA exports
+  the endpoint and account, not on plugins or tools, but the endpoint is set at launch (gateway exports
   `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` only into the child; `settings.json` holds none). The
   probe runs **plain `claude`** with the cloud credentials loaded from a **credential source**, in order:
   (1) `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_API_KEY` already in the environment, or a
   native Claude login; (2) a configured "credential command" that prints the env as JSON, default
-  **`joyia agent claude --setup-only --json`** when `joyia` is installed (it prints the exports without
+  **`<gateway-cli> agent claude --setup-only --json`** when `<gateway-cli>` is installed (it prints the exports without
   launching; recorded in memory `llm-gateway-budget-limit`). Then
   `claude -p --permission-mode auto --output-format stream-json`. The token is passed only through the
   child's environment, never on a command line, in a log, in the verdict cache or in a receipt. Env that
@@ -284,7 +284,7 @@ until a measurement exists].
 - **One write rule for higher layers** [my call, revised by the 2026-10-23 decision]: token levers
   (B2) go only into the ONE registered cloud profile (candidates offered from
   `~/.claude/launch-profiles/*.json`). The bypass default (A2) stays in `~/.claude/settings.json`: a
-  single scalar whose purpose is to reach plain `joyia agent claude` sessions; if the registered
+  single scalar whose purpose is to reach plain `<gateway-cli> agent claude` sessions; if the registered
   profile sets `defaultMode`, the A2 row shows that it is overruled. An unregistered `--settings` file
   cannot be detected from csl, so the A2 row carries one line: "If your launcher passes its own
   --settings file that sets a permission mode, it wins." Read-only display otherwise applies only to
@@ -316,7 +316,7 @@ until a measurement exists].
 
 ## 8. Open branches (answers arrive during the build)
 
-- JoyIA eligibility (A3 probe) → decides whether the info box shows for JoyIA users and whether the
+- Gateway eligibility (A3 probe) → decides whether the info box shows for gateway users and whether the
   feature request is drafted.
 - Workflow interception point (A1) → decides whether the Workflow row exists.
 - Cloud-lane settings-file levers (B2) → decides which cloud categories are working rows.

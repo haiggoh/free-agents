@@ -79,6 +79,8 @@ except ImportError:  # pragma: no cover - the wrapper checks first; keep a clear
     sys.stderr.write("session-picker: the UI needs its venv — run install/setup-session-picker.sh\n")
     sys.exit(3)
 
+from textual.css.query import NoMatches
+
 # Apple Terminal compatibility: suppress DECRQM 2048 query that causes stray 'p'
 # Only activates when TERM_PROGRAM=Apple_Terminal on Unix-like systems
 try:
@@ -601,10 +603,22 @@ def command_for(req: m.LaunchRequest) -> list[str]:
     # Use req.lane to determine the command type, not argv[0]
     # This allows API keys wizard to have argv starting with python3 while lane="keys"
     lane = req.lane
+    # csl's collected claude flags (resume passthrough): appended to the ONE
+    # launch they were collected for, then popped — a second pick from the same
+    # picker is a plain new session.
+    resume_args = []
+    if "CSL_CLAUDE_ARGS" in os.environ:
+        try:
+            parsed = json.loads(os.environ["CSL_CLAUDE_ARGS"])
+            if isinstance(parsed, list) and all(isinstance(a, str) for a in parsed):
+                resume_args = parsed
+        except ValueError:
+            pass
+        os.environ.pop("CSL_CLAUDE_ARGS", None)
     if lane == "local":
         # Through csl, so the session profile and the watcher (following csl's pid, which the
         # launcher inherits via exec) behave exactly as before.
-        return [os.environ.get("CSL_SELF") or str(BIN / "csl"), "--picker-launch", *req.argv[1:]]
+        return [os.environ.get("CSL_SELF") or str(BIN / "csl"), "--picker-launch", *req.argv[1:], *resume_args]
     if lane == "remote":
         # When running as a child of csl (HOME_OWNED), pass --csl-owner and --csl-nav-file
         # so remote-session.sh returns via nav file instead of exec'ing claude directly.
@@ -612,8 +626,8 @@ def command_for(req: m.LaunchRequest) -> list[str]:
         if getattr(req, "owner", "direct_root") == "home_owned":
             import tempfile
             navfile = os.path.join(tempfile.gettempdir(), f"_csl_nav.{os.getpid()}")
-            return [base, "--csl-owner", "--csl-nav-file", navfile, *req.argv[1:]]
-        return [base, *req.argv[1:]]
+            return [base, "--csl-owner", "--csl-nav-file", navfile, *req.argv[1:], *resume_args]
+        return [base, *req.argv[1:], *resume_args]
     if lane == "lowkey":
         return [sys.executable if os.environ.get("LOWKEY_USE_PICKER_PY") else "python3",
                 str(BIN / "lowkey-cli.py"), *req.argv[1:]]
@@ -813,6 +827,71 @@ def _knob_text(pos: int, filled: bool, size: str = "full", colour: str | None = 
     return out
 
 
+# ---- pointing-hand pointer over clickables (user 2026-11-30) ---------------------------
+# "I often don't notice I can click with the mouse." Terminals that speak OSC 22 (Ghostty,
+# kitty, foot, ...) show a pointing hand when the app asks for one; Apple Terminal ignores the
+# sequence silently (verified by hand 2026-11-30: no finger, no stray characters), so the
+# soft-blue hover stays the cue there. Textual >= 7.4 does this natively (CSS `pointer`); the
+# pinned 3.7.1 does not, so the App emits it: MouseMove/Enter/Leave BUBBLE to the App in 3.7.1,
+# after the widget under the mouse updated its hover state. Finger only on an enabled option
+# row (every enabled row acts on click, see HoverOptionList._on_click); separators, disabled
+# rows, the info box and blank space keep the normal pointer. Unmount (before the driver
+# closes) restores it, so a finger never sticks in the shell. Same code as get-haiggoh's
+# get_haiggoh_tui/screens.py (which ported its list from here).
+OSC22 = "\x1b]22;{}\x07"  # kitty pointer-shape protocol; BEL terminator as Textual 8 uses
+
+
+def wants_pointer(widget) -> bool:
+    """True when a click on `widget` (the widget under the mouse) would do something."""
+    node = widget
+    while node is not None:
+        if getattr(node, "disabled", False):
+            return False
+        if isinstance(node, OptionList):
+            idx = node._mouse_hovering_over  # private in 3.7.1; pinned by test_picker_pointer
+            if idx is None or not 0 <= idx < node.option_count:
+                return False
+            option = node.get_option_at_index(idx)
+            if option.disabled:
+                return False
+            check = getattr(node, "pointer_for_option", None)
+            return True if check is None else bool(check(option))
+        node = node.parent
+    return False
+
+
+class PointerShapeMixin:
+    """Mix into the App (before `App`). One escape per shape CHANGE, never per mouse move."""
+
+    pointer_shape = "default"
+
+    def sync_pointer(self) -> None:
+        over = self.mouse_over
+        self._send_pointer("pointer" if over is not None and wants_pointer(over) else "default")
+
+    def _send_pointer(self, shape: str) -> None:
+        if shape == self.pointer_shape:
+            return
+        self.pointer_shape = shape
+        # LA_PICKER_POINTER=0 disables the OSC 22 writes entirely (e.g. Apple Terminal,
+        # which supports no cursor-shape protocol — the escapes are parsed and dropped,
+        # and if that ever proves costly on a real terminal this switch isolates it).
+        if self._driver is not None and os.environ.get("LA_PICKER_POINTER", "1") != "0":
+            self._driver.write(OSC22.format(shape))
+
+    def on_mouse_move(self, event) -> None:
+        self.sync_pointer()
+
+    def on_enter(self, event) -> None:
+        self.sync_pointer()
+
+    def on_leave(self, event) -> None:
+        self.sync_pointer()
+
+    def on_unmount(self, event) -> None:
+        self._send_pointer("default")
+
+
 class HoverOptionList(OptionList):
     """OptionList that reports which row the mouse is over, so the info box can follow the
     pointer as well as the keyboard highlight. Textual tracks hover only for styling."""
@@ -917,6 +996,36 @@ class HoverOptionList(OptionList):
         super()._on_mouse_up(event)
 
 
+class _HW(tuple):
+    """The detection's pinned 5-tuple (os, distro, hardware, ram_gb, gpu) plus .vram_gb — an
+    attribute, not a 6th field, so every 5-tuple caller and test stays unchanged."""
+    vram_gb = ""
+
+
+def _hw(os_name, distro, hardware, ram, gpu, vram=""):
+    h = _HW((os_name, distro, hardware, ram, gpu))
+    h.vram_gb = vram or ""
+    return h
+
+
+_HW_EXPORTED: dict = {}
+
+
+def _export_hw_env(hw):
+    """Hand THIS detection to the footprint estimator: its _canonical_hw() takes LA_HARDWARE /
+    LA_SYSTEM_RAM_GB / LA_VRAM_GB from the env before sourcing la-hw-detect.sh in a bash child
+    of its own — a duplicate 1-2 s detection since 0.62.2. A launcher's own export wins; the
+    picker's earlier (cache-seeded) export is replaced by the fresh background run."""
+    if not hw or not hw[2]:
+        return
+    if os.environ.get("LA_HARDWARE") and not _HW_EXPORTED:
+        return
+    vals = {"LA_HARDWARE": hw[2], "LA_SYSTEM_RAM_GB": str(hw[3] or ""),
+            "LA_VRAM_GB": str(getattr(hw, "vram_gb", "") or "")}
+    _HW_EXPORTED.update(vals)
+    os.environ.update(vals)
+
+
 def _detect_hw():
     """One-shot OS/distro/hardware detection through the repo's canonical script
     (bin/la-hw-detect.sh, which exports LA_OS / LA_DISTRO / LA_HARDWARE). Env wins when
@@ -931,13 +1040,14 @@ def _detect_hw():
             ram = float(os.environ.get("LA_SYSTEM_RAM_GB") or "") or None
         except ValueError:
             pass
-        return (os.environ.get("LA_OS"),
-                os.environ.get("LA_DISTRO_PRETTY_NAME") or os.environ.get("LA_DISTRO") or "",
-                os.environ.get("LA_HARDWARE"), ram, os.environ.get("LA_GPU_MODEL") or "")
+        return _hw(os.environ.get("LA_OS"),
+                   os.environ.get("LA_DISTRO_PRETTY_NAME") or os.environ.get("LA_DISTRO") or "",
+                   os.environ.get("LA_HARDWARE"), ram, os.environ.get("LA_GPU_MODEL") or "",
+                   os.environ.get("LA_VRAM_GB", ""))
     try:
         script = Path(__file__).resolve().parent / "la-hw-detect.sh"
         out = subprocess.run(
-            ["bash", "-c", f'. "{script}"; printf "%s\\n%s\\n%s\\n%s\\n%s" "$LA_OS" "$LA_DISTRO_PRETTY_NAME" "$LA_HARDWARE" "$LA_SYSTEM_RAM_GB" "$LA_GPU_MODEL"'],
+            ["bash", "-c", f'. "{script}"; printf "%s\\n%s\\n%s\\n%s\\n%s\\n%s" "$LA_OS" "$LA_DISTRO_PRETTY_NAME" "$LA_HARDWARE" "$LA_SYSTEM_RAM_GB" "$LA_GPU_MODEL" "$LA_VRAM_GB"'],
             capture_output=True, text=True, timeout=8)
         if out.returncode == 0:
             parts = out.stdout.splitlines()
@@ -947,8 +1057,9 @@ def _detect_hw():
                     ram = float(parts[3]) if len(parts) > 3 and parts[3] else None
                 except ValueError:
                     pass
-                return ((parts[0] or None), parts[1], (parts[2] or None), ram,
-                        (parts[4] if len(parts) > 4 else "") or "")
+                return _hw((parts[0] or None), parts[1], (parts[2] or None), ram,
+                           (parts[4] if len(parts) > 4 else "") or "",
+                           parts[5] if len(parts) > 5 else "")
     except Exception:
         pass
     return None, "", None, None, ""
@@ -980,8 +1091,8 @@ def _read_hw_cache():
                 ram = float(vals.get("LA_SYSTEM_RAM_GB") or "") or None
             except ValueError:
                 pass
-            return (vals["LA_OS"], vals.get("LA_DISTRO_PRETTY_NAME", ""), vals["LA_HARDWARE"],
-                    ram, vals.get("LA_GPU_MODEL", ""))
+            return _hw(vals["LA_OS"], vals.get("LA_DISTRO_PRETTY_NAME", ""), vals["LA_HARDWARE"],
+                       ram, vals.get("LA_GPU_MODEL", ""), vals.get("LA_VRAM_GB", ""))
     except Exception:
         pass
     return None
@@ -995,14 +1106,15 @@ def _write_hw_cache(hw):
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
         tmp.write_text(f'LA_OS="{hw[0] or ""}"\nLA_DISTRO_PRETTY_NAME="{hw[1]}"\nLA_HARDWARE="{hw[2] or ""}"\n'
-                       f'LA_SYSTEM_RAM_GB="{hw[3] or ""}"\nLA_GPU_MODEL="{hw[4]}"\n',
+                       f'LA_SYSTEM_RAM_GB="{hw[3] or ""}"\nLA_GPU_MODEL="{hw[4]}"\n'
+                       f'LA_VRAM_GB="{getattr(hw, "vram_gb", "")}"\n',
                        encoding="utf-8")
         tmp.replace(p)
     except Exception:
         pass
 
 
-class Picker(App):
+class Picker(PointerShapeMixin, App):
     # R5: no painted background. The `textual-ansi` theme maps background/foreground to the
     # terminal's own defaults (ANSI 39/49) and ansi_color=True keeps them ANSI instead of
     # converting to truecolor, so light, dark and custom terminal themes all show through.
@@ -1273,7 +1385,15 @@ class Picker(App):
         if cached:
             (self.settings.hw_os, self.settings.hw_distro, self.settings.hw_hardware,
              self.settings.hw_ram_gb, self.settings.hw_gpu) = cached
+        _export_hw_env(cached)          # 0.67.10: the estimator reuses it, no bash child of its own
         self.goto(m.Nav(self.start, m.DIRECT_ROOT))
+        # csl's resume flow: Home opens with the resume banner, then the confirm
+        # question lands as soon as the lane rows are readable. A model csl cannot
+        # launch never fails the resume (the question degrades to Pick / Cancel).
+        _resume_info_json = os.environ.get("CSL_RESUME_INFO")
+        _resume_banner = bool(os.environ.get("CSL_RESUME_BANNER"))
+        if _resume_info_json or _resume_banner:
+            self.call_after_refresh(self._resume_start, _resume_info_json, _resume_banner)
         # Menu first, then warm the model lists in the background (plan R13/R14): by the time
         # the user presses `c` the slow remote inventory (~1-6 s) is usually already cached.
         self.call_after_refresh(self._prefetch, ("local", "remote"))
@@ -1284,10 +1404,119 @@ class Picker(App):
         # (flake-pre-existing-pty-picker: Errno 66 rmtree race with _gather_stats_async).
         self._bg_stop = threading.Event()
         self._bg_threads = []
-        for target in (self._detect_hw_async, self._gather_stats_async):
+        for target in (self._detect_hw_async, self._gather_stats_async, self._takeover_state_async,
+                       self._orphan_poll_async):
             t = threading.Thread(target=target, daemon=True)
             self._bg_threads.append(t)
             t.start()
+
+    def _resume_start(self, info_json, banner):
+        info = None
+        if info_json:
+            try:
+                info = json.loads(info_json)
+                if not isinstance(info, dict):
+                    info = None
+            except ValueError:
+                info = None
+        if info:
+            title = info.get("title") or "the session"
+            disp = info.get("display") or "the last model"
+            eff = info.get("effort")
+            self.state_notices.append(f'↻ Resuming "{title}" · last ran on {disp}'
+                                      + (f" @ {eff}" if eff else ""))
+        elif banner:
+            self.state_notices.append(
+                "↻ Resuming — pick a model (claude will list the sessions)")
+        if info:
+            self._resume_info = info
+            offer = m.resume_offer(info, self._resume_launchable)
+            self.push_screen(
+                ConfirmPanel(offer.question, offer.detail, offer.choices),
+                lambda ans: self._resume_answer(offer, ans))
+
+    def _resume_launchable(self, lane, alias):
+        # Same availability data the lists render: a local alias is on disk and
+        # registered (not auto-scanned); a remote alias has a key, is not broken
+        # and its provider is not hidden. Any failure preselects nothing — the
+        # question still works, with only Pick / Cancel.
+        try:
+            if lane == "local":
+                rows = self.cache.get("local")
+                if rows is None:
+                    rows = globals()["load_local_models"]()
+                return any(getattr(r, "alias", None) == alias
+                           and not getattr(r, "auto_scanned", False) for r in rows)
+            if lane == "remote":
+                rows = self.cache.get("remote")
+                if rows is None:
+                    rows = globals()["load_remote_agents"]()
+                return any(getattr(r, "alias", None) == alias
+                           and getattr(r, "has_key", False)
+                           and not getattr(r, "broken", False)
+                           and not m.is_provider_hidden(self.settings, getattr(r, "provider", ""))
+                           for r in rows)
+        except Exception:
+            return False
+        return False
+
+    def _resume_answer(self, offer, answer):
+        cid = answer[0] if isinstance(answer, (tuple, list)) else answer
+        if not answer or cid == "cancel":
+            # Cancel exits csl with nothing launched (spec §3). Clear the resume
+            # state first: a leftover CSL_CLAUDE_ARGS would otherwise append
+            # --resume <old-id> to the next launch from this process.
+            os.environ.pop("CSL_CLAUDE_ARGS", None)
+            os.environ.pop("CSL_RESUME_INFO", None)
+            os.environ.pop("CSL_RESUME_BANNER", None)
+            self.state_notices = [n for n in self.state_notices
+                                  if not n.startswith("↻")]
+            self.exit()
+            return
+        if cid == "relaunch" and offer.alias:
+            self._resume_launch(offer)
+        else:                               # Pick: open the session's lane with the
+            self._resume_preselect()        # row selected, or Home when it is unknown
+
+    def _resume_launch(self, offer):
+        lane, alias, effort = offer.lane or "remote", offer.alias, offer.effort
+        self.call_after_refresh(self._do_resume_launch, lane, alias, effort)
+
+    def _do_resume_launch(self, lane, alias, effort):
+        if lane == "local":
+            argv = ["local", alias] + ([effort] if effort else [])
+        else:
+            argv = ["remote"] + (["--effort", effort] if effort else []) + [alias]
+        req = m.LaunchRequest(lane=lane, argv=argv, env={}, selected_id=alias)
+        self.run_child(command_for(req), pause=True)
+
+    def _resume_preselect(self):
+        info = getattr(self, "_resume_info", None) or {}
+        lane = (info.get("lane") or "home")
+        lane = lane if lane in ("local", "remote") else "home"
+        self.goto(m.Nav(lane, m.HOME_OWNED))
+        # "Pick another" opens the lane's MODEL list, not only its header rows
+        # (RemoteScreen hides the list until chosen; local shows it already).
+        sm = self.screen_model
+        if hasattr(sm, "_toggle_choose_model") and not getattr(sm, "_choose_model_visible", False):
+            sm._toggle_choose_model()
+            self._sync_screen_from_cache(sm)
+            self._rerender_keep_focus()
+        self._resume_highlight_pending = True    # until the row is highlighted
+        self.call_after_refresh(self._resume_highlight)
+
+    def _resume_highlight(self):
+        info = getattr(self, "_resume_info", None) or {}
+        alias = info.get("model_alias")
+        try:
+            option_list = self.screen.query_one("#rows", OptionList)
+        except Exception:
+            return
+        for i, option in enumerate(option_list.options):
+            if option.id in (f"i:{alias}", f"g:{alias}"):
+                option_list.highlighted = i
+                self._resume_highlight_pending = False   # landed: stop re-asserting
+                break
 
     def _handoff_warm_finisher(self):
         """0.55.8 Task 2 (R2/R5): ONE idempotent hand-off, registered for the quit action,
@@ -1417,9 +1646,82 @@ class Picker(App):
             if isinstance(self.screen_model, m.AboutScreen):
                 self.render_model()
         try:
-            self.call_from_thread(apply)
+            self._from_thread(apply)
         except RuntimeError:
             pass    # 0.53.0: loop already closed during shutdown — the flake's warning source
+
+    ORPHAN_POLL_S = 15
+
+    def _orphan_poll_async(self):
+        """Home's orphan count, re-measured every ORPHAN_POLL_S seconds off the UI thread: the
+        clean-up row greys out at zero and becomes clickable again when a new orphan appears.
+        LA_ORPHAN_POLL=0 opts out (the test harness: a picker start may not call la-evict)."""
+        if os.environ.get("LA_ORPHAN_POLL", "1") == "0":
+            return
+        while not self._bg_stop.is_set():
+            self._apply_orphan_count(m.count_orphans())
+            self._bg_stop.wait(self.ORPHAN_POLL_S)
+
+    def _apply_orphan_count(self, n):
+        if n is None or self._bg_stop.is_set():
+            return                       # could not tell: keep the last known state
+        def apply():
+            self._orphan_count = n
+            sm = self.screen_model
+            if isinstance(sm, m.HomeScreen) and sm.orphan_count != n:
+                sm.orphan_count = n
+                if not getattr(self, "pending_prompt", None):
+                    self._rerender_keep_focus()
+        try:
+            self._from_thread(apply)
+        except Exception:
+            pass    # loop closed during shutdown, as _detect_hw_async
+
+    def _start_evict(self, mode, argv):
+        t = threading.Thread(target=self._evict_async, args=(mode, argv), daemon=True)
+        self._bg_threads.append(t)
+        t.start()
+        self._rerender_keep_focus()      # the rows show "working…" and ignore a second press
+
+    def _evict_async(self, mode, argv):
+        """Runs la-evict.sh off the UI thread (a SIGTERM wait can take seconds), then reports
+        its RESULT line as a toast and re-measures the orphans."""
+        try:
+            r = _run(["bash", str(m.EVICT_SH), *argv], timeout=120)
+            rc = r.returncode
+            lines = [ln for ln in (r.stdout or "").splitlines() if ln.startswith("RESULT:")]
+            msg = (lines[-1] if lines else (r.stderr or "la-evict.sh printed no RESULT").strip())[:300]
+        except (OSError, subprocess.SubprocessError) as exc:
+            rc, msg = 1, f"la-evict.sh failed: {exc}"
+        n = m.count_orphans()
+        def apply():
+            sm = self.screen_model
+            if isinstance(sm, m.HomeScreen):
+                sm.note_evict_done(mode, rc)
+                if n is not None:
+                    sm.orphan_count = n
+                    self._orphan_count = n
+                self._rerender_keep_focus()
+            self.notify(msg, severity="information" if rc == 0 else "warning", timeout=8)
+        try:
+            self._from_thread(apply)
+        except Exception:
+            pass
+
+    def _takeover_state_async(self):
+        """0.67.11: the takeover watch agent's state (`launchctl list`) is read here, off the UI
+        thread — the settings row used to run it on every render; repaint once it lands."""
+        m.refresh_takeover_watch_state()
+        if self._bg_stop is not None and self._bg_stop.is_set():
+            return
+
+        def apply():
+            if not getattr(self, "pending_prompt", None):
+                self._rerender_keep_focus()
+        try:
+            self._from_thread(apply)
+        except Exception:
+            pass    # loop closed/cancelled during shutdown, as _detect_hw_async
 
     def _detect_hw_async(self):
         """Background hardware detection: runs after the menu is already painted, caches
@@ -1428,6 +1730,7 @@ class Picker(App):
         if self._bg_stop is not None and self._bg_stop.is_set():
             return                      # 0.53.0: stopping — never touch the closed loop
         _write_hw_cache(hw)
+        _export_hw_env(hw)              # fresh values replace the cache-seeded export
 
         def apply():
             sm = self.screen_model
@@ -1442,7 +1745,7 @@ class Picker(App):
             if before != after:
                 self.render_model()
         try:
-            self.call_from_thread(apply)
+            self._from_thread(apply)
         except Exception:
             pass    # 0.53.0: loop closed/cancelled during shutdown (RuntimeError, CancelledError)
 
@@ -1474,15 +1777,29 @@ class Picker(App):
                     if note:
                         data = load_local_models()         # the registry changed: read it again
                         try:
-                            self.call_from_thread(self._warn_here, note)
+                            self._from_thread(self._warn_here, note)
                         except RuntimeError:
                             pass    # 0.53.0: loop closed during shutdown
         except Exception as exc:              # surfaced as a status warning, never swallowed
             # A versions screen shows its own failure in place of "nothing to choose" (_loaded).
             data, err = [], (str(exc) if kind.startswith("versions:")
                              else f"{kind} model list failed to load: {exc}")
+        if kind == "remote" and data:
+            # 0.51.0: pinned inventory rows get the SAME local-capable verdict as catalog
+            # rows, so the remote picker can filter them (default) / sort them last (shown) —
+            # before this only catalog rows were ever judged, so Laguna XS & co. showed.
+            # 0.67.10: judged HERE, in the loader thread — the first verdict reads the device
+            # budget (estimator + hardware detection), which inside _loaded froze the UI
+            # thread for 1-2 s as the roster landed (hover and clicks dead).
+            for a in data:
+                if not a.local_capable:
+                    try:
+                        a.local_capable = bool(catalog_local_capable(a.provider, a.model_id or a.alias))
+                    except Exception:
+                        pass
+            m._anthropic_base_providers()   # 0.67.11: its one-time registry parse, here not in a render
         try:
-            self.call_from_thread(self._loaded, kind, data, err)
+            self._from_thread(self._loaded, kind, data, err)
         except RuntimeError:
             pass    # 0.53.0: loop closed during shutdown
         # 0.50.8: deliver the rows FIRST (above), then warm the HF cache in the background —
@@ -1532,7 +1849,7 @@ class Picker(App):
                 sm.refresh_keep_open()             # 0.55.8 Task 3: keep the open group
                 self.render_model()
         try:
-            self.call_from_thread(apply)
+            self._from_thread(apply)
         except RuntimeError:
             pass    # 0.53.0: loop closed during shutdown
 
@@ -1543,17 +1860,7 @@ class Picker(App):
             if self.screen_model is not None:
                 self._set_policy(getattr(self.screen_model, "policy", ""))
                 self.query_one("#version", Static).update(getattr(self.screen_model, "version_line", ""))
-        self.cache[kind] = data
-        if kind == "remote" and data:
-            # 0.51.0: pinned inventory rows get the SAME local-capable verdict as catalog
-            # rows, so the remote picker can filter them (default) / sort them last (shown) —
-            # before this only catalog rows were ever judged, so Laguna XS & co. showed.
-            for a in data:
-                if not a.local_capable:
-                    try:
-                        a.local_capable = bool(catalog_local_capable(a.provider, a.model_id or a.alias))
-                    except Exception:
-                        pass
+        self.cache[kind] = data             # remote rows arrive already judged (_load_in_thread)
         if err and err not in self.state_warnings and not kind.startswith("versions:"):
             self.state_warnings.append(err)
         sm = self.screen_model
@@ -1561,6 +1868,10 @@ class Picker(App):
         # cache→screen sync does it, whatever the order of load vs screen build.
         if self._sync_screen_from_cache(sm):
             self._rerender_keep_focus()
+        # The resume "Pick" preselection survives the arrival of the list: a rebuild
+        # resets OptionList.highlighted (memory textual-optionlist-highlight-reset).
+        if getattr(self, "_resume_highlight_pending", False):
+            self._resume_highlight()
         if kind == "remote":
             # Eager warm-up: fetch every keyed provider's catalog once this session, so the
             # counts and the model lists are real from the first paint (user decision
@@ -1619,6 +1930,19 @@ class Picker(App):
         loading = getattr(self, "_loading", None)
         return loading is None or bool(loading & self.STARTUP_KINDS)   # None: prefetch not started yet
 
+    def _from_thread(self, fn, *args):
+        """call_from_thread for every background thread here: the callback is dropped once the
+        app is closing. Teardown empties the screen stack while the loop still runs, so a late
+        loader's query_one('#policy') raised NoMatches (user report 2026-12-04); callers keep
+        their own `except` for the later closed-loop RuntimeError."""
+        return self.call_from_thread(self._unless_closing, fn, *args)
+
+    def _unless_closing(self, fn, *args):
+        # Runs ON the UI thread, so the check and the callback cannot be split by teardown.
+        if getattr(self, "_closing", False) or not self.is_running:
+            return None
+        return fn(*args)
+
     def _set_policy(self, text):
         pol = self.query_one("#policy", Static)
         pol.update(text)
@@ -1666,8 +1990,12 @@ class Picker(App):
             what = "loading versions" if waiting == "versions" else "loading models"
             # The loader animates in the list it is filling, never in the bottom #status row
             # (0.56.14 rule, user 2026-11-13: a bottom-pinned loader is easily overlooked).
-            rows = self.query_one("#rows", OptionList)
-            if rows.option_count == 1 and getattr(rows.get_option_at_index(0), "id", None) == "empty":
+            try:
+                rows = self.query_one("#rows", OptionList)
+            except NoMatches:
+                rows = None
+            if rows is not None and rows.option_count == 1 and \
+                    getattr(rows.get_option_at_index(0), "id", None) == "empty":
                 rows.replace_option_prompt_at_index(
                     0, Text("  " + loading_label(self._loading_frame, what), style="dim"))
         self._startup_tick()                  # independent of the status line: both can be animating
@@ -1730,6 +2058,15 @@ class Picker(App):
                              savers=self.savers)
         if nav.target == "remote" and self.cache.get("remote") is not None:
             self._hydrate_catalogs(build.screen)   # cached lists paint at once
+        if nav.target == "home":                 # main 12-22: la-evict rows (TUI-owned callbacks)
+            build.screen.on_evict = self._start_evict
+            build.screen.orphan_count = getattr(self, "_orphan_count", None)
+        if nav.target == "remote" and self.cache.get("remote"):   # R5 Task 3: the startup sweep (worker thread)
+            remote = self.cache.get("remote")
+            threading.Thread(
+                target=m.run_sweeper,
+                args=([(a.alias, a.provider, a.model_id) for a in remote],),
+                daemon=True, name="csl-r5-sweeper").start()
         if nav.target.startswith("runtime_versions:"):
             # Always a fresh list: an install/remove a moment ago changes what is there.
             self.cache.pop(build.screen.inventory_kind, None)
@@ -1944,6 +2281,8 @@ class Picker(App):
         if show_models and has_groups and rendered and (
                 all(a.section == "nav" for a in rendered)
                 or isinstance(sm, m.RuntimeManagerScreen)):
+            rows_node = self.query_one("#rows")
+            already_below = list(layout.children).index(actions_list) > list(layout.children).index(rows_node)
             layout.move_child(actions_list, after=self.query_one("#gap"))
             # The pane moved below the rows: rows take focus and a valid highlight, so arrow
             # navigation starts in the content. (Before, the pane on top held focus and the
@@ -1952,7 +2291,9 @@ class Picker(App):
             if rows_w.display and rows_w.option_count:
                 if rows_w.highlighted is None:
                     rows_w.highlighted = 0
-                if self.focused is actions_list:
+                # Only when the pane has JUST moved: a redraw after a row in the moved pane was
+                # used (the API Keys paid toggle, 2026-12-04) must leave focus on that row.
+                if self.focused is actions_list and not already_below:
                     rows_w.focus()
         else:
             layout.move_child(actions_list, before=self.query_one("#search"))
@@ -1990,8 +2331,7 @@ class Picker(App):
                 # then a sliding knob, no ❮ ❯ (a click anywhere on the row toggles it)
                 head, val = cycle_vals[id(a)]
                 val_plain = val.plain if isinstance(val, Text) else str(val)
-                words = val_plain.split()
-                on = bool(words) and words[0].upper() in ec.KNOB_ON_WORDS
+                on = self._binary_on(a, val)
                 if isinstance(head, Text):
                     prompt += head
                 else:
@@ -2069,6 +2409,8 @@ class Picker(App):
                 prompt.append(str(a.label))
             if enabled_str:
                 prompt.append(enabled_str)
+            if not a.enabled:
+                prompt.stylize("dim")
             actions_list.add_option(Option(prompt, id=f"a:{len(self.action_ids)-1}"))
 
         # Focus/highlight contract (user 2026-10-15, measured): the actions list must show a
@@ -2119,12 +2461,33 @@ class Picker(App):
         info.update(sm.info_text(item_id))
         info.display = True
 
+    def _show_action_info(self, olist, index) -> bool:
+        """Home (any actions-only screen): the info box follows the hovered/highlighted ACTION
+        row. row_ids covers #rows only — empty on Home — so without this hop an actions hover
+        always fell back to the screen header (user 2026-12-21). Returns True when it routed:
+        the caller must then stop, or the row_ids fallback below clobbers the action's info.
+        Gate: only screens that declare HOME_ROW_INFO understand action keys — lane screens'
+        info_text takes model ids, and their actions hover keeps the old highlight fallback."""
+        sm = self.screen_model
+        if index is None or not 0 <= index < olist.option_count or getattr(sm, "HOME_ROW_INFO", None) is None:
+            return False
+        oid = olist.get_option_at_index(index).id or ""
+        if not oid.startswith("a:"):
+            return False
+        ai = int(oid[2:])
+        if ai >= len(getattr(self, "action_ids", [])):
+            return False
+        self._update_info(self.action_ids[ai].key, from_hover=True)
+        return True
+
     def on_hover_option_list_hovered(self, event):
         # 0.56.2: the actions-pane swap must run BEFORE the row_ids guard — row_ids covers
         # #rows only (empty on Home), so an actions index would otherwise always bail out.
         olist = getattr(event, "option_list", None)   # synthetic Hovered(index) has no list
         if olist is not None and olist.id == "actions":
             self._swap_quit_icon(event.index)    # user 2026-11-09: ⏻ -> ⏼ on hover
+            if self._show_action_info(olist, event.index):
+                return
         if event.index is None or event.index >= len(self.row_ids):
             self._update_info()                  # pointer left: fall back to the highlight
             return
@@ -2178,8 +2541,7 @@ class Picker(App):
                 self.screen_model.accordion.selected_id = h[1]
             self._update_info()
         elif event.option_list.id == "actions":
-            # Update status to show action description
-            pass
+            self._show_action_info(event.option_list, event.option_index)  # not .index: that is Hovered's field
 
     def on_option_list_option_selected(self, event):
         if event.option_list.id == "rows":
@@ -2242,6 +2604,29 @@ class Picker(App):
             return
         action.step(direction)
         self._rerender_keep_action(action_index)
+
+    @staticmethod
+    def _binary_on(a, val) -> bool:
+        """ON state of a binary toggle row — the row's OWN value first (Action.value +
+        choices + labels, filled by setting()); the label text only as a fallback. A
+        suffix like "(agent: loaded)" contains ": " and the last-colon value split would
+        otherwise misread the chip and park the knob in the wrong state (2026-12-15
+        auto-launch row: label ON, knob OFF)."""
+        v_fn = getattr(a, "value", None)
+        if v_fn is not None and getattr(a, "choices", ()) and getattr(a, "labels", ()):
+            try:
+                v = v_fn()
+            except Exception:
+                v = None
+            if v is not None:
+                try:
+                    lab = a.labels[list(a.choices).index(v)]
+                except ValueError:
+                    lab = str(v)
+                return str(lab).upper() in ec.KNOB_ON_WORDS
+        plain = val.plain if isinstance(val, Text) else str(val)
+        words = plain.split()
+        return bool(words) and words[0].upper() in ec.KNOB_ON_WORDS
 
     def _knob_frame(self, kkey, on: bool) -> tuple:
         """(pos, filled, size, colour) for a binary row's knob on THIS render — the arguments of
@@ -2526,6 +2911,7 @@ class Picker(App):
         if prompt.display:
             if event.key == "escape":
                 self._close_prompt()
+                self._pending_secondary = None   # the pasted key dies with a cancelled flow
                 event.stop()
             return
         key = event.key
@@ -2659,28 +3045,35 @@ class Picker(App):
             # branch above, so uppercase still types into the live filter / prompt inputs.
             if len(key) == 1:
                 key = key.lower()
-            keep = self._highlighted()
-            idx = next((i for i, a in enumerate(getattr(self, "action_ids", [])) if a.key == key), None)
-            if idx is None:
-                # A hotkey of a collapsed settings row still works: folded, not gone.
-                hidden = next((a for a in getattr(self, "_collapsed_actions", []) if a.key == key), None)
-                if hidden is not None:
-                    event.stop()
-                    if hidden.step is not None:
-                        hidden.step(+1)
-                    else:
-                        r = hidden.run()
-                        if r:
-                            self.dispatch(r, keep)
-                            return
-                    self.render_model()
-                    return
-            result = sm.handle_key(key)
-            event.stop()
-            if result is None and idx is not None:
-                self._rerender_keep_action(idx)
+        elif key.startswith("shift+"):
+            rest = key[len("shift+"):]
+            if len(rest) == 1 and rest.isalpha():
+                # Textual reports Shift+letter as 'shift+z'; normalize to the lowercase
+                # letter so Shift+letter dispatches the same action as the letter
+                # (Task 12 rule, only after the search-input branch above).
+                key = rest.lower()
+        keep = self._highlighted()
+        idx = next((i for i, a in enumerate(getattr(self, "action_ids", [])) if a.key == key), None)
+        if idx is None:
+            # A hotkey of a collapsed settings row still works: folded, not gone.
+            hidden = next((a for a in getattr(self, "_collapsed_actions", []) if a.key == key), None)
+            if hidden is not None:
+                event.stop()
+                if hidden.step is not None:
+                    hidden.step(+1)
+                else:
+                    r = hidden.run()
+                    if r:
+                        self.dispatch(r, keep)
+                        return
+                self.render_model()
                 return
-            self.dispatch(result, keep)
+        result = sm.handle_key(key)
+        event.stop()
+        if result is None and idx is not None:
+            self._rerender_keep_action(idx)
+            return
+        self.dispatch(result, keep)
 
     def dispatch(self, result, keep=None):
         keep_id = f"{'g' if keep and keep[0] == 'group' else 'i'}:{keep[1]}" if keep else None
@@ -2741,6 +3134,9 @@ class Picker(App):
         if target == "tool:lowkey":
             self.goto(m.Nav("lowkey", m.HOME_OWNED))
             return
+        if target == "tool:tournament":
+            self.goto(m.Nav("tool:tournament", m.HOME_OWNED))
+            return
         if target == "tool:rl-reset":
             self._open_prompt("prompt:rl-reset")
             return
@@ -2769,25 +3165,64 @@ class Picker(App):
             # Find provider name for the prompt
             self._open_prompt("prompt:keys:key")
             return
+        if target.startswith("tool:keys:delete:"):
+            # T3 (harmonica plan): double-confirmed delete of a provider's saved keys
+            self._open_delete_panel(target.split(":", 3)[3])
+            return
+        if target.startswith("tool:keys:login:"):
+            # Plan A Task 4: hand the real terminal to the sign-in command (agy opens the
+            # browser itself), then rebuild the screen so the status label re-reads.
+            slug = target.split(":", 3)[3]
+            # M2 review: run the agy the status row checked (AGY_BIN, else PATH), then drop the
+            # cached usage answer — the pre-login render cached it, and a rebuild alone re-read it.
+            import agy_client
+            try:
+                argv = agy_client.login_argv(dict(os.environ))
+            except ValueError as exc:
+                self.state_warnings.append(f"cannot sign in: {exc}")
+                self.render_model()
+                return
+            self.run_child(argv)
+            agy_client.forget_cached(dict(os.environ))
+            if isinstance(self.screen_model, m.APIKeysScreen):
+                fresh = m.APIKeysScreen(self.settings, self.screen_model.owner)
+                fresh.back_label = self.screen_model.back_label
+                fresh.accordion.open_group = slug
+                self.screen_model = fresh
+            self.render_model()
+            return
         if target.startswith("tool:keys:"):
             # API keys with specific provider (tool:keys:add:<slug>)
             slug = target.split(":", 3)[3] if target.count(":") >= 3 else target.split(":", 2)[2]
             self.run_child(TOOLS["tool:keys:add"](slug), pause=True)
+            return
+        if target == "tool:tournament-results":
+            self._show_tournament_results()
+            return
+        if target == "tool:tournament-docs":
+            docs = Path(__file__).resolve().parents[1] / "docs" / "tournament-battery.md"
+            if not docs.is_file():
+                self.state_warnings.append(f"docs not found: {docs}")
+                self.render_model()
+                return
+            m.open_url(str(docs))   # LA_URL_OPENER-aware: tests record, never a real window
             return
         self.run_child(TOOLS[target](), pause=True)
 
     # --- inline prompts (text entry, confirmations) ------------------------------------------
     PROMPTS = {"prompt:session": "Set session name (letters, digits, - _; empty = ephemeral):",
                "prompt:oneshot": "One-shot prompt:",
+               "prompt:tournament-model": "Model id for the battery exam (e.g. claude-sonnet on the fa-broker):",
                "prompt:keys:add": "Provider slug to add key for (gemini, groq, nvidia, etc.):",
-               "prompt:keys:key": "API key/token for {provider} (hidden; paste advances automatically, or type it and press Enter; empty Enter skips):"}
+               "prompt:keys:key": "API key/token for {provider} (hidden; paste advances automatically, or type it and press Enter; empty Enter skips):",
+               "prompt:keys:secondary": "Additional key label for {provider} — saved as <provider>-<label>, the primary key stays active (empty Enter cancels):"}
 
     # Yes/no questions are ConfirmPanels, never typed (user 2026-10-16: ONE confirmation idiom).
     # The FIRST choice is what Enter answers: the action for harmless ones, the safe answer for
     # anything that deletes. Escape is always the safe answer.
     CONFIRMS = ("prompt:download-review", "prompt:rl-reset", "prompt:rt-remove",
                 "prompt:rt-remove-sure", "prompt:rt-launchd-install",
-                "prompt:rt-launchd-uninstall", "prompt:register")
+                "prompt:rt-launchd-uninstall", "prompt:register", "prompt:paid-fallback")
 
     def _confirm(self, kind):
         sm = self.screen_model
@@ -2810,6 +3245,13 @@ class Picker(App):
             v = sm.accordion.selected_id
             q, d = (f"Are you sure? {v} is deleted permanently.", "This cannot be undone from the picker.")
             choices = [("no", "Cancel (Esc)"), ("yes", f"Yes, delete {v}")]
+        elif kind == "prompt:paid-fallback":
+            # Plan A Task 7: the consent copy has ONE source (paid_lane_policy.consent_text): its
+            # first line is the question, its last line the answer row, the middle the detail.
+            import paid_lane_policy
+            lines = paid_lane_policy.consent_text().split("\n")
+            q, d = lines[0], "\n".join(lines[1:-1]).strip("\n")
+            choices = [("no", "No"), ("yes", "Yes, allow paid fallback")]   # Enter = No: it spends
         elif kind in ("prompt:rt-launchd-install", "prompt:rt-launchd-uninstall"):
             verb = "Install" if kind.endswith("-install") else "Remove"
             q, d = (f"{verb} the weekly LaunchAgent update check?",
@@ -2855,6 +3297,14 @@ class Picker(App):
                 self._confirm("prompt:rt-remove-sure")
             else:
                 self.run_tool(f"tool:rt-op:remove:{v}")
+        elif kind == "prompt:paid-fallback":
+            import paid_lane_policy
+            err = paid_lane_policy.set_enabled(True) if yes else None
+            if not yes:
+                self.state_warnings.append("paid fallback stays OFF — nothing was saved")
+            elif err:
+                self.state_warnings.append(f"paid fallback NOT saved: {err}")
+            self.render_model()
         elif kind in ("prompt:rt-launchd-install", "prompt:rt-launchd-uninstall"):
             if yes:
                 self.run_child(TOOLS["tool:" + kind.split(":", 1)[1]](self.settings.runtime_backend), pause=True)
@@ -2888,17 +3338,17 @@ class Picker(App):
         self.pending_prompt = kind
         prompt = self.query_one("#prompt", Input)
         label = self.PROMPTS[kind]
-        if kind == "prompt:keys:key":
+        if kind in ("prompt:keys:key", "prompt:keys:secondary"):
             # Replace {provider} placeholder with actual provider name
             slug = getattr(self, '_pending_provider', 'unknown')
             label = label.format(provider=next((name for s_, name, *_ in m.APIKeysScreen.PROVIDERS if s_ == slug), slug))
             # The provider's setup steps sit right above the key field: account requirements such as
             # Vercel's credit card are only useful BEFORE the key is saved.
             steps = next((p.steps for p in m.KEY_PROVIDERS if p.slug == slug), "")
-            if steps:
+            if steps and kind == "prompt:keys:key":
                 label = steps + "\n  " + label
-            prompt.password = True  # Hidden input for API key
-            prompt.submit_on_paste = True
+            prompt.password = kind == "prompt:keys:key"  # hidden: the key, never the label
+            prompt.submit_on_paste = kind == "prompt:keys:key"
         prompt.placeholder = ""   # the label is shown once, in #status below the input
         prompt.value = ""
         prompt.display = True
@@ -2970,6 +3420,16 @@ class Picker(App):
             req = sm.one_shot(value)
             if req:
                 self.run_child(command_for(req), pause=True)
+        elif kind == "prompt:tournament-model":
+            if value:
+                from datetime import datetime, timezone
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+                out = Path.home() / ".claude" / "logs" / f"tournament-{stamp}"
+                self.run_child(["python3", str(BIN / "harness/tournament/run_battery.py"),
+                                "--model", value, "--out", str(out)], pause=True)
+            else:
+                self.state_warnings.append("model id required")
+                self.render_model()
         elif kind == "prompt:keys:add":
             if value:
                 self.run_child(TOOLS["tool:keys:add"](value), pause=True)
@@ -2991,6 +3451,16 @@ class Picker(App):
             else:
                 self.state_warnings.append("skipped — no key saved")
                 self.render_model()
+        elif kind == "prompt:keys:secondary":
+            pending = getattr(self, '_pending_secondary', None)
+            self._pending_secondary = None
+            if not pending:
+                self.render_model()
+            elif not value:
+                self.state_warnings.append("skipped — an additional key needs a label")
+                self.render_model()
+            else:
+                self._save_secondary_key(pending[0], value, pending[1])
 
     # --- launches ------------------------------------------------------------------------------
     def launch(self, req):
@@ -3090,6 +3560,35 @@ class Picker(App):
         self.render_model()
 
     # --- children ------------------------------------------------------------------------------
+    def _show_tournament_results(self):
+        """Print the latest battery receipt summary line."""
+        import json as _json
+        root = Path.home() / ".claude" / "logs"
+        if not root.is_dir():
+            self.state_warnings.append("no tournament receipts yet")
+            self.render_model()
+            return
+        receipts = sorted(list(root.glob("tournament-*/results-*.json")) +
+                          list(root.glob("tournament-*/results.json")),
+                          key=lambda p: p.stat().st_mtime, reverse=True)
+        if not receipts:
+            self.state_warnings.append("no tournament receipts yet")
+            self.render_model()
+            return
+        try:
+            res = _json.loads(receipts[0].read_text())
+        except (OSError, _json.JSONDecodeError):
+            self.state_warnings.append(f"unreadable receipt: {receipts[0]}")
+            self.render_model()
+            return
+        parts = []
+        for r in res.get("tasks", []):
+            if r.get("score") is not None:
+                parts.append(f"{r['id']}={r['score']}")
+        self.state_warnings.append(f"{receipts[0].parent.name}: " + " ".join(parts)
+                                   + f"  sha {res.get('suite_sha','?')[:8]}")
+        self.render_model()
+
     def run_child(self, cmd, env=None, pause=False, cwd=None, pause_on_error=False):
         """Hand the real terminal to `cmd`, then resume this exact screen."""
         full_env = dict(os.environ)
@@ -3115,7 +3614,7 @@ class Picker(App):
             self.cache.pop("catalog", None)
         self.render_model(keep=(f"{'g' if keep[0] == 'group' else 'i'}:{keep[1]}" if keep else None))
 
-    def _save_api_key(self, provider: str, key: str) -> None:
+    def _save_api_key(self, provider: str, key: str, mode: str = "auto") -> None:
         """Save API key for a provider using the Store class."""
         import sys
         REPO = Path(__file__).resolve().parent.parent
@@ -3148,7 +3647,29 @@ class Picker(App):
 
                 missing = [n for n in provider_obj.files if store.state(n) == "missing"]
                 if not missing:
-                    self.state_warnings.append(f"{provider_obj.name}: key already saved")
+                    if mode != "auto":
+                        self.state_warnings.append(f"{provider_obj.name}: key already saved")
+                        return
+                    # T2 (harmonica plan): every file is saved — offer overwrite /
+                    # additional / cancel instead of the bare refusal. The old warning
+                    # text stays as the question's prefix so log-greps keep meaning.
+                    states = [(n, store.state(n)) for n in provider_obj.files]
+                    protected = [n for n, s in states if s == "protected"]
+                    detail = "\n".join(f"{n}: {s}" for n, s in states)
+                    if protected:
+                        choices = [("cancel", "Cancel")]
+                        detail += ("\n\nA protected file (wrong mode/owner, symlink) cannot "
+                                   "be overwritten or replaced from here.")
+                        # the question must not offer what the choices do not
+                        q = f"{provider_obj.name}: key already saved"
+                    else:
+                        choices = [("overwrite", "Overwrite (double-confirm; not reversible)"),
+                                   ("additional", "Add as additional key (old key stays primary)"),
+                                   ("cancel", "Cancel")]
+                        q = f"{provider_obj.name}: key already saved — overwrite, add as additional, or cancel?"
+                    self.push_screen(ConfirmPanel(q, detail, choices),
+                                     lambda ans, s=provider_obj.slug, n=provider_obj.name,
+                                     k=key, p=protected: self._on_add_key_choice(s, n, k, ans, p))
                     return
 
                 # One value per entry: a multi-file provider (Cloudflare: token + account id)
@@ -3168,6 +3689,190 @@ class Picker(App):
             self.state_warnings.append(f"Store error: {exc}")
         except Exception as exc:
             self.state_warnings.append(f"Error saving key: {exc}")
+
+    # --- harmonica T2: overwrite / additional-key flow (plan 2026-12-21-api-keys-harmonica-ux) ---
+
+    @staticmethod
+    def _keys_module():
+        """The credential store module, loaded fresh (same loader _save_api_key uses)."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("setup_api_keys", REPO / "install/setup-api-keys.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _on_add_key_choice(self, slug, name, key, ans, protected):
+        """Continuation of the overwrite/additional/cancel dialog (Escape = safe: nothing)."""
+        self.query_one("#rows", OptionList).focus()
+        if not ans or ans[0] == "cancel":
+            self.state_warnings.append(f"{name}: kept the saved key")
+            self.render_model()
+            return
+        if ans[0] == "overwrite":
+            if protected:
+                self.state_warnings.append(f"{name}: protected file — nothing changed")
+                self.render_model()
+                return
+            try:
+                target = next(p for p in self._keys_module().PROVIDERS if p.slug == slug).files[0]
+            except (ImportError, OSError, AttributeError, StopIteration):
+                self.state_warnings.append("Could not load install/setup-api-keys.py")
+                self.render_model()
+                return
+            second = ConfirmPanel(
+                f"{name}: overwrite {target}?",
+                f"This is NOT reversible: the current {target} content is replaced by the "
+                "newly pasted key. The wizard path (save_new) never replaces.",
+                [("cancel", "Cancel (Esc)"), ("confirm", "Overwrite now")])  # Enter = safe
+            self.push_screen(second,
+                             lambda a2, s=slug, t=target, k=key, n=name:
+                             self._on_overwrite_confirm(s, t, k, n, a2))
+            return
+        # additional: the label comes through the existing prompt modal (not a secret)
+        self._pending_secondary = (slug, key)
+        self._open_prompt("prompt:keys:secondary")
+
+    def _on_overwrite_confirm(self, slug, target, key, name, ans):
+        """Second confirm: only an explicit 'Overwrite now' touches the file."""
+        self.query_one("#rows", OptionList).focus()
+        if not ans or ans[0] != "confirm":
+            self.state_warnings.append(f"{name}: kept the saved key")
+            self.render_model()
+            return
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        try:
+            with self._keys_module().Store(api_keys_dir) as store:
+                store.save_replace(target, key)
+            self.state_warnings.append(f"Replaced {target} for {name} (double-confirmed)")
+        except Exception as exc:
+            self.state_warnings.append(f"Could not replace {target}: {exc}")
+        self.render_model()
+
+    def _save_secondary_key(self, slug, label, key):
+        """Save an ADDITIONAL key as <provider>-<label>; the primary key stays active."""
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        try:
+            with self._keys_module().Store(api_keys_dir) as store:
+                store.save_secondary(slug, label, key)
+            self.state_warnings.append(f"Saved additional key {slug}-{label} (primary kept)")
+        except Exception as exc:
+            self.state_warnings.append(f"Could not save additional key: {exc}")
+        sm = self.screen_model
+        if isinstance(sm, m.APIKeysScreen):   # refresh the Saved/Missing labels
+            fresh = m.APIKeysScreen(self.settings, sm.owner)
+            fresh.back_label, fresh.accordion.open_group = sm.back_label, slug
+            self.screen_model = fresh
+        self.render_model()
+
+    # --- harmonica T3: delete-key flow (plan 2026-12-21-api-keys-harmonica-ux) ---
+
+    def _open_delete_panel(self, slug):
+        """The Delete-key question. Deletable files only (protected files are never
+        offered); managed secondary keys appear as unticked checkboxes."""
+        try:
+            mod = self._keys_module()
+        except (ImportError, OSError, AttributeError):
+            self.state_warnings.append("Could not load install/setup-api-keys.py")
+            self.render_model()
+            return
+        prov = next((p for p in mod.PROVIDERS if p.slug == slug), None)
+        if prov is None:
+            self.state_warnings.append(f"Unknown provider: {slug}")
+            self.render_model()
+            return
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        try:
+            with mod.Store(api_keys_dir) as store:
+                primaries = [n for n in prov.files if store.state(n) in ("saved", "empty (kept)")]
+                secondaries = [s for s in store.secondary_names(slug)
+                               if store.state(s) in ("saved", "empty (kept)")]
+                protected = [n for n in prov.files if store.state(n) == "protected"]
+        except Exception as exc:
+            self.state_warnings.append(f"Could not inspect {slug} keys: {exc}")
+            self.render_model()
+            return
+        if not primaries and not secondaries:
+            self.state_warnings.append(f"{prov.name}: nothing deletable")
+            self.render_model()
+            return
+        detail = "\n".join([f"{n} (primary)" for n in primaries]
+                           + [f"{s} (additional)" for s in secondaries])
+        if protected:
+            detail += ("\n\nProtected files are never deleted from here: "
+                       + ", ".join(protected))
+        # Checkboxes only where there is a real choice: one primary confirms as-is;
+        # anything with a secondary (or secondary-only) lists every file to tick.
+        items = primaries + secondaries if (len(primaries) + len(secondaries)) > 1 or not primaries else []
+        panel = ConfirmPanel(
+            f"Delete the saved key for {prov.name}? This is not reversible.",
+            detail, [("delete", "Delete"), ("cancel", "Cancel")],
+            items=items, ticked=primaries)
+        self.push_screen(panel, lambda ans, s=slug, n=prov.name, single=not items:
+                         self._on_delete_choice(s, n, ans, single))
+        return
+
+    def _on_delete_choice(self, slug, name, ans, single=False):
+        """First confirm: Delete pushes the SECOND confirm (same idiom as T2); Escape/cancel
+        changes nothing."""
+        self.query_one("#rows", OptionList).focus()
+        if not ans or ans[0] != "delete":
+            self.state_warnings.append(f"{name}: kept the saved key")
+            self.render_model()
+            return
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        try:
+            with self._keys_module().Store(api_keys_dir) as store:
+                prov = next(p for p in self._keys_module().PROVIDERS if p.slug == slug)
+                # Only a no-checkbox panel (one primary) means "the primary"; with checkboxes,
+                # an empty tick list means nothing.
+                selected = [n for n in (prov.files if single else (ans[1] or []))
+                            if store.state(n) in ("saved", "empty (kept)")]
+        except Exception as exc:
+            self.state_warnings.append(f"Could not inspect {slug} keys: {exc}")
+            self.render_model()
+            return
+        if not selected:
+            self.state_warnings.append(f"{name}: nothing ticked — nothing deleted")
+            self.render_model()
+            return
+        panel = ConfirmPanel(
+            f"Delete {', '.join(selected)}? This is NOT reversible.",
+            "The file is removed from the credential directory. The wizard can create a "
+            "new key later, but the deleted value is gone.",
+            [("cancel", "Cancel (Esc)"), ("confirm", "Delete now")])  # Enter = safe
+        self.push_screen(panel, lambda a2, s=slug, n=name, sel=selected:
+                         self._on_delete_confirm(s, n, sel, a2))
+
+    def _on_delete_confirm(self, slug, name, selected, ans):
+        """Second confirm: only an explicit 'Delete now' removes files."""
+        self.query_one("#rows", OptionList).focus()
+        if not ans or ans[0] != "confirm":
+            self.state_warnings.append(f"{name}: kept the saved key")
+            self.render_model()
+            return
+        api_keys_dir = Path(os.environ.get("LA_API_KEYS_DIR", "~/.api_keys")).expanduser()
+        deleted, failed = [], []
+        try:
+            with self._keys_module().Store(api_keys_dir) as store:
+                for n in selected:
+                    try:
+                        store.delete(n)
+                        deleted.append(n)
+                    except Exception as exc:
+                        failed.append(f"{n} ({exc})")
+        except Exception as exc:
+            failed.append(f"store: {exc}")
+        if deleted:
+            self.state_warnings.append(f"Deleted {', '.join(deleted)} for {name} (double-confirmed)"
+                                       + (f"; failed: {', '.join(failed)}" if failed else ""))
+        elif failed:
+            self.state_warnings.append(f"Could not delete: {', '.join(failed)}")
+        sm = self.screen_model
+        if isinstance(sm, m.APIKeysScreen):   # refresh the Saved/Missing labels + rows
+            fresh = m.APIKeysScreen(self.settings, sm.owner)
+            fresh.back_label, fresh.accordion.open_group = sm.back_label, slug
+            self.screen_model = fresh
+        self.render_model()
 
     def copy_to_clipboard(self, text: str) -> bool:
         # Textual copies via OSC 52, which macOS Terminal.app ignores (Textual's own docs say
@@ -3276,10 +3981,20 @@ def _inject_os_truststore():
     CERTIFICATE_VERIFY_FAILED because certifi's bundle lacks the corporate CA while the macOS
     Keychain has it. The picker venv now ships truststore — inject the OS trust store so the HF
     warm-up (parameter sizes in the row names) actually works there. Old venv without
-    truststore -> skip silently (fail-open, pre-0.53.1 behavior)."""
+    truststore -> skip silently (fail-open, pre-0.53.1 behavior).
+    K5a: the injection lives in the vendored tls kit (lib/tls/tls_trust.py), loaded by path
+    once per process under free_agents_vendored_tls."""
     try:
-        import truststore
-        truststore.inject_into_ssl()
+        import importlib.util
+        name = "free_agents_vendored_tls"
+        mod = sys.modules.get(name)
+        if mod is None:
+            path = Path(__file__).resolve().parent.parent / "lib" / "tls" / "tls_trust.py"
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+        mod.inject()
     except Exception:
         pass
 

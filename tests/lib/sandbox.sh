@@ -27,7 +27,9 @@ LA_TEST_SANDBOX_REPO="${LA_TEST_SANDBOX_REPO:-$(cd -P "$(dirname "${BASH_SOURCE[
 
 # Config files every launcher sources unconditionally. Data files (catalogues, rosters) are
 # opt-in via extra arguments, because their presence changes what config-lib.sh derives.
-LA_TEST_SANDBOX_CONFIG_LIBS=(config-lib.sh emoji.sh)
+# remote-registry.json: since 0.69.0 remote-session.sh reads the paid-provider set from it and
+# aborts when it cannot (a real install always ships it).
+LA_TEST_SANDBOX_CONFIG_LIBS=(config-lib.sh emoji.sh remote-registry.json)
 
 la_test_sandbox() {
   local dest="${1:?la_test_sandbox: destination directory required}"; shift
@@ -37,6 +39,14 @@ la_test_sandbox() {
       -o -type f -print | while IFS= read -r f; do
         mkdir -p "$dest/bin/$(dirname "$f")" && cp -p "$f" "$dest/bin/$f"
       done) || return 1
+  # Whole lib/ too (K5a+): the door-kit-vendored kits (spawn, tls, watch) are runtime code that
+  # bin/ loads by path — a sandbox without them breaks every caller that reaches a kit.
+  if [ -d "$LA_TEST_SANDBOX_REPO/lib" ]; then
+    (cd "$LA_TEST_SANDBOX_REPO/lib" && find . -path '*/__pycache__' -prune -o -type f -print \
+        | while IFS= read -r f; do
+          mkdir -p "$dest/lib/$(dirname "$f")" && cp -p "$f" "$dest/lib/$f"
+        done) || return 1
+  fi
   local f
   for f in "${LA_TEST_SANDBOX_CONFIG_LIBS[@]}" "$@"; do
     case "$f" in *.local.*) echo "la_test_sandbox: refusing private overlay $f" >&2; return 1 ;; esac

@@ -9,7 +9,12 @@ list (versions, download catalog, model lists) the animated loader is the first 
 and #status keeps its ordinary nav line instead of a second copy.
 """
 
+import sys
 import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))  # solo runs: picker_harness lives in tests/ (cf. test_hotkey_shift_0540)
 
 from picker_harness import PilotCase
 
@@ -49,6 +54,29 @@ class LoaderWhereContentGoesTest(PilotCase):
             app._tick_loading()
             await pilot.pause(0.1)
             self._assert_loader_in_list(app, h)
+        self.run_picker(scenario)
+
+    def test_loader_beat_on_a_screen_without_rows_skips_instead_of_raising(self):
+        # 0.105.52 gate: with a versions load still pending, a loading tick landed on a
+        # screen whose view has no #rows (test_hotkey_shift_0540 on RuntimeManagerScreen)
+        # and the unguarded query_one raised NoMatches. A user navigating mid-load hits
+        # the same race; the beat must skip the animation, not crash the timer.
+        async def scenario(app, pilot, h):
+            # A versions list load is pending while a ConfirmPanel covers the picker:
+            # the picker's compose mounts #rows, but the panel's does not, so an
+            # unguarded query_one("#rows") in _tick_loading raised NoMatches and killed
+            # the loading timer mid-load (gate failure on test_hotkey_shift_0540).
+            app._loading = {self.m.VersionsScreen(self.m.Settings(), owner=self.m.SUB,
+                                                  op="info", entries=[]).inventory_kind}
+            app._waiting_for = lambda: "versions"
+            from session_picker import ConfirmPanel as _CP
+            app.push_screen(_CP("Proceed?", "This will replace your current picker contents.",
+                                [("y", "Yes"), ("n", "No")]))
+            await pilot.pause(0.1)
+            frames = app._loading_frame
+            app._tick_loading()  # must not raise -> the timer survives the modal
+            self.assertGreater(app._loading_frame, frames, "the loading beat did not run")
+            await pilot.pause(0.1)
         self.run_picker(scenario)
 
 

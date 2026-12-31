@@ -12,10 +12,9 @@ import time this module reads config/remote-registry.json, which
 bin/remote-registry-generate.py generates from the YAML, so end users need only the
 standard library (no pyyaml). A drift test keeps the JSON in step with the YAML.
 
-Privacy posture (non-negotiable): the remote lane is DISABLED by default.
-Nothing in this module ever makes a network call on its own. A caller must
-explicitly select a provider and a routing mode that permits it. Local-only is
-the default; remote is an opt-in the user has to ask for.
+Nothing in this module ever makes a network call on its own: a caller selects a
+provider and a routing mode. Which lanes run by default is the router's policy
+(agent-fallback.py), driven by the user's csl local-only toggles.
 
 This module is import-only: running it directly just prints a JSON summary of
 providers and entries and exits 0. It has no side effects.
@@ -128,7 +127,8 @@ class Provider:
 # remote-provider-doctor.py and remote-probe-log.py (after the IMPLEMENTED gate).
 IMPLEMENTED = {"gemini", "nvidia", "groq", "openrouter", "cloudflare",
                "mistral", "zai", "siliconflow", "llm7", "kilo", "vercel",
-               "sambanova", "modelscope", "streamlake", "huggingface"}
+               "sambanova", "modelscope", "streamlake", "huggingface", "extensa", "meta",
+               "unorouter", "moonshot", "radeon"}
 
 # Providers whose requests must pass the machine-wide limiter in bin/rate_limiter.py. NVIDIA's
 # free tier is 40 RPM per KEY, shared by every proxy, dispatcher and parallel agent on this
@@ -298,6 +298,9 @@ def classify(status, body="", error=""):
         # A bare 500/502/503 with no distinguishing body: treat as transient,
         # BUT the router's hard attempt ceiling prevents a retry storm.
         return "transient"
+    if status == 402:
+        # Same rule as remote_provider_core.py (deliberately duplicated): a 402 is "payment".
+        return "payment"
     if status == 401 or status == 403:
         return "auth"
     if status == 413:
@@ -336,12 +339,24 @@ if __name__ == "__main__":
     # CLI surface (standing rule: --help prints usage, unknown args fail loudly — a probe
     # must never run the dump). user 2026-10-29.
     import sys as _sys
+    _usage = "usage: remote_provider_registry.py [--help] [--tier TIER]"
     if any(a in ("-h", "--help") for a in _sys.argv[1:]):
         print("remote_provider_registry.py — print the provider registry as JSON")
-        print("usage: remote_provider_registry.py [--help]")
+        print(_usage)
+        print("  --tier TIER   print the ids of providers with that tier, one per line (e.g. --tier paid)")
+        print("Environment: LA_REMOTE_REGISTRY_JSON  registry JSON override (must exist)")
+        raise SystemExit(0)
+    if _sys.argv[1:2] == ["--tier"] and len(_sys.argv) == 3:
+        _want = _sys.argv[2]
+        _tiers = {RENEWING_FREE, TRIAL, PAID, UNKNOWN, "local", "consumer_web"}
+        if _want not in _tiers:
+            print(f"{_usage}  (unknown tier: {_want}; one of {', '.join(sorted(_tiers))})", file=_sys.stderr)
+            raise SystemExit(2)
+        for _pid in sorted(p for p, v in PROVIDERS.items() if v.tier == _want):
+            print(_pid)
         raise SystemExit(0)
     if _sys.argv[1:]:
-        print(f"usage: remote_provider_registry.py [--help]  (unknown argument: {_sys.argv[1]})", file=_sys.stderr)
+        print(f"{_usage}  (unknown argument: {_sys.argv[1]})", file=_sys.stderr)
         raise SystemExit(2)
     summary = {
         "schema_version": SCHEMA_VERSION,

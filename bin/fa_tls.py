@@ -11,6 +11,10 @@ hostname checking stay ON, so an untrusted CA or a wrong hostname is still rejec
 `truststore` package is importable it is preferred (the OS trust store, which contains the
 inspection CA). Verification is NEVER switched off (no CERT_NONE, no check_hostname=False).
 
+K5a: the implementation is the vendored tls kit (lib/tls/tls_trust.py, vendored from
+run-to-completion with door-kit — never edit that copy); this file is a thin wrapper that
+loads it by path and keeps the CLI byte-compatible.
+
 Usage (library):
     import fa_tls
     ctx = fa_tls.client_context()
@@ -24,33 +28,21 @@ Usage (CLI):
 Env: none. The truststore branch needs no configuration.
 """
 import argparse
+import importlib.util
 import ssl
 import sys
+from pathlib import Path
 
+_VENDORED = Path(__file__).resolve().parent.parent / "lib" / "tls" / "tls_trust.py"
+_spec = importlib.util.spec_from_file_location("free_agents_vendored_tls", _VENDORED)
+assert _spec is not None and _spec.loader is not None
+vendored = importlib.util.module_from_spec(_spec)
+sys.modules["free_agents_vendored_tls"] = vendored
+_spec.loader.exec_module(vendored)
 
-def client_context(cafile: "str | None" = None) -> ssl.SSLContext:
-    """A TLS client context that works on TLS-inspecting networks without disabling
-    verification: truststore (OS keychain) when importable, else the stdlib default context
-    with ONLY ssl.VERIFY_X509_STRICT cleared. `cafile` (tests only) trusts an extra CA via the
-    stdlib context, since a truststore context reads the OS store and cannot take one."""
-    if cafile:
-        # Tests only: trust an extra CA. (Under a truststore-injected venv the test restores
-        # ssl.SSLContext to truststore's saved original first, so this stays the pristine class.)
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.load_verify_locations(cafile=cafile)
-        ctx.verify_mode = ssl.CERT_REQUIRED
-        ctx.check_hostname = True
-    else:
-        try:
-            import truststore  # type: ignore
-            ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        except ImportError:
-            ctx = ssl.create_default_context()
-    # 0.54.0: the inspection CA has no AKI and python >=3.13 rejects such certs under
-    # VERIFY_X509_STRICT by default. Clear ONLY that flag; CERT_REQUIRED + check_hostname
-    # keep the chain and the hostname honest (pinned by tests/test_fa_tls_0540.py).
-    ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
-    return ctx
+# Re-exported so existing callers/tests keep working (they use fa_tls.client_context()).
+client_context = vendored.client_context
+inject = vendored.inject
 
 
 def _branch_name() -> str:

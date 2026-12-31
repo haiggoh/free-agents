@@ -21,8 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import session_picker_model as m  # noqa: E402
 from picker_harness import RECORDER, REMOTE_INV, PilotCase, inventory_stub  # noqa: E402
+import loadscale  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive  # drives the real picker in pilot processes
 
 
 @pytest.fixture(autouse=True)
@@ -45,9 +45,10 @@ def _sandbox_catalog_cache():
 
 def slow_inventory_stub(text, secs=3):
     """inventory_stub, but the roster takes `secs` seconds to land: a deterministic
-    window in which the UI is live and the roster is not."""
+    window in which the UI is live and the roster is not. The sleep is load-scaled (0.67.11)
+    like the settle window it must outlast — a fixed 3 s lost that race once loadscale worked."""
     return ("#!/bin/sh\n"
-            f"sleep {secs}\n"
+            f"sleep {secs * loadscale.current_scale():.2f}\n"
             "for a in \"$@\"; do [ \"$a\" = --inventory ] && { cat <<'EOF'\n" + text +
             "EOF\nexit 0; }; done\n" + RECORDER.split("\n", 1)[1])
 
@@ -55,6 +56,8 @@ def slow_inventory_stub(text, secs=3):
 class LoadRaceRegressions(PilotCase):
     """The reported repro, end to end against the real picker."""
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_search_during_roster_load_does_not_poison_the_screen(self):
         stub = Path(self.env["CSL_REMOTE_LAUNCHER"])
         stub.write_text(slow_inventory_stub(REMOTE_INV))
@@ -84,10 +87,15 @@ class WarmCacheHydration(PilotCase):
     """A remote screen built from a WARM roster cache must paint the providers' disk-cached
     catalogs at once — not only when the roster lands mid-view (the common path never did)."""
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_cached_catalogs_paint_when_navigating_to_remote(self):
         m.write_catalog_cache("nvidia", [m.CatalogModel("nvidia/test-cat-row", True)])
 
         async def scenario(app, pilot, h):
+            # 0.67.10: the roster lands after its local-capable verdicts (loader thread), so
+            # wait for it by condition — settle's fixed window lost the race under -n load.
+            await h.wait_for(lambda: "remote" in app.cache, "the roster to land")
             await h.press("r")             # goto remote with the roster already cached
             sm = app.screen_model
             self.assertIsInstance(sm, m.RemoteScreen)
@@ -106,13 +114,14 @@ class WarmCacheHydration(PilotCase):
 def models_stub(rows_by_alias, secs=0):
     """inventory_stub plus `--models <alias>` answers (one TSV row set per provider).
     Catalog calls fall through to the recorder, so launches() sees every fetch.
-    secs sleeps before answering ANY call, keeping the whole load in one settle window."""
+    secs sleeps before answering ANY call, keeping the whole load in one settle window
+    (load-scaled, like the window)."""
     cases = []
     for alias, rows in rows_by_alias.items():
         if rows:
             args = " ".join("'" + r.replace("'", "'\\''") + "'" for r in rows)
             cases.append(f"    {alias}) printf '%s\\n' {args} ;;")
-    return ("#!/bin/sh\n" + (f"sleep {secs}\n" if secs else "")
+    return ("#!/bin/sh\n" + (f"sleep {float(secs) * loadscale.current_scale():.2f}\n" if secs else "")
             + "for a in \"$@\"; do [ \"$a\" = --inventory ] && { cat <<'EOF'\n" + REMOTE_INV +
             "EOF\nexit 0; }; done\n"
             "if [ \"$2\" = \"--models\" ]; then\n  case \"$3\" in\n" +
@@ -148,6 +157,8 @@ class EagerStartupFetch(_EagerEnv):
     """The startup warm-up fetches every keyed provider's catalog once per session, so the
     home count and the model lists are real from the first paint (user decision 2026-10-27)."""
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_every_keyed_provider_catalog_fetches_once_at_startup(self):
         self._install_stub()
 
@@ -160,6 +171,8 @@ class EagerStartupFetch(_EagerEnv):
 
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_store_seeds_from_disk_and_records_landings(self):
         self._install_stub()
         m.write_catalog_cache("nvidia", [m.CatalogModel("nvidia/c1", True),
@@ -185,6 +198,8 @@ class HomeCatalogCount(_EagerEnv):
     """The home row counts the full catalog sum over the providers the user has keys for —
     never the agent roster ("(51 listed)" was stale fiction), and 0 for a keyless user."""
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_home_lists_the_catalog_sum(self):
         # secs=3 keeps the "?" phase observable: the stub sleeps on every call, so the
         # roster AND the catalog fetches land inside the same settle window.
@@ -198,6 +213,8 @@ class HomeCatalogCount(_EagerEnv):
 
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_keyless_user_reads_zero_listed(self):
         keyless = REMOTE_INV.replace("\t0\t1\n", "\t0\t0\n")
         stub = Path(self.env["CSL_REMOTE_LAUNCHER"])
@@ -215,6 +232,8 @@ class SubheadlineCounts(unittest.TestCase):
     """The remote screen's "N model(s) visible (hidden: M)" line counts catalog rows too,
     and stays consistent with what the list actually renders (2026-10-27 plan)."""
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_visible_hidden_counts_catalog_rows(self):
         s = m.Settings()                     # show_old defaults False
         s.catalog_model_old = lambda prov, mid: mid.endswith("-old")
@@ -242,6 +261,8 @@ class VerdictMemo(PilotCase):
     regroup asks for every row of every provider, and the estimator reads its cache files
     from disk on every call — the 2026-10-28 freeze (4000+ rows, multi-second stalls)."""
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_verdicts_computed_once_per_model(self):
         import session_picker as sp
         calls = []
@@ -263,6 +284,8 @@ class VerdictMemo(PilotCase):
             fp.estimate = real_estimate
             sp._VERDICT_MEMO.clear()
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_memo_can_be_bypassed(self):
         # Mutation guard for the test above: popping the memo entry must recompute.
         import session_picker as sp
@@ -286,6 +309,8 @@ class LoadingPlaceholder(PilotCase):
     """While the model list is loading, the empty-list placeholder plays the same hourglass
     animation as the status line — not a static "nothing to show here yet" (2026-10-28)."""
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_placeholder_animates_while_loading_then_yields_to_rows(self):
         import session_picker as sp
         stub = Path(self.env["CSL_REMOTE_LAUNCHER"])
@@ -328,6 +353,8 @@ class ReviewFixPass(PilotCase):
         stub.write_text(models_stub(self.MODELS, secs=secs))
         stub.chmod(0o755)
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_a_pre_warm_verdict_does_not_outlive_the_warmup(self):
         # Finding 1: a verdict computed while the HF cache was still cold (fail-open)
         # must be recomputed after the warm-up fills it.
@@ -340,13 +367,15 @@ class ReviewFixPass(PilotCase):
             self.assertFalse(sp.catalog_model_old("prov", "p/m-old"))
             fp.hf_created = lambda mid: "2023-01-01T00:00:00Z"    # the warm-up fills it
             fp.hf_total_params = lambda mid, timeout=4.0: (7_000_000_000, "org/repo")
-            sp._warm_hf_cache(["p/m-old"])
+            sp._warm_hf_cache("prov", ["p/m-old"])    # (provider, ids) since 0.55.8; red since then
             self.assertTrue(sp.catalog_model_old("prov", "p/m-old"),
                             "the pre-warm verdict survived the warm-up")
         finally:
             fp.hf_created, fp.hf_total_params = real_created, real_total
             sp._VERDICT_MEMO.clear()
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_b_counts_record_on_landings_even_with_the_eager_gate_off(self):
         # Finding 2: with LA_EAGER_CATALOGS=0 nothing seeds catalog_counts, and the
         # hasattr guard then dropped every landing's count — home read 0 while the
@@ -369,6 +398,8 @@ class ReviewFixPass(PilotCase):
 
         self.run_picker(scenario, start="remote")
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_c_empty_success_does_not_pin_the_provider_pinned_only(self):
         # Finding 5: a transient empty response was recorded as success, which blocked
         # re-fetch AND hydrate — the disk cache was never consulted either.
@@ -389,6 +420,8 @@ class ReviewFixPass(PilotCase):
 
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_d_live_landings_hydrate_a_screen_built_later(self):
         # Coverage pin (review finding 13): the in-memory overlay path — an eager landing
         # with NO disk cache must paint when the remote screen is built later.
@@ -414,12 +447,16 @@ class VersionSurfaces(PilotCase):
         from textual.widgets import Static
         return str(app.query_one("#policy", Static).render())
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_title_shows_the_antenna_before_the_arm(self):
         async def scenario(app, pilot, h):
             title = h.title()
             self.assertLess(title.index("\U0001F4E1"), title.index("\U0001F9BE"), f"title: {title}")
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_home_version_renders_in_its_own_widget(self):
         # 0.47.2 (user 2026-10-29): the version is NOT part of the subheadline — it has its
         # own #version widget in its own colour, so it reads as a footer, not the subtitle.
@@ -431,6 +468,8 @@ class VersionSurfaces(PilotCase):
             self.assertIn(f"free-agents v{m.plugin_version()}", vtext)
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_about_screen_shows_version_and_paths(self):
         # 0.48.0: the version is the bottom #version footer on About too (like Home), plus
         # a sentence at the top of the policy; the install path stays in the policy.
@@ -447,6 +486,8 @@ class VersionSurfaces(PilotCase):
             self.assertEqual(h.screen(), "HomeScreen")
         self.run_picker(scenario, start="home")
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_launch_carries_the_version_env(self):
         import session_picker_model as m
         async def scenario(app, pilot, h):
@@ -465,6 +506,8 @@ class VersionSurfaces(PilotCase):
 class NoKeysSemantics(unittest.TestCase):
     """`__nokeys__` is an instruction for a keyless roster — never for an unlanded one."""
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_keyless_roster_still_shows_the_nokeys_instruction(self):
         agents = [m.RemoteAgent(f"a{i}", "prov", f"Model {i}", "free", has_key=False)
                   for i in range(3)]
@@ -472,6 +515,8 @@ class NoKeysSemantics(unittest.TestCase):
         self.assertIn("__nokeys__", [g.id for g in lane.accordion.groups])
         self.assertTrue(lane._models_loaded)
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_unlanded_roster_renders_neither_nokeys_nor_loaded(self):
         lane = m.RemoteScreen(m.Settings(), [], owner=m.DIRECT_ROOT)
         self.assertNotIn("__nokeys__", [g.id for g in lane.accordion.groups])

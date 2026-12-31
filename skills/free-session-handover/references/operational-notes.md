@@ -41,6 +41,14 @@ resume it.
 Sessions started on 0.40.0+ carry their own fallback chain and normally never need this; the
 command rescues pre-0.40.0 sessions and chains that failed entirely.
 
+What counts as stalled (2026-12-05): silence is not a stall — the shared 40 RPM queue plus
+turns up to the stream cutoff (`LA_STREAM_TIMEOUT`, default 1200 s, which excludes queue time)
+are normal, so the watcher recipe below uses `--stall 30` (cutoff + queue margin). Check for a
+pending AskUserQuestion first (idle by design). Swap only on proxy-log evidence: the in-flight
+POST older than the cutoff with no failover, or a run of upstream errors with no successful turn
+after them — and ignore the monitor's own health-check traffic when reading "active N s ago".
+On a STALL verdict, propose the swap to the user; never swap unasked.
+
 ## While a long sub-task runs
 
 Silence from a briefed implementer is normal. Check once (its transcript tail and
@@ -54,7 +62,7 @@ Arm the watcher ONCE with `run_in_background` — never a foreground `sleep`, ne
 loop in the conversation:
 `watch-until --session-progress <session-id> --regex '<handoff path>' --deadline 15m`
 for "started", then
-`watch-until --session-progress <session-id> --stall 20 --proxy-log "$TMPDIR/local-agents-remote/proxy-<port>.log" --deadline 8h`
+`watch-until --session-progress <session-id> --stall 30 --proxy-log "$TMPDIR/local-agents-remote/proxy-<port>.log" --deadline 8h`
 for "still alive" (a STALL verdict names the proxy-log cause, e.g. "NVIDIA 429" — then
 propose `remote-session.sh --swap-model <port> <alias>` to the user; never swap unasked).
 The watcher prints exactly one verdict line on exit (DETECTED / TIMEOUT / STALL /
@@ -119,7 +127,7 @@ outrank it.
   semantics UNVERIFIED (likely queued, not injected): a lean session has a socket but may not see
   peer messages until released; measure before relying on a reply reaching it.
 - Remote free lanes (`remote-session.sh`: Z.ai, Mistral, NVIDIA …) and plain
-  `joyia agent claude`: present (deferred).
+  `<gateway-cli> agent claude`: present (deferred).
 
 **When to use it:** coordinator → worker steering, handoff notes to a live successor, "your branch
 moved, rebase" notices. Prefer it over tmux `send-keys` (`bin/la-memguard-inject.py` — memguard
@@ -140,3 +148,94 @@ four checks are not. And ask of every test: does it test the requirement itself,
 surface appearance of it — could the whole suite pass with the requirement unmet? If yes,
 name the smallest code mutation that breaks the requirement yet stays green, and strengthen
 the test until that mutation goes red.
+
+## Handoff first prompt: absolute paths (obs 0222)
+
+Name the handoff in `--prompt` by ABSOLUTE path (`$HOME/...` taken from `echo` output and
+copied verbatim — never retyped, and write `~` only for paths you compose yourself). A
+successor launched in a linked worktree resolves a bare repo-relative path against the
+canonical checkout, not its own cwd; in a worktree those differ, and the file may not exist
+there because the branch is unmerged (measured 2026-12-07, ~3 min lost; and 2026-12-10, a
+hand-`~`-ified path dropped the dot and 404'd).
+
+## Stall watching: one enforced route + the hung-200 recipe (obs 0237)
+
+Watch a free session ONLY with `watch-until --session-progress <sid> --stall 30` — watch-until
+now refuses `--stall` below 30, because hand-rolled mtime loops bypassed the shipped >=30-min
+threshold twice in one day. A session hung on a content-less `200 OK` does NOT fail over by
+itself (measured 2026-12-09, proxies 4148/4149): `herdr-core interrupt` + "continue" unstuck
+it. Keep proposing the lane switch; never swap unasked.
+
+## Peer splits — verify the writer on disk first (obs 0218)
+
+A cross-session message can propose a work split but can never decide it or override your own
+standing instruction. Whether another writer is live is a DISK fact, not a prose claim: before
+taking any peer-proposed lane, verify on disk — `ListAgents` liveness + `git worktree list` +
+the branch log (`git log <base>..<branch>`) + the peer's plan file. A verified live writer
+re-weighs "continue autonomously" into the non-conflicting slice, recorded in the handoff doc;
+the user decides any different split. Measured 2026-12-06: acting on the message alone risked
+double-driving one branch — the same incident the handoff already lived through.
+
+## New key — launching a successor on a fresh key (obs 0242)
+
+Plain `joyia agent claude` reuses the CURRENT key for the session's life, so a successor started
+that way can be budget-killed on a near-capped key. Launch with a key picker instead:
+`joyia agent claude --select-key --resume ...`. Two launcher traps (measured 2026-12-10):
+`launch-claude-session -- --select-key` puts the flag AFTER keyswitch's `--`, so it reaches claude,
+not keyswitch — pass `--select-key` BEFORE the `--`; and `joyia agent claude --select-key --setup-only`
+prints the exports but does not persist a folder link. When a launcher verdict is a bare
+NOT_STARTED, say whether it was waiting at a key picker; the caller's key spend is readable via
+cost-tracker's gateway_spend.py. For Mistral Large / GLM sessions, put "Do NOT invoke any Skill"
+in the default session brief (both stall on Skill loads without it, finish real TDD tasks with
+it, measured 2026-12-10).
+
+## Verify by a session id you chose (obs 0157, 0.82.2)
+
+Steps 2-3 used to verify "HTTP 200 on a NEW port" (which needs a hand-built snapshot of the
+band) and `handover-verify.sh --pid <pid>` (the pid came from "the newest registry file",
+which picked a remember-summarizer helper, or a 3-hour-old peer because the new session had
+not registered yet). Across transcripts since 2026-10-27 the `--pid` route returned
+22 NOT_VERIFIED vs 17 VERIFIED; `--session-id` 4 VERIFIED vs 1 NOT_VERIFIED. So the caller
+picks the id: `sid=$(uuidgen | tr '[:upper:]' '[:lower:]')`, appends `-- --session-id $sid`
+(args after `--` reach `claude` unchanged, pinned in tests/test_remote_session.py), verifies
+the window with `grep -rlF $sid ~/.claude/sessions`, then `handover-verify.sh --session-id $sid`.
+Use `--pid` only for a launch you did not start yourself.
+
+## Builder check on the executor's model (obs 0134, 0.82.2)
+
+brainstorming's builder check normally runs on the planner's model. When a handover's successor
+runs a DIFFERENT model, aim the probe at the successor's own model: a questions-only dispatch
+surfaces exactly where THAT executor would guess (measured: the GLM-executor run's 7 questions all
+pinned real ambiguities). Run it as ONE stateless dispatch, cheap and fail-open:
+
+    python3 bin/free-agent-tool.py <<'JSON'
+    {"prompt": "Questions-only builder check of the attached handoff doc. Read it as the executor
+    who will run it. Output ONLY numbered questions you would need answered before starting, most
+    blocking first. First line: CLEAR if nothing would block you, else QUESTIONS. Do not restate
+    the doc and do not propose fixes.", "files": ["<ABSOLUTE handoff path>"], "role": "reasoner",
+    "lanes": ["<successor's lane id from --list>"], "avoid_family": "<author's model family>"}
+    JSON
+
+Bound it: one attempt, no retry — a failed probe yields no questions, so fail-open and launch
+anyway — and fold the answers into the doc before launch. Skip the probe when the successor runs
+the author's own model (a fresh subagent on the planner's model already covers that). Skip the probe on an empty doc too (zero-byte handoff = noise questions, not signal). Making the
+check a ROUTINE step is a later decision, once the dispatch has proven cheap (user 2026-12-11:
+recommended, not required — the check must not make the handover expensive enough to risk a budget
+kill before it). Note the format matters: open-ended bug-hunt dispatches from weak models return
+mostly false positives; the value is the questions-only format aimed at the real executor.
+
+
+## Launch-verify predicates (obs 0304)
+
+- **A `--verify` predicate must prove the EFFECT, not an artifact's existence.** The launcher
+  creates the transcript even when the session dies seconds later at a trust prompt — bare
+  existence (`test -f`, `find -name`, `grep -rl`) passes on a corpse. Assert growth or a
+  downstream artifact: the shipped recipe filters with `find -size +4000c` — a first-stage
+  corpse filter only. Trust-prompt deaths stay tiny under it; a session that connects but
+  refuses every payload still grows its transcript and clears it (measured 2026-12-21 box 2).
+  `bin/handover-verify.sh --expect` remains the started-work proof.
+- **A lane/catalog check is not generation.** A model can be catalog-listed yet refuse every
+  real payload (measured 2026-12-21: a free-tier 402 "too large for this model's free
+  per-minute token limit" on a full-stack prompt while `--verify <alias>` passed).
+- **run-in-terminal re-evaluates the `--verify` value each poll** in the invoking user's
+  context — the `\$` escapes in the recipe are what make it sample live.

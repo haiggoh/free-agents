@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT / "bin"))
 sys.path.insert(0, str(ROOT / "tests"))
 import session_picker_model as m  # noqa: E402
 from picker_harness import RECORDER, REMOTE_INV, PilotCase  # noqa: E402
+import loadscale  # noqa: E402
 
 # session_picker sys.exit(3)s at import when textual is missing, which would INTERNALERROR the
 # plain `pytest` runner — so only import it when textual is present (repo convention: pilot
@@ -46,7 +47,6 @@ sp = None
 if textual is not None:
     import session_picker as sp  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive  # drives the real picker in pilot processes
 
 CAT_NVIDIA = 'org/nvidia-alpha\t{"tools": true}\norg/nvidia-beta\t{"tools": true}\n'
 CAT_GEMINI = 'org/gemini-alpha\t{"tools": true}\n'
@@ -63,7 +63,7 @@ def models_stub(slow_alias=None, secs=3.0):
         '  if [ "$a" = --models ]; then\n'
         '    alias=""; prev=""\n'
         '    for a in "$@"; do [ "$prev" = --models ] && alias="$a"; prev="$a"; done\n'
-        f'    if [ "$alias" = "{slow_alias}" ]; then sleep {secs}; fi\n'
+        f'    if [ "$alias" = "{slow_alias}" ]; then sleep {secs * loadscale.current_scale():.2f}; fi\n'
         '    case "$alias" in\n'
         f'      nvidia-a) printf \'%s\' \'{CAT_NVIDIA}\' ;;\n'
         f'      gemini-flash) printf \'%s\' \'{CAT_GEMINI}\' ;;\n'
@@ -76,9 +76,10 @@ def models_stub(slow_alias=None, secs=3.0):
 
 
 def slow_inventory_stub(text, secs=3.0):
-    """The roster itself lands late: a deterministic window with the UI live but no roster."""
+    """The roster itself lands late: a deterministic window with the UI live but no roster.
+    Load-scaled (0.67.11), like the settle window it must outlast."""
     return ("#!/bin/sh\n"
-            f"sleep {secs}\n"
+            f"sleep {secs * loadscale.current_scale():.2f}\n"
             'for a in "$@"; do [ "$a" = --inventory ] && { cat <<\'EOF\'\n' + text +
             "EOF\nexit 0; }; done\n" + RECORDER.split("\n", 1)[1])
 
@@ -114,6 +115,8 @@ class CatalogWarmupOffCriticalPath(unittest.TestCase):
         else:
             os.environ["LA_PICKER_HF_LOOKUP"] = self._saved
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_load_remote_catalog_returns_rows_without_warming(self):
         assert sp is not None            # skipUnless guarantees this at runtime
 
@@ -137,6 +140,8 @@ class PlaceholderAnimation(unittest.TestCase):
         sm._regroup()
         return sm
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_placeholder_label_animates_id_stays(self):
         sm = self._screen()
         sm._catalog_pending.add("gemini")
@@ -178,6 +183,8 @@ class PerGroupFill(PilotCase):
         g = next(g for g in sm.accordion.groups if g.id == prov)
         return g.items
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_group_a_fills_while_b_pending_then_b_lands(self):
         self._install_stub(slow_alias="gemini-flash", secs=3.0)
 
@@ -215,6 +222,8 @@ class PerGroupFill(PilotCase):
 
         self.run_picker(scenario, start="remote")
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_rows_land_before_hf_warmup_completes(self):
         """(d) the serial HF warm-up runs in the BACKGROUND after the rows are delivered."""
         self._install_stub()
@@ -252,6 +261,8 @@ class PerGroupFill(PilotCase):
 class LocalNotBlockedOnRemote(PilotCase):
     """(a) the local model list renders while the remote roster is still in flight."""
 
+    # load_sensitive: drives the real picker in pilot processes; 0.92.1 gate flaked the family at load ~21-27
+    @pytest.mark.load_sensitive
     def test_local_rows_paint_during_remote_roster_load(self):
         stub = Path(self.env["CSL_REMOTE_LAUNCHER"])
         stub.write_text(slow_inventory_stub(REMOTE_INV, secs=3.0))

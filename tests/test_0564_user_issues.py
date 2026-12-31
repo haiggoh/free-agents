@@ -52,6 +52,7 @@ class APIKeysScreenTests(unittest.TestCase):
         # "hidden" annotation — the Hide/Show item inside its group states the toggle
         self.assertIn("nvidia", {g.id for g in scr.accordion.groups})
         scr._show_all_providers = True
+        scr._show_paid_providers = True   # 0.69.0: paid providers sit behind their own toggle
         scr._rebuild_groups()
         listed = [g.id for g in scr.accordion.groups if g.id in prov]
         self.assertEqual(len(listed), len(prov),
@@ -66,8 +67,10 @@ class APIKeysScreenTests(unittest.TestCase):
         # assertion on the layout class lives in test_session_picker_pty.py.
         scr = m.APIKeysScreen(m.Settings(), owner=m.HOME_OWNED)
         nav = [a for a in scr.actions() if a.section == "nav"]
-        self.assertEqual([a.key for a in nav], ["b"])
-        self.assertIn("Back to Home", nav[0].label)
+        # 0.70.0 (user 2026-12-04): the paid-providers ON/OFF toggle sits right above Back;
+        # Plan A Task 7's paid-fallback opt-in (f) sits directly above that toggle
+        self.assertEqual([a.key for a in nav], ["f", "p", "b"])
+        self.assertIn("Back to Home", nav[-1].label)
         self.assertEqual(scr.handle_key("b"), m.Nav("home", m.HOME_OWNED))
         # no structural rows pollute the provider list
         self.assertFalse(any(g.id.startswith("__sp") or g.id == "__back__"

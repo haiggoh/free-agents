@@ -27,6 +27,26 @@ def shell_mode_color(accent_hex: str) -> str:
     return "#{:02X}{:02X}{:02X}".format(*(round(c * 255) for c in (r2, g2, b2)))
 
 
+def select_spinner_verbs(family: str, spinner_data: dict) -> list:
+    """Select spinner verbs for a family, with the 'general' fallback.
+
+    Shared by bin/generate-local-settings.py and bin/generate-remote-settings.py —
+    the bodies were identical until the 2026-12-15 code-insights dedupe (only the
+    docstring said provider vs model family).
+    """
+    verbs = spinner_data.get(family, [])
+    if not verbs:
+        verbs = spinner_data.get('general', [])
+    # Deduplicate while preserving order
+    seen = set()
+    unique = []
+    for v in verbs:
+        if v not in seen and v.isprintable() and '\n' not in v and '\r' not in v:
+            seen.add(v)
+            unique.append(v)
+    return unique
+
+
 def main(argv=None) -> int:
     if argv and argv[0] in ("-h", "--help"):
         print((__doc__ or "").strip())

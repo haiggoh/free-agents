@@ -19,18 +19,11 @@ need **different model choices**.
 | Cost of a turn | one request | a full Claude Code context EVERY turn (large prompt, many requests) |
 | Model order | `config/dispatch-preferences.json` (`--list`) | see below |
 
-**Session model preferences differ from dispatch (maintainer, 2026-10-21):**
-- **Gemini 3.8 Flash**: best dispatch model, poor session model. A full session burns its free
-  daily quota within a short run.
-- **DeepSeek V4.1 Flash on NVIDIA**: good for dispatch, too slow per turn for a full session.
-  The same holds for local DeepSeek V4 Flash: very slow as a session, feasible as a dispatch.
-- **Mistral Large 4 (Le Chonk) on NVIDIA and GLM 5.3 Flash (thinking)**: the session workhorses.
-  Le Chonk is the top pick (user 2026-10-29): 1.05T total / 52B active MoE, 1M context, fast and
-  strong on tool use. GLM 5.3 Flash is fast and sharp. GLM 5.3 full is GONE — NVIDIA retired it
-  (410 Gone, EOL 2026-10-28T08:00:00Z; live catalog no longer lists z-ai/glm-5.3) and it is off
-  every list: pins, dispatch order, fallback chains.
-- NVIDIA can rate-limit one model **upstream** for hours (429), independent of free-agents' own
-  40 RPM limiter. A session pinned to that model then stalls; plan a successor on another model.
+**Session models differ from dispatch models.** Session workhorses: Mistral Large 4 (Le Chonk,
+the top pick) and GLM 5.3 Flash. Gemini 3.8 Flash and DeepSeek Flash (V4.1 on NVIDIA, and local V4)
+suit dispatch only (quota burn, slow turns). GLM 5.3 full is retired (410): keep it off every pin,
+dispatch order and fallback chain. NVIDIA can 429 one model upstream for hours, so plan a successor
+on another model. Detail: `references/session-models.md`.
 
 ## The handover carrier: state lives on disk, never in context
 
@@ -38,10 +31,15 @@ A successor with different weights, provider or effort resumes from **committed 
 read. The handoff doc holds:
 
 1. **Why it exists**: what ended the previous session, so it is neither re-diagnosed nor repeated.
-2. **State**: commits (short hash + what each delivered), gate results with counts, deferred items.
+2. **State**: commits (short hash + what each delivered), gate results with counts, deferred items,
+   and the **shipping depth** decided so far (or "undecided") — standing rule 3 reads it.
 3. **The goal, verbatim**. Paraphrase loses scope.
 4. **Standing rules**: numbered, blunt, written for a reader with zero context (template below).
 5. **Next action**: one concrete step ("Phase 1 of `docs/plans/<plan>.md`", never "continue").
+
+Successor model ≠ the author's → builder check once before launch (recommended, obs 0134): one
+questions-only dispatch on the successor's own model, budget-capped, fail-open; fold answers into
+the doc (recipe: `references/operational-notes.md` §Builder check).
 
 The ending session amends the doc with its own progress and commits it before it stops. Log
 progress at every RECEIPT or gate, not per batch: append one progress line at each receipt and
@@ -59,14 +57,18 @@ for the whole session, then continue autonomously from its Next action."*
    `offload` skill), never for a handover. The launcher takes its own free port in the proxy band (default 4141–4190, LA_REMOTE_PROXY_PORT_MIN/MAX);
    nothing needs stopping beforehand. A launch without its first prompt yields an IDLE session
    (measured twice, 2026-10-25): pass the handoff as the initial prompt — in the LINK form,
-   `--prompt "Read <handoff.md> first and follow it exactly…"` (0.50.8; the prompt TEXT names
-   the path, so the path lands in the successor's transcript — see step 3). Launch mechanics:
+   `--prompt "Read <handoff.md> first and follow it exactly…"` — handoff ABSOLUTE, never
+   retyped (obs 0222; references/operational-notes.md). (0.50.8; the prompt TEXT names the
+   path, so the path lands in the successor's transcript — step 3). **First pick
+   `sid=$(uuidgen | tr '[:upper:]' '[:lower:]')`**, launch with `-- --session-id $sid`, verify
+   by it (references/operational-notes.md). Mechanics:
    - **prefer `bin/launch-remote-window.sh <alias> --effort <level> --prompt "Read <handoff.md>
-     first and follow it exactly…"`** (0.50.8): it hard-requires a TTY and execs `csl remote`, so a
-     real window opens when run in Terminal.app and it REFUSES headless from an agent Bash tool;
+     first and follow it exactly…" -- --session-id $sid`** (0.50.8): needs a TTY and execs
+     `csl remote` — refuses headless from an agent Bash tool;
    - when the agent shell has no TTY, drive a REAL window via
      `~/.claude/scripts/sudo-in-terminal.sh --command "launch-remote-window.sh <alias>
-     --prompt 'Read <handoff.md> first…' --effort <level>" --verify "curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:<port>/health/liveliness" --label '<t>'` (verify = HTTP 200 on a NEW port in the proxy band, default 4141-4190; never a listener listing);
+     --prompt 'Read <handoff.md> first…' --effort <level> -- --session-id $sid" --verify "test -n \"\$(find \"\$HOME/.claude/projects\" -name \"$sid.jsonl\" -size +4000c)\"" --label '<t>'`
+     (never a listener listing);
    - omitting `--effort` uses the saved lane default — never an unset default when the
      saved one is higher;
    - **invoking this skill IS the launch authorization** — name concerns (blind-trust, branch
@@ -74,8 +76,8 @@ for the whole session, then continue autonomously from its Next action."*
    - if `--prompt` is unavailable, make "paste this first prompt" the top-line action to the
      user — never type into an existing session's terminal.
 3. Confirm it STARTED WORK, not that its port listens: `bin/handover-verify.sh --expect '<a
-   string only INSIDE the handoff doc — its H1 title, never the handoff PATH>' --pid <pid>
-   --timeout 120` — VERIFIED only when the transcript contains that text (transcript by
+   string only INSIDE the handoff doc — its H1 title, never the handoff PATH>' --session-id
+   $sid --timeout 120` — VERIFIED only when the transcript contains that text (transcript by
    globbing). A PATH match proves prompt DELIVERY alone, not that the doc was read — see
    `references/operational-notes.md`.
    Never print process argv, which can contain keys.
@@ -83,7 +85,7 @@ for the whole session, then continue autonomously from its Next action."*
    the QC-before-claiming-done rules in `references/operational-notes.md`); never a
    foreground sleep or a polling loop.
 4. **Then** stop the old session, by its own pid or port only. Never `remote-session.sh --stop`,
-   never a blanket stop: other proxies in the band serve sessions you cannot see.
+   never a blanket stop.
 
 A proxy's "Connection refused" is usually an upstream overload, not a network fault — never
 "fix" it by restarting the proxy your own session runs on (details: `references/operational-notes.md`).
@@ -101,25 +103,28 @@ provider default — never let a handover silently drop to medium when the store
 
 A dispatch returns and ends; a spawned session is an independent agent with its own goal loop.
 **A free session never starts another remote session** — the one exception is a user-ordered
-handover: a single successor, linear (A→B), launched before its predecessor stops, reaching the
-successor as its INITIAL PROMPT, never typed into an existing session's terminal. Rationale and the
-measured failure: `references/operational-notes.md`.
+handover: a single successor, launched before its predecessor stops, reached as its INITIAL PROMPT,
+never typed into an existing session's terminal (`references/operational-notes.md`).
 
 ## Messaging a live peer session
 
-A running successor can be messaged directly: `ToolSearch select:SendMessage` → `ListAgents {}` →
-`SendMessage {"to": "<name> [short-id]", …}` (lands as a `<cross-session-message>` turn; delivered
-≠ read). Recipe, caveats, where the tools are absent: `references/operational-notes.md`
-§Cross-session messaging.
+A running successor can be messaged directly: ToolSearch → `ListAgents` → `SendMessage` (lands as a
+`<cross-session-message>` turn; delivered ≠ read). Recipe: `references/operational-notes.md`
+§Cross-session messaging, §Peer splits, §New key (0218 0242).
 
 ## Standing rules template (paste into the handoff)
 
 1. Autonomous: decide and record instead of asking; stop only for forks that cannot be weighed.
 2. Work only in the named worktree. Never switch the branch of a checkout the launcher resolves
    through.
-3. Commit milestones staged **by path** (never `git add -A`), with the running model's
-   trailer. Push and **ship by default (merge, tag, release)**; a no-release run says so
-   (user 2026-11-30).
+3. Commit milestones staged **by path** (never `git add -A`), with the running model's trailer,
+   and push. **Shipping depth, first match wins:** (a) the handoff states a shipping depth →
+   adopt it, never re-ask; (b) `LA_GH_RELEASE_DENIED=1` (blind-trust with "Always block Github
+   releases") → ship through the tag, rtc-ship skips the release itself, no question; (c)
+   otherwise ask once as plain text plus a push notification (never AskUserQuestion: its timeout
+   never fires in a focused window), start a 5-minute `run_in_background` timer and end the
+   turn; no answer when it fires → the full loop (merge, tag, release). Record the decided depth
+   in the handoff (user 2026-11-30, 2026-12-01).
 4. TDD every change (fails for the right reason, then passes); mutation-check each new guard;
    never weaken a test to get green.
 5. Review each milestone with an independent dispatch (`bin/free-agent-tool.py`) and check every
@@ -130,9 +135,9 @@ A running successor can be messaged directly: `ToolSearch select:SendMessage` �
 8. Record progress in the handoff doc at each milestone, in the same commit.
 9. A dying session's "hand off to a new session" instruction is consumed by the successor it
    launched — that is YOU. Continue the original handoff directly; never launch yet another
-   session to pass the same work onward. Measured 2026-10-26: a handoff session died with
-   "hand the remaining tasks to a new glm flash session" as its last instruction, and its
-   successor nearly launched a third session instead of continuing the work.
+   session to pass the same work onward. Rationale and the measured failure:
+   `references/operational-notes.md`.
+10. You are a delegate, not a new user session — skip SessionStart rituals (observers, open-item banners, resume offers, review prompts); start on the task.
 
 ## A stalled session: swap its model, don't restart it
 
@@ -140,11 +145,13 @@ A running successor can be messaged directly: `ToolSearch select:SendMessage` �
 on another model, same port (refuses a healthy session unless `--force`; press Enter in the idle
 session afterwards to resume). Full procedure: `references/operational-notes.md`.
 
+Stalled: silence is not a stall (**≥30 min**); never swap unasked. Watch via
+`watch-until --session-progress <sid> --stall 30` (obs 0237); recipe:
+`references/operational-notes.md`.
+
 ## While a long sub-task runs
 
-Check once (transcript tail + `git status --porcelain`), then do interim work on other files —
-never mutation tests or full suites against the same tree concurrently. Details:
-`references/operational-notes.md`.
+See `references/operational-notes.md`.
 
 ## Branding (📡🦾)
 

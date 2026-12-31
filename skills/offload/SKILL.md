@@ -53,14 +53,22 @@ the answer is not "a localhost port" or "a free provider's API", it was not free
 2. **Plans: tag EVERY task** `free:dispatch|session|handover` or `cloud:<checkable reason>`;
    tool use is never a cloud reason. Untagged plans are refused (opt out:
    `cloud_session_env.py set plan_check 0`).
-3. **Announce the model and route to the user BEFORE offloading.** Brief with
-   `brief-the-delegate`; system prompts: `config/local-agent-system-prompt.txt`,
-   `config/remote-agent-system-prompt.txt`. Fan-out: `superpowers:dispatching-parallel-agents`.
+3. **Announce the ROUTE + first rung BEFORE; report `model_used`/`family` from the
+   result envelope AFTER** (fall-over ladder — obs 0227). Brief with `brief-the-delegate`;
+   system prompt: `config/remote-agent-system-prompt.txt`; fan-out:
+   `superpowers:dispatching-parallel-agents`.
 4. **A paid subagent only with a stated reason** (security-critical, final check), once the
    task's OWN free route is exhausted (`"paid_fallback_allowed": true`):
    exhaustion alone never permits paid; the mark lets the ONE stated-reason call through.
    A failed dispatch chain is not by itself a reason — try the OTHER free route first.
 <!-- fa:routing:end -->
+
+Notes outside the pinned routing block: `free:session` lives only as long as THIS session — a
+run that must outlive it (long, overnight, budget pressure) is a `free:handover`; and a
+headless `-p` session has no inbox (SendMessage is refused), so every instruction goes in the
+brief and progress is watched with `watch-until --session-progress <sid> --stall 30` (obs
+0207). Free session, paid agents wanted? (0.81.0) `bin/fa_paid_grant.py --quote '<user's exact
+words>'` arms paid calls for that ONE session — no global `set route agent paid`.
 
 ## Reporting background offloads — two visible reports, never thinking-only
 
@@ -75,11 +83,13 @@ RUN_DIR/result.json for `--background`); non-zero: what failed and what you did.
 ## Waiting on a background offload — arm the watcher, never poll
 
 `watch-until --session-progress <session-id> --regex '<handoff path>' --deadline 15m` for
-"started", then `watch-until --session-progress <session-id> --stall 20 --proxy-log
-"$TMPDIR/local-agents-remote/proxy-<port>.log" --deadline 8h` for "still alive" — both with
+"started", then `watch-until --session-progress <session-id> --stall 30 --proxy-log
+"$TMPDIR/local-agents-remote/proxy-<port>.log" --deadline 8h` for "still alive" (never below 30 — watch-until refuses it, obs 0237) — both with
 `run_in_background`; never a foreground `sleep`, never a polling loop. A STALL verdict names
 the proxy-log cause (e.g. "NVIDIA 429") — propose `remote-session.sh --swap-model <port>
 <alias>`; do not swap unasked. Report the verdict line visibly when it exits (section above).
+
+For a dispatch log: `watch-until --file-regex <dispatch-log> 'FA_STATUS: (FAILED|DONE)' --deadline 2h` (details: `references/offload-in-depth.md`, "Watching a dispatch").
 
 ## Decide at decomposition — annotate every step before reading any input
 
@@ -96,15 +106,25 @@ gap, not a model limit: split it into `cloud:spec` (write the design) + `local:`
 produces). `quality-critical` and `not worth offloading` are jointly exhaustive escape hatches —
 watch the distribution, not each step.
 
+## Local server lifetime — decide it when you dispatch
+
+A dispatch that lands on a LOCAL model holds that model's server only as long as it declares:
+`"server": "once"` (the default) stops it right after the reply, on success or failure, unless
+someone else holds it; `"server": "run"` keeps it for the rest of THIS session (released at
+SessionEnd, or early with `free-agent-tool.py --release PORT`). Plan it: pass `"run"` only when
+more dispatches to the same local model follow in this session; a one-off stays `"once"`.
+
 ## Council routing — pick by role, review across families
 
-Dispatches take `"role"` (operator/reasoner/validator/utility) and `"avoid_family"` (a roster
-family from `bin/free-agent-tool.py --list` — e.g. `zhipu` for GLM; unknown names are refused
-loudly). Roles are a SUGGESTION (2026-11-09): role-listing entries run first, any other available
-model can fill the role as fallback — the lines are blurred. For an adversarial review,
-family diversity beats same-family strength. When nothing on
-the machine matches, the result says `"family_avoided": false` / `"role_matched": false` plus a
-recommendation to add a model — pass that on rather than treating the review as cross-family.
+Dispatches take `"role"` (operator/reasoner/validator/utility; anything else is refused
+loudly) and `"avoid_family"` (a roster family from `bin/free-agent-tool.py --list`; unknown
+names are refused loudly). The default lane order is the roster order ∩ role ∩ live
+availability, printed before the first attempt (obs 0162): entries whose `roles` omit the
+role are excluded, role-less entries stay, an explicit `"lanes"` pin is never role-filtered,
+and a role nothing matches falls back with `"role_matched": false`. For an adversarial
+review, family diversity beats same-family strength; pass on the `"family_avoided": false`
+warning rather than treating the review as cross-family. Gemini 3.8 Flash is dispatch-only as
+a headless session (obs 0242) — never pick it for a `-p` session lane.
 
 ## Dispatch reviews: ask only what the payload can answer
 

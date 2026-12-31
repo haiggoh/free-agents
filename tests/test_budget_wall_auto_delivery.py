@@ -123,7 +123,10 @@ def test_wall_to_successor_end_to_end(tmp_path):
     wins = [x for x in _sink(tmp_path) if x.get("kind") == "window"]
     assert len(wins) == 1 and wins[0]["argv"][1] == route, wins
     # one notice, starting with the 📡 mark; zero 💸 in this run's hook.log
-    notices = [x for x in _sink(tmp_path) if x.get("kind") != "window"]
+    # (K5a: the vendored spawn kit also writes its own {"surface":...} line into the shared
+    # fence file — that is the window open record, not a notice.)
+    notices = [x for x in _sink(tmp_path)
+               if x.get("kind") != "window" and "surface" not in x]
     assert len(notices) == 1
     assert notices[0]["text"].startswith(
         emoji_constants.SESSION_EMOJI_FREE_API_STR + " free-agents: budget wall — ")

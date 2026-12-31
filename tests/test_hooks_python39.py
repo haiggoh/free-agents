@@ -91,33 +91,44 @@ def _is_pep604(node):
     return isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr)
 
 
-def py310_runtime_constructs(path):
-    """Constructs that a 3.9 interpreter rejects or crashes on AT RUNTIME."""
+def pep604_annotation_problems(path):
+    """'X | Y' annotations that a 3.9 interpreter EVALUATES at runtime (def args/returns,
+    AnnAssigns). One import line fixes it, so this is banned in ALL shipped scripts —
+    hooks AND non-hook CLIs/installers (issue #11) — not just hook paths."""
     src = path.read_text(encoding="utf-8")
-    problems = []
     try:
         ast.parse(src, feature_version=(3, 9))
     except SyntaxError as exc:
-        problems.append("%s:%s syntax needs >= 3.10 (%s)" % (path.name, exc.lineno, exc.msg))
+        return ["%s:%s syntax needs >= 3.10 (%s)" % (path.name, exc.lineno, exc.msg)]
     tree = ast.parse(src)
-    future = any(isinstance(n, ast.ImportFrom) and n.module == "__future__"
-                 and any(a.name == "annotations" for a in n.names) for n in tree.body)
+    if any(isinstance(n, ast.ImportFrom) and n.module == "__future__"
+           and any(a.name == "annotations" for a in n.names) for n in tree.body):
+        return []
+    problems = []
     for node in ast.walk(tree):
-        if not future:
-            annots = []
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                args = node.args
-                annots = [a.annotation for a in args.posonlyargs + args.args + args.kwonlyargs
-                          + [args.vararg, args.kwarg] if a is not None and a.annotation]
-                if node.returns is not None:
-                    annots.append(node.returns)
-            elif isinstance(node, ast.AnnAssign):
-                annots = [node.annotation]
-            for ann in annots:
-                if any(_is_pep604(sub) for sub in ast.walk(ann)):
-                    problems.append("%s:%s 'X | Y' annotation is evaluated at runtime "
-                                    "(needs 3.10; quote it or add `from __future__ import "
-                                    "annotations`)" % (path.name, ann.lineno))
+        annots = []
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = node.args
+            annots = [a.annotation for a in args.posonlyargs + args.args + args.kwonlyargs
+                      + [args.vararg, args.kwarg] if a is not None and a.annotation]
+            if node.returns is not None:
+                annots.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            annots = [node.annotation]
+        for ann in annots:
+            if any(_is_pep604(sub) for sub in ast.walk(ann)):
+                problems.append("%s:%s 'X | Y' annotation is evaluated at runtime "
+                                "(needs 3.10; quote it or add `from __future__ import "
+                                "annotations`)" % (path.name, ann.lineno))
+    return problems
+
+
+def py310_runtime_constructs(path):
+    """Constructs that a 3.9 interpreter rejects or crashes on AT RUNTIME."""
+    src = path.read_text(encoding="utf-8")
+    problems = pep604_annotation_problems(path)
+    tree = ast.parse(src)
+    for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             fn = node.func
             fname = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
@@ -148,6 +159,31 @@ def test_hook_closure_is_not_empty():
     assert len(closure) >= 8, sorted(names)
 
 
+SHIPPED_DIRS = (ROOT / "bin", ROOT / "hooks", ROOT / "install", ROOT / "scripts")
+
+
+def shipped_scripts():
+    out = []
+    for d in SHIPPED_DIRS:
+        if d.is_dir():
+            out += sorted(d.rglob("*.py"))
+    return out
+
+
+def test_shipped_scripts_inventory_is_not_empty():
+    """Empty extraction is not a pass: the checker must actually see the shipped tree."""
+    names = {p.name for p in shipped_scripts()}
+    assert {"lowkey-cli.py", "la-memguard.py", "make-terminal-launchers.py"} <= names, names
+
+
+@pytest.mark.parametrize("path", shipped_scripts(), ids=lambda p: str(p.relative_to(ROOT)))
+def test_shipped_scripts_have_no_pep604_annotations(path):
+    """'X | Y' annotations are a one-import-line fix, so they are banned in EVERY shipped
+    script (issue #11), unlike dataclass(slots=) & co., which stay a hook-path rule
+    (deliberate 3.10+ CLIs)."""
+    assert pep604_annotation_problems(path) == []
+
+
 @pytest.mark.parametrize("path", sorted(hook_closure()), ids=lambda p: p.name)
 def test_hook_path_has_no_py310_runtime_constructs(path):
     assert py310_runtime_constructs(path) == []
@@ -162,10 +198,12 @@ def test_static_check_catches_a_planted_positive(tmp_path):
                    "y: str | None = None\n", encoding="utf-8")
     found = py310_runtime_constructs(bad)
     assert len(found) == 4, found
+    assert pep604_annotation_problems(bad), "planted 'X | Y' not seen by the pep604 check"
     ok = tmp_path / "ok.py"
     ok.write_text("from __future__ import annotations\n"
                   "def f(x: dict | None = None) -> 'int | None': ...\n", encoding="utf-8")
     assert py310_runtime_constructs(ok) == []
+    assert pep604_annotation_problems(ok) == []
 
 
 def _python39():

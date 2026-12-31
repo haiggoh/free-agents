@@ -27,7 +27,6 @@ if textual is not None:
     import session_picker as sp  # noqa: E402
 import session_picker_model as m  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 
 class LowkeyKeepOpen(PilotCase):
@@ -40,6 +39,8 @@ class LowkeyKeepOpen(PilotCase):
     def _local_models(self, n=3):
         return [m.LocalModel(alias=f"local-model-{i}", folder=f"/tmp/fake-{i}") for i in range(n)]
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_open_provider_group_survives_sync_tick(self):
         async def s(app, pilot, h):
             sm = self._open_choose_model(app)
@@ -61,6 +62,8 @@ class LowkeyKeepOpen(PilotCase):
                             "BOTH levels stay open (R16)")
         self.run_picker(s, start="lowkey")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_open_group_survives_warm_apply(self):
         async def s(app, pilot, h):
             sm = self._open_choose_model(app)
@@ -78,6 +81,8 @@ class LowkeyKeepOpen(PilotCase):
             if family is not None:
                 self.assertTrue(acc.is_open(family.id), "the nested family group must stay open")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_open_group_survives_sync_with_search(self):
         # Review Focus 3: a search filter active with MULTIPLE matching groups — collapse()
         # clears multi_open in place, so the refresh must restore it or the extra groups close.
@@ -100,6 +105,8 @@ class LowkeyKeepOpen(PilotCase):
                              f"sel={acc.selected_id} og={acc.open_group}")
         self.run_picker(s, start="lowkey")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_reorder_preserves_selection_by_id(self):
         # M3 F6: a rebuild that INSERTS a model (changing ordering) must not move the
         # selection — selection is by stable item id, not row position.
@@ -119,6 +126,8 @@ class LowkeyKeepOpen(PilotCase):
                              "the selection must follow the id, not the new position")
         self.run_picker(s, start="lowkey")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_folded_state_restored_after_refresh(self):
         # M3 F1: multi_open_folded is restored alongside multi_open (a folded group stays folded).
         async def s(app, pilot, h):
@@ -134,6 +143,8 @@ class LowkeyKeepOpen(PilotCase):
                              "the folded set must survive the refresh")
         self.run_picker(s, start="lowkey")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_unchanged_sync_reports_unchanged(self):
         async def s(app, pilot, h):
             sm = self._open_choose_model(app)
@@ -143,6 +154,8 @@ class LowkeyKeepOpen(PilotCase):
                              "an unchanged cache must report unchanged (U5: no spurious sync)")
         self.run_picker(s, start="lowkey")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_first_choose_model_still_collapsed(self):
         async def s(app, pilot, h):
             sm = self._open_choose_model(app)

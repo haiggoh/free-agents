@@ -14,6 +14,11 @@ The guard fires only on a paid session (ANTHROPIC_BASE_URL not localhost) with p
 stderr line, exit 0) — the guard never blocks on its own failure.
 
 Hook I/O: PreToolUse JSON on stdin; deny = the reason on stderr + exit 2.
+--post-bash mode (PostToolUse on Bash): re-check the plan files a shell command may have
+written (top-level *.md of the plans dir, named by path in the command or mtime within the
+last 120 s; _ARCHIVED/ and _PLAYBOOKS/ are never scanned) and report violations as PostToolUse
+additionalContext — advisory only, exit 0. Plans dir: $FA_PLANS_DIR if set (set to a missing
+dir => stderr naming the var, exit 2), else ~/.claude/plans.
 """
 from __future__ import annotations   # hooks run as bare python3 (macOS stock 3.9)
 
@@ -24,6 +29,7 @@ import json
 import os
 import re
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -84,6 +90,10 @@ def parse_plan(text: str) -> Optional[PlanReport]:
     tasks = []
     routing_line = None
     stack = []                       # (level, tag) of enclosing task headings
+    # obs 0199: when the plan has ### Task headings, ## group headings (Phase/…) are
+    # containers, not tasks — counting them forced tags onto plan-airtight's Phase 0,
+    # and an untagged ### Task must not inherit a tag through such a container.
+    min_level = 3 if any(re.match(r"^### Task\b", ln) for ln in lines) else 2
     for idx, line in enumerate(lines):
         hm = ANY_HEADING_RE.match(line)
         if hm:
@@ -93,7 +103,7 @@ def parse_plan(text: str) -> Optional[PlanReport]:
             else:
                 while stack and stack[-1][0] >= level:
                     stack.pop()
-            if TASK_HEADING_RE.match(line):
+            if level >= min_level and TASK_HEADING_RE.match(line):
                 block = [line]
                 nonempty = 0
                 j = idx + 1
@@ -125,17 +135,43 @@ def parse_plan(text: str) -> Optional[PlanReport]:
                       routing_line=routing_line)
 
 
-def is_plan_path(path: str, home: str) -> bool:
+PLANS_DIR_ENV = "FA_PLANS_DIR"
+
+
+def plans_dir(env) -> str:
+    """The plans dir: $FA_PLANS_DIR when set (tests, --post-bash), else ~/.claude/plans."""
+    override = env.get(PLANS_DIR_ENV)
+    if override:
+        return override
+    home = os.path.realpath(os.path.expanduser(str(env.get("HOME") or "~")))
+    return os.path.join(home, ".claude", "plans")
+
+
+def is_plan_path(path: str, home: str, plans: Optional[str] = None) -> bool:
     if not path or not path.endswith(".md"):
         return False
     p = os.path.realpath(os.path.abspath(path)) + os.sep
-    plans_dir = os.path.join(home, ".claude", "plans") + os.sep
-    if p.startswith(plans_dir):
+    if plans is None:
+        plans = os.path.join(home, ".claude", "plans")
+    if p.startswith(os.path.realpath(plans) + os.sep):
         return True
     return ("docs" + os.sep + "superpowers" + os.sep + "plans" + os.sep) in p
 
 
-def _is_free(base_url) -> bool:
+def _behind_paid_proxy(base_url, env=None) -> bool:
+    """0.105.36: a loopback URL served by a LIVE local proxy to a paid gateway (the broker's
+    llm-proxies/<port>.json) is not free. Fail-open: no reader beside us = the old loopback rule."""
+    try:
+        bin_dir = str(Path(__file__).resolve().parent.parent / "bin")
+        if bin_dir not in sys.path:
+            sys.path.insert(0, bin_dir)
+        import fa_local_proxy
+        return fa_local_proxy.paid_proxy(base_url, env) is not None
+    except Exception:
+        return False
+
+
+def _is_free(base_url, env=None) -> bool:
     """Same rule as hooks/cloud-agent-intercept.py:is_free_session (the parity test pins both;
     hook files have dashes, so they are loaded by path, not imported)."""
     if not base_url:
@@ -143,9 +179,10 @@ def _is_free(base_url) -> bool:
     try:
         from urllib.parse import urlparse
         host = urlparse(str(base_url)).hostname or ""
-        return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+        loopback = host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
     except Exception:
         return False
+    return loopback and not _behind_paid_proxy(base_url, env)
 
 
 def _plugin_root(env) -> str:
@@ -188,12 +225,12 @@ def _deny(variant: str, offending: list, env) -> str:
 
 def decide(path: str, text: str, env) -> Optional[str]:
     """The deny reason for writing `text` to `path` in this session, or None to allow."""
-    if _is_free(env.get("ANTHROPIC_BASE_URL")):
+    if _is_free(env.get("ANTHROPIC_BASE_URL"), env):
         return None
     if not _plan_check_on(env):
         return None
     home = os.path.realpath(os.path.expanduser(str(env.get("HOME") or "~")))
-    if not is_plan_path(path, home):
+    if not is_plan_path(path, home, plans_dir(env)):
         return None
     report = parse_plan(text)
     if report is None:
@@ -253,13 +290,93 @@ def resulting_text(tool_name: str, tool_input: dict) -> Optional[str]:
     return None
 
 
+def _named_in_command(path: Path, command: str, env) -> bool:
+    """The command text names this plan file by path (absolute, home-relative, ~/…, or bare)."""
+    s = str(path)
+    if s in command:
+        return True
+    home = os.path.expanduser(str(env.get("HOME") or "~"))
+    try:
+        rel = os.path.relpath(s, home)
+    except ValueError:            # different drive/root — no relative form
+        rel = None
+    if rel is not None and (rel in command or ("~/" + rel) in command):
+        return True
+    return path.name in command
+
+
+def _post_bash(env) -> int:
+    """PostToolUse on Bash: advise on plan files the command may have written. Advisory only
+    (PostToolUse cannot block): violations go out as additionalContext JSON, exit 0."""
+    override = env.get(PLANS_DIR_ENV)
+    if override is not None and not os.path.isdir(override):
+        print(f"plan-route-guard: {PLANS_DIR_ENV} is set but is not a directory: {override}",
+              file=sys.stderr)
+        return 2
+    if not _plan_check_on(env):   # check off (or a free session): never scan the plans dir
+        return 0
+    try:
+        raw = sys.stdin.read()
+        if not raw.strip():
+            return 0
+        payload = json.loads(raw)
+        if not isinstance(payload, dict) or payload.get("tool_name") != "Bash":
+            return 0
+        inp = payload.get("tool_input") or {}
+        if not isinstance(inp, dict):
+            return 0
+        command = inp.get("command")
+        if not isinstance(command, str) or not command.strip():
+            return 0
+        now = time.time()
+        reasons = []
+        # top-level *.md only — _ARCHIVED/ and _PLAYBOOKS/ live in subdirs and are never scanned
+        for p in sorted(Path(plans_dir(env)).glob("*.md")):
+            if not p.is_file():
+                continue
+            try:
+                recent = 0 <= (now - p.stat().st_mtime) <= 120   # a future mtime is not "recent"
+            except OSError:
+                recent = False
+            if not (recent or _named_in_command(p, command, env)):
+                continue
+            try:
+                text = p.read_text(encoding="utf-8")
+            except Exception:
+                continue
+            reason = decide(str(p), text, env)   # the same check the Write/Edit route runs
+            if reason:
+                reasons.append(reason)
+        if reasons:
+            sys.stdout.write(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "additionalContext": "\n\n---\n\n".join(reasons)}}) + "\n")
+            sys.stdout.flush()
+        return 0
+    except Exception as exc:
+        print(f"plan-route-guard: internal error ({exc.__class__.__name__}); failing open",
+              file=sys.stderr)
+        return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         prog="plan-route-guard.py",
         description="PreToolUse guard: a paid session cannot write a plan file whose tasks "
                     "lack a free:/cloud: route tag (plan_check setting, default ON). Fails "
-                    "open on any internal error; deny = reason on stderr + exit 2.")
-    ap.parse_args()
+                    "open on any internal error; deny = reason on stderr + exit 2. "
+                    "--post-bash: PostToolUse mode for Bash commands — re-check plan files "
+                    "the command may have written (top-level *.md of the plans dir, named by "
+                    "path or mtime within 120 s) and report violations as PostToolUse "
+                    "additionalContext (advisory, exit 0; exit 2 only when "
+                    f"{PLANS_DIR_ENV} is set to a missing directory).")
+    ap.add_argument("--post-bash", action="store_true",
+                    help="PostToolUse mode: read a Bash payload on stdin and advise on plan "
+                         "files the command may have written (plans dir: $" + PLANS_DIR_ENV +
+                         " if set, else ~/.claude/plans)")
+    args = ap.parse_args()
+    if args.post_bash:
+        return _post_bash(dict(os.environ))
     try:
         raw = sys.stdin.read()
         if not raw.strip():

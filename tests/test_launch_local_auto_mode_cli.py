@@ -26,6 +26,9 @@ if '--version' in sys.argv:
     print('2.1.286'); sys.exit(0)
 with open(os.environ['CLAUDE_ARGV'], 'a') as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
+if os.environ.get('CLAUDE_ENV_NAMES'):          # 0.67.13: the env NAMES claude started with
+    with open(os.environ['CLAUDE_ENV_NAMES'], 'w') as f:
+        f.write("\\n".join(sorted(os.environ)))
 '''
 
 
@@ -37,6 +40,7 @@ class AutoModeCliTests(unittest.TestCase):
         for d in ('bin', 'config', 'stubs', 'home', 'live', 'cfgdir', 'target'):
             (r / d).mkdir()
         for rel in ('bin/launch-local-auto-mode.sh', 'bin/fa_pre_trust.py',
+                    'bin/la-scrub-inherited-session.sh',
                     'config/config-lib.sh', 'config/emoji.sh'):
             shutil.copy2(ROOT / rel, r / rel)
         (r / 'bin' / 'launch-local-auto-mode.sh').chmod(0o755)
@@ -92,11 +96,41 @@ class AutoModeCliTests(unittest.TestCase):
         self.assertTrue(self.launched(),
                         'claude was never launched with positional args: ' + r.stdout[-1500:] + r.stderr[-1500:])
 
+    def test_the_auto_mode_session_starts_without_another_sessions_identity(self):
+        # 0.67.13: this launcher starts claude directly (not via la_memguard_claude); a window
+        # of a Terminal.app a session cold-started carries that session's identity. Planted
+        # first, so a pass is not an absent variable.
+        identity = ("CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDECODE",
+                    "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+                    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_PROJECT_DIR")
+        names = self.root / 'claude-env-names'
+        self.env.update({k: 'planted' for k in identity}, CLAUDE_ENV_NAMES=str(names))
+        r = self.run_cli('testmodel', 'a')
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        self.assertTrue(names.exists(), 'claude never started: the test exercised nothing')
+        leaked = sorted(set(identity) & set(names.read_text().split()))
+        self.assertEqual(leaked, [], f'identity vars reached the auto-mode claude: {leaked}')
+
     def test_unknown_alias_fails_loudly_not_with_usage(self):
         r = self.run_cli('nosuchalias')
         self.assertEqual(r.returncode, 1)
         self.assertIn('unknown main-alias', r.stdout + r.stderr)
         self.assertFalse(self.launched())
+
+    def test_neutral_opt_in_name_launches(self):
+        # FA_LOCAL_AUTO_CLASSIFIER is the documented opt-in; the vendor-prefixed name is only
+        # a compatibility alias, so the neutral name alone must pass the gate.
+        self.env.pop('JOYIA_LOCAL_AUTO_CLASSIFIER', None)
+        self.env['FA_LOCAL_AUTO_CLASSIFIER'] = '1'
+        r = self.run_cli('testmodel', 'a')
+        self.assertNotIn('OFF by design', r.stdout)
+        self.assertTrue(self.launched(), r.stdout[-1500:] + r.stderr[-1500:])
+
+    def test_legacy_opt_in_name_still_launches(self):
+        self.env.pop('FA_LOCAL_AUTO_CLASSIFIER', None)
+        r = self.run_cli('testmodel', 'a')          # setUp sets only the legacy name
+        self.assertNotIn('OFF by design', r.stdout)
+        self.assertTrue(self.launched(), r.stdout[-1500:] + r.stderr[-1500:])
 
     def test_no_args_without_opt_in_still_off(self):
         r = self.run_cli(opt_in=False)

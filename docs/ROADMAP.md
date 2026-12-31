@@ -17,7 +17,7 @@ version. Nothing is deleted for being inconvenient. If an item is abandoned, it 
 ## Current released version
 
 
-`0.67.5`. See `CHANGELOG.md`.
+`0.105.58`. See `CHANGELOG.md`.
 
 > Keeping this line correct is the smallest possible test of whether this file is being maintained.
 > If it disagrees with `.claude-plugin/plugin.json`, treat everything below as suspect too.
@@ -572,7 +572,7 @@ Both found 2026-09-06; fix the plans, not just the code.
   It is not on `main` and not on disk — it exists only in `e27f31a` on
   `feature/portable-model-manifests`. §6 tells the implementer to merge additions *into* that file, so
   §6 has no base until that branch is reconciled.
-- **Catalogue inputs arrive with a false extension.** Notes exported from JoyIA Chat can only download
+- **Catalogue inputs arrive with a false extension.** Notes exported from the company chat app can only download
   as `.md`/`.txt`/`.pdf`, so a plan names `foo.psv` while disk holds `foo.psv.md`. All four inputs for
   the acquisition plan were affected. **Check for a trailing `.md`/`.txt` before reporting a plan's
   input file missing.** A rename may still not be enough: catalogue resolution is a hardcoded filename

@@ -10,7 +10,7 @@ loopback HTTP servers so an ordinary test run never burns a real quota:
   - classify(): the failover policy, as a pure function
   - the four stream paths through the REAL transport (clean / 429 / auth / cut)
   - dry-run (no socket)
-  - local-only makes no non-loopback connection (the privacy invariant)
+  - local-only makes no non-loopback connection (the local-only guarantee)
   - the router's MODE_TIERS map (the encoded routing policy)
   - the handoff's secret scrubbing + exclusion policy
   - the doctor (read-only, never sends a prompt)
@@ -163,15 +163,18 @@ check(core.LOCAL == "local" and core.PAID == "paid"
 check(core.get("gemini") is not None and core.get("gemini").tier == core.RENEWING_FREE,
       "gemini is declared as renewing_free")
 check(set(core.PROVIDERS) == {"gemini", "groq", "openrouter", "cloudflare",
-                              "github", "cerebras", "nvidia", "mistral",
+                              "github", "cerebras", "nvidia", "mistral", "meta",
                               "zai", "siliconflow", "llm7", "kilo", "vercel",
-                              "sambanova", "modelscope", "streamlake", "huggingface"},
-      "all seventeen providers are declared from remote-registry.yaml")
-check(core.get("cerebras").tier == core.TRIAL, "cerebras is classified TRIAL (not free)")
+                              "sambanova", "modelscope", "streamlake", "huggingface",
+                              "extensa", "unorouter", "moonshot", "radeon"},
+      "all twenty-two providers are declared from remote-registry.yaml")
+check(core.get("cerebras").tier == core.PAID,
+      "cerebras is classified PAID (trial exhausted: 402 on 2026-12-02; 0.69.0)")
 check(core.IMPLEMENTED == {"gemini", "nvidia", "groq", "openrouter", "cloudflare",
-                           "mistral", "zai", "siliconflow", "llm7", "kilo",
-                           "vercel", "sambanova", "modelscope", "streamlake", "huggingface"},
-      "fifteen providers are implemented; github (retired) and cerebras (trial) are excluded")
+                           "mistral", "meta", "zai", "siliconflow", "llm7", "kilo",
+                           "vercel", "sambanova", "modelscope", "streamlake", "huggingface",
+                           "extensa", "unorouter", "moonshot", "radeon"},
+      "twenty providers are implemented; github (retired) and cerebras (trial) are excluded")
 check(core.RATE_LIMITED <= core.IMPLEMENTED and "nvidia" in core.RATE_LIMITED,
       "nvidia dispatches go through the machine-wide limiter")
 # 0.53.0: this check used to end in "or True" and could never fail (paper-only). Now it can:
@@ -186,7 +189,7 @@ for mode, tiers in router.MODE_TIERS.items():
     check(core.PAID not in tiers and core.CONSUMER_WEB not in tiers,
           "mode %r never permits paid or consumer-web" % mode)
 check(router.MODE_TIERS["local-only"] == [],
-      "local-only permits NO remote tier (the privacy default)")
+      "local-only permits NO remote tier (the local-only guarantee)")
 check(core.RENEWING_FREE in router.MODE_TIERS["local-first-free"]
       and core.TRIAL not in router.MODE_TIERS["local-first-free"],
       "local-first-free: renewing-free yes, trial no")
@@ -228,6 +231,11 @@ check(core.classify(410, body="prohibited by safety policy") == "policy",
       "410 + policy wording still -> policy")
 check(cls(410, "reached its end of life and is no longer available") is False,
       "model_eol is NOT retriable — a retired model fails on every fallback too")
+# A 402 is the ACCOUNT's refusal (Mistral Free plan from 2027-01-01, credit-less providers),
+# whatever its body says — Mistral's exact wording is unknown until it happens.
+check(core.classify(402, body="") == "payment", "402 (empty body) -> payment, NOT malformed")
+check(core.classify(402, body='{"detail":"Payment Required"}') == "payment", "402 + body -> payment")
+check(cls(402, "") is False, "payment is NOT retriable on the same provider (the walk advances instead)")
 # retriable verdicts
 check(cls(429, "rate limit"), "quota is retriable (fail over)")
 check(cls(500, "rate limit"), "transient is retriable")
@@ -503,10 +511,12 @@ print("%d passed, %d failed" % (passed, failed))
 # ===========================================================================
 print("== remote-provider-registry: YAML round-trip ==")
 reg = load("reg", "remote_provider_registry.py")
+check(reg.classify(402, body="") == "payment",
+      "registry twin of classify(): 402 -> payment, same as remote_provider_core")
 # The registry loaded from config/remote-registry.yaml should have the same
 # provider count and tier distribution as when we verify against it directly.
-check(len(reg.PROVIDERS) == 17,
-      "registry parsed 17 providers from remote-registry.yaml")
+check(len(reg.PROVIDERS) == 22,
+      "registry parsed 22 providers from remote-registry.yaml")
 # Derived from the YAML text (an independent count), not pinned: the roster changes often.
 _yaml_aliases = sum(1 for _ln in open(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))), "config", "remote-registry.yaml"), encoding="utf-8")
@@ -515,18 +525,18 @@ check(_yaml_aliases > 0 and len(reg.ENTRIES) == _yaml_aliases,
       "registry parsed every model entry in remote-registry.yaml (%d)" % _yaml_aliases)
 check(reg.get("gemini").tier == reg.RENEWING_FREE,
       "registry tier: gemini = renewing_free")
-check(reg.get("cerebras").tier == reg.TRIAL,
-      "registry tier: cerebras = trial (not free)")
+check(reg.get("cerebras").tier == reg.PAID,
+      "registry tier: cerebras = paid (trial exhausted, 402 on 2026-12-02; 0.69.0)")
 check("github" in reg.PROVIDERS,
       "registry includes github (declared, not implemented)")
 check("github" not in reg.IMPLEMENTED,
       "registry: github is declared but excluded from IMPLEMENTED")
 check(reg.CATALOG_SCANABLE == {
     "gemini", "groq", "nvidia", "openrouter", "cloudflare",
-    "mistral", "siliconflow", "llm7", "kilo", "vercel",
+    "mistral", "meta", "siliconflow", "llm7", "kilo", "vercel",
     "sambanova", "modelscope", "streamlake", "huggingface", "zai",
-    "cerebras"},
-      "catalog-scannable: 16 providers have a callable /models endpoint "
+    "cerebras", "extensa", "unorouter", "moonshot", "radeon"},
+      "catalog-scannable: 21 providers have a callable /models endpoint "
       "(github is retired: its retired_message keeps the 410 catalog out, 0.50.2)")
 
 # Restore the ambient env (see the _saved_keys_dir note at the top).

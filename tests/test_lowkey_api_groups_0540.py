@@ -27,7 +27,6 @@ sp = None
 if textual is not None:
     import session_picker as sp  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 
 def agents():
@@ -69,6 +68,8 @@ def subgroups(g):
 
 
 class ApiGroupStructureTests(unittest.TestCase):
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_api_section_has_one_group_per_provider(self):
         lk = make_screen()
         api = api_group(lk)
@@ -79,6 +80,8 @@ class ApiGroupStructureTests(unittest.TestCase):
         self.assertNotIn("hiddenprov", titles)
         self.assertRegex(titles["nvidia"], r"^NVIDIA \(\d+\)$")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_catalog_rows_appear_not_only_pinned(self):
         lk = make_screen()
         nvidia = next(g for g in subgroups(api_group(lk)) if g.id == "nvidia")
@@ -87,11 +90,15 @@ class ApiGroupStructureTests(unittest.TestCase):
         self.assertIn("cat:nvidia:vendor/cat-2", ids)
         self.assertIn("nvidia:vendor/a", ids)          # pinned row present too
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_hidden_provider_absent_from_lowkey(self):
         lk = make_screen()
         ids = [i.id for g in subgroups(api_group(lk)) for i in g.items]
         self.assertFalse(any("hiddenprov" in i for i in ids))
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_no_duplicate_item_ids_in_lowkey(self):
         # pinned "vendor/a" and catalog "vendor/a" must yield ONE row
         lk = make_screen()
@@ -100,6 +107,8 @@ class ApiGroupStructureTests(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)), f"duplicate ids: {ids}")
         self.assertEqual(ids.count("nvidia:vendor/a") + ids.count("cat:nvidia:vendor/a"), 1)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_rows_show_param_size_suffix(self):
         s = m.Settings()
         s.hidden_providers = ["hiddenprov"]
@@ -110,6 +119,8 @@ class ApiGroupStructureTests(unittest.TestCase):
         row = next(i for i in nvidia.items if i.id == "cat:nvidia:vendor/cat-1")
         self.assertIn("· 123B", row.label, f"size suffix missing: {row.label!r}")
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_remote_filters_opt_in_toggle(self):
         saved = []
         s = m.Settings()
@@ -143,6 +154,8 @@ class ApiGroupStructureTests(unittest.TestCase):
 class SearchTests(unittest.TestCase):
     """Model-level: set_search filters rows and survives a late roster (set_models again)."""
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_search_filters_model_list(self):
         lk = make_screen()
         lk.set_search("cat-1")
@@ -158,6 +171,8 @@ class SearchTests(unittest.TestCase):
         self.assertIn("nvidia:vendor/a", ids)
         self.assertIn("cat:gemini:vendor/g2", ids)
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_search_survives_late_roster(self):
         s = m.Settings()
         s.hidden_providers = ["hiddenprov"]
@@ -175,6 +190,8 @@ class SearchTests(unittest.TestCase):
 class LowkeySearchPilotTests(PilotCase):
     """The #search bar on the lowkey screen — the session pickers' mechanism, driven for real."""
 
+    # load_sensitive: drives the real picker in pilot/PTY processes (0.92.1 gate flaked this family at load ~21-27)
+    @pytest.mark.load_sensitive
     def test_search_bar_filters_live(self):
         from picker_harness import REMOTE_INV
         stub = Path(self.env["CSL_REMOTE_LAUNCHER"])  # noqa: F811

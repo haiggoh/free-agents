@@ -68,10 +68,14 @@ class LauncherSmokeTests(unittest.TestCase):
             'bin/generate-local-settings.py',
             'bin/merge-settings.py',
             'bin/blind-trust-settings.py',
+            'bin/fa-claude-flags.sh',
+            'bin/fa_resume.py',
             'bin/lowkey-cli.py',
             'bin/lowkey',
             'bin/omlx-progress.sh',
             'bin/omlx-auto-prewarm-gate.sh',
+            'bin/session_menu_state.py',
+            'bin/local-fallback-config.py',
             'config/remote-agents.sh',
             'config/remote-agent-system-prompt.txt',
             'config/shared-agent-shipping-rules.txt',
@@ -150,7 +154,7 @@ exit 99
         self._stub('python3', '''#!/bin/sh
 if [ "${1:-}" = --help ]; then echo "Offline python"; exit 0; fi
 case "${1:-}" in
-    -c|*/blind-trust-settings.py) exec "%s" "$@" ;;
+    -c|*/blind-trust-settings.py|*/session_menu_state.py|*/local-fallback-config.py) exec "%s" "$@" ;;
 esac
 # Check if it's the rapid-mlx launcher
 for arg in "$@"; do
@@ -209,6 +213,23 @@ exit 0
         result = self.run_script(self.root / 'bin/remote-session.sh', '--dry-run', '--include-trials', 'nvidia-nemotron-ultra')
         self.assertEqual(result.returncode, 0, f"remote-session.sh --dry-run failed: {result.stderr}")
         self.assertIn('no network call made', result.stdout)
+
+    def _dry_run_with_release_setting(self, value):
+        env = dict(self.env, LA_DENY_GH_RELEASE=value)
+        return subprocess.run(['bash', str(self.root / 'bin/remote-session.sh'), '--dry-run',
+                               '--include-trials', 'nvidia-nemotron-ultra'],
+                              env=env, text=True, capture_output=True, timeout=30)
+
+    def test_remote_session_blind_trust_release_block_is_announced(self):
+        """User 2026-12-01: the 'Always block Github releases in blind-trust mode' setting only
+        denied `gh release create` typed into the Bash tool — rtc-ship ran it inside its script.
+        The launcher now exports LA_GH_RELEASE_DENIED=1 (rtc-ship stops after the tag) and SAYS so."""
+        on = self._dry_run_with_release_setting('1')
+        self.assertEqual(on.returncode, 0, on.stderr[-400:])
+        self.assertIn('releases: blocked', on.stdout + on.stderr)
+        off = self._dry_run_with_release_setting('0')
+        self.assertEqual(off.returncode, 0, off.stderr[-400:])
+        self.assertNotIn('releases: blocked', off.stdout + off.stderr)
 
     def test_remote_session_list(self):
         """remote-session.sh --list should work."""
@@ -302,6 +323,8 @@ class EffortPersistenceIntegrationTest(unittest.TestCase):
             'bin/generate-remote-settings.py',
             'bin/generate-local-settings.py',
             'bin/merge-settings.py',
+            'bin/fa-claude-flags.sh',
+            'bin/fa_resume.py',
             'config/remote-agents.sh',
             'config/emoji.sh',
             'config/config.example.sh',

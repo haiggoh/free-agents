@@ -487,10 +487,22 @@ def command_for(req: m.LaunchRequest) -> list[str]:
     # Use req.lane to determine the command type, not argv[0]
     # This allows API keys wizard to have argv starting with python3 while lane="keys"
     lane = req.lane
+    # csl's collected claude flags (resume passthrough): appended to the ONE
+    # launch they were collected for, then popped — a second pick from the same
+    # picker is a plain new session.
+    resume_args = []
+    if "CSL_CLAUDE_ARGS" in os.environ:
+        try:
+            parsed = json.loads(os.environ["CSL_CLAUDE_ARGS"])
+            if isinstance(parsed, list) and all(isinstance(a, str) for a in parsed):
+                resume_args = parsed
+        except ValueError:
+            pass
+        os.environ.pop("CSL_CLAUDE_ARGS", None)
     if lane == "local":
         # Through csl, so the session profile and the watcher (following csl's pid, which the
         # launcher inherits via exec) behave exactly as before.
-        return [os.environ.get("CSL_SELF") or str(BIN / "csl"), "--picker-launch", *req.argv[1:]]
+        return [os.environ.get("CSL_SELF") or str(BIN / "csl"), "--picker-launch", *req.argv[1:], *resume_args]
     if lane == "remote":
         # When running as a child of csl (HOME_OWNED), pass --csl-owner and --csl-nav-file
         # so remote-session.sh returns via nav file instead of exec'ing claude directly.
@@ -498,8 +510,8 @@ def command_for(req: m.LaunchRequest) -> list[str]:
         if getattr(req, "owner", "direct_root") == "home_owned":
             import tempfile
             navfile = os.path.join(tempfile.gettempdir(), f"_csl_nav.{os.getpid()}")
-            return [base, "--csl-owner", "--csl-nav-file", navfile, *req.argv[1:]]
-        return [base, *req.argv[1:]]
+            return [base, "--csl-owner", "--csl-nav-file", navfile, *req.argv[1:], *resume_args]
+        return [base, *req.argv[1:], *resume_args]
     if lane == "lowkey":
         return [sys.executable if os.environ.get("LOWKEY_USE_PICKER_PY") else "python3",
                 str(BIN / "lowkey-cli.py"), *req.argv[1:]]
@@ -593,6 +605,7 @@ class Savers:
     def hidden_providers(self, providers): self._warn(sms.save_hidden_providers(self.config_dir, providers))
     def temperature(self, lane, value):   self._warn(sms.save_temperature(self.config_dir, lane, value))
     def thinking(self, value):            self._warn(sms.save_thinking_session(self.config_dir, value))
+    def auto_takeover(self, value):       self._warn(m.save_auto_takeover_with_watch(self.config_dir, value))
 
     def cloud(self, values):
         # Written to ~/.claude/settings.json env, which every cloud session applies (any login,
@@ -661,6 +674,7 @@ def build_settings(flags: "argparse.Namespace | None", savers: Savers,
         remote_temperature=state.temperature.get("remote_api_session", sms.DEFAULT_TEMPERATURE["remote_api_session"]),
         lowkey_temperature=state.temperature.get("lowkey", sms.DEFAULT_TEMPERATURE["lowkey"]),
         thinking_session=state.thinking_session,
+        auto_takeover=state.auto_takeover,
         rate_limiter=dict(state.rate_limiter),
         memguard=dict(state.memguard),
         local_registry=dict(state.local_registry),   # 0.55.8 Task 8: the migrated section
@@ -672,11 +686,13 @@ def build_settings(flags: "argparse.Namespace | None", savers: Savers,
         watcher=env.get("CSL_WATCH", "0") == "1",
         enable_mcp=env.get("LA_ENABLE_MCP", "1") == "1",
         include_trials=not flags.exclude_trials,
-        local_capable_shown=flags.local_capable_shown or env.get("CSL_LOCAL_CAPABLE") == "1",
+        # main 0.75.1: default SHOWN; an explicit CSL_LOCAL_CAPABLE=0 hides; --local-capable-shown forces shown
+        local_capable_shown=flags.local_capable_shown or env.get("CSL_LOCAL_CAPABLE", "1") != "0",
         show_old=getattr(flags, "show_old", False),
         on_effort_saved=savers.effort,
         on_temperature_saved=savers.temperature,
         on_thinking_saved=savers.thinking,
+        on_auto_takeover_saved=savers.auto_takeover,
         hidden_providers=list(state.hidden_providers),
         on_hidden_providers_saved=savers.hidden_providers,
         lowkey_remote_filters=bool(state.lowkey_filters.get("remote_filters", False)),   # 0.54.0 schema 9
@@ -765,6 +781,8 @@ def build_screen(nav: m.Nav, s: m.Settings, cache: dict,
         screen = sm
     elif nav.target == "remote_filters":
         screen = m.RemoteFiltersScreen(s, nav.owner)
+    elif nav.target == "tool:tournament":
+        screen = m.TournamentScreen(s, nav.owner)
     elif nav.target == "cloud_config":
         screen = m.CloudConfigScreen(s, nav.owner)
     elif nav.target == "theme_config":

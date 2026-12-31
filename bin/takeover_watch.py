@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# requires: python>=3.9 (door: bin/fa-door) — internal entry reached through the door wrapper or its launcher, not a standalone floor door
 """takeover_watch.py — launchd WatchPaths agent for budget-wall spools (R4 plan Task 4, D5).
 
 Installs com.haiggoh.free-agents.takeover-watch: launchd runs the runner shim whenever
@@ -15,14 +16,18 @@ Env: FA_TAKEOVER_DIR (state root; an invalid value aborts loudly), HOME, CLAUDE_
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import emoji_constants
 import fa_capture
 
 LABEL = "com.haiggoh.free-agents.takeover-watch"
@@ -132,6 +137,60 @@ def status() -> dict:
     return {"installed": plist.is_file(), "loaded": loaded, "plist": str(plist)}
 
 
+def _plist_runner(plist: Path):
+    """ProgramArguments[1] of an installed plist, or None when unreadable."""
+    try:
+        with open(plist, "rb") as fh:
+            data = plistlib.load(fh)
+        args = data.get("ProgramArguments") or []
+        return args[1] if len(args) > 1 else None
+    except Exception:
+        return None
+
+
+def ensure_watcher(enabled: bool):
+    """0.71.0 Task 4 — SessionStart: the opt-out setting governs the launchd agent on EVERY
+    install. enabled=True and (missing, or the plist points somewhere other than the
+    versionless runner) -> install() + one notice; enabled=False and installed ->
+    uninstall() + one notice; otherwise silent (None). install()/uninstall() stdout is
+    swallowed (the hook's stdout must stay ONE parseable JSON object) and any failure is
+    logged to stderr, never raised — SessionStart must never break (rc 0)."""
+    import session_menu_state as sms
+    # M4 F2: the test fence lives here too — a direct call must never reach the real
+    # launchctl from a test (FA_ENSURE_WATCHER=0, same contract as the hook call site)
+    if os.environ.get("FA_ENSURE_WATCHER") == "0":
+        return None
+    mark = emoji_constants.SESSION_EMOJI_FREE_API_STR
+    try:
+        where = f'csl session settings: "{sms.AUTO_HANDOVER_LABEL}" (key \'{sms.AUTO_HANDOVER_KEY}\')'
+    except Exception:
+        where = "csl session settings (the auto-launch row)"
+    root = _root()
+    runner = _runner_path(root)
+    plist = _plist_path(_home())
+    st = status()
+    if enabled:
+        if not st["installed"] or _plist_runner(plist) != str(runner):
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    install()
+                return (f"{mark} free-agents: takeover watcher installed — a free successor now "
+                        f"launches when a session hits a budget wall (turn it off: {where})")
+            except Exception as e:
+                print(f"takeover_watch: ensure_watcher install failed: {e!r}", file=sys.stderr)
+                return None
+        return None
+    if st["installed"]:
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                uninstall()
+            return f"{mark} free-agents: takeover watcher removed (auto-handover is off)"
+        except Exception as e:
+            print(f"takeover_watch: ensure_watcher uninstall failed: {e!r}", file=sys.stderr)
+            return None
+    return None
+
+
 def install(dry_run: bool = False) -> int:
     root = _root()
     home = _home()
@@ -153,10 +212,10 @@ def install(dry_run: bool = False) -> int:
         r = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist)],
                            capture_output=True, text=True)
         if r.returncode != 0:
-            print(f"takeover_watch: launchctl bootstrap rc={r.returncode}: {r.stderr.strip()}",
-                  file=sys.stderr)
-        else:
-            print(f"bootstrapped {LABEL}")
+            # M5 F3: a failed bootstrap must not read as success — ensure_watcher would
+            # otherwise emit the "installed" notice and then stay silent forever
+            raise RuntimeError(f"launchctl bootstrap rc={r.returncode}: {r.stderr.strip()}")
+        print(f"bootstrapped {LABEL}")
     else:
         print(f"{LABEL} already loaded — no bootstrap")
     return 0
@@ -205,6 +264,9 @@ def main(argv=None) -> int:
         print(json.dumps(status(), indent=2))
         return 0
     except ValueError as e:
+        print(f"takeover_watch: {e}", file=sys.stderr)
+        return 2
+    except RuntimeError as e:  # M5 F3: launchctl failure is loud, exit 2 (not a silent success)
         print(f"takeover_watch: {e}", file=sys.stderr)
         return 2
 

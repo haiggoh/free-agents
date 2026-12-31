@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# requires: python>=3.9 (door: bin/fa-door) — internal entry reached through the door wrapper or its launcher, not a standalone floor door
 """fa-eligibility-probe.py — is auto mode's safety checking FREE on this machine's cloud setup?
 
 One headless auto-mode request whose action is provably outside every allow rule, and the
@@ -16,7 +17,7 @@ Env:
   ANTHROPIC_BASE_URL      localhost -> refuse (this is a free lane; nothing to measure)
   FA_STATE_DIR            override the cache dir (default ~/.local/state/free-agents)
 
-The credential command's output (e.g. `joyia agent claude --setup-only --json`) travels only
+The credential command's output (e.g. `<gateway-cli> agent claude --setup-only --json`) travels only
 in the child environment — never in argv, logs, the cache or this process's output.
 """
 from __future__ import annotations
@@ -52,12 +53,19 @@ def cached() -> dict | None:
     return doc if isinstance(doc, dict) and doc.get("verdict") else None
 
 
-def _localhost(url: str | None) -> bool:
+def _localhost(url: str | None, env=None) -> bool:
     from urllib.parse import urlparse
     try:
-        return (urlparse(url or "").hostname or "") in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+        loopback = (urlparse(url or "").hostname or "") in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
     except ValueError:
         return False
+    if not loopback:
+        return False
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import fa_local_proxy  # sibling module
+    return fa_local_proxy.paid_proxy(url, env) is None  # 0.105.36: the broker forwards to a paid (cloud) setup
 
 
 def _merged_allow(cfg_dir: Path) -> list:
@@ -98,7 +106,7 @@ def resolve_credential_command(env: dict) -> str | None:
 
 def _extract_json_object(text: str) -> dict:
     """The first balanced JSON object in `text` — the default credential command wraps its
-    JSON in an ANSI banner (measured 2026-10-24 against joyia's setup output), so a plain
+    JSON in an ANSI banner (measured 2026-10-24 against the gateway CLI's setup output), so a plain
     json.loads on the whole stdout fails on the banner line."""
     import re
     clean = re.sub(r"\x1b\[[0-9;]*m", "", text)
@@ -131,7 +139,7 @@ def probe(run_child, env: dict | None = None, cfg_dir: Path | None = None,
         if hit:
             return hit
     base = env.get("ANTHROPIC_BASE_URL")
-    if _localhost(base):
+    if _localhost(base, env):
         return {"verdict": "refused", "evidence": f"this shell is a free lane ({base}) — "
                 "the probe only measures a cloud setup", "at": now}
     if bash_blanket_allowed(cfg_dir):
@@ -150,7 +158,7 @@ def probe(run_child, env: dict | None = None, cfg_dir: Path | None = None,
         for k, v in injected.items():
             if k.startswith("ANTHROPIC_"):
                 child_env[k] = v
-    if _localhost(child_env.get("ANTHROPIC_BASE_URL")):
+    if _localhost(child_env.get("ANTHROPIC_BASE_URL"), child_env):
         return {"verdict": "refused", "evidence": "the resolved base URL is a free lane — "
                 "the probe only measures a cloud setup", "at": now}
 

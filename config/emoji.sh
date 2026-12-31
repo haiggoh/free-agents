@@ -40,6 +40,7 @@ EMOJI_TEMPERATURE="🌡️"     # temperature preset (picker `o`, bash remote me
 EMOJI_THINKING="🧠"         # session thinking toggle (picker `j`, both lanes)
 EMOJI_GO_LAUNCH="🚀"       # picker `g`: launch the last-launched model
 EMOJI_TRIALS="🔖"          # picker remote `h`: limited-trial providers shown/hidden
+EMOJI_PAID="💳"            # paid providers/models: the "paid — fails without credits" label + filter rows
 EMOJI_LOCAL_CAPABLE="🏷️"   # picker remote `f`: locally-runnable models shown/hidden
 EMOJI_HIDDEN_REPORT="📋"   # hidden-model report (picker `x`, bash `R`)
 EMOJI_FILTER="🔍"           # filter submenu (picker remote `y`)
@@ -53,11 +54,17 @@ EMOJI_TOOLBOX="🛠️"         # Advanced settings group header (distinct from 
 EMOJI_OK="✅"
 EMOJI_MISSING="❌"
 EMOJI_WARNING="⚠️"
+EMOJI_UNCHECKED="❔"        # a status that could not be read (e.g. `agy usage` failed) — not "missing"
 EMOJI_LOADING="⏳"          # loading animation frame 1 (sand flowing)
 EMOJI_LOADING_DONE="⌛️"    # loading animation frame 2
 
 # API-key provider emojis (picker API keys screen; slug-keyed, upper-cased)
 EMOJI_PROVIDER_GEMINI="🔍"
+EMOJI_PROVIDER_AGY="🛸"     # Antigravity (Google sign-in) lane — the agy CLI, beside Gemini
+EMOJI_PROVIDER_META="🦙"    # Meta Model API (paid; Muse Ember). Wide single codepoint, not ♾️ (narrow + VS16)
+EMOJI_PROVIDER_UNOROUTER="🔗"  # UnoRouter (:free models, 1 req/min each)
+EMOJI_PROVIDER_MOONSHOT="🌙"   # Moonshot Kimi API (paid; $1 minimum top-up)
+EMOJI_PROVIDER_RADEON="🔴"     # AMD Radeon Cloud Token Factory (free daily cap, AMD GPUs)
 EMOJI_PROVIDER_GROQ="⚡"
 EMOJI_PROVIDER_OPENROUTER="🔀"
 EMOJI_PROVIDER_CLOUDFLARE="☁️"
@@ -84,6 +91,7 @@ EMOJI_SNAPSHOT="🧾"         # save a recreation receipt for an installed versi
 EMOJI_PROMOTE="📌"          # promote repository pins to an installed version
 EMOJI_REMOVE="🗑️"           # remove an installed version (typed confirmation)
 EMOJI_REPAIR="🩹"           # rebuild a broken / keg-fragile installed version in place
+EMOJI_TOURNAMENT="🏆"       # model tournament battery exam row (picker remote `f`)
 EMOJI_BACK="↩️"             # generic Back (to the screen that opened this one); Home uses EMOJI_HOME
 
 # NVIDIA rate limiter emoji

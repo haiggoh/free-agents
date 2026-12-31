@@ -1,0 +1,2 @@
+{"type": "user", "cwd": "/tmp/proj-a", "sessionId": "00000000-0000-0000-0000-000000000000", "timestamp": "2026-12-17T05:00:00Z", "message": {"content": "hello paid"}}
+{"type": "assistant", "cwd": "/tmp/proj-a", "sessionId": "00000000-0000-0000-0000-000000000000", "timestamp": "2026-12-17T05:00:10Z", "message": {"role": "assistant", "model": "claude-opus-5-5", "content": [{"type": "text", "text": "ok"}]}}

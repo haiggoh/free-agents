@@ -22,6 +22,7 @@ Environment Variables:
     LA_MEMGUARD_RESTORE_WAIT_S: Seconds to wait for draft auto-restore (default: 2.0).
     LA_MEMGUARD_STATE_DIR: Directory containing session records.
 """
+from __future__ import annotations
 
 import importlib.util
 import json

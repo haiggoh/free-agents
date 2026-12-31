@@ -38,6 +38,20 @@ class CatalogParseTests(unittest.TestCase):
         self.assertEqual(len(out), 31, 'every chat row must survive the parse')
         self.assertNotIn('org/vlm-1', r.stdout)
 
+    def test_vlm_row_with_supports_tools_is_a_chat_candidate(self):
+        """NVIDIA tags Kimi K3.1 Pro / Qwen 4 model_type "vlm" + supports_tools true (live shape,
+        2026-12-19): they are chat+tool models and must not be dropped. A tool-less vlm row
+        and an explicit supports_tools false stay dropped."""
+        rows = [
+            {"id": "moonshotai/kimi-k3.1-pro", "model_type": "vlm", "supports_tools": True},
+            {"id": "org/vlm-notools", "model_type": "vlm"},
+            {"id": "org/chat-notools", "model_type": "chat", "supports_tools": False},
+        ]
+        r = run_parse(json.dumps({"object": "list", "data": rows}))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ids = [ln.split('\t')[0] for ln in r.stdout.splitlines() if ln]
+        self.assertEqual(ids, ["moonshotai/kimi-k3.1-pro"])
+
     def test_drops_only_documented_non_candidates(self):
         rows = [
             {"id": "good/chat-1", "type": "chat"},

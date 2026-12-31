@@ -18,6 +18,13 @@ green from a plain shell, on identical code (test-shell-suites-red-live, 2026-10
 suites one at a time with `env -u` covered three of them. The scrub lives here because it is the
 one step every gate route shares; the run's tests must not depend on which shell started it.
 LA_TEST_* (test-harness knobs) are kept.
+
+The launcher's CSL_* state is scrubbed for the same reason (2026-12-23): a session started with
+--resume exports CSL_RESUME_INFO/CSL_RESUME_BANNER, the picker then opens its resume ConfirmPanel
+over EVERY test screen, the panel takes focus, and the tests' Enter presses answer the resume
+question instead of driving the screen under test (12 accordion-flow tests red from a resumed
+session, green from a plain shell). Resume tests set their own values per test; the harness sets
+CSL_SELF/CSL_REMOTE_LAUNCHER per test too, so nothing depends on inheriting them.
 """
 import os
 from pathlib import Path
@@ -25,9 +32,17 @@ from pathlib import Path
 import pytest
 
 SCRUBBED_ENV = sorted(k for k in os.environ
-                      if k.startswith(("LA_", "_LA_")) and not k.startswith("LA_TEST_"))
+                      if k.startswith(("LA_", "_LA_", "CSL_")) and not k.startswith("LA_TEST_"))
 for _k in SCRUBBED_ENV:
     del os.environ[_k]
+
+# Same class of leak for the launcher's CSL_* resume vars (0.10x): a resumed free-agents
+# session exports CSL_RESUME_INFO/CSL_RESUME_BANNER, the picker then pushes a resume-offer
+# modal at startup, and that modal swallows the first hotkey — measured 2026-12-23: the
+# repo's OWN test_reachable_from_home_* failed inside a resumed session while passing from
+# a plain shell. Tests that exercise the resume path set them themselves.
+for _k in ("CSL_RESUME_INFO", "CSL_RESUME_BANNER"):
+    os.environ.pop(_k, None)
 
 os.environ.setdefault("LA_URL_OPENER", "true")
 
@@ -38,6 +53,14 @@ os.environ.setdefault("LA_URL_OPENER", "true")
 # Subprocesses inherit it. Tests that exercise the override itself use monkeypatch.setenv.
 import tempfile as _tempfile  # noqa: E402
 os.environ["FA_QUOTA_LEDGER_DIR"] = _tempfile.mkdtemp(prefix="fa-quota-test-")
+# 0.105.34: every broker start writes a local-proxy descriptor; never into the user's real
+# ~/.local/state/llm-proxies (cost-tracker would read a test broker as a live one)
+os.environ["FA_PROXY_DESCRIPTOR_DIR"] = _tempfile.mkdtemp(prefix="fa-proxy-desc-test-")
+# 0.105.39: the broker hooks set the broker up automatically (agent, profile, idle restart). Off for every test,
+# so no test reads the user's real Desktop library or starts real work; tests of that logic opt in themselves.
+os.environ["FA_BROKER_AUTO"] = "0"
+# ... and `fa-broker start` never asks a real paid gateway for its model list in a test (tests opt in with a fake)
+os.environ["FA_BROKER_PAID_DISCOVERY"] = "0"
 
 # 0.54.0 Task 1 Step 0 — fence the machine-wide shared state BEFORE any new test exists.
 # The scrub above deleted every inherited LA_*, which makes rate limiting ON at its DEFAULT
@@ -75,6 +98,23 @@ os.environ["FA_LIMITER_DIR"] = str(
 # capped BELOW pytest's 900 s per-test timeout. FORCED like the fences above (an inherited
 # override could set 0 = hard fail or 43200 = hang the gate).
 os.environ["LA_PORT_QUEUE_WAIT_S"] = "600"
+# Plan A Task 4 (2026-12-21): the picker's APIKeysScreen and free-agent-tool's cli
+# availability probe agy_client.usage_cached, which (a) writes $FA_STATE_DIR/agy-usage.json
+# and (b) runs the `agy` binary — the real one would answer with the USER's live weekly
+# quota and slow every screen build by a CLI call. FORCED like the fences above: a tmp
+# per-worker state dir plus a suite-wide stub binary that answers `usage` instantly.
+# Tests wanting other states patch agy_client (or set AGY_BIN themselves) — a set-but-
+# missing AGY_BIN raises ValueError by design, so the stub must EXIST.
+_agy_dir = Path(_tempfile.mkdtemp(prefix="fa-agy-test-"))
+os.environ["FA_STATE_DIR"] = str(_agy_dir / f"state{_worker}")
+_agy_stub = _agy_dir / f"agy-stub{_worker}.sh"
+_agy_stub.write_text(
+    "#!/bin/sh\n# conftest suite stub: never the real agy (Plan A Task 4)\n"
+    'case "$1" in\n'
+    "  usage) printf 'Gemini Models\\tWeekly Limit Remaining\\t98%%\\t2026-12-28T00:01:03Z\\n'; exit 0 ;;\n"
+    "esac\nexit 0\n")
+_agy_stub.chmod(0o755)
+os.environ["AGY_BIN"] = str(_agy_stub)
 
 # F1 (2026-11-25 followups): fence the two remaining live-state writers. bin/last-effort.py
 # defaults its state file to <repo>/config/remote-last-effort.local.json when
@@ -197,6 +237,22 @@ def _sandbox_free_agents_config_dir(tmp_path, monkeypatch):
     HOME-touching test files read the real HOME on purpose: venvs, ~/.local/bin/pytest)."""
     monkeypatch.delenv("LA_SESSION_MENU_CONFIG_DIR", raising=False)
     monkeypatch.setenv("FREE_AGENTS_CONFIG_DIR", str(tmp_path / "fa-config"))
+
+
+@pytest.fixture(autouse=True)
+def _sandbox_joyia_keyswitch(tmp_path_factory, monkeypatch):
+    """EVERY test runs with joyia-keyswitch's state and joyia's key store out of reach.
+    Measured 2026-12-11: budget-wall tests that did not stub keyswitch spawned the REAL
+    ~/.local/bin/joyia-keyswitch, which wrote verdicts (sess-a-2, sess-rel-cwd-2, …) into the
+    user's ~/.config/joyia-keyswitch — and a `switch` verdict lands only after
+    `joyia keys default|link` succeeded, so tests repointed real joyia keys. A test that needs
+    its own keyswitch or joyia still sets FA_KEYSWITCH_BIN / JOYIA_BIN itself."""
+    d = tmp_path_factory.mktemp("joyia-keyswitch")
+    stub = d / "joyia-refuses"
+    stub.write_text("#!/bin/sh\necho 'joyia is fenced in tests' >&2\nexit 97\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("KEYSWITCH_CONFIG_DIR", str(d / "config"))
+    monkeypatch.setenv("JOYIA_BIN", str(stub))
 
 
 @pytest.fixture(autouse=True)

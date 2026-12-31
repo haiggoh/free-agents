@@ -211,6 +211,44 @@ if [ -z "$(find -L "$MODEL_DIR" -type f -size +1024k -print -quit 2>/dev/null)" 
     exit 1
 fi
 
+# --- success exit: report started-vs-reused and register the caller as a HOLDER --------------
+# Every SUCCESS exit goes through here (R3, 2026-12-06). A caller that set FA_HOLDER_KIND
+# (session|once|run|keep; FA_HOLDER_OWNER_PID, optional FA_HOLDER_SESSION) is recorded via
+# bin/server_holders.py BEFORE SUCCESS_PORT, so the server stops when its last holder releases.
+_succeed() {  # _succeed PORT STARTED(0|1)
+    echo "SERVER_STARTED=$2"
+    if [ "$2" = 1 ]; then
+        # Fresh start: the pid written at launch (pid=$! of the nohup'd rapid/omlx/moe binary)
+        # is the WRAPPER, not the listener — those backends fork a child that binds the port.
+        # server_holders' stop path refuses unless meta pid == live listener (pid-reuse guard),
+        # so rewrite the meta pid to the real listener now that the server is up. Measured in
+        # the 0.74.0 dogfood: meta pid 96163 vs listener 98879 and the holder stop never fired.
+        _lp="$(lsof -t -i ":$1" -sTCP:LISTEN 2>/dev/null | head -1)"
+        _mdir="${FA_HOTSWAP_META_DIR:-$CONFIG_DIR}"
+        _meta="$_mdir/server_$1.meta"
+        if [ -n "$_lp" ] && [ -f "$_meta" ]; then
+            sed -i '' -e "s/^pid=.*/pid=$_lp/" "$_meta"
+        fi
+    fi
+    if [ -n "${FA_HOLDER_KIND:-}" ]; then
+        if [ -n "${FA_HOLDER_SESSION:-}" ]; then
+            _hid=$(python3 "$HOTSWAP_DIR/server_holders.py" add "$1" "$FA_HOLDER_KIND" \
+                "${FA_HOLDER_OWNER_PID:-$PPID}" --session "$FA_HOLDER_SESSION") || _hid=""
+        else
+            _hid=$(python3 "$HOTSWAP_DIR/server_holders.py" add "$1" "$FA_HOLDER_KIND" \
+                "${FA_HOLDER_OWNER_PID:-$PPID}") || _hid=""
+        fi
+        if [ -n "$_hid" ]; then
+            echo "HOLDER_ID=$_hid"
+        else
+            # M5 QC finding 7: a failed registration must be LOUD, not silently "no holder":
+            # the 6h idle sweep is the fallback, but the caller should see the registry failed.
+            echo "HOLDER_REGISTER_FAILED=1 (holder registry failed; idle sweep is the fallback)" >&2
+        fi
+    fi
+    echo "SUCCESS_PORT=$1"
+}
+
 # --- bounded readiness wait (dumps log tail + PID liveness on timeout; validates identity) ----
 wait_ready() {
     local port="$1" logf="$2" label="${3:-server}" pid="${4:-}" expected_id="${5:-}"
@@ -252,22 +290,30 @@ _require_backend_bin() {
     exit 1
 }
 
+# --- readiness gate: one real minimal generation, retried until the deadline (2026-12-08
+# dispatch guards T5-1): a slow first generation (23 s measured on 2026-12-08) gets the
+# REMAINING window as --max-time — never a fixed short cap — and a failure at the deadline is
+# FATAL (the caller exits 1 before SUCCESS_PORT). /v1/models answering 200 is not readiness.
 _preflight_warmup() {
-    local port="$1" spoof="$2" timeout="${3:-$(( ${LA_SERVER_TIMEOUT_S:-300} / 4 ))}"
-    [ "${LA_HOTSWAP_PREFLIGHT:-1}" = "0" ] && return 0
-    local start=$SECONDS resp code ms
-    resp=$(curl -s --max-time "$timeout" -X POST "http://localhost:$port/v1/chat/completions" \
-        -H "Content-Type: application/json" \
-        -d "{\"model\":\"$spoof\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":3}") || true
-    ms=$(( (SECONDS - start) * 1000 ))
-    code=$(printf '%s' "$resp" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("choices",[{}])[0].get("finish_reason","?"))' 2>/dev/null || echo "?")
-    if [ "$code" = "?" ] || [ -z "$code" ]; then
-        echo "⚠️  Preflight warmup FAILED (finish_reason=$code, ${ms}ms) — server may still be initializing."
-        echo "   First caller turn may pay the full cold-prefill penalty."
-        return 1
-    fi
-    echo "✅ Preflight warmup OK (finish_reason=$code, ${ms}ms)"
-    return 0
+    local port="$1" spoof="$2" label="${3:-server}"
+    local timeout="${HOTSWAP_LOADED_TIMEOUT:-${HOTSWAP_READY_TIMEOUT:-480}}"
+    [ "${LA_HOTSWAP_PREFLIGHT:-1}" = "0" ] && { echo "✅ $label ready (preflight disabled)"; return 0; }
+    local deadline=$(( SECONDS + timeout )) resp
+    while :; do
+        local remaining=$(( deadline - SECONDS ))
+        [ "$remaining" -le 0 ] && break
+        resp=$(curl -s --max-time "$remaining" -X POST "http://localhost:$port/v1/chat/completions" \
+            -H "Content-Type: application/json" \
+            -d "{\"model\":\"$spoof\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":3}" 2>/dev/null) || resp=""
+        if grep -q '"choices"' <<< "$resp"; then
+            echo "✅ $label ready — a real generation answered"
+            return 0
+        fi
+        [ "$remaining" -le 0 ] && break
+        sleep 2
+    done
+    echo "❌ $label not ready — no real generation within ${timeout}s (port $port, last: ${resp:0:200})" >&2
+    return 1
 }
 
 # --- Memory guard: per-model KV precision (Phase 4 plumbing) ------------------------------------
@@ -298,7 +344,7 @@ fi
 # for an operator whose engine does read the format (a newer runtime than this checkout knows).
 if [ "${LA_GATE_WEIGHT_FORMAT:-1}" != "0" ]; then
   case "$SERVE" in
-    rapid|vllm|mlx_lm|omlx)
+    rapid|vllm|mlx_lm|omlx|mlx_vlm)
       if ! _fmt_gate="$(python3 "$HOTSWAP_DIR/la-detect-backend.py" --gate "$MODEL_DIR" 2>/dev/null)"; then
         echo "🛑 Not launching $MODEL_NAME on $SERVE — its weights are not readable by an MLX engine." >&2
         [ -n "$_fmt_gate" ] && echo "   $_fmt_gate" >&2
@@ -316,7 +362,7 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
         CURRENT_IDS=$(curl -s --max-time 4 "http://localhost:$port/v1/models" | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]*"' | sed -E 's/.*:[[:space:]]*"([^"]*)"/\1/')
         CURRENT_MODEL=$(printf '%s\n' "$CURRENT_IDS" | head -n 1)
 
-        if [ "$SERVE" = "rapid" ] || [ "$SERVE" = "omlx" ] || [ "$SERVE" = "moespresso" ]; then
+        if [ "$SERVE" = "rapid" ] || [ "$SERVE" = "omlx" ] || [ "$SERVE" = "moespresso" ] || [ "$SERVE" = "extensa" ] || [ "$SERVE" = "mlx_vlm" ]; then
             _meta="$CONFIG_DIR/server_${port}.meta"
             _listener_pid=$(lsof -t -i ":$port" -sTCP:LISTEN 2>/dev/null | head -1)
             _meta_backend=$(awk -F= '$1=="backend"{print substr($0,index($0,"=")+1)}' "$_meta" 2>/dev/null)
@@ -336,7 +382,7 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
             # (backend + alias + model_dir + a live pid); the id check stays for the others.
             if [ "$SERVE" = "moespresso" ]; then
                 _served_ok=1
-            elif printf '%s\n' "$CURRENT_IDS" | grep -qxF "$SPOOF_PRIMARY"; then
+            elif grep -qxF -- "$SPOOF_PRIMARY" <<<"$CURRENT_IDS"; then
                 _served_ok=1
             else
                 _served_ok=0
@@ -355,7 +401,7 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
                 # The served id is the spoof for both backends; say so, so the launcher's
                 # DISPATCH_MODEL contract holds on reuse exactly as on a fresh launch.
                 echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-                echo "SUCCESS_PORT=$port"; exit 0
+                _succeed "$port" 0; exit 0
             fi
             # Same model on the same backend but a different KV precision: the chain above
             # declined the reuse, so a fresh server will take the new setting. Say WHY — this
@@ -372,7 +418,7 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
         if [ -z "$HEALTH" ]; then
             echo "⚠️ Port $port frozen (zombie). Reclaiming..."; TARGET_PID=$(lsof -t -i :$port -sTCP:LISTEN)
             [ -n "$TARGET_PID" ] && { kill -9 "$TARGET_PID"; sleep 1; }; TARGET_PORT=$port; break
-        elif printf '%s\n' "$CURRENT_IDS" | grep -qxF "$MODEL_NAME" || printf '%s\n' "$CURRENT_IDS" | grep -qxF "$MODEL_DIR"; then
+        elif grep -qxF -- "$MODEL_NAME" <<<"$CURRENT_IDS" || grep -qxF -- "$MODEL_DIR" <<<"$CURRENT_IDS"; then
             echo "✅ $MODEL_NAME already healthy on port $port."
             if [ "${LA_HOTSWAP_FORCE_FRESH:-0}" = "1" ]; then
                 echo "   (LA_HOTSWAP_FORCE_FRESH=1 — restarting to pick up changed config)"
@@ -391,7 +437,7 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
                 echo "    any streaming turn over 5 min is killed server-side, then retried from scratch."
                 echo "    Restart it to pick up ${LA_SERVER_TIMEOUT_S}s:  kill ${_pid:-<pid on port $port>}  (then relaunch)"
             fi
-            echo "SUCCESS_PORT=$port"; exit 0
+            _succeed "$port" 0; exit 0
         fi
         # Name the occupant honestly: the advertised id when there is one, else what the meta
         # file records (MoEspresso advertises no model list, so CURRENT_MODEL is empty there and
@@ -408,6 +454,9 @@ for ((port=LA_PORT_START; port<=LA_PORT_MAX; port++)); do
 done
 [ -z "$TARGET_PORT" ] && { echo "❌ All ports $LA_PORT_START-$LA_PORT_MAX saturated."; exit 1; }
 LOG_FILE="${LOG_FILE_BASE}_${TARGET_PORT}.log"
+
+# --- reclaim before loading: servers whose every holder is gone stop first (R3, fail-open) ----
+python3 "$HOTSWAP_DIR/server_holders.py" reclaim 2>/dev/null || true
 
 # --- RAM PREFLIGHT: only reached when a NEW server is about to load weights --------------------
 if [ -x "$HOTSWAP_DIR/la-ram-preflight.sh" ]; then
@@ -546,9 +595,9 @@ if [ "$SERVE" = "rapid" ]; then
 
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$RAPID_PID" "$SPOOF_PRIMARY"
     tail -n 12 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0
 fi
@@ -614,10 +663,10 @@ if [ "$SERVE" = "omlx" ]; then
     mv -f "$OMLX_META.tmp.$$" "$OMLX_META"
 
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$OMLX_PID" "$SPOOF_PRIMARY"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
     tail -n 12 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     exit 0
 fi
 
@@ -677,11 +726,13 @@ if [ "$SERVE" = "moespresso" ]; then
     _wait_ready_generate() {
         local port="$1" logf="$2" label="${3:-server}" pid="${4:-}"
         local timeout="${HOTSWAP_READY_TIMEOUT:-480}"
-        local deadline=$(( SECONDS + timeout )) resp
-        until resp=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$port/v1/chat/completions" \
+        local deadline=$(( SECONDS + timeout )) resp remaining=$timeout
+        until resp=$(curl -s --max-time "$remaining" -X POST "http://127.0.0.1:$port/v1/chat/completions" \
                      -H "Content-Type: application/json" \
                      -d '{"model":"__readiness__","messages":[{"role":"user","content":"hi"}],"max_tokens":1}') \
-              && printf '%s' "$resp" | grep -q '"choices"'; do
+              && grep -q '"choices"' <<<"$resp"; do
+            remaining=$(( deadline - SECONDS ))
+            [ "$remaining" -lt 5 ] && remaining=5   # T5-4: never a fixed 5 s cap on a slow first generation
             if (( SECONDS >= deadline )); then
                 { echo "❌ $label startup FAILED — no completion from port $port after ${timeout}s (log $logf)"
                   if [ -n "$pid" ]; then kill -0 "$pid" 2>/dev/null \
@@ -694,9 +745,9 @@ if [ "$SERVE" = "moespresso" ]; then
     }
     _wait_ready_generate "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$MOE_PID"
     tail -n 12 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     exit 0
 fi
 
@@ -709,9 +760,124 @@ if [ "$SERVE" = "mlx_lm" ]; then
         --max-tokens 4096 > "$LOG_FILE" 2>&1 &
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$!" "$MODEL_DIR"
     echo "ℹ️  $MODEL_NAME model id = $MODEL_DIR  (use as the 'model' field when dispatching)"
-    _preflight_warmup "$TARGET_PORT" "$MODEL_DIR"
+    _preflight_warmup "$TARGET_PORT" "$MODEL_DIR" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$MODEL_DIR"
-    echo "SUCCESS_PORT=$TARGET_PORT"; exit 0
+    _succeed "$TARGET_PORT" 1; exit 0
+fi
+
+# --- mlx-vlm branch (serve=mlx_vlm, 0.87.3): the M1-alt manager's LANE venv -----------------
+# Upstream mlx-vlm's own server (MIT; Atomic's PyInstaller bundle was rejected by the M1 license
+# gate). The engine is MLX-NATIVE — its CLI is --model-dir/--host/--port (server/cli.py, 0.8.x),
+# so NEITHER the Atomic llama-server serving profile NOR memguard's llama kv-flags apply here.
+# The lane resolves its venv from the promoted LA_MLX_VLM_VENV pin; an unpromoted machine refuses
+# naming the remedy, never a silent substitution to another backend (that is what a pin means).
+if [ "$SERVE" = "mlx_vlm" ]; then
+    # LA_MLX_VLM_VENV is the promoted venv's ROOT (promote's pin); the console script under bin/.
+    if [ -z "${LA_MLX_VLM_VENV:-}" ]; then
+        echo "❌ $MODEL_NAME is pinned to serve=mlx_vlm, but no lane venv is promoted on this machine." >&2
+        echo "   Install + promote:  manage-backend.py --backend mlx-vlm install <version>" >&2
+        echo "                      manage-backend.py --backend mlx-vlm promote <version>" >&2
+        exit 1
+    fi
+    MLX_VLM_SERVER="$LA_MLX_VLM_VENV/bin/mlx_vlm.server"
+    _require_backend_bin "mlx-vlm ($MLX_VLM_SERVER)" "$MLX_VLM_SERVER"
+    # memguard's llama KV-precision flags do NOT apply (MLX-native engine) — said, never silent.
+    [ "$MG_KV" != "auto" ] && echo "⚠️  KV precision $MG_KV is saved for $MODEL_NAME, but mlx-vlm's server has no llama KV-precision flags (MLX-native) — the engine serves its own default." >&2
+    MLX_VLM_CMD=(
+        "$MLX_VLM_SERVER"
+        --model-dir "$MODEL_DIR"
+        --host 127.0.0.1
+        --port "$TARGET_PORT"
+    )
+    # the reuse/holder machinery needs the meta the other branches write
+    MLX_VLM_META="$CONFIG_DIR/server_${TARGET_PORT}.meta"
+    MLX_VLM_META_TMP="${MLX_VLM_META}.tmp.$$"
+
+    echo "🚀 Launching $MODEL_NAME via mlx-vlm (lane venv $LA_MLX_VLM_VENV) on port $TARGET_PORT..."
+    nohup "${MLX_VLM_CMD[@]}" > "$LOG_FILE" 2>&1 &
+    MLX_VLM_PID=$!
+
+    {
+        echo "backend=mlx_vlm"
+        echo "alias=$MODEL_NAME"
+        echo "model_dir=$MODEL_DIR"
+        echo "served_id=$MODEL_DIR"
+        echo "kv_dtype=auto"
+        echo "pid=$MLX_VLM_PID"
+        [ "$USE_PROFILE" = "true" ] && echo "profile_id=$PROFILE_ID"
+    } > "$MLX_VLM_META_TMP"
+    mv -f "$MLX_VLM_META_TMP" "$MLX_VLM_META"
+
+    # upstream serves a custom model dir under its RESOLVED PATH as the model id (verified:
+    # mlx_vlm/server/model_discovery.py -- "id": str(path)) — the llama Tier C convention.
+    wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$MLX_VLM_PID" "$MODEL_DIR"
+    tail -n 8 "$LOG_FILE"
+    _preflight_warmup "$TARGET_PORT" "$MODEL_DIR" "$MODEL_NAME" || exit 1
+    echo "DISPATCH_MODEL=$MODEL_DIR"
+    _succeed "$TARGET_PORT" 1
+    [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
+    exit 0
+fi
+
+# --- prism branch (serve=prism, M3): the PrismML llama.cpp fork serving ternary GGUFs -------
+# The engine installs from the Atomic registry (the prism manager's lane): the binary comes
+# from la_prism_server (config-lib: LA_PRISM_SERVER, else the highest-numbered ~/.local/prism/b<N>
+# build, bin/ or flat layout). The model is a GGUF, so the
+# Atomic serving profile (T5) and memguard's llama KV-precision flags apply unchanged — the
+# fork reads the same engine flags. An unpromoted machine refuses naming the remedy, never a
+# silent substitution to another backend (that is what a pin means).
+if [ "$SERVE" = "prism" ]; then
+    if ! PRISM_SERVER="$(la_prism_server)"; then
+        echo "❌ PrismML (llama-server) not found or not runnable: ${PRISM_SERVER:-<none installed>}" >&2
+        echo "   Install + approve with:  manage-backend.py --backend prism install <version>" >&2
+        echo "   (LA_PRISM_SERVER overrides the resolved binary)" >&2
+        exit 1
+    fi
+    if ! MG_KV_FLAGS="$(python3 "$HOTSWAP_DIR/la-memguard-window.py" kv-flags --backend llama --model-id "${LA_REPO[$MODEL_NAME]:-$MODEL_DIR}" --kv "$MG_KV")"; then
+        echo "🛑 Not launching $MODEL_NAME — the RAM usage out-of-memory protection refused its saved KV precision ($MG_KV)." >&2
+        echo "   Back to the backend default with:  session_menu_state.py kv-set $MODEL_NAME auto" >&2
+        exit 1
+    fi
+    PRISM_CMD=(
+        "$PRISM_SERVER"
+        -m "$MODEL_DIR"
+        --host 127.0.0.1
+        --port "$TARGET_PORT"
+        -c 32768
+        -ngl -1
+        --flash-attn auto
+        --cont-batching
+        --parallel 2
+        -kvu
+        --alias "$SPOOF_PRIMARY"
+    )
+    # shellcheck disable=SC2206  # our module's fixed flag spellings; no spaces inside a value
+    [ -n "$MG_KV_FLAGS" ] && PRISM_CMD+=($MG_KV_FLAGS)
+    PRISM_META="$CONFIG_DIR/server_${TARGET_PORT}.meta"
+    PRISM_META_TMP="${PRISM_META}.tmp.$$"
+
+    echo "🚀 Launching $MODEL_NAME via PrismML ($PRISM_SERVER) on port $TARGET_PORT  (served as $SPOOF_PRIMARY)..."
+    nohup "${PRISM_CMD[@]}" > "$LOG_FILE" 2>&1 &
+    PRISM_PID=$!
+
+    {
+        echo "backend=prism"
+        echo "alias=$MODEL_NAME"
+        echo "model_dir=$MODEL_DIR"
+        echo "served_id=$SPOOF_PRIMARY"
+        echo "kv_dtype=$MG_KV"
+        echo "pid=$PRISM_PID"
+        [ "$USE_PROFILE" = "true" ] && echo "profile_id=$PROFILE_ID"
+    } > "$PRISM_META_TMP"
+    mv -f "$PRISM_META_TMP" "$PRISM_META"
+
+    wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$PRISM_PID" "$SPOOF_PRIMARY"
+    tail -n 8 "$LOG_FILE"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
+    echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
+    _succeed "$TARGET_PORT" 1
+    [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
+    exit 0
 fi
 
 # --- llama.cpp / GGUF: recognised vocabulary, deliberately NOT launched from here -------------
@@ -720,8 +886,63 @@ if [ "$SERVE" = "llama_cpp" ]; then
     echo "   Start it with llama-server yourself, e.g.:"
     echo "     llama-server -m $MODEL_DIR/<model>.gguf --port 8080 -c 32768"
     echo "   llama.cpp remains the backend for GGUF artifacts; rapid/vllm are for MLX artifacts."
+    echo "   Or let local-llm-hotswap.sh launch it: it applies the Atomic serving profile"
+    echo "   (--flash-attn auto --cont-batching --parallel 2 -kvu + the build's mlock form);"
+    echo "   LA_LLAMA_PRESET_FLAGS replaces those flags wholesale."
     exit 3
 fi
+
+# --- Atomic Chat's proven llama-server serving profile (plan 2026-12-14 T5) ------------------
+# The profile is what Atomic serves (registry evidence); --kvu/--reasoning-budget/--fitt/
+# --reasoning-preserve were flag-diff-verified upstream on 2026-12-14 (--flash-attn/
+# --cont-batching/--parallel are long-standing llama.cpp flags, outside that diff; the full
+# line is smoke-proven on brew 1.2.0 build 13368). -ngl stays with each tier's own logic
+# (Tier B computes it dynamically; Atomic's fixed -1 OOMs the <=8GB tier). memguard's KV flags
+# append AFTER the preset so machine RAM protection wins any conflict. --reasoning-budget and
+# --n-predict are deliberately NOT defaulted: the evidence proves --reasoning-budget's PRESENCE,
+# not its per-template value semantics, and n_predict's default (-1 = until the context is full)
+# already tracks -c — pinning a literal would silently cap completions if a tier raises -c.
+# Both are opt-in via LA_LLAMA_PRESET_FLAGS, which replaces the default wholesale.
+ATOMIC_LLAMA_PRESET_DEFAULT=(--flash-attn auto --cont-batching --parallel 2 -kvu)
+
+la_llama_serve_flags() {
+    # $1 = the llama-server binary; $2.. = the preset flags (known value-flags carry their value).
+    # Emits ONE space-separated line: the flags this binary's own --help advertises, plus the
+    # mlock pair this build supports (llama.cpp >= 1.2.x consolidated --mlock into --load-mode
+    # mlock and brew 13368 REJECTS bare --mlock at arg parse; the managed b-build lane predates
+    # that). A build advertising neither launches WITHOUT memory locking — warned, never silent.
+    # Buffered grep (SC2337: grep -q in a pipe races under pipefail). --flash-attn/--parallel
+    # are the value-flags of our preset; any other flag is probed as a boolean.
+    local bin="$1"; shift
+    local help_out="" out="" f
+    help_out="$("$bin" --help 2>&1 || true)"
+    while [ $# -gt 0 ]; do
+        f="$1"
+        if [ "$f" = "--flash-attn" ] || [ "$f" = "--parallel" ]; then
+            if grep -q -- "$f" <<< "$help_out"; then
+                out="$out $f $2"
+            else
+                echo "⚠️  $bin does not advertise $f — serving without '$f $2'" >&2
+            fi
+            shift 2
+        else
+            if grep -q -- "$f" <<< "$help_out"; then
+                out="$out $f"
+            else
+                echo "⚠️  $bin does not advertise $f — serving without it" >&2
+            fi
+            shift
+        fi
+    done
+    if grep -q -- '--load-mode' <<< "$help_out" && grep -q 'mlock' <<< "$help_out"; then
+        out="$out --load-mode mlock"
+    elif grep -q -- '--mlock' <<< "$help_out"; then
+        out="$out --mlock"
+    else
+        echo "⚠️  $bin advertises neither --load-mode mlock nor --mlock — launching WITHOUT memory locking" >&2
+    fi
+    printf '%s\n' "${out# }"
+}
 
 # --- CUDA Tier A (VRAM >= 16GB): vLLM fully resident --------------------------------------
 if [ "$CUDA_TIER" = "A" ]; then
@@ -765,9 +986,9 @@ if [ "$CUDA_TIER" = "A" ]; then
 
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$VLLM_PID" "$SPOOF_PRIMARY"
     tail -n 8 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0
 fi
@@ -793,9 +1014,9 @@ if [ "$CUDA_TIER" = "B" ]; then
         EXL2_PID=$!
         wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$EXL2_PID" "$SPOOF_PRIMARY"
         tail -n 8 "$LOG_FILE"
-        _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+        _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
         echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-        echo "SUCCESS_PORT=$TARGET_PORT"
+        _succeed "$TARGET_PORT" 1
         [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
         exit 0
     elif [[ "$MODEL_DIR" == *"awq"* ]] || [[ "$MODEL_DIR" == *"AWQ"* ]]; then
@@ -852,9 +1073,9 @@ if [ "$CUDA_TIER" = "B" ]; then
 
         wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$VLLM_PID" "$SPOOF_PRIMARY"
         tail -n 8 "$LOG_FILE"
-        _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+        _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
         echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-        echo "SUCCESS_PORT=$TARGET_PORT"
+        _succeed "$TARGET_PORT" 1
         [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
         exit 0
     else
@@ -905,6 +1126,17 @@ if [ "$CUDA_TIER" = "B" ]; then
             echo "   Back to the backend default with:  session_menu_state.py kv-set $MODEL_NAME auto" >&2
             exit 1
         fi
+        # the serving flags: the preset filtered to THIS binary's own vocabulary, plus the mlock
+        # pair it supports (Tier C gets the same filter; its pre-existing lighter binary gate is
+        # a known asymmetry). An explicit LA_LLAMA_PRESET_FLAGS override passes through as-is —
+        # it fails loudly at the binary's arg parse, naming the flag; never silently filtered.
+        LLAMA_SERVE_FLAGS=()
+        if [ -n "${LA_LLAMA_PRESET_FLAGS:-}" ]; then
+            read -r -a LLAMA_SERVE_FLAGS <<< "$LA_LLAMA_PRESET_FLAGS" || LLAMA_SERVE_FLAGS=()
+        else
+            serve_line="$(la_llama_serve_flags "$LLAMA_SERVER" "${ATOMIC_LLAMA_PRESET_DEFAULT[@]}")"
+            [ -n "$serve_line" ] && read -r -a LLAMA_SERVE_FLAGS <<< "$serve_line"
+        fi
         LLAMA_CMD=(
             "$LLAMA_SERVER"
             -m "$MODEL_DIR"
@@ -912,7 +1144,7 @@ if [ "$CUDA_TIER" = "B" ]; then
             --port "$TARGET_PORT"
             -c 32768
             -ngl "$NGL"
-            --mlock
+            "${LLAMA_SERVE_FLAGS[@]+${LLAMA_SERVE_FLAGS[@]}}"   # bash 3.2 + set -u: empty-safe
         )
         # shellcheck disable=SC2206  # our module's fixed flag spellings; no spaces inside a value
         [ -n "$MG_KV_FLAGS" ] && LLAMA_CMD+=($MG_KV_FLAGS)
@@ -923,9 +1155,9 @@ if [ "$CUDA_TIER" = "B" ]; then
 
         wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$LLAMA_PID" "$SPOOF_PRIMARY"
         tail -n 8 "$LOG_FILE"
-        _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+        _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
         echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-        echo "SUCCESS_PORT=$TARGET_PORT"
+        _succeed "$TARGET_PORT" 1
         [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
         exit 0
     fi
@@ -946,12 +1178,20 @@ if [ "$CUDA_TIER" = "C" ] || [ "$LA_HARDWARE" = "cpu-only" ]; then
         echo "   Back to the backend default with:  session_menu_state.py kv-set $MODEL_NAME auto" >&2
         exit 1
     fi
+    LLAMA_SERVE_FLAGS=()
+    if [ -n "${LA_LLAMA_PRESET_FLAGS:-}" ]; then
+        read -r -a LLAMA_SERVE_FLAGS <<< "$LA_LLAMA_PRESET_FLAGS" || LLAMA_SERVE_FLAGS=()
+    else
+        serve_line="$(la_llama_serve_flags "$LLAMA_SERVER" "${ATOMIC_LLAMA_PRESET_DEFAULT[@]}")"
+        [ -n "$serve_line" ] && read -r -a LLAMA_SERVE_FLAGS <<< "$serve_line"
+    fi
     LLAMA_CMD=(
         "$LLAMA_SERVER"
         -m "$MODEL_DIR"
         --host 127.0.0.1
         --port "$TARGET_PORT"
         -c 32768
+        "${LLAMA_SERVE_FLAGS[@]+${LLAMA_SERVE_FLAGS[@]}}"   # bash 3.2 + set -u: empty-safe
     )
     # shellcheck disable=SC2206  # our module's fixed flag spellings; no spaces inside a value
     [ -n "$MG_KV_FLAGS" ] && LLAMA_CMD+=($MG_KV_FLAGS)
@@ -962,9 +1202,70 @@ if [ "$CUDA_TIER" = "C" ] || [ "$LA_HARDWARE" = "cpu-only" ]; then
 
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$LLAMA_PID" "$MODEL_DIR"
     tail -n 8 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$MODEL_DIR"
+    _preflight_warmup "$TARGET_PORT" "$MODEL_DIR" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$MODEL_DIR"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
+    [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
+    exit 0
+fi
+
+# --- extensa branch (serve=extensa, CUDA-only, PIN-only; plan 2026-12-15 Task 5) ---------------
+#     upstream github.com/dialectmaterial/extensa is compiled for ONE model family (qwen4_moe), so a
+#     wrong architecture is refused here rather than crashing the engine; its DFlash2 drafter is the
+#     speed premise, so a missing drafter refuses unless LA_EXTENSA_NO_DFLASH=1. --model-name serves
+#     the spoof id directly (no symlink farm). A server that idle-sleeps (--idle-sleep) still answers
+#     /v1/models and keeps its pid, so the shared reuse check above treats it as alive.
+if [ "$SERVE" = "extensa" ]; then
+    if [ -z "${LA_EXTENSA_BIN:-}" ] || ! la_backend_bin_health "$LA_EXTENSA_BIN" 2>/dev/null; then
+        echo "❌ extensa (cuda-extensa) not found or not runnable: ${LA_EXTENSA_BIN:-<none discovered>}" >&2
+        echo "   $MODEL_NAME is pinned to serve=extensa — a CUDA-only engine (Linux/WSL2; no GPU here, or not built)." >&2
+        echo "   Install:  install/install-backend.sh --backend cuda-extensa   (or manage-backend.py --backend cuda-extensa install <version>)" >&2
+        exit 1
+    fi
+    _require_backend_bin "extensa ($LA_EXTENSA_BIN)" "$LA_EXTENSA_BIN"
+    EXT_ARCH=$(grep -oE '"model_type"[[:space:]]*:[[:space:]]*"[^"]*"' "$MODEL_DIR/config.json" 2>/dev/null \
+               | head -1 | sed -E 's/.*"([^"]*)"$/\1/')
+    if [ "$EXT_ARCH" != "qwen4_moe" ]; then
+        echo "❌ $MODEL_NAME is pinned to serve=extensa, but its architecture is '${EXT_ARCH:-unknown}'." >&2
+        echo "   extensa is compiled for qwen4_moe only (Qwen4-35B-A3B); pick another backend for this model." >&2
+        exit 1
+    fi
+    if [ -n "${LA_EXTENSA_DFLASH_DIR:-}" ] && [ ! -d "$LA_EXTENSA_DFLASH_DIR" ]; then
+        echo "❌ LA_EXTENSA_DFLASH_DIR is set to $LA_EXTENSA_DFLASH_DIR, but that directory does not exist." >&2
+        exit 1
+    fi
+    EXT_DRAFT="${LA_EXTENSA_DFLASH_DIR:-${MODEL_DIR%/}-dflash2}"
+    EXT_CMD=("$LA_EXTENSA_BIN" serve "$MODEL_DIR" --host 127.0.0.1 --port "$TARGET_PORT"
+             --idle-sleep 300 --model-name "$SPOOF_PRIMARY")
+    if [ -d "$EXT_DRAFT" ]; then
+        EXT_CMD+=(--dflash "$EXT_DRAFT")
+    elif [ "${LA_EXTENSA_NO_DFLASH:-0}" != "1" ]; then
+        echo "❌ $MODEL_NAME: the DFlash2 drafter is missing ($EXT_DRAFT)." >&2
+        echo "   Download RadixArk/Qwen4-35B-A3B-Dflash2 next to the model, or set LA_EXTENSA_DFLASH_DIR." >&2
+        echo "   To run WITHOUT speculative decoding (slower, loses the speed premise): LA_EXTENSA_NO_DFLASH=1" >&2
+        exit 1
+    fi
+    EXT_META="$CONFIG_DIR/server_${TARGET_PORT}.meta"
+    echo "🚀 Launching $MODEL_NAME via extensa (cuda-extensa) on port $TARGET_PORT (served as $SPOOF_PRIMARY)..."
+    nohup "${EXT_CMD[@]}" > "$LOG_FILE" 2>&1 &
+    EXT_PID=$!
+    {
+        echo "backend=extensa"
+        echo "alias=$MODEL_NAME"
+        echo "model_dir=$MODEL_DIR"
+        echo "served_id=$SPOOF_PRIMARY"
+        echo "spec_config_sha256=$RAPID_SPEC_CONFIG_SHA256"
+        echo "pid=$EXT_PID"
+        echo "kv_dtype=$MG_KV"
+        echo "kv_dtype_saved=$MG_KV"
+        [ -n "${LA_TEMPERATURE:-}" ] && echo "temperature=$LA_TEMPERATURE"
+    } > "$EXT_META.tmp.$$"
+    mv -f "$EXT_META.tmp.$$" "$EXT_META"
+    wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$EXT_PID" "$SPOOF_PRIMARY"
+    tail -n 8 "$LOG_FILE"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
+    echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
+    _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0
 fi
@@ -987,9 +1288,9 @@ if [ "$SERVE" = "sglang" ]; then
     SGL_PID=$!
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$SGL_PID" "$SPOOF_PRIMARY"
     tail -n 8 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0
 fi
@@ -1010,9 +1311,9 @@ if [ "$SERVE" = "exl2" ]; then
     EXL2_PID=$!
     wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$EXL2_PID" "$SPOOF_PRIMARY"
     tail -n 8 "$LOG_FILE"
-    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+    _preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
     echo "DISPATCH_MODEL=$SPOOF_PRIMARY"
-    echo "SUCCESS_PORT=$TARGET_PORT"
+    _succeed "$TARGET_PORT" 1
     [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"
     exit 0
 fi
@@ -1042,7 +1343,7 @@ echo "🚀 Launching $MODEL_NAME on free port $TARGET_PORT  (🧠 thinking: $VLL
 nohup "$LA_VENV/vllm-mlx" serve --models-config "$TMP_CONFIG" --port "$TARGET_PORT" "${EXTRA_ARGS[@]}" > "$LOG_FILE" 2>&1 &
 wait_ready "$TARGET_PORT" "$LOG_FILE" "$MODEL_NAME" "$!" "$SPOOF_PRIMARY"
 tail -n 8 "$LOG_FILE"
-_preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY"
+_preflight_warmup "$TARGET_PORT" "$SPOOF_PRIMARY" "$MODEL_NAME" || exit 1
 echo "DISPATCH_MODEL=$MODEL_NAME"
-echo "SUCCESS_PORT=$TARGET_PORT"
+_succeed "$TARGET_PORT" 1
 [ "$USE_PROFILE" = "true" ] && echo "PROFILE_ID=$PROFILE_ID"

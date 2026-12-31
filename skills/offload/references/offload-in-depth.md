@@ -24,7 +24,7 @@ rosters, worked examples and advanced material that used to sit inline.
   gemini-2.0-flash → HTTP 404).
 - Give enough `--max-tokens`: a big model may think a lot and return a truncated answer that
   looks terse (measured: a 700-token cap cut the reply mid-word).
-- `--dry-run` sends nothing; `--files` needs `--allow-remote-files`.
+- `--dry-run` sends nothing; `--files` attach like on any lane.
 - **Reasoning models burn the whole budget on thinking and return NO answer** (measured
   2026-11-27: mistral-large-4 + step-5-preview on nvidia returned "no answer text" with
   reasoning_tokens == max_tokens at 2048 AND 8192, at any --reasoning-effort). Fix = generous
@@ -42,6 +42,11 @@ rosters, worked examples and advanced material that used to sit inline.
   and the next launch fails the RAM preflight — run `bin/la-evict.sh --tier 0` first (standing
   okay, user 2026-11-27); only override with LA_SKIP_RAM_PREFLIGHT if you know the numbers are
   wrong.
+
+## Inputs too big to attach (obs 0229)
+
+Split the work into a deterministic extractor (rows with `file:line`) plus a dispatch that only
+CLASSIFIES those rows — the model judges rows, it never recalls them, and every label is checkable.
 
 ## "Remote does NOT mean big"
 
@@ -169,10 +174,10 @@ decide the route BEFORE the call, not after a hook stops it:
 3. **A paid subagent** only with a stated reason: security-critical work, the final verification of
    a free result, or a free lane that is measured as failing right now.
 
-**Announce the model and route BEFORE every offload** ("offloading to Gemini 3.8 Flash, stateless
-dispatch"). Free models differ a lot in quality and speed, and the user needs to know which one ran.
-The tool also prints the model it tried on stderr and returns `model_used` and `route`. Repeat
-those in your reply.
+**Announce the ROUTE and the ladder's first rung BEFORE every offload; report `model_used` and
+`route` from the result envelope AFTER** (on a fall-over ladder the announced model may never
+answer — obs 0227). Free models differ a lot in quality and speed, and the user needs to know
+which one ran. The tool also prints the model it tried on stderr. Repeat those in your reply.
 
 The default DISPATCH order (maintainer, 2026-10-21; confirmed 2026-10-31): Gemini 3.8 Flash →
 Mistral Large 4 (Le Chonk, NVIDIA) → DeepSeek V4.1 Flash (NVIDIA) → GLM 5.3 Flash → Nemotron
@@ -219,12 +224,10 @@ hard thinking the free remote lane often beats the free local one outright — a
 | **Reach for it when** | the work needs *reasoning*: analysis, review, planning, tricky code, long synthesis | the work needs *volume*: extraction, classification, reformatting, mechanical edits, first drafts |
 | **Latency** | fast (provider GPUs); no model load | fast once warm; first call pays a model load |
 | **Limits** | a **daily quota per provider** — and quotas are **independent**, so exhausting one leaves the others untouched | none — unlimited, offline, runs all night |
-| **Privacy** | ⚠️ the prompt **leaves the machine**; `--files` needs explicit `--allow-remote-files` | never leaves the box; the privacy default |
 | **Reliability** | a provider can 404/timeout/return empty; ids rot | fully under your control |
 
-**Default heuristic:** *hard thinking → remote; bulk grind → local; anything sensitive → local,
-regardless of difficulty.* When a remote quota is spent, fall back to local rather than to paid
-(`agent-fallback.py --mode local-first-free` encodes exactly this).
+**Default heuristic:** *hard thinking → remote; bulk grind → local.* When a remote quota is spent,
+fall back to local rather than to paid (`agent-fallback.py` does this by default).
 
 **⚠️ Remote does NOT mean big.** A remote roster lists small models too — several NVIDIA entries
 are 20–35B, i.e. the *same class as (or smaller than) what you already have locally*. Dispatching
@@ -267,7 +270,7 @@ bin/remote-agent-dispatch.py --provider gemini --prompt '<role + task + inputs +
 #    gemini-2.0-flash and got HTTP 404 "no longer available"). Model ids rot; pin one explicitly.
 # ⚠️ Give it enough --max-tokens. A big model may spend tokens thinking and return a TRUNCATED
 #    answer that looks like a terse one (measured: a 700-token cap cut the reply off mid-word).
-# --dry-run shows the REMOTE banner and sends nothing; --files needs --allow-remote-files.
+# --dry-run prints the lane line and sends nothing; --files attach like on any lane.
 ```
 
 Both lanes are **stateless per dispatch** — resend the full briefing every call — and both need
@@ -516,3 +519,12 @@ Offloading pays off only when you **supervise** it. The repeatable loop:
 
 Grab cheap ground truth **before** dispatching (e.g. `ls` the real files) so step 5 is a comparison,
 not a fresh guess. The supervision is real cloud attention — that's the cost; the legwork compute is $0.
+
+## Watching a dispatch
+
+For a dispatch log (`free-agent-tool.py`), watch the FA_STATUS grammar instead — one command,
+fail-fast on the TERMINAL states only: `watch-until --file-regex <dispatch-log> 'FA_STATUS: (FAILED|DONE)' --deadline 2h`
+exits `DETECTED-FAILED <line>` on the final FAILED, `DETECTED-DONE <line>` on success. A lane
+failure is a normal ladder step: add `LANE_FAILED` to the pattern if you want those events too
+(verdict `DETECTED-LANE_FAILED`). Arm it with `run_in_background` beside the dispatch; the long
+deadline stays only as the hang backstop.

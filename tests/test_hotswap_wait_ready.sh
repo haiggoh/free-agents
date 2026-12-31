@@ -46,6 +46,51 @@ check $(( rc == 0 )) "wait_ready fails at the deadline for a live-but-silent ser
 check $(( elapsed < 4 )) "it waited the full deadline (${elapsed}s >= 4)"
 has "ALIVE" "$out" "the deadline message says the pid is ALIVE (loading/wedged)"
 
+echo "== _preflight_warmup accepts a slow first generation (> old 5s cap, < deadline) =="
+sed -n '/^_preflight_warmup() {/,/^}/p' "$REPO/bin/local-llm-hotswap.sh" > "$TMP/warmup.sh"
+[ -s "$TMP/warmup.sh" ] || { echo "FATAL: _preflight_warmup() not found in hotswap" >&2; exit 1; }
+cat > "$TMP/fake_srv.py" <<'PY'
+import json, sys, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+port, mode = int(sys.argv[1]), sys.argv[2]
+state = {"n": 0}
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        state["n"] += 1
+        if mode == "loading":
+            body = {"detail": "model loading"}
+        else:
+            if mode == "slow" and state["n"] == 1:
+                time.sleep(6)          # first generation slower than the old 5 s cap
+            body = {"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]}
+        data = json.dumps(body).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data))); self.end_headers()
+        self.wfile.write(data)
+    def log_message(self, *a): pass
+HTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+python3 "$TMP/fake_srv.py" 18193 slow & SRV=$!
+out="$( HOTSWAP_LOADED_TIMEOUT=30 bash -c ". '$TMP/warmup.sh'; _preflight_warmup 18193 fake-model" 2>&1 )"; rc=$?
+kill "$SRV" 2>/dev/null
+check "$rc" "a first generation slower than 5s but inside the deadline passes readiness (rc=$rc)"
+has "ready" "$out" "the success line says ready"
+python3 "$TMP/fake_srv.py" 18194 loading & SRV=$!
+out="$( HOTSWAP_LOADED_TIMEOUT=3 bash -c ". '$TMP/warmup.sh'; _preflight_warmup 18194 fake-model" 2>&1 )"; rc=$?
+kill "$SRV" 2>/dev/null
+check $(( rc == 0 )) "only-loading replies fail readiness at the deadline (rc=$rc)"
+has "not ready" "$out" "the deadline message says not ready"
+
+echo "== T5-4: _wait_ready_generate gives a slow first generation the remaining window =="
+sed -n '/^    _wait_ready_generate() {/,/^    }/p' "$REPO/bin/local-llm-hotswap.sh" > "$TMP/wrg.sh"
+[ -s "$TMP/wrg.sh" ] || { echo "FATAL: _wait_ready_generate() not found" >&2; exit 1; }
+sed -i '' 's/^        //' "$TMP/wrg.sh"   # de-indent the extracted body for sourcing
+python3 "$TMP/fake_srv.py" 18195 slow & SRV=$!
+out="$( HOTSWAP_READY_TIMEOUT=30 bash -c ". '$TMP/wrg.sh'; _wait_ready_generate 18195 srv.log fake-model" 2>&1 )"; rc=$?
+kill "$SRV" 2>/dev/null
+check "$rc" "a first completion slower than the old 5s cap passes (rc=$rc)"
+
 echo
 echo "test_hotswap_wait_ready: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

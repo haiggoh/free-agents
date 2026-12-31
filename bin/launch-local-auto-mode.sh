@@ -43,7 +43,7 @@
 #     classifier env at CLS_PORT; strategy A still uses MAIN_PORT (there is only one server).
 #
 # USAGE:
-#   JOYIA_LOCAL_AUTO_CLASSIFIER=1 \
+#   FA_LOCAL_AUTO_CLASSIFIER=1 \
 #     launch-local-auto-mode.sh <main-alias> [strategy: a|b] [effort-override]
 #
 #   <main-alias>   the model the interactive session runs on (e.g. qwen-3.6-operator, ornith-1.5-35b).
@@ -52,7 +52,8 @@
 #   The launcher: (1) warms the chosen server(s) on free port(s), (2) exports the local-session env,
 #   (3) launches `claude --permission-mode auto` (NOT acceptEdits) pointed at them.
 #
-# It is OFF by default; flip JOYIA_LOCAL_AUTO_CLASSIFIER=1 to use it. See:
+# It is OFF by default; flip FA_LOCAL_AUTO_CLASSIFIER=1 to use it (the older
+# JOYIA_LOCAL_AUTO_CLASSIFIER=1 still works as an alias). See:
 #   ~/.claude/scripts/local-inference/launch-local-auto-mode.sh (live copy; edit the plugin repo).
 set -uo pipefail
 
@@ -82,12 +83,13 @@ la_load_config || exit 1
 # --- opt-in gate -------------------------------------------------------------
 # Default OFF. Changing where the auto-mode classifier points is exactly the lever the plan keeps
 # conservative, so only run it when the caller explicitly flips the switch.
-if [ "${JOYIA_LOCAL_AUTO_CLASSIFIER:-0}" != "1" ]; then
+FA_LOCAL_AUTO_CLASSIFIER="${FA_LOCAL_AUTO_CLASSIFIER:-${JOYIA_LOCAL_AUTO_CLASSIFIER:-0}}"  # legacy name = alias
+if [ "$FA_LOCAL_AUTO_CLASSIFIER" != "1" ]; then
     echo "❌ launch-local-auto-mode.sh is OFF by design."
     echo "   It routes the auto-mode SAFETY-CLASSIFIER to a local backend (Plan Phase 8)."
     echo "   Flip the opt-in to use it:"
     echo
-    echo "     JOYIA_LOCAL_AUTO_CLASSIFIER=1 $0 <main-alias> [a|b]"
+    echo "     FA_LOCAL_AUTO_CLASSIFIER=1 $0 <main-alias> [a|b]"
     echo
     echo "   Strategy a (default): raise --max-num-seqs to 2 on the main server (reuse its weights)."
     echo "   Strategy b: keep a small classifier model warm on a separate free port."
@@ -172,15 +174,26 @@ if [ "$STRATEGY" = "a" ]; then
     echo "   (strategy a: restarting main server with --max-num-seqs=2 via force-fresh)"
 fi
 echo "⏳ Warming servers on free ports (strategy $STRATEGY) via hotswap..."
-LAUNCH_OUTPUT=$("$LAUNCH_DIR/local-llm-hotswap.sh" "$MAIN_ALIAS"); echo "$LAUNCH_OUTPUT"
+LAUNCH_OUTPUT=$(FA_HOLDER_KIND=session FA_HOLDER_OWNER_PID=$$ "$LAUNCH_DIR/local-llm-hotswap.sh" "$MAIN_ALIAS"); echo "$LAUNCH_OUTPUT"
 MAIN_PORT=$(echo "$LAUNCH_OUTPUT" | grep -o "SUCCESS_PORT=[0-9]*" | cut -d'=' -f2)
 [ -z "$MAIN_PORT" ] && { echo "❌ could not resolve the main server port."; exit 1; }
+# R3: this session holds its server(s); on exit they are released and stop unless still held.
+MAIN_HOLDER_ID=$(la_holder_id "$LAUNCH_OUTPUT"); CLS_HOLDER_ID=""
+_la_on_exit() {
+    _la_status=$?
+    trap - EXIT INT TERM HUP
+    la_hold_release "$MAIN_PORT" "$MAIN_HOLDER_ID"
+    la_hold_release "${CLS_PORT:-}" "$CLS_HOLDER_ID"
+    exit "$_la_status"
+}
+trap _la_on_exit EXIT INT TERM HUP
 
 if [ "$STRATEGY" = "b" ]; then
     # Warm the separate classifier server on its own free port. Its model may already be running
     # (hotswap reuses), so capture whatever free port it landed on.
-    _cls_out=$("$LAUNCH_DIR/local-llm-hotswap.sh" "$CLS_FOR_SERVER"); echo "$_cls_out"
+    _cls_out=$(FA_HOLDER_KIND=session FA_HOLDER_OWNER_PID=$$ "$LAUNCH_DIR/local-llm-hotswap.sh" "$CLS_FOR_SERVER"); echo "$_cls_out"
     CLS_PORT=$(echo "$_cls_out" | grep -o "SUCCESS_PORT=[0-9]*" | cut -d'=' -f2)
+    CLS_HOLDER_ID=$(la_holder_id "$_cls_out")
     [ -z "$CLS_PORT" ] && CLS_PORT="$MAIN_PORT"   # same server if hotswap reused it (rare for b)
     # Sanity: the two should be different ports. Warn but continue if not.
     [ "$CLS_PORT" = "$MAIN_PORT" ] && echo "⚠️ strategy b requested but both landed on $MAIN_PORT — treating as a (see below)." && STRATEGY="a"
@@ -214,7 +227,7 @@ else
     echo "   classifier: $CLS_ALIAS  presenting as $CLS_SPOOF  →  http://localhost:$CLS_PORT (separate small model)"
 fi
 echo "   permission: auto"
-echo "   opt-in    : JOYIA_LOCAL_AUTO_CLASSIFIER=${JOYIA_LOCAL_AUTO_CLASSIFIER}"
+echo "   opt-in    : FA_LOCAL_AUTO_CLASSIFIER=${FA_LOCAL_AUTO_CLASSIFIER}"
 echo
 
 # --- OOM guard -------------------------------------------------------------
@@ -308,6 +321,12 @@ if [[ "${FA_PRE_TRUST:-1}" != "0" && -n "${PROMPT_0:-}" ]] && [ -x "$LAUNCH_DIR/
     fi
     unset _pt_out _pt_rc
 fi
+
+# 0.67.13: this launcher starts claude directly (not via la_memguard_claude), so it scrubs
+# another session's identity itself — a Terminal.app that a session cold-started carries it.
+# shellcheck source=la-scrub-inherited-session.sh
+[ -f "$LAUNCH_DIR/la-scrub-inherited-session.sh" ] && . "$LAUNCH_DIR/la-scrub-inherited-session.sh" \
+    && la_scrub_session_identity
 
 claude --model "$MAIN_SPOOF" --effort "$EFFORT" --strict-mcp-config --permission-mode auto \
     --append-system-prompt "You are running in LOCAL auto mode with a local safety-classifier backend." \

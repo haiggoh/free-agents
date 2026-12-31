@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: bash>=4 (door: bin/fa-door) — launcher-store internals: run through the door, which re-execs under a modern bash or prints one reason
 # ============================================================================
 # local-agents CONFIG TEMPLATE
 # ============================================================================
@@ -50,6 +51,9 @@ LA_RAPID_HYBRID_CACHE_ENTRIES=2        # retained recurrent/sliding-window snaps
 
 LA_PORT_START=8000                     # port scan range for the local server
 LA_PORT_MAX=8010
+LA_DISPATCH_IDLE_HOURS=6               # la-evict.sh --reap idle-sweeps only dispatch-only/unowned
+                                       # servers idle this long; `session`/`keep` servers are NEVER
+                                       # idle-swept, and the proxy band is never touched
 LA_MAX_OUTPUT_TOKENS=8192              # native Claude Code output cap for local turns
 LA_MEMORY_BUDGET_GB=96                 # vllm-mlx per-model memory budget (tune to your RAM)
 LA_ADMISSION="wait"                    # SimpleEngine admission: wait (queue) | fail_fast
@@ -183,6 +187,11 @@ la_register mistral-small4         mistral-small4-119b-4bit           mlx    mis
 # first, then the tested fallback tier). Override the primary candidate with:
 #   LA_LOCAL_CLASSIFIER_ALIAS="granite-4.2-30b"
 la_register granite-4.2-30b        granite-4.2-30b-q4-mlx            mlx    qwen3_coder "" false ""           high  ""  ibm-granite/granite-4.2-30b-q4-mlx 18.0
+# extensa (CUDA/Linux only, experimental): serve=extensa is a PIN — never on MLX, and csl's picker
+# lists only rapid/vllm/omlx, so these stay out of the Mac picker. The drafter is download-only:
+# the hotswap extensa branch finds it as the model dir's "<subdir>-dflash2" sibling.
+la_register extensa-qwen4-35b         Qwen4-35B-A3B-NVFP4               extensa "" "" false ""            high  ""  RadixArk/Qwen4-35B-A3B-NVFP4 44
+la_register extensa-qwen4-35b-dflash2 Qwen4-35B-A3B-NVFP4-dflash2       extensa "" "" false ""            high  ""  RadixArk/Qwen4-35B-A3B-Dflash2 0.8 download-only
 
 # Optional pinned acquisition revisions (alias -> commit). config-lib loads this file inside
 # la_load_config; -g keeps the map visible to download-models.sh after that function returns.

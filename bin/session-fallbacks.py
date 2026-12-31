@@ -22,6 +22,9 @@ Environment:
                         else config/dispatch-preferences.json)
   LA_BROKEN_MODELS_FILE retired/broken id list (default config/broken-nvidia-models.json; missing or
                         corrupt = filter nothing, fail-open)
+  LA_LOCAL_FALLBACK_CONFIG local tail config (default config/local-fallback.json; missing or
+                        corrupt = no tail, fail-open). 0.93.0: the local last-resort member is
+                        appended to NVIDIA chains only (user decisions 2026-12-18/20/21)
 """
 import json
 import os
@@ -50,6 +53,16 @@ def broken_model_ids() -> set:
         return set()
 
 
+def local_tail() -> str:
+    """0.93.0: the local last-resort chain member, or "" when unconfigured (fail-open: a
+    missing or corrupt local-fallback.json must never break chain building)."""
+    f = Path(os.environ.get("LA_LOCAL_FALLBACK_CONFIG") or ROOT / "config" / "local-fallback.json")
+    try:
+        return str(json.loads(f.read_text()).get("member", "") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
 def chain(provider: str, own_model: str) -> list:
     override = (os.environ.get("LA_REMOTE_FALLBACKS") or "").strip()
     if override.lower() == "off":
@@ -73,6 +86,13 @@ def chain(provider: str, own_model: str) -> list:
         if prov == provider and model and model != own_model and model not in retired \
                 and f"{prov}:{model}" not in out:
             out.append(f"{prov}:{model}")
+    # 0.93.0: the local last-resort member ends every NVIDIA chain (user decisions
+    # 2026-12-18/20/21). Cross-provider by design, so NVIDIA-only on purpose — the removed
+    # Gemini tail (0.88.2) attached itself to every provider's chain and had to be reverted.
+    if provider == "nvidia":
+        tail = local_tail()
+        if tail and tail not in out:
+            out.append(tail)
     return out
 
 

@@ -10,6 +10,7 @@ warn, or a passing check proves nothing.
 import asyncio
 import contextlib
 import io
+import json
 import importlib.util
 import os
 import sys
@@ -92,6 +93,29 @@ class StreamAdapterTests(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertTrue(mod.check_stream_adapter())
         self.assertEqual(err.getvalue(), "")
+
+    def test_signature_delta_belongs_in_thinking_blocks(self):
+        # LiteLLM 1.112 closes a thinking block with a signature_delta — legal Anthropic SSE. The
+        # checker must accept it there and still flag it (or a thinking_delta) in a text block.
+        mod = load_hooks()
+
+        def feed(events):
+            mod.litellm_adapter = lambda _name: (lambda **_kw: iter(events))
+            return mod.stream_mismatches([])[0]
+
+        def start(i, t):
+            return {"type": "content_block_start", "index": i, "content_block": {"type": t}}
+
+        def delta(i, t, **kw):
+            return {"type": "content_block_delta", "index": i, "delta": {"type": t, **kw}}
+
+        self.assertEqual(feed([start(0, "thinking"), delta(0, "thinking_delta", thinking="a"),
+                               delta(0, "signature_delta", signature="s"),
+                               start(1, "text"), delta(1, "text_delta", text="Hi")]), [])
+        self.assertEqual(feed([start(0, "text"), delta(0, "signature_delta", signature="s")]),
+                         ["signature_delta into text"])
+        self.assertEqual(feed([start(0, "text"), delta(0, "thinking_delta", thinking="x")]),
+                         ["thinking_delta into text"])
 
     def test_mutation_check_warns_on_buggy_adapter(self):
         # Planted positive: simulate the 1.91 bug (a thinking_delta inside a text block) and the
@@ -559,6 +583,17 @@ class TextOnlyFallbackTests(unittest.TestCase):
         out = asyncio.run(self.hooks.async_pre_call_deployment_hook(kwargs, None)) or kwargs
         self.assertFalse(self._has_image(out["messages"]))
 
+    def test_undecodable_image_refusal_strips_images_too(self):
+        # Incident 2026-12-24 (proxy-4145.log, 44x): a VISION fallback that cannot decode the
+        # history's screenshot answers this 400 every turn. Unlearned, fallback-1 never served
+        # the session, which fell to a hanging step-5 and wedged for 14 h (sessions a5 and 55).
+        nim = ("OpenAIException - image_url does not contain a decodable image. "
+               "LiteLLM Retried: 1 times, LiteLLM Max Retries: 1")
+        model = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+        self.assertIsNotNone(self._fail(nim, model, provider="nvidia_nim"))
+        out = self._pre(model, provider="nvidia_nim", messages=self._messages())
+        self.assertFalse(self._has_image(out["messages"]))
+
 
 @unittest.skipUnless(HAVE_LITELLM, "run under the LiteLLM pipx interpreter")
 class RetiredModelTests(unittest.TestCase):
@@ -797,6 +832,12 @@ class AccountErrorTests(unittest.TestCase):
             with self.subTest(prov):
                 self.assertTrue(self.mod.is_account_error(status, text))
 
+    def test_any_402_is_an_account_error_whatever_its_wording(self):
+        # Mistral's Free-plan refusal (from 2027-01-01) has no known text yet: the STATUS decides.
+        for text in ("", "Payment Required", '{"object":"error","message":"unknown wording"}'):
+            with self.subTest(text):
+                self.assertTrue(self.mod.is_account_error(402, text))
+
     def test_rate_limits_are_not_account_errors(self):
         for status, text in self.NOT_ACCOUNT:
             with self.subTest(text):
@@ -955,6 +996,106 @@ class TokensBookingTests(unittest.TestCase):
         self.assertEqual(b.success, ("nvidia_nim/acme/x", 1250, rec),
                          f"note_success must get tokens_used=1250 and the receipt, got {b.success}")
         self.assertNotIn("c-3", self.mod._CALL_BOOKED, "the success hook pops its entry")
+
+
+class CallRateLimitRecordTests(unittest.TestCase):
+    """E1 finding-6 residual: the stream-iterator hook's per-call 429 record — the
+    "no record -> no 429" branch had no isolated unit test (the live_proxy suite covers
+    it only behind FA_LIVE_PROXY_GATE=1)."""
+
+    def setUp(self):
+        self.mod = load_hooks()
+        self.mod._CALL_429_RECORDS.clear()
+
+    def test_no_record_means_no_429(self):
+        self.assertIsNone(self.mod._remaining_call_rate_limit("never-seen"))
+
+    def test_recorded_retry_after_counts_down(self):
+        self.mod._record_call_rate_limited("c1", 30.0)
+        rem = self.mod._remaining_call_rate_limit("c1")
+        self.assertIsNotNone(rem, "a recorded retry_after must surface")
+        self.assertGreater(rem, 0.0)
+        self.assertLessEqual(rem, 30.0)
+
+    def test_zero_retry_after_is_no_429(self):
+        self.mod._record_call_rate_limited("c2", 0.0)
+        self.assertIsNone(self.mod._remaining_call_rate_limit("c2"))
+
+    def test_record_is_popped_once(self):
+        self.mod._record_call_rate_limited("c3", 30.0)
+        self.assertIsNotNone(self.mod._remaining_call_rate_limit("c3"))
+        self.assertIsNone(self.mod._remaining_call_rate_limit("c3"))
+
+
+@unittest.skipUnless(HAVE_LITELLM, "litellm not importable")
+class LocalFallbackTriggerTests(unittest.TestCase):
+    """0.93.0: the local chain member auto-starts its shared server (user decisions
+    2026-12-20/21). A failed start = a self-raised skip, never a hang; LA_LOCAL_FALLBACK=off
+    disables the trigger entirely."""
+
+    def setUp(self):
+        self.mod = load_hooks()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "bin").mkdir()
+        self.calls = []
+        cfg = self.root / "local-fallback.json"
+        cfg.write_text(json.dumps({
+            "member": "local:Qwen4-35B-A3B-oQ4e-mtp",
+            "model_id": "Qwen4-35B-A3B-oQ4e-mtp",
+            "provider": "local",
+            "server": {"host": "127.0.0.1", "port": 8060,
+                       "base_url": "http://127.0.0.1:8060/v1"},
+            "state_dir": str(self.root / "state"),
+            "up_script": "bin/la-local-fallback-up.sh"}))
+        env = unittest.mock.patch.dict(os.environ, {
+            "LA_LOCAL_FALLBACK_CONFIG": str(cfg),
+            "LA_PROXY_HOOKS_RATE_LIMIT": "0"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _kwargs(self):
+        return {"model": "la-fallback-3", "api_base": "http://127.0.0.1:8060/v1",
+                "litellm_params": {"api_base": "http://127.0.0.1:8060/v1"}}
+
+    def _patch_runner(self, rc, err=""):
+        calls = self.calls
+
+        async def fake(self, script):
+            calls.append(str(script))
+            return rc, err
+
+        return unittest.mock.patch.object(self.mod.LAProxyHooks, "_run_local_fallback_up", fake)
+
+    def test_local_member_triggers_up_script(self):
+        with self._patch_runner(0, ""):
+            hooks = self.mod.LAProxyHooks()
+            asyncio.run(hooks.async_pre_call_deployment_hook(self._kwargs(), None))
+        self.assertEqual([Path(c).name for c in self.calls], ["la-local-fallback-up.sh"])
+
+    def test_local_member_failure_raises_clean_skip(self):
+        import litellm
+        with self._patch_runner(3, "RAM preflight refused"):
+            hooks = self.mod.LAProxyHooks()
+            with self.assertRaises(litellm.RateLimitError) as ctx:
+                asyncio.run(hooks.async_pre_call_deployment_hook(self._kwargs(), None))
+        self.assertTrue(getattr(ctx.exception, "la_self_raised", False),
+                        "our own refusal must never be booked as an upstream 429 (L8)")
+
+    def test_kill_switch_off_disables_trigger(self):
+        with self._patch_runner(0, ""), unittest.mock.patch.dict(
+                os.environ, {"LA_LOCAL_FALLBACK": "off"}):
+            hooks = self.mod.LAProxyHooks()
+            asyncio.run(hooks.async_pre_call_deployment_hook(self._kwargs(), None))
+        self.assertEqual(self.calls, [])
+
+    def test_non_local_member_never_triggers(self):
+        with self._patch_runner(0, ""):
+            hooks = self.mod.LAProxyHooks()
+            asyncio.run(hooks.async_pre_call_deployment_hook(
+                {"model": "gemini/x", "api_base": "http://127.0.0.1:9999/v1"}, None))
+        self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":

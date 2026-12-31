@@ -104,7 +104,7 @@ chmod 755 "$T/stubs/claude"
 # Named `litellm` on purpose: the launcher tears down only a process it can identify as ITS proxy
 # (_is_our_proxy: "litellm" + proxy-<port>.yaml in argv). A stub_proxy.py name failed that check,
 # so every run of this suite leaked one listening stub.
-printf '#!/usr/bin/env python3\nimport sys\nport = 4141\nargs = sys.argv[1:]\nfor i, a in enumerate(args):\n    if a == "--port" and i + 1 < len(args):\n        port = int(args[i + 1])\nimport http.server\nhttp.server.test(HandlerClass=http.server.SimpleHTTPRequestHandler, port=port)\n' > "$T/stubs/litellm"
+printf '#!/usr/bin/env python3\nimport sys\nport = 4141\nargs = sys.argv[1:]\nfor i, a in enumerate(args):\n    if a == "--port" and i + 1 < len(args):\n        port = int(args[i + 1])\nimport http.server\nhttp.server.test(HandlerClass=http.server.SimpleHTTPRequestHandler, port=port, bind="127.0.0.1")\n' > "$T/stubs/litellm"
 chmod 755 "$T/stubs/litellm"
 mkdir -p "$T/keys"
 printf 'sk-test-fixture-not-a-real-key\n' > "$T/keys/nvidia"

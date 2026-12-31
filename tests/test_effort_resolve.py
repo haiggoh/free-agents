@@ -104,7 +104,8 @@ class DeliveryTests(unittest.TestCase):
                     'bin/launch-claude-agent.sh', 'bin/last-effort.py',
                     'bin/effort_resolve.py', 'config/remote-agents.sh',
                     'config/emoji.sh', 'config/dispatch-preferences.json',
-                    'bin/session-fallbacks.py', 'config/broken-nvidia-models.json'):
+                    'bin/session-fallbacks.py', 'config/broken-nvidia-models.json',
+                    'bin/fa-claude-flags.sh', 'bin/fa_resume.py'):
             shutil.copy2(REPO / rel, self.root / rel)
         (self.root / 'keys/nvidia').write_text('fixture-not-a-real-key')
         self.cfgdir = self.root / 'menu'
@@ -126,6 +127,19 @@ class DeliveryTests(unittest.TestCase):
         # --dry-run prints the resolved EFFORT_CHOICE; the saved lane default (max) must win
         # over the per-alias last-launch (low)
         self.assertIn("max", r.stdout + r.stderr, r.stdout + r.stderr)
+
+    def test_remote_dry_run_survives_the_stock_bash_32(self):
+        # 2026-12-22 (coordinator, verified 10:23Z at 4e573da5): under macOS stock /bin/bash 3.2
+        # with set -u, expanding an EMPTY array as "${ARR[@]}" aborts with "unbound variable"
+        # (MCP_FLAG[@] — MCP_FLAG=() unless LA_REMOTE_ENABLE_MCP=1), so every launch dies for
+        # anyone whose PATH resolves to the stock bash. The file's own guard idiom is
+        # ${ARR[@]+"${ARR[@]}"} (lines ~2239/2278).
+        r = subprocess.run(['/bin/bash', str(REPO / 'bin/remote-session.sh'), 'nvidia-glm53',
+                            '--dry-run'], capture_output=True, text=True,
+                           env=self.env)
+        self.assertEqual(r.returncode, 0,
+                         (r.returncode, r.stdout[-600:], r.stderr[-600:]))
+        self.assertNotIn("unbound variable", r.stderr, r.stderr[-500:])
 
     def test_local_launcher_dry_path_picks_local_lane(self):
         (self.cfgdir / 'session-menu.local.json').write_text(json.dumps(

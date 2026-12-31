@@ -15,7 +15,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 import pytest  # noqa: E402
 import session_picker_model as m  # noqa: E402
 
-pytestmark = pytest.mark.load_sensitive
 
 
 class LocalActionEmoji(unittest.TestCase):
