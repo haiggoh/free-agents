@@ -41,6 +41,7 @@ except ImportError:
 import session_menu_state as sms
 import emoji_constants as ec
 import paid_lane_policy
+import meta_ai_policy  # Plan B Task 6: meta.ai guest opt-in
 import cloud_session_env as cse
 
 
@@ -4018,6 +4019,11 @@ class APIKeysScreen(Screen):
             acts.append(Action("f", f"{ec.EMOJI_PAID_STR} Allow paid models as fallback when free "
                                     f"lanes are blocked: {'ON' if pf else 'OFF'}", self._toggle_paid_fallback,
                                section="nav"))
+            # Plan B Task 6: the meta.ai guest opt-in row, beside the paid-fallback toggle.
+            mag = meta_ai_policy.enabled()
+            acts.append(Action("g", f"\U0001F9EA meta.ai guest lane (EXPERIMENTAL, no login): "
+                                    f"{'ON' if mag else 'OFF'}", self._toggle_meta_ai_guest,
+                               section="nav"))
             on = getattr(self, "_show_paid_providers", False)
             acts.append(setting("p", f"{ec.EMOJI_PAID_STR} Paid providers (need credits): {'ON' if on else 'OFF'}",
                                 (False, True), lambda: getattr(self, "_show_paid_providers", False),
@@ -4040,6 +4046,14 @@ class APIKeysScreen(Screen):
             paid_lane_policy.set_enabled(False)
             return None
         return Nav("prompt:paid-fallback", self.owner)
+
+    def _toggle_meta_ai_guest(self):
+        """Turning OFF saves at once; turning ON asks first (prompt:meta-ai-guest) and saves only
+        on Yes, so nothing is stored before the answer."""
+        if meta_ai_policy.enabled():
+            meta_ai_policy.set_enabled(False)
+            return None
+        return Nav("prompt:meta-ai-guest", self.owner)
 
     def _rebuild_groups(self):
         """Rebuild accordion groups based on _show_all_providers flag."""
