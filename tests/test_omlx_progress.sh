@@ -25,7 +25,8 @@ line_output="$(
 )"
 line_status=$?
 
-if [ "$line_status" -eq 0 ]; then check 0 "line-mode self-test completes"; else check 1 "line-mode self-test completes"; fi
+[ "$line_status" -eq 0 ]
+check $? "line-mode self-test completes"
 
 printf '%s' "$line_output" |
     grep -qF 'Starting isolated oMLX server'
@@ -59,7 +60,8 @@ tty_output="$(
 )"
 tty_status=$?
 
-if [ "$tty_status" -eq 0 ]; then check 0 "TTY-mode self-test completes"; else check 1 "TTY-mode self-test completes"; fi
+[ "$tty_status" -eq 0 ]
+check $? "TTY-mode self-test completes"
 
 case "$tty_output" in
     *$'\033'*)
@@ -81,7 +83,8 @@ reassurance="$(
 )"
 reassurance_status=$?
 
-if [ "$reassurance_status" -eq 0 ]; then check 0 "reassurance self-test completes"; else check 1 "reassurance self-test completes"; fi
+[ "$reassurance_status" -eq 0 ]
+check $? "reassurance self-test completes"
 
 printf '%s' "$reassurance" |
     grep -qF 'first genuine classifier prefill can take several minutes'
@@ -100,7 +103,8 @@ LA_PROGRESS_MODE=invalid
 la_progress_mode >/dev/null 2>&1
 invalid_status=$?
 
-if [ "$invalid_status" -eq 2 ]; then check 0 "invalid progress mode fails closed"; else check 1 "invalid progress mode fails closed"; fi
+[ "$invalid_status" -eq 2 ]
+check $? "invalid progress mode fails closed"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

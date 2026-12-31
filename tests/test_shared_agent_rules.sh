@@ -41,7 +41,8 @@ esac
 
 echo "shared agent shipping rules"
 
-if [ -r "$RULES" ]; then ok "the shared rules file exists and is readable"; else bad "the shared rules file exists and is readable" "$RULES"; fi
+[ -r "$RULES" ] && ok "the shared rules file exists and is readable" \
+  || bad "the shared rules file exists and is readable" "$RULES"
 
 # SINGLE SOURCE OF TRUTH. Two prompt files already exist (local + remote); the whole point is
 # that the lane-independent rules are not copied into both.

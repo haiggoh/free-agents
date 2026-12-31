@@ -26,7 +26,8 @@ actual="$(
   la_configure_auto_mode_env 1
   printf '%s' "${CLAUDE_CODE_AUTO_MODE_SEGMENTED_TRANSCRIPT:-unset}"
 )"
-if [ "$actual" = "1" ]; then check 0 "Auto Mode enables segmented transcripts by default"; else check 1 "Auto Mode enables segmented transcripts by default"; fi
+[ "$actual" = "1" ]
+check $? "Auto Mode enables segmented transcripts by default"
 
 actual="$(
   unset CLAUDE_CODE_AUTO_MODE_SEGMENTED_TRANSCRIPT
@@ -34,7 +35,8 @@ actual="$(
   la_configure_auto_mode_env 1
   printf '%s' "${CLAUDE_CODE_AUTO_MODE_SEGMENTED_TRANSCRIPT:-unset}"
 )"
-if [ "$actual" = "0" ]; then check 0 "one-launch opt-out reaches Claude Code"; else check 1 "one-launch opt-out reaches Claude Code"; fi
+[ "$actual" = "0" ]
+check $? "one-launch opt-out reaches Claude Code"
 
 actual="$(
   LA_AUTO_MODE_SEGMENTED_TRANSCRIPT=1
@@ -42,13 +44,15 @@ actual="$(
   la_configure_auto_mode_env 0
   printf '%s' "${CLAUDE_CODE_AUTO_MODE_SEGMENTED_TRANSCRIPT:-unset}"
 )"
-if [ "$actual" = "unset" ]; then check 0 "acceptEdits launch does not inherit the Auto Mode experiment"; else check 1 "acceptEdits launch does not inherit the Auto Mode experiment"; fi
+[ "$actual" = "unset" ]
+check $? "acceptEdits launch does not inherit the Auto Mode experiment"
 
 (
   LA_AUTO_MODE_SEGMENTED_TRANSCRIPT=invalid
   la_configure_auto_mode_env 1
 ) >/dev/null 2>&1
-if [ "$?" -eq 2 ]; then check 0 "invalid control fails closed"; else check 1 "invalid control fails closed"; fi
+[ "$?" -eq 2 ]
+check $? "invalid control fails closed"
 
 grep -qF 'la_configure_auto_mode_env "$LA_AUTO_MODE"' \
   "$REPO/bin/launch-claude-agent.sh"

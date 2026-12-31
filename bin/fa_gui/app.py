@@ -120,7 +120,7 @@ settings_state = _settings_state  # module-level alias (F5: module-level _run_ac
 def get_settings():
     if "settings" not in _settings_state:
         import session_menu_state as sms
-        cfg = Path(os.environ.get("LA_SESSION_MENU_CONFIG_DIR") or sms.REPO_CONFIG_DIR)
+        cfg = sms.config_dir()
         _settings_state["savers"] = pc.Savers(cfg)
         _settings_state["settings"] = pc.build_settings(None, _settings_state["savers"])
     return _settings_state["settings"]
@@ -327,7 +327,7 @@ def build() -> None:
 
     def get_settings():
         if "settings" not in settings_state:
-            cfg = Path(os.environ.get("LA_SESSION_MENU_CONFIG_DIR") or sms.REPO_CONFIG_DIR)
+            cfg = sms.config_dir()
             settings_state["savers"] = pc.Savers(cfg)
             settings_state["settings"] = pc.build_settings(None, settings_state["savers"])
         return settings_state["settings"]

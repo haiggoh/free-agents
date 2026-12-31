@@ -633,6 +633,7 @@ class Savers:
             warning = sms.save_memguard(self.config_dir, values)
         except ValueError as exc:
             warning = f"{exc}; not saved"
+        self._warn(warning)                 # main's _save_mg surfaced it (catch-up M1)
 
     def local_registry(self, values):
         # 0.55.8 Task 8 (main): the local_registry section's save path — the auto-sync row
@@ -663,6 +664,8 @@ def build_settings(flags: "argparse.Namespace | None", savers: Savers,
     """Build the Settings the way Picker.__init__ does: store first, then env, then flags."""
     env = os.environ if env is None else env
     state = sms.load(savers.config_dir)
+    for w in state.warnings:               # main showed the store's load warnings at start
+        savers._warn(w)
     cloud = cse.load()
     flags = flags or argparse.Namespace(include_trials=True, exclude_trials=False,
                                         local_capable_shown=False, show_old=False)

@@ -2914,12 +2914,12 @@ class RemoteFiltersScreen(Screen):
         self.settings.remote_filters[key] = bool(v)
         # Persist through the injected saver like every other setting, so the write lands in
         # the same dir the store is READ from (LA_SESSION_MENU_CONFIG_DIR / the GUI's Savers);
-        # the direct REPO_CONFIG_DIR write stays as the fallback for an unwired Settings.
+        # the sms.config_dir() write stays as the fallback for an unwired Settings (main R1-A).
         if self.settings.on_remote_filters_saved:
             self.settings.on_remote_filters_saved(key, bool(v))
         else:
             import session_menu_state as _sms
-            _sms.save_remote_filters(_sms.REPO_CONFIG_DIR, key, bool(v))
+            _sms.save_remote_filters(_sms.config_dir(), key, bool(v))
         # No self._regroup() here: this screen owns no list (that method is RemoteScreen's; the
         # call raised AttributeError after every save, 0.62.0-0.63.2). The Remote list
         # regroups from settings.remote_filters when it is next shown.

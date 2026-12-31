@@ -41,7 +41,6 @@ check() {
 # Setup temp directory
 TMPDIR="${TMPDIR:-/tmp}"
 TEST_WORKDIR=$(mktemp -d "${TMPDIR}/test_transcript_identity.XXXXXX")
-# shellcheck disable=SC2329  # cleanup runs via `trap cleanup ...`
 cleanup() {
     rm -rf "$TEST_WORKDIR"
 }
@@ -170,7 +169,8 @@ check $result "Hook runs for same session"
 
 # Count lines after
 lines_after=$(wc -l < "$TEST_WORKDIR/transcript_same_session.jsonl")
-if [ "$lines_before" -eq "$lines_after" ]; then check 0 "No new line added for same session (idempotent)"; else check 1 "No new line added for same session (idempotent)"; fi
+[ "$lines_before" -eq "$lines_after" ]
+check $? "No new line added for same session (idempotent)"
 
 # Test 6: Hook adds marker for new session same kind
 echo ""
@@ -188,7 +188,8 @@ result=$?
 check $result "Hook runs for new session same kind"
 
 lines_after=$(wc -l < "$TEST_WORKDIR/transcript_new_session.jsonl")
-if [ "$lines_after" -gt "$lines_before" ]; then check 0 "New marker added for different session ID"; else check 1 "New marker added for different session ID"; fi
+[ "$lines_after" -gt "$lines_before" ]
+check $? "New marker added for different session ID"
 
 # Test 7: Hook handles fresh transcript (no existing marker)
 echo ""
@@ -206,7 +207,8 @@ result=$?
 check $result "Hook runs for fresh transcript"
 
 lines_after=$(wc -l < "$TEST_WORKDIR/transcript_fresh.jsonl")
-if [ "$lines_after" -gt "$lines_before" ]; then check 0 "Marker added for fresh transcript"; else check 1 "Marker added for fresh transcript"; fi
+[ "$lines_after" -gt "$lines_before" ]
+check $? "Marker added for fresh transcript"
 
 # Test 8: Sentinel does not match ordinary prose
 # This test MUST invoke the actual implementation (find_transcript_marker) to verify

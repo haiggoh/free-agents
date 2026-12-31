@@ -1198,7 +1198,7 @@ class Picker(PointerShapeMixin, App):
         _VERDICT_MEMO.clear()
         # Task 6: persistence lives in picker_core.Savers; the app aliases its lists so appends
         # via state_warnings/state_notices land in the Savers lists (and vice versa).
-        self.savers = Savers(Path(os.environ.get("LA_SESSION_MENU_CONFIG_DIR") or sms.REPO_CONFIG_DIR))
+        self.savers = Savers(sms.config_dir())     # main R1-A: the one call-time resolver
         self.state_warnings = self.savers.warnings
         # 0.50.0 F4: informational notes (cleanups, paste fixes) are NOT warnings — they get
         # the info emoji, not ⚠️ (which is reserved for problems).

@@ -106,3 +106,52 @@ class CommandFor(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CatchupMergeFindings(unittest.TestCase):
+    """2026-12-31 catch-up merge (M1 review): main behaviours the branch's core had lost."""
+
+    def test_memguard_save_warning_is_surfaced(self):
+        with tempfile.TemporaryDirectory() as d:
+            savers = pc.Savers(Path(d))
+            with mock.patch.object(sms, "save_memguard", return_value="memguard store unwritable"):
+                savers.memguard({"enabled": True})
+            self.assertEqual(savers.warnings, ["memguard store unwritable"],
+                             "main's _save_mg surfaced the save warning; the core swallowed it")
+
+    def test_store_load_warnings_reach_the_frontend(self):
+        real = sms.load
+
+        def load_with_warning(cfg):
+            st = real(cfg)
+            st.warnings.append("store was corrupt; defaults used")
+            return st
+        with tempfile.TemporaryDirectory() as d:
+            savers = pc.Savers(Path(d))
+            with mock.patch.object(sms, "load", side_effect=load_with_warning):
+                pc.build_settings(None, savers)
+            self.assertIn("store was corrupt; defaults used", savers.warnings,
+                          "main showed sms.load()'s warnings at picker start")
+
+    def test_unwired_remote_filter_write_follows_the_canonical_config_dir(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as repo:
+            env = {"FREE_AGENTS_CONFIG_DIR": d}
+            with mock.patch.dict(os.environ, env), mock.patch.object(sms, "REPO_CONFIG_DIR", Path(repo)):
+                s = pc.build_settings(None, pc.Savers(Path(d)))
+                s.on_remote_filters_saved = None          # the unwired fallback path
+                scr = pc.build_screen(m.Nav("remote_filters", m.HOME_OWNED), s, {}).screen
+                scr._put_remote_filter("paid_shown", True)
+                self.assertTrue(sms.load(Path(d)).remote_filters.get("paid_shown"),
+                                "the fallback must write where sms.config_dir() points (main R1-A)")
+
+    def test_frontends_resolve_the_config_dir_through_sms_config_dir(self):
+        # main R1-A (3d52bd0f): one call-time resolver; FREE_AGENTS_CONFIG_DIR is canonical
+        bad = 'os.environ.get("LA_SESSION_MENU_CONFIG_DIR") or sms.REPO_CONFIG_DIR'
+        root = Path(__file__).resolve().parents[1]
+        checked = 0
+        for rel in ("bin/session_picker.py", "bin/fa_gui/app.py"):
+            src = (root / rel).read_text(encoding="utf-8")
+            checked += 1
+            self.assertNotIn(bad, src, f"{rel} bypasses sms.config_dir()")
+            self.assertIn("config_dir()", src, f"{rel} must call sms.config_dir()")
+        self.assertEqual(checked, 2)

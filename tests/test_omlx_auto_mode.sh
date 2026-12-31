@@ -22,7 +22,8 @@ check() {
 }
 
 out="$("$LAUNCHER" --self-test 2>&1)"
-if [ "$out" = "OMLX_AUTO_LAUNCHER_SELF_TEST_OK" ]; then check 0 "oMLX launcher self-test"; else check 1 "oMLX launcher self-test"; fi
+[ "$out" = "OMLX_AUTO_LAUNCHER_SELF_TEST_OK" ]
+check $? "oMLX launcher self-test"
 
 grep -qF 'LA_AUTO_MODE_RUNTIME:=rapid' "$MAIN"
 check $? "Rapid remains the generic launcher default"
@@ -132,7 +133,8 @@ dry_run="$(
 )"
 dry_status=$?
 
-if [ "$dry_status" -eq 0 ]; then check 0 "sandboxed oMLX dry run completes"; else check 1 "sandboxed oMLX dry run completes"; fi
+[ "$dry_status" -eq 0 ]
+check $? "sandboxed oMLX dry run completes"
 
 printf '%s' "$dry_run" |
     grep -qF "session_model_dir=$SB/home/.models/SessionModel"

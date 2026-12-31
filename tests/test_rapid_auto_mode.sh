@@ -26,7 +26,8 @@ check() {
 }
 
 out="$("$LAUNCHER" --self-test 2>&1)"
-if [ "$out" = "RAPID_AUTO_LAUNCHER_SELF_TEST_OK" ]; then check 0 "Rapid Auto Mode launcher self-test"; else check 1 "Rapid Auto Mode launcher self-test"; fi
+[ "$out" = "RAPID_AUTO_LAUNCHER_SELF_TEST_OK" ]
+check $? "Rapid Auto Mode launcher self-test"
 
 if grep -qF 'launch-claude-agent-rapid-auto.sh' "$MAIN"; then
     check 1 "main launcher remains unwired before live smoke qualification"
@@ -194,7 +195,8 @@ dry_run="$(
 )"
 dry_status=$?
 
-if [ "$dry_status" -eq 0 ]; then check 0 "sandboxed Rapid Auto Mode dry run completes"; else check 1 "sandboxed Rapid Auto Mode dry run completes"; fi
+[ "$dry_status" -eq 0 ]
+check $? "sandboxed Rapid Auto Mode dry run completes"
 
 lacking="$(
     HOME="$SB/home" STUB_DROP_FLAG=--pin-system-prompt \

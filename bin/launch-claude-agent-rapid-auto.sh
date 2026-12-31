@@ -489,7 +489,6 @@ owner_marker=""
 rapid_pid=""
 cleanup_done=0
 
-# shellcheck disable=SC2329  # stop_rapid/remove_runtime_root run via cleanup(); cleanup/on_exit/on_signal via trap below
 stop_rapid() {
     [ -n "$rapid_pid" ] || return 0
 
@@ -510,7 +509,6 @@ stop_rapid() {
     rapid_pid=""
 }
 
-# shellcheck disable=SC2329  # invoked from cleanup()
 remove_runtime_root() {
     [ -n "$runtime_root" ] || return 0
     [ "$LA_RAPID_AUTO_KEEP_RUNTIME_VIEW" != 1 ] || return 0
@@ -526,7 +524,6 @@ remove_runtime_root() {
     rm -rf -- "$runtime_root"
 }
 
-# shellcheck disable=SC2329  # invoked from on_exit(), which runs via `trap on_exit EXIT`
 cleanup() {
     [ "$cleanup_done" -eq 0 ] || return 0
     cleanup_done=1
@@ -534,7 +531,6 @@ cleanup() {
     remove_runtime_root
 }
 
-# shellcheck disable=SC2329  # invoked via `trap on_exit EXIT`
 on_exit() {
     status=$?
     trap - EXIT INT TERM HUP
@@ -542,7 +538,6 @@ on_exit() {
     exit "$status"
 }
 
-# shellcheck disable=SC2329  # invoked via `trap on_signal INT TERM HUP`
 on_signal() {
     exit 130
 }
