@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.105.56] — 2026-12-31 — CSL-managed free Codex sessions and NVIDIA effort delivery
+
+- Add a free-only Codex provider on the desktop broker. Its authenticated catalog follows CSL visibility, ordering and served routes. Run `bin/fa-broker codex --help` for setup and refresh commands.
+- Count Responses instructions and replayed tool results for admission. Forward SSE events incrementally and refuse stale selections without switching to a paid model.
+- Preserve NVIDIA reasoning effort through LiteLLM for Codex, primary Claude sessions and fallback deployments. Verify delivery with a recording upstream.
+- Prefer eligible Gemini sign-in dispatches before the Gemini API key, retaining the role and quota checks.
+
 ## [0.105.55] — 2026-12-30 — Model tournament battery runner + csl row; picker shift+letter dispatch fix
 
 ### Added — model tournament battery exam as a first-class instrument
