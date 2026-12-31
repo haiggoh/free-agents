@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Two broker timing tests no longer fail the release gate under load.** The broker-restart dry-run test asserted
+  under 5 s and took 7.8 s, and the front-respawn test waited 10 s; both failed 0.105.56's ship gate while passing
+  alone. They now use two-sided margins: the dry run pins a 120 s idle wait (a dry run that waited hits the
+  helper's 60 s timeout) and must return within 30 s; the respawn wait is 30 s (renamed
+  `..._within_30_s_...`). Both still go red on their real bug (mutation-checked: a waiting dry run, a respawn
+  delayed 40 s), and 3 runs at `-n 8` with 8 CPU burners passed 43/43 each.
+
 ## [0.105.56] — 2026-12-31 — Three non-NVIDIA dispatch providers (UnoRouter, Moonshot Kimi API, AMD Radeon Cloud); local launch keeps your saved effort
 
 ### Added
