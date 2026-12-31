@@ -14,6 +14,29 @@
   shipped tool with a *missing* keys dir. New `tests/test_keyless_local_only_guard.py`
   does: `--list` exits 0 with honest "no key" rows, a dispatch attempt fails loudly with
   "no keys" and no traceback, and the API-keys screen builds keyless.
+## [0.105.58] — 2026-12-31 — Model downloads no longer hang on networks that black-hole IPv6
+
+### Fixed — model downloads no longer hang on networks that black-hole IPv6
+
+On some networks the Hugging Face CDN's IPv6 addresses never answer, and `hf download` sits at 0
+bytes (a 15-file dry run took about 12 minutes). The shipped network shim (`install/hf-ipv4`)
+has only acted when `FA_HF_IPV4=1` / `FA_TLS_INJECT=1` are set, since 2026-12-22, so the
+README's `PYTHONPATH`-only recipe had stopped working. `install/download-models.sh` now runs `hf`
+with the shim switched on: IPv4-first, plus the macOS Keychain for TLS. Set either variable to `0`
+to turn it off; any other value stops the script with a message naming it. The README recipe is
+corrected.
+
+## [0.105.57] — 2026-12-31 — Broker timing tests hold under release-gate load
+
+### Fixed
+
+- **Two broker timing tests no longer fail the release gate under load.** The broker-restart dry-run test asserted
+  under 5 s and took 7.8 s, and the front-respawn test waited 10 s; both failed 0.105.56's ship gate while passing
+  alone. They now use two-sided margins: the dry run pins a 120 s idle wait (a dry run that waited hits the
+  helper's 60 s timeout) and must return within 30 s; the respawn wait is 30 s (renamed
+  `..._within_30_s_...`). Both still go red on their real bug (mutation-checked: a waiting dry run, a respawn
+  delayed 40 s), and 3 runs at `-n 8` with 8 CPU burners passed 43/43 each.
+
 ## [0.105.56] — 2026-12-31 — Three non-NVIDIA dispatch providers (UnoRouter, Moonshot Kimi API, AMD Radeon Cloud); local launch keeps your saved effort
 
 ### Added
