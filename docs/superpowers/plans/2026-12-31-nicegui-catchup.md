@@ -1,6 +1,6 @@
 # NiceGUI frontend catch-up (merge main + CSL parity audit) Implementation Plan
 
-**Status:** draft
+**Status:** approved
 
 > **Lasting Plans:** when every task below is done, set the Status line to `completed` by running `lasting-plans complete "docs/superpowers/plans/2026-12-31-nicegui-catchup.md"` as the closing step.
 
@@ -194,3 +194,5 @@ Tasks 1, 4, 5 `free:session`; Task 3 and Task 6's review `free:dispatch`; Task 2
 What is implemented vs only measured? Which receipts actually ran? Is `feat/nicegui-frontend` untouched? Did the run stop at G-adopt? Did every Do-not DETECT run, and did any fire? Which agent did each delegated step and how was it checked?
 
 `lasting-plans complete "docs/superpowers/plans/2026-12-31-nicegui-catchup.md"`
+
+- 2026-12-31 10:10 CET: user approved ("all approved, keep going /run-to-completion"), session 748a88f9. Executor: this session (native).
