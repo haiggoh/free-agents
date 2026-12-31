@@ -8,16 +8,16 @@
 
 **Goal:** Bring `feat/nicegui-frontend` up to current `origin/main` without losing a single main fix, then measure and report exactly where the GUI still falls short of csl, so the user can decide what to close before it ships.
 
-**Architecture:** Integration branch `feat/nicegui-catchup` (cut from `origin/feat/nicegui-frontend` @ `1835d4ff`) takes `origin/main` by MERGE. Conflict rule: csl behaviour = main wins; the GUI extraction structure (`bin/picker_core.py`, `bin/fa_gui/`) = branch wins; main's later edits to code the branch MOVED into `picker_core.py` are ported there. Main's own test suite on the merged tree is the proof that main's fixes survived; the branch's csl-parity crawler (`tests/test_gui_parity_crawl.py`) is the parity instrument.
+**Architecture:** Integration branch `feat/nicegui-catchup` (cut from `origin/feat/nicegui-frontend` @ `1835d4ff`) takes `origin/main` by MERGE. Conflict rule: csl behaviour = main wins; the GUI extraction structure (`bin/picker_core.py`, `bin/fa_gui/`) = branch wins; main's later edits to code the branch MOVED into the shared core are ported into `bin/picker_core.py`. Main's own test suite on the merged tree is the proof that main's fixes survived; the branch's csl-parity crawler (`tests/test_gui_parity_crawl.py`) is the parity instrument.
 
 **Tech Stack:** Python 3.9+ (floor), NiceGUI + pywebview (GUI), Playwright/Chromium (browser tests), Textual (csl), bash 3.2-compatible shell.
 
 **Spec:** `docs/superpowers/plans/2026-11-03-nicegui-frontend-and-thin-app.md` (original design) and `docs/gui/PARITY-csl.md` (parity definition), both on this branch. User requirement (2026-12-30, verbatim): "nicegui-frontend will need some very careful updating to resolve merge conflicts. I also think it's not fully on par with CSL just yet".
 
 **Playbooks applied** (`ls ~/.claude/plans/_PLAYBOOKS/` + header grep for merge/branch/qc/portable/gui, 3 hits):
-- `Playbook-milestone-qc-offload-test-proof.md` — mandatory: out-of-family `free:dispatch` review at M1 and M2, every proposed mutation RED, delivery-shaped receipts (Tasks 3 and 6).
-- `Workflow — Feature Branches, Git Checkpoints, and Safe Work Preservation.md` — backup bundle before the merge, never a rewrite of a pushed branch (Task 1).
-- `Playbook-portable-repos.md` — NEW code only: no `~/ClaudeWorkspace/...` or cache-version paths in anything this plan adds (rule 6). Existing debt becomes a recorded follow-up, not a task.
+- `~/.claude/plans/_PLAYBOOKS/Playbook-milestone-qc-offload-test-proof.md` — mandatory: out-of-family `free:dispatch` review at M1 and M2, every proposed mutation RED, delivery-shaped receipts (Tasks 3 and 6).
+- "Workflow — Feature Branches, Git Checkpoints, and Safe Work Preservation.md" (same folder) — backup bundle before the merge, never a rewrite of a pushed branch (Task 1).
+- `~/.claude/plans/_PLAYBOOKS/Playbook-portable-repos.md` — NEW code only: no `~/ClaudeWorkspace/...` or cache-version paths in anything this plan adds (rule 6). Existing debt becomes a recorded follow-up, not a task.
 
 ## Facts (labelled)
 
@@ -25,7 +25,7 @@
 - *confirmed live:* `git merge-tree --write-tree --name-only origin/main origin/feat/nicegui-frontend` exits 1 with 9 conflicted paths: `.rtc/pre-flight.sh`, `CHANGELOG.md`, `bin/launch-claude-agent.sh`, `bin/local-watch.sh`, `bin/remote-session.sh`, `bin/session_picker.py`, `bin/session_picker_model.py`, `tests/test_rapid_backend.sh`, `tests/test_setup_shortcuts.sh`. git prints GERMAN messages here (`KONFLIKT`): never count conflicts by grepping `CONFLICT`; use `--name-only` plus the exit code, or prefix `LC_ALL=C`.
 - *confirmed live:* main commits since the merge-base per conflicted file: session_picker_model.py 55, remote-session.sh 38, session_picker.py 33, pre-flight.sh 4, launch-claude-agent.sh 3, local-watch.sh 2, the two test files 1 each.
 - *confirmed live:* main added one csl screen since the fork: `TournamentScreen` (tool:tournament, shift-letter fixes, 'x' key).
-- *confirmed live:* the launch hand-off WAS built (`37cf968e`, 2026-12-01, `bin/fa_gui/terminal_host.py`, wired in `app.py:97-108`). `docs/gui/PARITY-csl.md`'s "Launch boundary … never built" note is STALE. Whether a real (non-stub) launch was ever proven: *unknown to inspect*.
+- *confirmed live:* the launch hand-off WAS built (`37cf968e`, 2026-12-01, `bin/fa_gui/terminal_host.py`, wired in `bin/fa_gui/app.py` around lines 97-108). `docs/gui/PARITY-csl.md`'s "Launch boundary … never built" note is STALE. Whether a real (non-stub) launch was ever proven: *unknown to inspect*.
 - *confirmed live:* `docs/superpowers/plans/2026-12-05-nicegui-theme-renderer.md` is `proposed`, never approved — OUT of scope here.
 - *confirmed live:* `nicegui` and `playwright` are NOT importable from the system python3; GUI deps are in `install/gui-requirements.txt` and `install/gui-dev-requirements.txt`.
 - *dated observation 2026-12-04:* the crawler passed 88/88 params over 22 targets on the old base.
@@ -53,7 +53,7 @@
 
 | Operation | Status |
 |---|---|
-| Read anything; create `.venv` in the worktree; `pip install -r install/gui-requirements.txt -r install/gui-dev-requirements.txt`; `playwright install chromium` (~150 MB download) | allowed now |
+| Read anything; create a venv in the worktree; pip-install `install/gui-requirements.txt` and `install/gui-dev-requirements.txt` into it; download Playwright's Chromium (~150 MB) | allowed now |
 | `git merge origin/main`, resolve, commit, push `feat/nicegui-catchup` | allowed now |
 | Targeted test runs (single files) | allowed now |
 | Full suite / gate run | allowed after the coordinator's "go" (rule 5) |
@@ -83,6 +83,22 @@
 
 **Plan-level false success:** the suite is green and the crawler passes, but the crawler never derived `TournamentScreen` (target count stays 22). Ruled out by Task 5's receipt: target count ≥ 23 and a tournament param present — or Tournament listed as a gap.
 
+## Delegated steps (who / may touch / rejoin / check)
+
+The integrator is this plan's executor; it owns `feat/nicegui-catchup`. Resolve each route and model when the step starts, from `python3 bin/free-agent-tool.py --list` (dispatch) or the session launcher's `--list` (session). Never copy a model name from this plan. Announce the route before launching, and report `model_used` after.
+
+| Step | Pattern | May touch | Rejoins by | Checked by (integrator) |
+|---|---|---|---|---|
+| Task 1 (preflight) | A, one writer | the worktree's venv, its local exclude file and the bundle file only; no tracked file | nothing to merge; `git status --porcelain` stays empty (proves .venv is excluded) | reruns the import probe and `git bundle verify` itself |
+| Task 3 M1 review | D, read-only dispatch | nothing (inputs passed as `files`) | report only | triages every finding against the code. A "no issues" verdict counts only after the same lane flagged a planted positive (a copy of `bin/remote-session.sh` with the EOL block deleted) |
+| Task 4 gate | A, one writer (a headless free session in this worktree) | `/tmp` logs only; no edits | report only | reads the log's own summary line and `EXIT:` itself; reruns every reported failure serially |
+| Task 5 crawl | A, one writer (same) | `/tmp` logs only | report only | reruns one crawl param that passed and one that failed itself |
+| Task 6 M2 review | D, read-only dispatch | nothing | report only | same as M1, with a planted ✅ row that cites no crawl id |
+
+Delegate briefs are self-contained. Each carries the task text, Global Constraints, standing rules 1–4 and 7, the exact test command, and "stop and report instead of guessing". Payloads carry no argv, env dumps or key files; secret-scan each payload before sending (audit-loose-ends' redact-secret.py with --scan-only, run by its plugin-cache path). Fallback: dispatch → session → integrator does it inline ("done by the integrator: <reason>"). Never relaunch a killed delegate in parallel with its half-applied state.
+
+**Shared runtime:** the NiceGUI test servers and Playwright's browser are owned by whichever single agent runs the GUI tests at that moment. Tasks 1, 4 and 5 run one after another, never in parallel. The integrator stops only the test processes it or its delegate started, by their own port. It lists them in the close-out.
+
 ## Side effects
 
 - Downloads: pip packages into the worktree venv; Chromium for Playwright (~150 MB) — once, Task 1.
@@ -97,32 +113,32 @@
 **Files:** none modified.
 
 - [ ] Write three sentences connecting this task to the goal (forced preflight).
-- [ ] `git rev-parse --show-toplevel` → the worktree; `git status --porcelain` → empty; `git log --oneline -1` → `1835d4ff`; `git ls-remote origin refs/heads/feat/nicegui-frontend` → `1835d4ff`.
-- [ ] Backup: `git bundle create ~/ClaudeWorkspace/backups/fa-nicegui-frontend-2026-12-31.bundle origin/feat/nicegui-frontend`, then `git bundle verify <file>` → "is okay".
-- [ ] Bootstrap: `python3 -m venv .venv && .venv/bin/pip install -r install/gui-requirements.txt -r install/gui-dev-requirements.txt && .venv/bin/playwright install chromium`. Expected: `.venv/bin/python -c 'import nicegui, playwright'` exits 0.
-- [ ] Baseline on the UNMERGED branch (targeted, not a full gate): `.venv/bin/pytest -q -rs tests/test_gui_parity_crawl.py tests/test_gui_browser.py > /tmp/nicegui-baseline.log 2>&1; echo EXIT:$?` → record pass/fail/skip counts and skip reasons. This is the before-snapshot; failures here are pre-existing, not merge damage.
+- [ ] `git rev-parse --show-toplevel` → the worktree; `git status --porcelain` → empty; `git merge-base --is-ancestor 1835d4ff HEAD` exits 0 (HEAD is this plan's own docs commits on top of the fork point); `git ls-remote origin refs/heads/feat/nicegui-frontend` → `1835d4ff`.
+- [ ] Backup (the bundle file does not exist yet; this step creates it): `git bundle create "$HOME/ClaudeWorkspace/backups/fa-nicegui-frontend-2026-12-31.bundle" origin/feat/nicegui-frontend`, then `git bundle verify` on it → "is okay".
+- [ ] Bootstrap (the venv does not exist yet; every venv tool below is created here): run python3's venv module to make .venv in the worktree (*confirmed live:* .venv is NOT git-ignored here, so add it to `.git/info/exclude` in the worktree's git dir first — never to the tracked .gitignore — and confirm with `git check-ignore -v`), then the venv's pip with `-r install/gui-requirements.txt -r install/gui-dev-requirements.txt`, then the venv's playwright with the arguments install chromium. Expected: the venv python imports `nicegui` and `playwright` with exit 0.
+- [ ] Baseline on the UNMERGED branch (targeted, not a full gate), with the venv's pytest: `pytest -q -rs tests/test_gui_parity_crawl.py tests/test_gui_browser.py > /tmp/nicegui-baseline.log 2>&1; echo EXIT:$?` → record pass/fail/skip counts and skip reasons. This is the before-snapshot; failures here are pre-existing, not merge damage.
 - [ ] Receipt: commands, outputs, exit codes appended to the Receipts section.
 
-### Task 2: Merge main and resolve the conflicts  `cloud:judgement — semantic merge across 88+ main commits to csl's core; a wrong side silently drops a shipped fix`
+### Task 2: Merge main and resolve the conflicts  `cloud:judgement` — semantic merge across 88+ main commits to csl's core; a wrong side silently drops a shipped fix
 
 **Files:** the 9 conflicted paths; possibly `bin/picker_core.py`.
 
 - [ ] Step 1: `git fetch origin && LC_ALL=C git merge origin/main`. Record `git diff --name-only --diff-filter=U` → must contain the 9 paths above (list any extra ones main gained since 12-31).
 - [ ] Step 2, per file, in this order: `CHANGELOG.md` (main's released sections byte-identical; branch notes under the single `[Unreleased]`; `git diff origin/main -- CHANGELOG.md | grep -c '^-[^-]'` = 0), the 2 test files, `.rtc/pre-flight.sh`, `bin/local-watch.sh`, `bin/launch-claude-agent.sh`, `bin/remote-session.sh`, `bin/session_picker.py`, `bin/session_picker_model.py`. For each hunk: take MAIN's text, then re-apply the branch's intent (GUI hooks, picker_core imports).
 - [ ] Step 3: pins that MUST hold after resolution (grep each in the merged file; each is a 12-30/31 main fix):
-  - `bin/remote-session.sh`: the `eol="$(_eol_reason "$MODEL")"` block right after `_valid_model "$MODEL" || exit 2`.
+  - `bin/remote-session.sh`: the block that calls `_eol_reason` on the model and exits 2, placed directly after the `_valid_model` check.
   - `bin/launch-claude-agent.sh`: `"$LAUNCH_DIR/effort_resolve.py"` (never `$SCRIPT_DIR`).
-  - `bin/session_picker_model.py`: `class TournamentScreen` and its 'x' shortcut.
+  - `bin/session_picker_model.py`: the TournamentScreen class and its 'x' shortcut.
   - `bin/session_picker.py`: the shift-letter dispatch fix and the `tool:tournament` routes in `run_tool()`.
-- [ ] Step 4: moved-code audit. List every function/class name defined in BOTH `bin/picker_core.py` and `bin/session_picker_model.py` / `bin/session_picker.py` on the merged tree. For each name, `git log --oneline ca0261a4..origin/main -L:<name>:<old file>` — every main commit touching the old copy must be ported into the `picker_core.py` copy (or the duplicate removed in favour of one shared definition, with a test). Receipt: the pair list with a verdict per pair.
+- [ ] Step 4: moved-code audit. List every function/class name defined in BOTH `bin/picker_core.py` and `bin/session_picker_model.py` / `bin/session_picker.py` on the merged tree. For each name, `git log --oneline ca0261a4..origin/main -L:<name>:<old file>` — every main commit touching the old copy must be ported into the `bin/picker_core.py` copy (or the duplicate removed in favour of one shared definition, with a test). Receipt: the pair list with a verdict per pair.
 - [ ] Step 5: `/bin/bash -n` on every shell file touched; `git diff --cached --check` clean; commit the merge; push `feat/nicegui-catchup`.
 
 ### Task 3: M1 milestone QC — merge correctness  `free:dispatch`
 
 - [ ] Out-of-family review dispatch (`bin/free-agent-tool.py`, pin a strong lane, NOT the family that resolved the merge) with `files`: the 9 merged files + `bin/picker_core.py` + the Task 2 receipts. Brief: "find any main behaviour from `ca0261a4..origin/main` that the merge dropped or altered". Report `model_used`.
 - [ ] Verify each finding against the code (reviewers invent file names); fix real ones TDD-first, each fix's test RED then GREEN.
-- [ ] *Dated observation 2026-12-31:* `tests/test_launch_agent_path_vars.py` and the `LAUNCH_DIR` fix reach main only with v0.105.56 (its first ship attempt failed). If `git cat-file -e origin/main:tests/test_launch_agent_path_vars.py` fails, run Task 2 after .56 is tagged, or skip that one pin and drill and say so in the receipt.
-- [ ] Mutation drills (one at a time, restore + `cmp`): delete the EOL block → `tests/test_glm53_retired_0493.py` RED; revert `LAUNCH_DIR`→`SCRIPT_DIR` → `tests/test_launch_agent_path_vars.py` RED; drop the tournament route → `tests/test_hotkey_shift_0540.py` RED. A drill that stays green means the test is inert: stop and fix the test.
+- [ ] *Dated observation 2026-12-31:* the test file test_launch_agent_path_vars.py (absent from this branch and from main today) and the `LAUNCH_DIR` fix reach main only with v0.105.56 (its first ship attempt failed). If `git cat-file -e` on that file at origin/main fails, run Task 2 after .56 is tagged, or skip that one pin and drill and say so in the receipt.
+- [ ] Mutation drills (one at a time, restore + `cmp`): delete the EOL block → `tests/test_glm53_retired_0493.py` RED; revert `LAUNCH_DIR`→`SCRIPT_DIR` → test_launch_agent_path_vars.py RED; drop the tournament route → `tests/test_hotkey_shift_0540.py` RED. A drill that stays green means the test is inert: stop and fix the test.
 
 ### Task 4: Main's suite on the merged tree  `free:session` (after the coordinator's "go")
 
@@ -131,26 +147,27 @@
 
 ### Task 5: Parity measurement on the merged tree  `free:session`
 
-- [ ] `.venv/bin/pytest -q -rs tests/test_gui_parity_crawl.py` (output to a file). Expected: target count ≥ 23 (22 + tournament), both sandboxes per target, zero dependency-missing skip reasons.
+- [ ] With the venv's pytest: `pytest -q -rs tests/test_gui_parity_crawl.py` (output to a file). Expected: target count ≥ 23 (22 + tournament), both sandboxes per target, zero dependency-missing skip reasons.
 - [ ] Every crawl failure is a parity GAP, not a test to loosen: record it (target, sandbox, missing label or dead row).
 - [ ] The other GUI suites (`tests/test_gui_*.py`): record pass/fail per file against the Task 1 baseline.
 - [ ] Launch hand-off: run the terminal-host tests (stub). Ask the authority-matrix real-launch question ONCE; only on Yes run one real remote free launch from the GUI and record that the Terminal opened and the session started.
 
-### Task 6: Parity report + M2 QC  `free:dispatch` (review) + `cloud:spec — gap triage needs the user's parity bar`
+### Task 6: Parity report + M2 QC  `free:dispatch` (review) + `cloud:spec` — gap triage needs the user's parity bar
 
-**Files:** `docs/gui/PARITY-csl.md`, `docs/gui/GAPS-2026-12-31.md` (new).
+**Files:** `docs/gui/PARITY-csl.md`, and docs/gui/GAPS-2026-12-31.md (new; created in this task).
 
-- [ ] Rewrite `PARITY-csl.md` rows from the Task 5 log only (each ✅ cites a crawl param id; replace the stale launch-boundary note with what Task 5 proved).
-- [ ] `GAPS-2026-12-31.md`: one line per gap — screen, what csl does, what the GUI does, rough size (S/M/L), and whether it blocks "on par". Include Tournament if uncovered, `warn:*` crawl coverage, and the unapproved theme-renderer plan as a separate decision.
+- [ ] Rewrite `docs/gui/PARITY-csl.md` rows from the Task 5 log only (each ✅ cites a crawl param id; replace the stale launch-boundary note with what Task 5 proved).
+- [ ] The new GAPS file: one line per gap — screen, what csl does, what the GUI does, rough size (S/M/L), and whether it blocks "on par". Include Tournament if uncovered, `warn:*` crawl coverage, and the unapproved theme-renderer plan as a separate decision.
 - [ ] M2 out-of-family review dispatch over the two docs + the crawl log: "is any ✅ unproven or any gap missing?" Verify findings; fix the docs.
 - [ ] Commit + push `feat/nicegui-catchup`.
 
-### Task 7: Hand back to the user (gate G-adopt)  `cloud:gate — a user decision; nothing to delegate`
+### Task 7: Hand back to the user (gate G-adopt)  `cloud:gate` — a user decision; nothing to delegate
 
 Highest boundary granted: push of `feat/nicegui-catchup`.
 
 - [ ] Re-verify shared-state receipts: `git ls-remote origin refs/heads/feat/nicegui-frontend` = `1835d4ff` (untouched); pushed `feat/nicegui-catchup` = local HEAD; no GUI test server still listening.
-- [ ] Ask the user ONE question (AskUserQuestion): "The catch-up branch has main merged with main's suite green; the GUI has <N> parity gaps (docs/gui/GAPS-2026-12-31.md). What next?" Options: (a) close the blocking gaps on `feat/nicegui-catchup` under a follow-up plan, (b) adopt it as `feat/nicegui-frontend` now (fast-forward, no force), (c) stop here. STOP after asking.
+- [ ] Ask the user ONE question (AskUserQuestion): "The catch-up branch has main merged with main's suite green; the GUI has <N> parity gaps (see the new GAPS file in docs/gui). What next?" Options: (a) close the blocking gaps on `feat/nicegui-catchup` under a follow-up plan, (b) adopt it as `feat/nicegui-frontend` now (fast-forward, no force), (c) stop here. STOP after asking.
+- [ ] Final whole-branch review (header promise; executing-plans' final review) BEFORE the question above is asked: run the review package over the range from `1835d4ff` to HEAD, and dispatch it to a strong out-of-family lane with this plan's Review Focus verbatim. Verify each finding, fix Critical/Important TDD-first, and record minors as deferred. Then ask.
 - [ ] Final delivery answers (below).
 - [ ] Closing step: `lasting-plans complete "docs/superpowers/plans/2026-12-31-nicegui-catchup.md"`.
 
@@ -167,6 +184,7 @@ Tasks 1, 4, 5 `free:session`; Task 3 and Task 6's review `free:dispatch`; Task 2
 - Stale doc → user decides on wrong gaps → Task 6 rewrite from the crawl log → M2 review.
 - Pipeline hides exit → `pytest | tail` reports tail's 0 → redirect to a file, read `EXIT:$?`.
 - Secrets in receipts → a dispatch payload carries keys → never attach key files or env dumps; key NAMES only.
+- Review promised but skipped → header says "one whole-branch review" yet no step runs it → merge damage reaches the user's decision → Task 7 review step → its receipt names the dispatch `model_used`.
 - Lower permission read as higher → "push allowed" read as "adopt/merge allowed" → authority matrix + Task 7 stop → `feat/nicegui-frontend` ls-remote receipt.
 
 ## Receipts (append per task: command, expected, exit, invariant)
