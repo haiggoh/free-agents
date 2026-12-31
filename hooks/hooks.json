@@ -60,7 +60,7 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/fa-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/hooks/superseded-notice.py\"",
-            "timeout": 5
+            "timeout": 20
           }
         ]
       },

@@ -474,7 +474,8 @@ is (re)installed at the next session start on any machine — one visible notice
   (`--resume <id> --fork-session`, through `claude-projects --profile` when the source had one);
   `handover` (rc 4) or any fail-open case behaves as if keyswitch were absent, except that the
   gateway's wall verdict (`real` / `premature`) decides the hold. `fa-takeover auto` re-reads the verdict right before opening the
-  window, and aborts the launch if a swap/stop landed in between.
+  window, and aborts the launch if a swap/stop landed in between. The launchd watcher retries a
+  consult that timed out or errored (3 tries, 20 s each) before failing open; SessionStart does not.
 - One successor per source session per budget-wall episode. A source that recovered after its
   own wall is skipped (its claim released so a later wall can launch); a successor that never
   started releases the claim (`NOT_STARTED`); a wall naming `Team=` is skipped outright.

@@ -90,7 +90,7 @@ from fa_broker_binding import Binder  # noqa: E402
 import fa_broker_paid as fbp  # noqa: E402
 import fa_tls  # noqa: E402
 from fa_broker_ledger import record  # noqa: E402
-from fa_broker_routes import DEFAULT_PAID_NAMES, Route, build_routes, provider_limits, route_name  # noqa: E402
+from fa_broker_routes import DEFAULT_PAID_NAMES, Route, build_routes, offered_routes, provider_limits, route_name  # noqa: E402
 import fa_broker_local  # noqa: E402
 from fa_broker_security import check_inbound  # noqa: E402
 
@@ -865,6 +865,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(f"fa-broker: {exc}", file=sys.stderr)
         return 2
     free_routes = [r for r in routes if r.kind == "free"]
+    import fa_broker_allowlist  # Desktop greys out a free row its availableModels does not name (user 2026-12-29)
+    note = fa_broker_allowlist.sync(fa_broker_allowlist.settings_path(os.environ),
+                                    [r.name for r in offered_routes(routes) if r.kind == "free"], os.environ)
+    if note:
+        warnings.append(note)
     runtime = {
         "routes": [asdict(r) for r in routes],
         "strict_free": bool(args.strict_free),
