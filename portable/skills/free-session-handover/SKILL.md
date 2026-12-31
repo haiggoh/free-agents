@@ -84,8 +84,8 @@ for the whole session, then continue autonomously from its Next action."*
    For the long wait, arm the transient watcher once via `run_in_background` (commands and
    the QC-before-claiming-done rules in `references/operational-notes.md`); never a
    foreground sleep or a polling loop.
-4. **Then** stop the old session, by its own pid or port only. Never `remote-session.sh --stop`,
-   never a blanket stop.
+4. **Then** record it (`fa-takeover handover $sid --adopt`) and stop the old session, by its own
+   pid/port. Never `remote-session.sh --stop`, never a blanket stop.
 
 A proxy's "Connection refused" is usually an upstream overload, not a network fault — never
 "fix" it by restarting the proxy your own session runs on (details: `references/operational-notes.md`).

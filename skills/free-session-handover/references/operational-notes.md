@@ -239,3 +239,17 @@ mostly false positives; the value is the questions-only format aimed at the real
   per-minute token limit" on a full-stack prompt while `--verify <alias>` passed).
 - **run-in-terminal re-evaluates the `--verify` value each poll** in the invoking user's
   context — the `\$` escapes in the recipe are what make it sample live.
+
+## Recording the driver change: `fa-takeover handover --adopt` (2026-12-31)
+
+A successor started with the recipe above (`launch-remote-window.sh`, directly or through
+`sudo-in-terminal.sh`) writes no lineage-journal record, so a plain `fa-takeover handover <sid>`
+refuses it ("matches no member of lineage …") and the ending session stays the driver on paper. A
+later budget wall there could then launch a second driver for work already handed off. Once
+`handover-verify.sh` has passed, run `fa-takeover handover <FULL session id> --adopt` from the
+ending session. It adopts the successor only with proof that it is real and working: the full id
+(a prefix cannot be proven), a live session-registry entry (adopting a dead session would leave
+nobody driving) and a transcript of at least 4000 bytes (the same bar as the launch check). It
+then appends `launch{route:"handover", adopted:true}` and delivers the role notice to the
+successor's inbox. A successor fa-takeover itself launched is already a member: plain `handover`
+works for it, and `--adopt` changes nothing.
