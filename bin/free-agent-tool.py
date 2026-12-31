@@ -744,6 +744,19 @@ def availability(entry, env, local_ok=None) -> str:
                 "not_signed_in": "agy not signed in (csl → API Keys → Antigravity)",
                 "not_eligible": "agy account not eligible (verify it in the browser)",
                 "unreachable": "agy unreachable"}.get(st.state, f"agy unavailable ({st.state})")
+    if entry.get("kind") == "browser":
+        import meta_ai_policy as _p
+        import meta_ai_lane as _lane
+        if not _p.enabled(env):
+            return "meta.ai guest lane is off (csl → API Keys)"
+        if _p.venv_python(env) is None:
+            return "meta.ai browser venv missing (meta_ai_policy.py install)"
+        if not Path("/Applications/Google Chrome.app").is_dir():
+            return "Google Chrome not installed"
+        reason = _lane.rate_gate(_lane._default_state_dir(env), time.time())
+        if reason:
+            return reason
+        return ""
     return f"unknown kind {entry.get('kind')!r}"
 
 
@@ -885,6 +898,8 @@ def route_of(entry) -> str:
         return f"remote {entry['provider']} · stateless dispatch"
     if entry.get("kind") == "cli":
         return f"cli {entry.get('provider', '?')} · login lane (weekly meter)"
+    if entry.get("kind") == "browser":
+        return f"browser {entry.get('provider', '?')} · meta.ai guest lane (experimental)"
     return f"local {entry['alias']} · stateless dispatch"
 
 
@@ -964,6 +979,32 @@ def dispatch_entry(entry, prompt: str, env, thinking_effort=_UNRESOLVED,
                 verdict = next((ln for ln in msg if "✖ AGY" in ln), msg[-1] if msg else "")
                 raise DispatchFailed(verdict.strip()[:240] or f"exit {r.returncode}, no answer")
             return text
+    if entry.get("kind") == "browser":
+        import meta_ai_policy as _p
+        import tempfile
+        venv = _p.venv_python(env)
+        with tempfile.TemporaryDirectory(prefix="fa-free-agent-") as outdir:
+            pfile = Path(outdir) / "prompt.txt"
+            pfile.write_text(prompt, encoding="utf-8")
+            limit = entry.get("timeout") or 1800
+            if timeout_s is not None:
+                limit = min(limit, timeout_s)
+            cmd = [str(venv), str(REPO_ROOT / "bin" / "meta-ai-dispatch.py"),
+                   "--prompt-file", str(pfile), "--outdir", outdir, "--timeout", str(int(limit))]
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=limit + 5,
+                                   env=dict(env))
+            except subprocess.TimeoutExpired as err:
+                raise DispatchFailed(
+                    f"timed out after {err.timeout:.0f}s (this attempt's budget)") from err
+            out = Path(outdir) / "output.txt"
+            text = out.read_text() if out.exists() else ""
+            if r.returncode == 0 and text.strip():
+                return text
+            msg = (r.stderr or r.stdout or "").strip().splitlines()
+            verdict = next((ln for ln in msg if "✖ META-AI" in ln),
+                           msg[-1] if msg else "")
+            raise DispatchFailed(verdict.strip()[:240] or f"exit {r.returncode}, no answer")
     _serve, spoof, _subdir, _repo = get_model_endpoint(entry["alias"])
     try:
         text = execute_local_dispatch(entry["alias"], prompt, spoof, entry.get("max_tokens", 8192),

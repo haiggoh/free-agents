@@ -134,6 +134,12 @@ def _lock_path(state_dir) -> Path:
     return Path(state_dir) / LOCK_NAME
 
 
+def _default_state_dir(env=None) -> Path:
+    env = os.environ if env is None else env
+    d = env.get("FA_STATE_DIR")
+    return Path(d) if d else Path.home() / ".local" / "state" / "free-agents"
+
+
 def _today_local() -> str:
     """The day boundary is local midnight (the runaway guard counts a local day)."""
     return datetime.date.today().isoformat()

@@ -324,6 +324,21 @@
       "note": "Moonshot's own API after a $1 minimum top-up; runs only when named or with the paid-fallback opt-in. The route around NVIDIA's Kimi outage (since 2026-12-18). Untested (no key here)."
     },
     {
+      "id": "meta-ai-guest",
+      "kind": "browser",
+      "provider": "meta",
+      "display": "Meta AI (meta.ai guest, experimental)",
+      "family": "meta",
+      "experimental": true,
+      "paid": false,
+      "smoke_tested": false,
+      "timeout": 240,
+      "roles": [
+        "validator"
+      ],
+      "note": "logged-out meta.ai in a throwaway Chrome; opt-in; 30 s spacing, 100/day"
+    },
+    {
       "id": "extensa-qwen4-35b",
       "kind": "remote",
       "provider": "extensa",
