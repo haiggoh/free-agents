@@ -35,6 +35,15 @@ def broker(tmp_path, monkeypatch):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
+            if hasattr(srv, "reply"):
+                rid = "reply" + str(len(seen))
+                for event in [
+                    {"type": "response.created", "response": {"id": rid}},
+                    {"type": "response.output_item.done", "item": srv.reply(data)},
+                    {"type": "response.completed", "response": {"id": rid, "status": "completed"}},
+                ]:
+                    self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+                return
             self.wfile.write(b'data: first\n\n')
             if unblock.wait(5):
                 self.wfile.write(b'data: response.completed\n\n')
@@ -60,9 +69,9 @@ def broker(tmp_path, monkeypatch):
             assert not paid
 
 
-def call(srv, data=None, endpoint="responses", token=None):
+def call(srv, data=None, endpoint="responses", token=None, timeout=8):
     from fa_broker_codex import credential
-    conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=8)
+    conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=timeout)
     conn.request("GET" if data is None else "POST", "/codex/v1/" + endpoint,
                  json.dumps(data) if data is not None else None,
                  {"Authorization": "Bearer " + (token or credential(KEY)), "Content-Type": "application/json",
@@ -89,7 +98,7 @@ def test_codex_cannot_reach_paid(broker, tmp_path):
     sms.save_hidden_providers(tmp_path, ["nvidia"])
     assert call(srv, request).status == 403
     assert not seen
-    rows = [json.loads(l) for l in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
     assert [r["status"] for r in rows] == [401, 401, 401, 403, 403, 404, 400, 400, 403]
     assert all(r["kind"] == "refused" for r in rows)
 
@@ -106,7 +115,7 @@ def test_responses_context_and_stream(broker, tmp_path):
     sms.save_effort(tmp_path, "remote_api_session", "low")
     replay["output"] = "short"
     res = call(srv, dict(model=FREE, input=[replay], stream=True, temperature=1,
-                         reasoning={"effort": "high"}, max_output_tokens=999999))
+                         reasoning={"effort": "high"}, extra_body={"temperature": 1}, max_output_tokens=999999))
     assert res.status == 200
     assert res.readline() == b"data: first\n"
     unblock.set()
@@ -114,5 +123,5 @@ def test_responses_context_and_stream(broker, tmp_path):
     path, data, headers = seen[0]
     assert path == "/v1/responses"
     assert data["model"] == FREE and data["input"] == [replay]
-    assert data["temperature"] == 0 and data["reasoning"]["effort"] == "low"
+    assert data["temperature"] == 0 and data["extra_body"] == {"reasoning_effort": "low"}
     assert not headers.get("Authorization") and not headers.get("x-claude-code-session-id")

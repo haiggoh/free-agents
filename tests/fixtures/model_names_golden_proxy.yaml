@@ -33,7 +33,8 @@ model_list:
     litellm_params:
       model: nvidia_nim/z-ai/glm-5.3-flash
       api_key: os.environ/NVIDIA_API_KEY
-      reasoning_effort: high
+      extra_body:
+        reasoning_effort: high
       num_retries: 1
       stream_timeout: 1200
   - model_name: "la-fallback-2"

@@ -70,7 +70,7 @@ def _launch_params(provider, model, thinking, effort, required, disabled):
     result = {}
     for line in run.stdout.splitlines():
         k, _, v = line.strip().partition(":")
-        if not k or k == "chat_template_kwargs":
+        if not k or k in ("extra_body", "chat_template_kwargs"):
             continue
         if k == "reasoning_effort":
             result["reasoning"] = {"effort": v.strip()}

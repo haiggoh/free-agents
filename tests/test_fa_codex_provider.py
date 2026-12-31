@@ -4,12 +4,16 @@ import os
 from pathlib import Path
 import subprocess
 
-from tests.test_fa_broker_codex import broker, call, FREE, KEY, sms  # noqa: F401
+from tests import test_fa_broker_codex as harness
+from tests.test_fa_broker_codex import call, FREE, KEY, sms  # noqa: F401
 from tests.test_fa_codex_client_contract import bundled_client
 
 
-def test_discovery(broker, tmp_path):
-    srv, _, _, rows = broker
+broker_fixture = harness.broker
+
+
+def test_discovery(broker_fixture, tmp_path):
+    srv, _, _, rows = broker_fixture
     assert call(srv, endpoint="models", token=KEY).status == 401
     def models():
         return json.loads(call(srv, endpoint="models?client_version=0.180.0").read())["models"]
@@ -31,10 +35,10 @@ def test_discovery(broker, tmp_path):
     assert len(models()) == 1
 
 
-def test_installed_provider(broker, tmp_path):
+def test_installed_provider(broker_fixture, tmp_path):
     from fa_broker import proc_start
     from fa_broker_codex import credential
-    srv, seen, unblock, _ = broker
+    srv, seen, unblock, _ = broker_fixture
     unblock.set()
     door = Path(__file__).resolve().parents[1] / "bin" / "fa-broker"
     state = tmp_path / "test broker"

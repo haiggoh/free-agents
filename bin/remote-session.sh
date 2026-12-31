@@ -1387,7 +1387,9 @@ _model_param_lines() { # _model_param_lines <provider> <model> <thinking> [effor
                 # Nemotron reads enable_thinking, not reasoning_effort.
                 # Other NVIDIA models DO accept reasoning_effort.
                 if [[ "$model" != *nemotron* ]]; then
-                    effort_line="      reasoning_effort: $reasoning_effort"
+                    # LiteLLM drops the top-level NIM effort before the wire.
+                    effort_line="      extra_body:
+        reasoning_effort: $reasoning_effort"
                 fi
                 ;;
             gemini)

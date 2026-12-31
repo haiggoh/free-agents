@@ -98,7 +98,19 @@ def handle(handler, path, headers, raw, limit):
             return error(400, "input exceeds the model context window", name)
         for field in ("temperature", "reasoning", "reasoning_effort", "thinking", "chat_template_kwargs"):
             body.pop(field, None)
-        body.update(projection.effective_settings(asdict(choice.agent), state))
+        # The NIM adapter drops normal reasoning fields. Forward only launcher-owned
+        # parameters through its OpenAI extra_body path, never a client override.
+        body.pop("extra_body", None)
+        settings = projection.effective_settings(asdict(choice.agent), state)
+        if choice.agent.provider == "nvidia":
+            extra = {}
+            if "reasoning" in settings:
+                extra["reasoning_effort"] = settings.pop("reasoning")["effort"]
+            if "chat_template_kwargs" in settings:
+                extra["chat_template_kwargs"] = settings.pop("chat_template_kwargs")
+            if extra:
+                body["extra_body"] = extra
+        body.update(settings)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         return error(503, "cannot resolve CSL session settings")
     ctx = dict(model=name, route=name, kind="free", served_by=route.upstream, session_id=None)

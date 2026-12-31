@@ -128,6 +128,8 @@ class LiveProxy:
         hook_target = tmp / "la_proxy_hooks.py"
         if not hook_target.exists():
             hook_target.symlink_to(BIN / "la_proxy_hooks.py")
+        if "fa_broker.broker_hooks" in config_yaml:
+            (tmp / "fa_broker.py").symlink_to(BIN / "fa_broker.py")
         env = dict(os.environ)
         env.update({
             "LITELLM_LOCAL_MODEL_COST_MAP": "True",

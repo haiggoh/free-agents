@@ -70,7 +70,8 @@ class H(BaseHTTPRequestHandler):
         import time as _t
         open(ARGS.log, "a").write(json.dumps(
             {"ts": _t.time(), "path": self.path, "stream": body.get("stream"), "mode": mode,
-             "model": body.get("model"),
+             "model": body.get("model"), "effort": body.get("reasoning_effort"),
+             "temperature": body.get("temperature"), "thinking": body.get("chat_template_kwargs"),
              # R3 Task 1: did this request carry the [free-agents] mid-stream hint? (content only,
              # never headers — the no-secrets-in-logs rule)
              "has_hint": any("[free-agents] The provider closed" in str(m.get("content"))
