@@ -181,6 +181,46 @@ check_eq "$s" "done" "a background run with multi-word args reached done"
 ck_grep "the inline prompt reached claude as ONE argument (double space kept)" 'HDWORDS three  spaced words' "$T/argv-words.log"
 ck_grep "a multi-word passthrough value reached claude intact" '--hd-flag arg with space' "$T/argv-words.log"
 
+echo "== M2: a folder held by a live background run is refused to a second launch =="
+# The claim must exist from the moment the parent accepts the folder (before any proxy or
+# meta.json), so a second launch pointed at the same folder in that window is refused and
+# the first run's result survives.
+sdir2="$T/shared"; mkdir -p "$sdir2"
+: > "$T/argv-own.log"; : > "$T/argv-intruder.log"
+pick_band_release "$BAND_PID"
+env PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" LA_API_KEYS_DIR="$T/keys" TMPDIR="$T" \
+    LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" HD_ARGV_LOG="$T/argv-own.log" \
+    HD_STUB_SLEEP=8 LA_HEADLESS_RUNDIR="$sdir2" \
+    timeout 120 bash "$RS" "$ALIAS" --prompt-file "$T/p.md" --background > "$T/out-own" 2> "$T/err-own" < /dev/null
+env PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" LA_API_KEYS_DIR="$T/keys" TMPDIR="$T" \
+    LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" HD_ARGV_LOG="$T/argv-intruder.log" \
+    LA_HEADLESS_RUNDIR="$sdir2" \
+    timeout 120 bash "$RS" "$ALIAS" --prompt-file "$T/p.md" > "$T/out-intruder" 2> "$T/err-intruder" < /dev/null
+rc=$?
+check "$rc" -eq 2 "a second launch on a folder a live run holds => exit 2 (got $rc)"
+ck_grep "the refusal says the folder is already in use" 'already in use' "$T/err-intruder"
+s="$(wait_status "$sdir2" "done" 60)"
+check_eq "$s" "done" "the first run still reaches done"
+check_eq "$(cat "$sdir2/result.json" 2>/dev/null)" '{"result":"HEADLESS-OK","session_id":"hd-stub-1234"}' \
+  "the first run's result is its own"
+if [ ! -s "$T/argv-intruder.log" ]; then check 0 "the intruding launch never ran claude"; else check 1 "the intruding launch never ran claude"; fi
+
+echo "== M2: a detached child that cannot start marks its run failed (never 'running' forever) =="
+# A non-executable launcher copy: the parent runs it via bash and prints run:, but the
+# child's execv of the same path fails (EACCES) after the parent has already returned 0.
+RC="$T/rclone"; mkdir -p "$RC"
+cp -RL "$ROOT/bin" "$ROOT/config" "$RC/" 2>/dev/null
+chmod 644 "$RC/bin/remote-session.sh"
+pick_band_release "$BAND_PID"
+xout=$(env PATH="$T/stubs:$PATH" LA_LITELLM_CMD="$T/stubs/litellm" LA_API_KEYS_DIR="$T/keys" TMPDIR="$T" \
+      LA_REMOTE_PROXY_PORT_MIN="$BAND_LO" LA_REMOTE_PROXY_PORT_MAX="$BAND_HI" HD_ARGV_LOG="$T/argv-noexec.log" \
+      timeout 60 bash "$RC/bin/remote-session.sh" "$ALIAS" --prompt-file "$T/p.md" --background 2> "$T/err-noexec" < /dev/null)
+xdir=$(printf '%s\n' "$xout" | sed -n 's/^run: //p' | head -1)
+if [ -n "$xdir" ] && [ -d "$xdir" ]; then check 0 "the parent printed its run dir"; else check 1 "the parent printed its run dir (got: '$xdir')"; fi
+s="$(wait_status "$xdir" "failed" 15)"
+check_eq "$s" "failed" "a child that cannot exec flips the run to failed"
+ck_grep "the run log says the detached child could not start" 'could not start' "$xdir/log"
+
 echo "== T4: an unrelated proxy survives the run's teardown; no stub outlives the runs =="
 # Do-not 4: teardown is by the run's OWN recorded pid/port. A second stub proxy on another
 # band port, with a config outside the run's rundir, must still be alive afterwards.

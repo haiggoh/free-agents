@@ -44,17 +44,18 @@ the answer is not "a localhost port" or "a free provider's API", it was not free
      for the full list — a line wrap inside a pinned phrase breaks it (2026-11-27). -->
 ## Default routing on a PAID session — decide the route BEFORE the call
 
-1. **Shape test: text in / text out, or must it read files / run commands?** Three free routes:
+1. **Shape test: text in / text out, or must it read files / run commands?**
    - `free:dispatch` — STATELESS, text only: `python3 bin/free-agent-tool.py` with
      `{"prompt": ..., "files": [paths]}` (no disk; `--list` = preference order).
-   - `free:session` — files/commands: a headless SESSION (`fa-headless`), `run_in_background`:
+   - `free:session` — files/commands: a headless SESSION, `run_in_background`:
+     `fa-headless remote <alias> --prompt-file F`; raw:
      `remote-session.sh <alias> --prompt-file <brief.md> -- -p --output-format json < /dev/null`.
    - `free:handover` — interactive successor window: `free-session-handover`.
 2. **Plans: tag EVERY task** `free:dispatch|session|handover` or `cloud:<checkable reason>`;
    tool use is never a cloud reason. Untagged plans are refused (opt out:
    `cloud_session_env.py set plan_check 0`).
 3. **Announce the ROUTE + first rung BEFORE; report `model_used`/`family` from the
-   result envelope AFTER** (obs 0227). Brief with `brief-the-delegate`;
+   result envelope AFTER**. Brief with `brief-the-delegate`;
    system prompt: `config/remote-agent-system-prompt.txt`; fan-out:
    `superpowers:dispatching-parallel-agents`.
 4. **A paid subagent only with a stated reason** (security-critical, final check), once the

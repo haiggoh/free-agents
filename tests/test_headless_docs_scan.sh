@@ -34,6 +34,13 @@ else
   check 1 "fa-headless appears between the routing markers"
 fi
 ck_grep "the raw -- -p --output-format json form stays documented" '-p --output-format json' "$ROOT/skills/offload/SKILL.md"
+# M2: the EXECUTABLE command the routing block shows for free:session is fa-headless itself
+# (a relabel that still shows only the raw launcher would send users around the run folder).
+if printf '%s' "$block" | grep -q '`fa-headless remote <alias> --prompt-file'; then
+  check 0 "the free:session command in the routing block is an fa-headless invocation"
+else
+  check 1 "the free:session command in the routing block is an fa-headless invocation"
+fi
 bytes="$(python3 -c "
 import sys
 sys.path.insert(0, '$ROOT/bin')

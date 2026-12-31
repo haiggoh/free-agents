@@ -165,4 +165,14 @@ else
 fi
 # ONE printer per path: the launcher prints `run: <dir>` (the shim never sets
 # LA_HEADLESS_CHILD). Foreground stays attached; the exit code is the launcher's.
-exec bash "${args[@]}"
+# Not `exec`: the shim made this folder `running`, so it must still be able to close it.
+# A launcher that refuses before its headless block (bad prompt, unknown flag) or whose
+# detach fails exits non-zero with the folder still `running` — mark it failed here. A
+# detached --background parent exits 0, so a live detached run is never touched.
+bash "${args[@]}"
+rc=$?
+if [ "$rc" -ne 0 ] && [ "$(cat "$RUN/status" 2>/dev/null)" = "running" ]; then
+    printf 'fa-headless: the launcher refused or died before the run started (rc %s); its message is on stderr\n' "$rc" >> "$RUN/log"
+    _tmp="$(mktemp "$RUN/.status.XXXXXX")" && printf 'failed\n' > "$_tmp" && mv -f "$_tmp" "$RUN/status"
+fi
+exit "$rc"

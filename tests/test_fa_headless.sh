@@ -284,6 +284,26 @@ check "$rc" -eq 2 "a folder another launch already claimed => exit 2 (got $rc)"
 ck_grep "the refusal says the folder is already in use" 'already in use' "$T/err-claimed"
 ck_file_empty_or_missing "claude never ran on the claimed folder" "$T/argv-claimed.log"
 
+echo "== M2: a launcher refusal BEFORE its headless block never leaves the shim's folder 'running' =="
+# The shim creates the folder (status running) and only then hands off; a launcher that
+# refuses its arguments early (bad prompt file, empty prompt) must not leave a zombie run.
+_running_count() { env LA_REMOTE_RUNDIR="$1" TMPDIR="$T" bash "$FA" --list 2>/dev/null | grep -c ' running '; }
+RR="$T/rundir-refuse"; mkdir -p "$RR"
+env HOME="$L/home" TMPDIR="$T" LA_LIVE_CONFIG_DIR="$L/live" CLAUDE_CONFIG_DIR="$L/cfgdir" \
+    XDG_STATE_HOME="$L/state" PATH="$T/stubs:$PATH" LA_REMOTE_RUNDIR="$RR" \
+    timeout 60 bash "$L/bin/fa-headless" local "$LALIAS" --prompt-file "$T/gone.md" \
+    > "$T/out-lrefuse" 2> "$T/err-lrefuse" < /dev/null; rc=$?
+check "$rc" -eq 2 "local: a missing prompt file through the shim => exit 2 (got $rc)"
+env PATH="$T/stubs:$PATH" TMPDIR="$T" LA_API_KEYS_DIR="$T/keys" LA_REMOTE_RUNDIR="$RR" \
+    timeout 60 bash "$FA" remote "$RALIAS" --prompt "   " > "$T/out-rrefuse" 2> "$T/err-rrefuse" < /dev/null; rc=$?
+check "$rc" -eq 2 "remote: an empty prompt through the shim => exit 2 (got $rc)"
+n_run="$(_running_count "$RR")"
+check_eq "$n_run" "0" "no run folder is left 'running' after early refusals"
+n_failed="$(env LA_REMOTE_RUNDIR="$RR" TMPDIR="$T" bash "$FA" --list 2>/dev/null | grep -c ' failed ')"
+check_eq "$n_failed" "2" "both refused runs read 'failed'"
+rf="$(env LA_REMOTE_RUNDIR="$RR" TMPDIR="$T" bash "$FA" --list 2>/dev/null | head -1 | cut -d' ' -f1)"
+ck_grep "the refused run's log names the launcher's refusal" 'refused' "$rf/log"
+
 echo
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

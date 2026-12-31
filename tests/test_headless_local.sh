@@ -224,6 +224,35 @@ check_eq "$(cat "$dir/session_id" 2>/dev/null)" "hd-stub-1234" "session_id recor
 check_eq "$(tail -1 "$T/out-resum")" "new-local-window.sh $ALIAS -- --resume hd-stub-1234" \
   "LAST stdout line is the local reopen command"
 
+echo "== M2: local — a folder held by a live background run is refused to a second launch =="
+ldir2="$T/shared"; mkdir -p "$ldir2"
+: > "$T/argv-own.log"; : > "$T/argv-intruder.log"
+env HOME="$T/home" TMPDIR="$T" LA_LIVE_CONFIG_DIR="$T/live" CLAUDE_CONFIG_DIR="$T/cfgdir" \
+    XDG_STATE_HOME="$T/state" PATH="$T/stubs:$PATH" HD_ARGV_LOG="$T/argv-own.log" HD_STUB_SLEEP=6 \
+    LA_HEADLESS_RUNDIR="$ldir2" timeout 60 bash "$T/bin/launch-claude-agent.sh" "$ALIAS" --prompt-file "$T/p.md" --background \
+    > "$T/out-own" 2> "$T/err-own" < /dev/null
+env HOME="$T/home" TMPDIR="$T" LA_LIVE_CONFIG_DIR="$T/live" CLAUDE_CONFIG_DIR="$T/cfgdir" \
+    XDG_STATE_HOME="$T/state" PATH="$T/stubs:$PATH" HD_ARGV_LOG="$T/argv-intruder.log" \
+    LA_HEADLESS_RUNDIR="$ldir2" timeout 60 bash "$T/bin/launch-claude-agent.sh" "$ALIAS" --prompt-file "$T/p.md" \
+    > "$T/out-intruder" 2> "$T/err-intruder" < /dev/null; rc=$?
+check "$rc" -eq 2 "local: a second launch on a held folder => exit 2 (got $rc)"
+ck_grep "local: the refusal says the folder is already in use" 'already in use' "$T/err-intruder"
+s="$(wait_status "$ldir2" "done" 40)"
+check_eq "$s" "done" "local: the first run still reaches done"
+if [ ! -s "$T/argv-intruder.log" ]; then check 0 "local: the intruding launch never ran claude"; else check 1 "local: the intruding launch never ran claude"; fi
+
+echo "== M2: local — a detached child that cannot start marks its run failed =="
+# Last case on purpose: the scratch launcher copy is made non-executable, so the parent
+# (run via bash) detaches but the child's execv of the same path fails with EACCES.
+chmod 644 "$T/bin/launch-claude-agent.sh"
+xout=$(env HOME="$T/home" TMPDIR="$T" LA_LIVE_CONFIG_DIR="$T/live" CLAUDE_CONFIG_DIR="$T/cfgdir" \
+    XDG_STATE_HOME="$T/state" PATH="$T/stubs:$PATH" HD_ARGV_LOG="$T/argv-noexec.log" \
+    timeout 60 bash "$T/bin/launch-claude-agent.sh" "$ALIAS" --prompt-file "$T/p.md" --background 2> "$T/err-noexec" < /dev/null)
+xdir=$(printf '%s\n' "$xout" | sed -n 's/^run: //p' | head -1)
+s="$(wait_status "$xdir" "failed" 15)"
+check_eq "$s" "failed" "local: a child that cannot exec flips the run to failed"
+ck_grep "local: the run log says the detached child could not start" 'could not start' "$xdir/log"
+
 echo
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

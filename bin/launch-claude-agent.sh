@@ -87,12 +87,25 @@ script, rundir, args = sys.argv[1], sys.argv[2], sys.argv[3:]
 pid = os.fork()
 if pid > 0:
     sys.exit(0)   # parent: do NOT wait — the detached child owns the run now
-os.setsid()       # new session + process group (no setsid binary on macOS, see above)
-log = os.open(os.path.join(rundir, "log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-os.dup2(log, 1); os.dup2(log, 2)
-devnull = os.open(os.devnull, os.O_RDONLY)
-os.dup2(devnull, 0)
-os.execv(script, [script] + args)
+try:
+    os.setsid()   # new session + process group (no setsid binary on macOS, see above)
+    log = os.open(os.path.join(rundir, "log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.dup2(log, 1); os.dup2(log, 2)
+    devnull = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(devnull, 0)
+    os.execv(script, [script] + args)
+except Exception as exc:
+    # The parent already returned 0: nobody else can close this run, so the child that
+    # could not start marks it failed itself (never `running` forever).
+    try:
+        with open(os.path.join(rundir, "log"), "a") as fh:
+            fh.write("headless detach: the detached child could not start: %s\n" % exc)
+        tmp = os.path.join(rundir, ".status.detach")
+        with open(tmp, "w") as fh:
+            fh.write("failed\n")
+        os.replace(tmp, os.path.join(rundir, "status"))
+    finally:
+        os._exit(1)
 PY
     printf 'run: %s\n' "$HD_RUNDIR"
     exit 0
@@ -351,6 +364,13 @@ if [[ -n "${LA_HEADLESS_RUNDIR:-}" || "$BACKGROUND" == "1" ]]; then
             exit 1
         }
         unset _hd_base
+    fi
+    # Claim the folder atomically the moment it is accepted (mkdir is atomic), so a second
+    # launch pointed here is refused at once, long before meta.json exists. The detached
+    # child inherits its parent's claim.
+    if [[ "${LA_HEADLESS_CHILD:-0}" != "1" ]] && ! mkdir "$HD_RUNDIR/.claim" 2>/dev/null; then
+        printf '%s: run folder already in use by another launch (claimed): %s — give each run its own folder\n' "launch-claude-agent.sh" "$HD_RUNDIR" >&2
+        exit 2
     fi
     if [[ "$BACKGROUND" == "1" && "${LA_HEADLESS_CHILD:-0}" != "1" ]]; then
         _hd_status_write "$HD_RUNDIR" "running"
