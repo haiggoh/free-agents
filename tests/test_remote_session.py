@@ -22,6 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 NEW_ROUTES = {
     'mistral': ('MISTRAL_API_KEY', 'https://api.mistral.ai/v1'),
     'meta': ('META_MODEL_API_KEY', 'https://api.meta.ai/v1'),
+    'unorouter': ('UNOROUTER_API_KEY', 'https://api.unorouter.com/v1'),
+    'moonshot': ('MOONSHOT_API_KEY', 'https://api.moonshot.ai/v1'),
+    'radeon': ('RADEON_API_KEY', 'https://developer.amd.com.cn/radeon/api/v1'),
     'zai': ('ZAI_API_KEY', 'https://api.z.ai/api/paas/v4'),
     'siliconflow': ('SILICONFLOW_API_KEY', 'https://api.siliconflow.com/v1'),
     'llm7': ('LLM7_API_KEY', 'https://api.llm7.io/v1'),
@@ -216,10 +219,19 @@ exit 0
         self.assertEqual(models['gemini-flash'], 'gemini-3.6-flash')
         self.assertEqual(models['gemini-3.8-flash'], 'gemini-3.8-flash')
         self.assertEqual(models['openrouter-free'], 'openrouter/free')
+        # A retired (410 EOL) id is refused at launch, --dry-run included (the launch guard
+        # restored 2026-12-30): those rows must REFUSE, every other row must dry-run.
+        eol = {m['model_id'] for m in json.loads(
+            (self.root / 'config/broken-nvidia-models.json').read_text())['models']
+            if m.get('failure_mode') == 'end_of_life'}
         for alias, _provider, model, _, _tier, _, _ in rows:
             with self.subTest(alias=alias):
                 extra = ['--remote-model', 'fixture/model'] if model == 'SELECT' else []
                 result = self.run_cli('remote', '--dry-run', '--include-trials', alias, *extra, csl=True)
+                if model in eol:
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn('a discontinued id only ever 410s', result.stderr)
+                    continue
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('fixture/model' if extra else model, result.stdout)
                 self.assertIn('no network call made', result.stdout)

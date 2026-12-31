@@ -12,12 +12,85 @@ with the shim switched on: IPv4-first, plus the macOS Keychain for TLS. Set eith
 to turn it off; any other value stops the script with a message naming it. The README recipe is
 corrected.
 
-### Fixed — the self-hosted extensa lane is the last dispatch lane again
+## [0.105.57] — 2026-12-31 — Broker timing tests hold under release-gate load
 
-0.104.4 listed Meta Muse Ember after the self-hosted extensa lane, against the rule that a
-self-hosted lane comes last. Ember now sits just above it. Nothing changes when you dispatch: Ember
-still runs only when you name it or turn on the paid-fallback opt-in, and then only after every
-free lane.
+### Fixed
+
+- **Two broker timing tests no longer fail the release gate under load.** The broker-restart dry-run test asserted
+  under 5 s and took 7.8 s, and the front-respawn test waited 10 s; both failed 0.105.56's ship gate while passing
+  alone. They now use two-sided margins: the dry run pins a 120 s idle wait (a dry run that waited hits the
+  helper's 60 s timeout) and must return within 30 s; the respawn wait is 30 s (renamed
+  `..._within_30_s_...`). Both still go red on their real bug (mutation-checked: a waiting dry run, a respawn
+  delayed 40 s), and 3 runs at `-n 8` with 8 CPU burners passed 43/43 each.
+
+## [0.105.56] — 2026-12-31 — Three non-NVIDIA dispatch providers (UnoRouter, Moonshot Kimi API, AMD Radeon Cloud); local launch keeps your saved effort
+
+### Added
+
+- **Three non-NVIDIA dispatch providers: UnoRouter, Moonshot (Kimi API), AMD Radeon Cloud.** free-agents leaned
+  on NVIDIA for most free lanes, and NVIDIA has not served Kimi K3.1 Pro to anyone since 2026-12-18. Each
+  provider is registered from its own docs (read 2026-12-30), with an API-key setup entry, a pick-model row and
+  dispatch lanes that ship **untested** (no keys on the maintainer machine; they run only with
+  `FA_DISPATCH_INCLUDE_UNTESTED=1` until a real dispatch verifies them):
+  - `unorouter` — `:free` models only (1 request/min per user per model); lane `unorouter-gpt-oss-120b`.
+  - `moonshot` — **paid by design**: a $1 minimum top-up before any call; lane `moonshot-kimi-k3-1-pro`
+    ($2 in / $10 out per million tokens), the maker's own route to Kimi K3.1 Pro.
+  - `radeon` — AMD Token Factory, free with a daily cap, on AMD GPUs (independent of NVIDIA); signup needs
+    phone verification on a China site. Lanes `radeon-deepseek-v4-1-flash` and `radeon-glm-5-3-flash` (the
+    like-for-like stand-in for NVIDIA's GLM 5.3 Flash).
+
+  OpenCode Zen was evaluated and not added: its free models work only inside the OpenCode app.
+
+### Fixed — local sessions use your saved effort again
+
+- A local session started without an effort word now uses the effort you saved for local sessions. Since 0.62.0 the launcher called its effort resolver through a variable it never set, and the shell's strict mode quietly dropped that call. So every such launch fell back to the provider default (medium) and ignored your saved choice. A new test checks that every script path the launcher runs uses a variable it actually sets.
+
+## [0.105.55] — 2026-12-30 — Model tournament battery runner + csl row; picker shift+letter dispatch fix
+
+### Added — model tournament battery exam as a first-class instrument
+
+`harness/tournament/run_battery.py` runs the frozen Stage B task set (sha c816c7cb) against any OpenAI-compatible lane (model id + api base + key file), counts NVIDIA-bound requests against the shared machine-wide limiter, prints per-task score/status/latency/out_tokens, and writes timestamped receipts that are never clobbered. `docs/tournament-battery.md` is the how-to (run identity = tasks-file sha, lane conventions, reading results).
+
+### Added — csl model tournament row
+
+Remote picker row `x` (`🏆 Model tournament — battery exams, results, how-to`) with three actions: run battery exam on a model, show latest results, open the how-to doc. Receipts stay machine-local in `~/.claude/logs/tournament-*/`.
+
+### Fixed — Shift+letter now dispatches on RemoteScreen and TournamentScreen
+
+`on_key()` normalizes `'shift+<letter>'` (as Textual reports it) to the lowercase letter before hotkey matching, so Shift+letter actions fire on both screens instead of silently falling through. The `tool:tournament` route was added to `run_tool()` so the tournament nav target resolves instead of raising `KeyError`.
+
+### Fixed — csl tournament shortcut moved from `z` to `x`
+
+RemoteScreen's `'z'` hotkey clashed with the Classifier's `'z'` when `auto_mode=1`, so the model tournament row now uses `'x'`.
+
+## [0.105.54] — 2026-12-30 — Ride-along bundle: hook timeout headroom, litellm[proxy], swap port lock, consult retry, retired-alias launch refusal, CUDA build fixes
+
+### Fixed
+
+- **No more intermittent "hook timed out" on a busy machine:** the superseded-session notice
+  check that runs on every prompt now has 20 s instead of 5 s. It normally takes a tenth of a
+  second, but a heavily loaded machine stretched it to 8 s.
+- **The LiteLLM backend manager installs a working LiteLLM:** it now installs `litellm[proxy]`.
+  A plain `litellm` install lacked the proxy's dependencies, so its own check failed and the
+  install was rolled back.
+- **Swapping a running session's model can no longer lose its port:** while `--swap-model`
+  restarts the proxy, it holds the port-allocation lock, so a launch starting at the same moment
+  cannot take the port the swapped session is about to rebind.
+- **The budget-wall watcher asks the key-rotation helper again before launching a successor:**
+  when that check times out or errors, the background watcher retries it (3 tries, 20 s each)
+  instead of launching a successor at once. The session-start check still tries only once,
+  because a user is waiting on it.
+- **Extensa install now creates its routing credential.** `install-backend.sh --backend cuda-extensa` leaves `~/.api_keys/extensa` (mode 600, placeholder value, `LA_API_KEYS_DIR` honoured) when it is missing, so a fresh install no longer reports "no key" on every dispatch. An existing file is never overwritten; the value is never printed.
+- When the extensa build fails, the message now starts at ninja's `FAILED:` block, which holds the real compiler error. Before, it showed the last 15 lines. ninja builds in parallel, so the other jobs keep printing `[n/60]` progress after one fails, and those lines pushed the error out of view (seen in 0.105.53 on WSL2). The full output is still saved to the build log named in the message.
+- The CUDA engine build now checks that a CUDA toolkit is installed before it starts, and tells extensa where it is. extensa's `configure.py` silently fell back to `/opt/cuda`, an Arch Linux path, when it found no toolkit, so on WSL2 g++ failed with `cuda_runtime.h: No such file or directory`. On WSL, `nvidia-smi` comes from the Windows driver, which is not a toolkit. The installer now looks in `CUDA_HOME`, nvcc's folder, `/usr/local/cuda*` and `/opt/cuda`, and passes the root it finds as `--cuda-path`. If none is there, it stops before cloning and says how to install the toolkit.
+- `remote-session.sh` (and `csl`) once more refuses to launch, or dry-run, an alias whose model the provider retired (HTTP 410). The check was dropped by accident in 0.105.8, so a launch on a retired alias printed a plan and then ran on the fallback chain without saying so. Its test is marked load-sensitive, which keeps it out of the release gate, so the gate never caught it.
+
+### Changed
+
+- Handover standing rules and the brief-the-delegate skill tell a delegate to skip
+  session-start rituals and start on its task. The offload skill also says how to handle inputs
+  too big to attach: a script extracts the rows and the model only classifies them. Added the
+  takeover-lineage design spec.
 
 ## [0.105.53] — 2026-12-30 — A failed CUDA build shows its real error; Desktop can pick the broker's free models
 
