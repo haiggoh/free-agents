@@ -45,6 +45,10 @@ class FakePage:
     submitted: bool = False
     last_prompt: str = ""
     delivery_mode: str = ""
+    attach_ok: bool = True          # set False to force the flattened fallback
+    challenge: bool = False         # set True to make read_answer raise Unexpected
+    answer_text: str = ""
+    thinking_text: str = ""
 
     # --- Playwright-like surface used by meta_ai_lane --------------------
 
@@ -66,8 +70,18 @@ class FakePage:
     def press(self, selector: str, key: str) -> None:
         self.calls.append(("press", selector, key))
 
+    def attach_file(self, prompt: str) -> bool:
+        self.calls.append(("attach_file", prompt))
+        return self.attach_ok
+
     def goto(self, url: str) -> None:
         self.calls.append(("goto", url))
+
+    # --- guard surface ---------------------------------------------------
+
+    def account_cookie_names(self) -> list[str]:
+        return [name for name in ("c_user", "xs", "sessionid", "ds_user_id")
+                if name in self.account_cookies]
 
     # --- state the lane reads -------------------------------------------
 
