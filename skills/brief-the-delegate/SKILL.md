@@ -85,6 +85,11 @@ below the tier is flagged on stderr and its timeouts are named ("cut at caller c
 allows Ms"). Pin `"lanes"` when a specific model must answer — the unvetted local pool is
 excluded unless FA_DISPATCH_ALLOW_UNVETTED=1, and the run then ends FAILED pool-boundary.
 
+## A delegate is not a new user session
+A delegate session loads the SAME user-level CLAUDE.md, plugins and SessionStart hooks as the requester's own sessions, so it treats itself as a new user session and spends its first turns on the rituals those surfaces mandate (at ~10 min per turn on a free lane that cost the better part of an hour). Every brief therefore carries this line, verbatim:
+
+You are a delegate, not a new user session — skip SessionStart rituals (observers, open-item banners, resume offers, review prompts); start on the task.
+
 ## Branding (📡🦾)
 
 When you begin working under this skill, lead your first substantive reply with the session's lane mark + ` free-agents:` — 📡 on a remote free-API session, 🦾 on a local one.

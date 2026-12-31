@@ -529,6 +529,66 @@ def test_consult_timeout_proceeds(tmp_path, monkeypatch):
     assert "timeout" in (tmp_path / "takeovers" / "hook.log").read_text()
 
 
+# --- 0.84.5: the launchd watcher retries a failed-open consult -----------------------
+# Incident 2026-12-16 02:29Z: a burst of walls made every 5 s consult time out, so free
+# successors launched while another key still had headroom. Nobody waits on the watcher.
+
+def _flaky_keyswitch(tmp_path, monkeypatch, first, then):
+    """Stub whose FIRST call runs `first` and every later call runs `then`."""
+    n = tmp_path / "ks-calls"
+    return _stub_keyswitch(tmp_path, monkeypatch,
+                           f'echo x >> "{n}"\n'
+                           f'if [ "$(wc -l < "{n}")" -le 1 ]; then {first}; fi\n{then}')
+
+
+def _run_watcher(tmp_path, monkeypatch, env):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(bwc, "WATCHER_CONSULT_BACKOFF_S", 0.0)
+    assert bwc.main(["--pending", "--from-watcher"]) == 0
+
+
+def test_watcher_retries_consult_after_timeout(tmp_path, monkeypatch):
+    _flaky_keyswitch(tmp_path, monkeypatch, "sleep 30", "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    _run_watcher(tmp_path, monkeypatch, _ks_env(tmp_path, FA_KEYSWITCH_TIMEOUT_S="2"))
+    assert packages(tmp_path) == []  # the retry heard "swapped": no successor
+    log = (tmp_path / "takeovers" / "hook.log").read_text()
+    assert "timeout" in log and "retry" in log
+
+
+def test_watcher_retries_consult_after_error(tmp_path, monkeypatch):
+    _flaky_keyswitch(tmp_path, monkeypatch, "exit 1", "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    _run_watcher(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert packages(tmp_path) == []
+
+
+def test_watcher_still_fails_open_when_every_attempt_fails(tmp_path, monkeypatch):
+    _stub_keyswitch(tmp_path, monkeypatch, "exit 1")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    _run_watcher(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert len(packages(tmp_path)) == 1  # a broken helper must never strand the wall
+    log = (tmp_path / "takeovers" / "hook.log").read_text()
+    assert log.count("verdict=proceed rc=1") == bwc.WATCHER_CONSULT_ATTEMPTS
+
+
+def test_sessionstart_does_not_retry_a_failed_consult(tmp_path, monkeypatch):
+    _flaky_keyswitch(tmp_path, monkeypatch, "exit 1", "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    _run_pending(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert len(packages(tmp_path)) == 1  # a user waits on SessionStart: one bounded try
+    assert (tmp_path / "ks-calls").read_text().count("x") == 1
+
+
+def test_handover_verdict_is_not_retried(tmp_path, monkeypatch):
+    _flaky_keyswitch(tmp_path, monkeypatch, "exit 4", "exit 0")
+    _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")
+    _run_watcher(tmp_path, monkeypatch, _ks_env(tmp_path))
+    assert len(packages(tmp_path)) == 1  # rc 4 is a real answer (no key left), not a failure
+    assert (tmp_path / "ks-calls").read_text().count("x") == 1
+
+
 def test_keyswitch_bin_override_missing_aborts(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     _spool(tmp_path, "1.json", "#fa-endpoint https://llmgw.example/v1")

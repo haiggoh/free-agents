@@ -2143,6 +2143,8 @@ class Picker(PointerShapeMixin, App):
             self.screen_model = sm
         elif nav.target == "remote_filters":
             self.screen_model = m.RemoteFiltersScreen(s, nav.owner)
+        elif nav.target == "tool:tournament":
+            self.screen_model = m.TournamentScreen(s, nav.owner)
         elif nav.target == "cloud_config":
             self.screen_model = m.CloudConfigScreen(s, nav.owner)
         elif nav.target == "theme_config":
@@ -3121,28 +3123,35 @@ class Picker(PointerShapeMixin, App):
             # branch above, so uppercase still types into the live filter / prompt inputs.
             if len(key) == 1:
                 key = key.lower()
-            keep = self._highlighted()
-            idx = next((i for i, a in enumerate(getattr(self, "action_ids", [])) if a.key == key), None)
-            if idx is None:
-                # A hotkey of a collapsed settings row still works: folded, not gone.
-                hidden = next((a for a in getattr(self, "_collapsed_actions", []) if a.key == key), None)
-                if hidden is not None:
-                    event.stop()
-                    if hidden.step is not None:
-                        hidden.step(+1)
-                    else:
-                        r = hidden.run()
-                        if r:
-                            self.dispatch(r, keep)
-                            return
-                    self.render_model()
-                    return
-            result = sm.handle_key(key)
-            event.stop()
-            if result is None and idx is not None:
-                self._rerender_keep_action(idx)
+        elif key.startswith("shift+"):
+            rest = key[len("shift+"):]
+            if len(rest) == 1 and rest.isalpha():
+                # Textual reports Shift+letter as 'shift+z'; normalize to the lowercase
+                # letter so Shift+letter dispatches the same action as the letter
+                # (Task 12 rule, only after the search-input branch above).
+                key = rest.lower()
+        keep = self._highlighted()
+        idx = next((i for i, a in enumerate(getattr(self, "action_ids", [])) if a.key == key), None)
+        if idx is None:
+            # A hotkey of a collapsed settings row still works: folded, not gone.
+            hidden = next((a for a in getattr(self, "_collapsed_actions", []) if a.key == key), None)
+            if hidden is not None:
+                event.stop()
+                if hidden.step is not None:
+                    hidden.step(+1)
+                else:
+                    r = hidden.run()
+                    if r:
+                        self.dispatch(r, keep)
+                        return
+                self.render_model()
                 return
-            self.dispatch(result, keep)
+        result = sm.handle_key(key)
+        event.stop()
+        if result is None and idx is not None:
+            self._rerender_keep_action(idx)
+            return
+        self.dispatch(result, keep)
 
     def dispatch(self, result, keep=None):
         keep_id = f"{'g' if keep and keep[0] == 'group' else 'i'}:{keep[1]}" if keep else None
@@ -3203,6 +3212,9 @@ class Picker(PointerShapeMixin, App):
         if target == "tool:lowkey":
             self.goto(m.Nav("lowkey", m.HOME_OWNED))
             return
+        if target == "tool:tournament":
+            self.goto(m.Nav("tool:tournament", m.HOME_OWNED))
+            return
         if target == "tool:rl-reset":
             self._open_prompt("prompt:rl-reset")
             return
@@ -3262,11 +3274,23 @@ class Picker(PointerShapeMixin, App):
             slug = target.split(":", 3)[3] if target.count(":") >= 3 else target.split(":", 2)[2]
             self.run_child(TOOLS["tool:keys:add"](slug), pause=True)
             return
+        if target == "tool:tournament-results":
+            self._show_tournament_results()
+            return
+        if target == "tool:tournament-docs":
+            docs = Path(__file__).resolve().parents[1] / "docs" / "tournament-battery.md"
+            if not docs.is_file():
+                self.state_warnings.append(f"docs not found: {docs}")
+                self.render_model()
+                return
+            m.open_url(str(docs))   # LA_URL_OPENER-aware: tests record, never a real window
+            return
         self.run_child(TOOLS[target](), pause=True)
 
     # --- inline prompts (text entry, confirmations) ------------------------------------------
     PROMPTS = {"prompt:session": "Set session name (letters, digits, - _; empty = ephemeral):",
                "prompt:oneshot": "One-shot prompt:",
+               "prompt:tournament-model": "Model id for the battery exam (e.g. claude-sonnet on the fa-broker):",
                "prompt:keys:add": "Provider slug to add key for (gemini, groq, nvidia, etc.):",
                "prompt:keys:key": "API key/token for {provider} (hidden; paste advances automatically, or type it and press Enter; empty Enter skips):",
                "prompt:keys:secondary": "Additional key label for {provider} — saved as <provider>-<label>, the primary key stays active (empty Enter cancels):"}
@@ -3474,6 +3498,16 @@ class Picker(PointerShapeMixin, App):
             req = sm.one_shot(value)
             if req:
                 self.run_child(command_for(req), pause=True)
+        elif kind == "prompt:tournament-model":
+            if value:
+                from datetime import datetime, timezone
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+                out = Path.home() / ".claude" / "logs" / f"tournament-{stamp}"
+                self.run_child(["python3", str(BIN / "harness/tournament/run_battery.py"),
+                                "--model", value, "--out", str(out)], pause=True)
+            else:
+                self.state_warnings.append("model id required")
+                self.render_model()
         elif kind == "prompt:keys:add":
             if value:
                 self.run_child(TOOLS["tool:keys:add"](value), pause=True)
@@ -3604,6 +3638,35 @@ class Picker(PointerShapeMixin, App):
         self.render_model()
 
     # --- children ------------------------------------------------------------------------------
+    def _show_tournament_results(self):
+        """Print the latest battery receipt summary line."""
+        import json as _json
+        root = Path.home() / ".claude" / "logs"
+        if not root.is_dir():
+            self.state_warnings.append("no tournament receipts yet")
+            self.render_model()
+            return
+        receipts = sorted(list(root.glob("tournament-*/results-*.json")) +
+                          list(root.glob("tournament-*/results.json")),
+                          key=lambda p: p.stat().st_mtime, reverse=True)
+        if not receipts:
+            self.state_warnings.append("no tournament receipts yet")
+            self.render_model()
+            return
+        try:
+            res = _json.loads(receipts[0].read_text())
+        except (OSError, _json.JSONDecodeError):
+            self.state_warnings.append(f"unreadable receipt: {receipts[0]}")
+            self.render_model()
+            return
+        parts = []
+        for r in res.get("tasks", []):
+            if r.get("score") is not None:
+                parts.append(f"{r['id']}={r['score']}")
+        self.state_warnings.append(f"{receipts[0].parent.name}: " + " ".join(parts)
+                                   + f"  sha {res.get('suite_sha','?')[:8]}")
+        self.render_model()
+
     def run_child(self, cmd, env=None, pause=False, cwd=None, pause_on_error=False):
         """Hand the real terminal to `cmd`, then resume this exact screen."""
         full_env = dict(os.environ)
