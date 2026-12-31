@@ -497,6 +497,28 @@ is (re)installed at the next session start on any machine — one visible notice
   nothing new. Warn-only; a source that walled again or ended does not trigger it.
 - Manual commands stay available: `fa-takeover capture / launch / verify / list / show`.
 
+## Codex desktop sessions
+
+With the Desktop broker running, use `bin/fa-broker codex status` to check discovery.
+An older broker may return HTTP 404 until its next normal start. Run
+`bin/fa-broker codex render --out provider.toml` from the stable installation.
+Back up your Codex configuration. Append the generated tables once to
+`~/.codex/config.toml` if the provider ID is unused and your device allows it.
+Leave your existing provider selected. A global model_catalog_json can shadow
+provider discovery. Never overwrite it automatically.
+
+Choose **Free agents (CSL)** for a new chat in the desktop provider settings.
+The provider reads its scoped credential through the auth command. Never
+print or paste its output. The broker uses the intersection of CSL's visible
+free remote choices and its active deployments. Local backends await separate
+Responses tool and continuation qualification. The launcher supplies effort,
+thinking and temperature settings. A provider can still reject unsupported
+features. Use `bin/fa-broker codex refresh` after roster changes, then
+refresh the picker or open a new chat. New deployments require a normal
+broker start. A removed choice is refused even in a resumed thread.
+To undo, switch back and remove only the two free_agents tables. Regenerate
+the stanza if the installation path or broker port changes.
+
 ## Desktop broker (📡, opt-in)
 
 A second Desktop configLibrary entry routes Desktop's `claude-*` routes through a local

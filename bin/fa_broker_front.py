@@ -350,6 +350,10 @@ class FrontHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?")[0]
+        if path.startswith("/codex/"):
+            from fa_broker_codex import handle
+            handle(self, path, self._lower_headers(), None, MAX_BODY)
+            return
         if path in (_HEALTH, "/health/liveliness"):
             app: FrontApp = self.server.app  # type: ignore[attr-defined]
             self._send_json(200, {"status": "ok", "inflight": app.inflight, "version": app.version})

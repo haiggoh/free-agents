@@ -40,6 +40,22 @@ class Sessions:
             return state, {c.route.name: c for c in choices}
 
 
+def catalog(choices):
+    models = []
+    for rank, choice in enumerate(choices.values()):
+        route = choice.route
+        models.append(dict(slug=route.name, display_name=route.label, description=route.label,
+                           visibility="list", supported_in_api=True, priority=rank, upgrade=None,
+                           context_window=route.window, max_context_window=route.window,
+                           shell_type="unified_exec", input_modalities=["text"],
+                           default_reasoning_summary="none", supported_reasoning_levels=[],
+                           truncation_policy={"mode": "tokens", "limit": route.window},
+                           support_verbosity=False, supports_search_tool=False, use_responses_lite=False,
+                           supports_reasoning_effort_updates=False, experimental_supported_tools=[],
+                           base_instructions="You are a coding assistant. Follow the user's instructions."))
+    return models
+
+
 def handle(handler, path, headers, raw, limit):
     app = handler.server.app
     refused = check_inbound(headers, credential(app.broker_key), len(raw or b""), limit)
@@ -52,6 +68,15 @@ def handle(handler, path, headers, raw, limit):
 
     if refused:
         return error(*refused)
+    refresh = path == "/codex/v1/refresh" and raw is not None
+    if refresh or (path == "/codex/v1/models" and raw is None):
+        try:
+            _, choices = app.codex.choices(app.routes, refresh=refresh)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            return error(503, "cannot read CSL inventory")
+        excluded = [r.name for r in app.routes.values() if r.kind == "free" and r.name not in choices]
+        return handler._send_json(200, {"models": catalog(choices), "version": app.version,
+                                        "excluded": excluded})
     if path != "/codex/v1/responses" or raw is None:
         return error(404, "unsupported Codex path")
     try:
