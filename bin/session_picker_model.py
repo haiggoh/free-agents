@@ -147,6 +147,10 @@ class Action:
     # Continuation plan Phase 1: nav-section rows expose their target as METADATA so adapters
     # learn the route WITHOUT calling run() at render time. Empty on non-nav actions.
     nav_target: str = ""
+    # A row that sits in a nav section for csl layout but MUTATES instead of navigating (la-evict
+    # sweep, paid-fallback toggle): GUI adapters render it as a button and skip the nav_target
+    # barrier for it only. Unmarked nav rows without a target still fail render_plan.
+    run_only: bool = False
 
 
 # The collapsed group rows in the lane pickers (user 2026-10-29/30): while folded, the
@@ -1735,14 +1739,14 @@ class HomeScreen(Screen):
         tail = " — working…" if self.evict_busy else (" — none left" if n == 0 else (f" ({n} found)" if n else ""))
         acts.append(Action("x", f"{ec.gap(ec.EMOJI_REMOVE_STR)}Active local model servers: Clean up orphans — stop idle ones{tail}",
                            lambda: self._evict("orphans", ["--orphans"]),
-                           enabled=not self.evict_busy and n != 0, section="tools"))
+                           enabled=not self.evict_busy and n != 0, section="tools", run_only=True))
         if self.evict_ran_once or n == 0:
             t = self.evict_next_tier
             label = ("Free more RAM — stop 1 server, sparing live sessions" if t == 1 else
                      "EMERGENCY — stop 1 server even if a live session is using it")
             acts.append(Action("e", f"{ec.gap(ec.EMOJI_WARNING_STR)}{label}",
                                lambda: self._evict("tier", ["--tier", str(t)]),
-                               enabled=not self.evict_busy, section="tools"))
+                               enabled=not self.evict_busy, section="tools", run_only=True))
         # Theme last before About (user 2026-10-30).
         # Key i for About, not a: a is the lanes' Auto-mode key, and Home never reuses a lane key.
         acts.append(Action("h", f"{ec.EMOJI_THEME_STR} Theme colors", lambda: Nav("theme_config", HOME_OWNED), section="appearance", nav_target="theme_config"))
@@ -4079,11 +4083,12 @@ class APIKeysScreen(Screen):
             pf = paid_lane_policy.paid_fallback_enabled()
             acts.append(Action("f", f"{ec.EMOJI_PAID_STR} Allow paid models as fallback when free "
                                     f"lanes are blocked: {'ON' if pf else 'OFF'}", self._toggle_paid_fallback,
-                               section="nav"))
+                               section="nav", run_only=True))
             on = getattr(self, "_show_paid_providers", False)
             acts.append(setting("p", f"{ec.EMOJI_PAID_STR} Paid providers (need credits): {'ON' if on else 'OFF'}",
                                 (False, True), lambda: getattr(self, "_show_paid_providers", False),
                                 self._set_show_paid, section="nav", labels=("OFF", "ON")))
+            acts[-1].run_only = True
         if self.owner == HOME_OWNED:
             acts.append(Action("b", f"{ec.EMOJI_HOME_STR} Back to Home", lambda: Nav("home", HOME_OWNED), section="nav", nav_target="home"))
         else:

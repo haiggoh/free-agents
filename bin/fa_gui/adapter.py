@@ -94,6 +94,8 @@ def render_plan(screen: m.Screen) -> list[RenderedControl]:
             # (e.g. the memguard percent rows) — both cycle via ◀ ▶
             kind = "toggle" if (a.choices is not None and len(a.choices) == 2
                                 and set(a.choices) <= {False, True}) else "select"
+        elif a.run_only:
+            kind = "button"     # mutating row parked in a nav section for csl layout
         elif a.section in NAV_SECTIONS and a.nav_target and a.nav_target.startswith("tool:"):
             # tool: targets RUN a command in csl, they don't navigate — render as a button
             # carrying the tool target, so the app dispatches pc.tool_argv on click

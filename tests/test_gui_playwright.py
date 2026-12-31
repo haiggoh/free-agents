@@ -64,7 +64,7 @@ class GuiApp:
         env.update({
             "CSL_SELF": str(stubs / "csl"),
             "CSL_REMOTE_LAUNCHER": str(stubs / "remote-session.sh"),
-            "LA_SESSION_MENU_CONFIG_DIR": str(self.cfg),
+            "FREE_AGENTS_CONFIG_DIR": str(self.cfg),
             "HOME": str(t),
             "FAKE_DELAY": fake_delay,
             "STUB_LOG": str(t / "stub.log"),

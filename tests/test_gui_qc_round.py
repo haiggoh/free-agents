@@ -31,7 +31,7 @@ class Server:
         self.port = free_port()
         self.tmp = tempfile.TemporaryDirectory()
         e = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
-        e.update({"HOME": self.tmp.name, "LA_SESSION_MENU_CONFIG_DIR": self.tmp.name,
+        e.update({"HOME": self.tmp.name, "FREE_AGENTS_CONFIG_DIR": self.tmp.name,
                   "CLAUDE_CONFIG_DIR": str(Path(self.tmp.name) / ".claude")})
         e.update(env or {})
         self.proc = subprocess.Popen([sys.executable, str(MAIN), "--browser", "--port", str(self.port)],

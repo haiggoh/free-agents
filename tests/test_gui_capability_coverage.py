@@ -81,8 +81,8 @@ class CapabilityCoverage(unittest.TestCase):
         # render may not).
         for target, scr in full_matrix():
             for a in scr.actions():
-                if a.section not in adapter.NAV_SECTIONS:
-                    continue
+                if a.section not in adapter.NAV_SECTIONS or a.run_only:
+                    continue   # run_only rows are pinned by test_run_only_rows_render_as_buttons
                 sid = semantic_id(scr, a)
                 with self.subTest(target=target, action=sid):
                     self.assertTrue(getattr(a, "nav_target", ""),
@@ -96,7 +96,7 @@ class CapabilityCoverage(unittest.TestCase):
         for target, scr in full_matrix():
             plan = {c.action_id: c for c in adapter.render_plan(scr)}
             for a in scr.actions():
-                if a.section == "hidden" or a.section not in adapter.NAV_SECTIONS:
+                if a.section == "hidden" or a.section not in adapter.NAV_SECTIONS or a.run_only:
                     continue
                 sid = semantic_id(scr, a)
                 with self.subTest(target=target, action=sid):
@@ -116,6 +116,36 @@ class CapabilityCoverage(unittest.TestCase):
                 super().__init__(m.Settings())
             def actions(self):
                 return [m.Action("x", "X", lambda: m.Nav("x"), section="nav")]  # no nav_target
+        with self.assertRaises(ValueError):
+            adapter.render_plan(FakeScreen())
+
+    def test_run_only_rows_render_as_buttons(self):
+        # main (2026-12-22 evict rows, 12-04 paid-fallback) placed mutating rows in nav
+        # sections. They are marked run_only=True where built: the barrier above still fires
+        # for an UNMARKED row, a marked one renders as a plain button (typed ones keep their
+        # toggle/select), and never carries a nav target.
+        seen = set()
+        for _t, scr in full_matrix():
+            plan = {c.action_id: c for c in adapter.render_plan(scr)}
+            for a in scr.actions():
+                if not a.run_only or a.section == "hidden":
+                    continue
+                sid = semantic_id(scr, a)
+                seen.add(sid)
+                with self.subTest(action=sid):
+                    self.assertFalse(a.nav_target, f"{sid}: run_only rows carry no nav_target")
+                    self.assertIn(plan[sid].kind, ("button", "toggle", "select"))
+                    self.assertEqual(plan[sid].target, "")
+        for sid in ("HomeScreen.x", "APIKeysScreen.f", "APIKeysScreen.p"):
+            self.assertIn(sid, seen, f"{sid} is no longer marked run_only")
+
+    def test_run_only_marker_does_not_disable_the_barrier(self):
+        class FakeScreen(m.Screen):
+            def __init__(self):
+                super().__init__(m.Settings())
+            def actions(self):
+                return [m.Action("y", "Y", lambda: None, section="tools", run_only=True),
+                        m.Action("x", "X", lambda: m.Nav("x"), section="nav")]  # unmarked
         with self.assertRaises(ValueError):
             adapter.render_plan(FakeScreen())
 
