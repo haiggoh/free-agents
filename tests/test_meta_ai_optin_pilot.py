@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from picker_harness import PilotCase  # noqa: E402
-from textual.widgets import OptionList  # noqa: E402
 
 ROW = "\U0001F9EA meta.ai guest lane (EXPERIMENTAL, no login): {}"
 
