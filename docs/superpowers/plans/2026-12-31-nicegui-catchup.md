@@ -189,10 +189,12 @@ Tasks 1, 4, 5 `free:session`; Task 3 and Task 6's review `free:dispatch`; Task 2
 
 ## Receipts (append per task: command, expected, exit, invariant)
 
+- **Approval:** 2026-12-31 10:10 CET, the user said "all approved, keep going /run-to-completion" (session 748a88f9). Executor: this session (native).
+- **Task 1 (10:12-10:48 CET):** toplevel = the worktree; status porcelain empty; `1835d4ff` is an ancestor of HEAD; origin `feat/nicegui-frontend` = `1835d4ff`. Bundle created; bundle verify says "is okay", rc 0. `.venv/` added to the repo's local info/exclude, confirmed by check-ignore. venv on Python 3.15: pip rc 0, playwright chromium rc 0 (99 MiB), nicegui 3.19.0 + playwright import OK. Baseline (unmerged) over test_gui_parity_crawl.py + test_gui_browser.py: **128 passed, 0 skipped, 0 failed** in 32 min, EXIT 0. Dependency-missing skips: 0.
+
 ## Final delivery questions
 
 What is implemented vs only measured? Which receipts actually ran? Is `feat/nicegui-frontend` untouched? Did the run stop at G-adopt? Did every Do-not DETECT run, and did any fire? Which agent did each delegated step and how was it checked?
 
 `lasting-plans complete "docs/superpowers/plans/2026-12-31-nicegui-catchup.md"`
 
-- 2026-12-31 10:10 CET: user approved ("all approved, keep going /run-to-completion"), session 748a88f9. Executor: this session (native).
