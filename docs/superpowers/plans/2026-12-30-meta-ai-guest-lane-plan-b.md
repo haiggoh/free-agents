@@ -30,7 +30,7 @@
 - **Rate (user-confirmed):** one instance at a time machine-wide (lock); at least **30 s** from one send to the next; a runaway guard of **100 sends/day**. Meta's own limit is the real ceiling.
 - **Stop rules:** a captcha, challenge page, login wall, HTTP 429 or unexpected page means `DispatchFailed`, and the lane is unavailable for the rest of the day. No retrying around a block.
 - **No human imitation or detection evasion:** no randomized timing, fake mouse movement, `navigator.webdriver` patching, stealth plugins, captcha solving, proxies or fingerprint changes. Waiting for real page readiness is correct engineering and is required.
-- **Ladder:** the entry `meta-ai-guest` goes LAST in `order[]`, `experimental: true`, `family: meta`, `paid: false`. Dispatch only, never sessions.
+- **Ladder:** the entry `meta-ai-guest` is the LAST FREE lane: in `order[]` it goes directly ABOVE `extensa-qwen4-35b`, which must stay the very last entry (`tests/test_extensa_lane.py::test_dispatch_entry_is_last_and_opt_in`, a rule re-confirmed on 2026-12-30, when appending a lane after extensa broke main). Paid entries listed above it are moved after every free lane by the paid gate, so meta.ai still runs only when every other free lane is out. `experimental: true`, `family: meta`, `paid: false`. Dispatch only, never sessions.
 - Work only in the worktree `~/ClaudeWorkspace/.wt/fa-meta-ai-guest` (branch `feat/meta-ai-guest-lane`). The canonical checkout stays on `main`. Stage by path. Every new script has `--help`; a set-but-invalid override aborts naming it.
 
 ## Review Focus
@@ -54,7 +54,7 @@
 |---|---|
 | Logged-out meta.ai answers; input is a single-line `input[placeholder^="Ask Meta AI"]`; "Add attachment", "Log in" and "Show thinking" exist; cookie banner has "Decline optional cookies" | confirmed live 2026-12-21 (one request) |
 | A fresh context gets only an `rd_challenge` cookie | confirmed live 2026-12-21 |
-| `cli` kind branches: `availability()` and `dispatch_entry()` in `bin/free-agent-tool.py`; `bin/paid_lane_policy.py` (key `paid_fallback_models`, `consent_text()`, `save_local_registry`); `ConfirmPanel` in `bin/session_picker.py` | confirmed live on main 0.105.53 |
+| `cli` kind branches: `availability()` and `dispatch_entry()` in `bin/free-agent-tool.py`; `bin/paid_lane_policy.py` (key `paid_fallback_models`, `consent_text()`, `save_local_registry`); `ConfirmPanel` in `bin/session_picker.py` | confirmed live on main 0.105.53; branch merged with main 0.105.58 on 2026-12-31 (re-check line positions) |
 | Picker venv convention: `install/setup-session-picker.sh`, default `~/.local/share/free-agents/picker-venv` | confirmed live 2026-12-30 |
 | meta.ai's own logged-in cookie name; the answer container selector; whether headless Chrome gets blocked; how the attachment upload behaves | unknown to inspect (Task 5) |
 
@@ -186,7 +186,7 @@
 
 **Files:**
 - Create: `bin/meta-ai-dispatch.py`
-- Modify: `bin/free-agent-tool.py` (`availability()` and `dispatch_entry()`: a `browser` branch beside the `cli` one), `config/dispatch-preferences.json` (append the entry, textually, LAST)
+- Modify: `bin/free-agent-tool.py` (`availability()` and `dispatch_entry()`: a `browser` branch beside the `cli` one), `config/dispatch-preferences.json` (insert the entry textually, directly above `extensa-qwen4-35b`, which stays last)
 - Test: `tests/test_meta_ai_dispatch.py`, `tests/test_free_agent_tool_browser_kind.py`
 
 **Interfaces:**
@@ -196,7 +196,7 @@
 - Entry: `{"id": "meta-ai-guest", "kind": "browser", "display": "Meta AI (meta.ai guest, experimental)", "family": "meta", "experimental": true, "paid": false, "smoke_tested": false, "timeout": 240, "roles": ["validator"], "note": "logged-out meta.ai in a throwaway Chrome; opt-in; 30 s spacing, 100/day"}`.
 - [ ] **Step 1:** Write failing tests:
   - `test_availability_reasons` (each)
-  - `test_entry_is_last_in_order`
+  - `test_entry_is_last_free_lane_above_extensa`: `meta-ai-guest` sits directly above `extensa-qwen4-35b`, and extensa is still `order[-1]`; `tests/test_extensa_lane.py` stays green
   - `test_off_by_default_never_dispatched` (every other lane fails, opt-in OFF → no `meta-ai-guest` attempt)
   - `test_on_dispatches_last`
   - `test_dispatch_program_exit_codes` (fake page via an injected launcher env hook, `FA_META_AI_FAKE=<fixture path>`, honoured only when the path exists; an invalid value aborts)
@@ -237,11 +237,22 @@
 
 ### Task 7: release (`cloud: the release needs the user's go-ahead in the driving session`)
 
-- [ ] **Step 1:** Fetch tags, pick the next free version (memory: version claims across branches), merge `origin/main`, run the full suite, and split the reds against the baseline.
-- [ ] **Step 2:** Set this plan's Status to `completed` with the version, and add a release-notes entry: the experimental lane, opt-in OFF by default, the warning, and the limits.
-- [ ] **Step 3: Human gate. Ask ONE question (AskUserQuestion), then STOP:**
-  > "Plan B is complete: suite <N passed / inherited reds>, M1–M4 receipts above, live smoke <quote>. Ship free-agents <version> with the experimental meta.ai guest lane (off by default)?" Options: **Ship it** / **Push the branch only** / **Not yet**.
-- [ ] **Step 4:** Only on "Ship it": run the ship script `rtc-ship.sh` (on PATH via `~/.local/bin`) with `--no-reap`. Check the tag is visible (`get-haiggoh plan`, re-checking once after a delay). Refresh the installed copy. M4: one pinned dispatch (`"lanes": ["meta-ai-guest"]`) through the installed copy, with the opt-in ON only in a tmp `FREE_AGENTS_CONFIG_DIR`. Never turn it on in the user's live settings.
+- [ ] **Step 1:** Merge `origin/main` (never rebase), run the full suite (`-n auto`). Split every red: rerun it serially on the branch AND on a clean `origin/main` worktree. Reds on both are inherited (report them to the coordinator); reds that pass serially are load flakes; only branch-only reds are yours to fix. The release notes go under `## [Unreleased]` in CHANGELOG.md.
+- [ ] **Step 2:** Set this plan's Status to `completed` (version filled in at Step 5).
+- [ ] **Step 3: Human gate. Ask ONE question as plain text in the session (never AskUserQuestion: its timeout never fires in a focused window), then STOP until the user answers:**
+  > "Plan B is complete: suite <N passed / inherited reds>, M1–M4 receipts above, live smoke <quote>. Ship the experimental meta.ai guest lane (off by default) in the next free-agents release?" Options: **Ship it** / **Push the branch only** / **Not yet**.
+- [ ] **Step 4: Release queue (one ship at a time, machine-wide).** Only on "Ship it": push the branch. Then message the session "Coordinating concurrent free-agents release sessions" (ToolSearch `select:ListAgents,SendMessage`, use the name ListAgents shows). Give it the branch, tip, receipts and the user's verbatim answer, and ask for a slot. Wait for its "go" with the version number. **Never run rtc-ship without that go.**
+- [ ] **Step 5:** On the go, follow its exact steps (the 0.105.58 sequence, 2026-12-31):
+  - merge the then-current `origin/main` (CHANGELOG: yours above theirs, 0 of main's lines removed, `LC_ALL=C` for git output);
+  - rerun the targeted tests;
+  - push;
+  - `rtc-ship.sh --bump-versions <worktree> <version> "<title>"`, then move your notes from `[Unreleased]` under the new heading, replacing the placeholder;
+  - `python3 scripts/build-portable.py --check`; commit by path; push;
+  - from OUTSIDE the worktree (the session cwd is the canonical checkout), run `rtc-ship.sh <worktree> <version> "<title>"` in the background, with a `✖|^EXIT:` watcher and a 10-minute silence watcher;
+  - report EXIT to the coordinator.
+- [ ] **Step 6: Verify.** The tag is on origin; the installed copy is the new version.
+  - M4: one pinned dispatch (`"lanes": ["meta-ai-guest"]`) through the installed copy, with the opt-in ON only in a tmp `FREE_AGENTS_CONFIG_DIR` (it is the 2nd live request; skip it and say so if Task 5 already used both).
+  - Never turn the opt-in on in the user's live settings.
 
 ## Quality-control milestones
 
@@ -250,7 +261,7 @@ Standing rule, verbatim: *"At each milestone, run /offload (free-agents:offload)
 | Milestone | After | Requirements under review |
 |---|---|---|
 | M1 | Task 3 | no user profile; guard before every fill; account-cookie refusal; 30 s / 100 / lock; block for the day; no cookie values in messages |
-| M2 | Task 4 | off by default never dispatched; last in the ladder; availability reasons; exit-code mapping; reached from `run()` |
+| M2 | Task 4 | off by default never dispatched; last free lane (directly above extensa, which stays last); availability reasons; exit-code mapping; reached from `run()` |
 | M3 | Task 6 | warning before saving; Escape = OFF; rendered copy matches the spec |
 | M4 | Task 7 | installed copy, default path, live answer; no Chrome left running; the user's settings unchanged |
 
