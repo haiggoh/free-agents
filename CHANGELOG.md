@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.57] — 2026-12-31 — Broker timing tests hold under release-gate load
+
 ### Fixed
 
 - **Two broker timing tests no longer fail the release gate under load.** The broker-restart dry-run test asserted
