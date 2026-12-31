@@ -25,7 +25,8 @@ def full_matrix():
                                       model_id="nvidia-a")]}
     targets = ["home", "about", "local", "remote", "lowkey", "download", "rate_limiter",
                "memguard", "runtime_manager", "runtime", "runtime_launchd", "api_keys",
-               "runtime_versions:promote", "remote_filters", "cloud_config", "theme_config"]
+               "runtime_versions:promote", "remote_filters", "cloud_config", "theme_config",
+               "tool:tournament"]
     return [(t, pc.build_screen(m.Nav(t, m.HOME_OWNED), s, dict(cache)).screen) for t in targets]
 
 

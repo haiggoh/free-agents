@@ -2958,9 +2958,9 @@ class TournamentScreen(Screen):
                      else "Run battery exam on a model…")
         acts = [
             Action("r", run_label,
-                   lambda: Nav("prompt:tournament-model"), section="tools"),
-            Action("l", "Show latest results", lambda: Nav("tool:tournament-results"), section="tools"),
-            Action("h", "Open how-to doc", lambda: Nav("tool:tournament-docs"), section="tools"),
+                   lambda: Nav("prompt:tournament-model"), section="tools", nav_target="prompt:tournament-model"),
+            Action("l", "Show latest results", lambda: Nav("tool:tournament-results"), section="tools", nav_target="tool:tournament-results"),
+            Action("h", "Open how-to doc", lambda: Nav("tool:tournament-docs"), section="tools", nav_target="tool:tournament-docs"),
         ]
         acts += self.nav_actions()  # provides Back ('b', SUB) / Back to Home ('b', HOME_OWNED) / Quit ('q', else)
         check_action_table(acts)

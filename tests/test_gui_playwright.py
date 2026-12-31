@@ -554,12 +554,13 @@ class GuiPlaywrightTests(unittest.TestCase):
             p2.close()
             self.assertEqual(modern_targets, compat_targets,
                              "modern tiles must expose the same nav targets as compat rows")
-            self.assertEqual(len(extra_texts), 2,
-                             "exactly the two tool tiles (lowkey, download) lack a nav target")
-            self.assertIn("Lowkey", extra_texts[0],
-                          "the Lowkey tool tile has no nav target (button-rendered, 49e654f7)")
-            self.assertIn("Download local models", extra_texts[1],
-                          "the Download tool tile has no nav target")
+            # + main's run_only evict tile (2026-12-22 la-evict sweep): a button, no target
+            self.assertEqual(len(extra_texts), 3,
+                             "exactly the two tool tiles (lowkey, download) and the evict "
+                             "sweep tile lack a nav target")
+            for needle in ("Lowkey", "Download local models", "Clean up orphans"):
+                self.assertEqual(sum(needle in t for t in extra_texts), 1,
+                                 f"exactly one target-less tile is {needle!r}")
             # and a tile click navigates
             app_file.write_text(json.dumps({"schema_version": 1, "presentation": "modern"}))
             p3 = self.page()

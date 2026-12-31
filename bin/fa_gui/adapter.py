@@ -25,7 +25,8 @@ NAV_SECTIONS = {"nav", "lanes", "tools", "appearance"}
 
 # tool: targets that HAVE a real GUI screen: they navigate to /<page> instead of
 # dispatching pc.tool_argv (both app.py call sites read this — never a local copy).
-TOOL_PAGES = {"tool:lowkey": "lowkey", "tool:download": "download"}
+TOOL_PAGES = {"tool:lowkey": "lowkey", "tool:download": "download",
+              "tool:tournament": "tool:tournament"}   # catch-all renders pc.build_screen's TournamentScreen
 
 
 @dataclass

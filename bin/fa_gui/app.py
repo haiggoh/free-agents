@@ -551,6 +551,11 @@ def build() -> None:
         # both folded by default. The GUI keeps the rows in the DOM and folds with display:none.
         st["scr"] = scr   # F5 (2026-12-04): per-client screen for _run_action's key dispatch —
                            # the process-global last_scr is whichever client built a page LAST
+        if isinstance(scr, m.HomeScreen) and scr.on_evict is None:
+            # csl runs la-evict.sh in a thread and toasts its RESULT line; the GUI runs it as a
+            # tool command through the launch hook (FA_GUI_LAUNCH_STUB in tests: never a real sweep)
+            scr.on_evict = lambda _mode, argv: st["launch_req"] and st["launch_req"](
+                m.LaunchRequest("tool", ["tool", "bash", str(m.EVICT_SH), *argv], {}, ""))
         boxes: dict = {}
         collapsed = st.setdefault("collapsed", {"model": True, "settings": True})
         plan = render_plan(scr)
