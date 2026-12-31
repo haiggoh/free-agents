@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.56] — 2026-12-31 — Three non-NVIDIA dispatch providers (UnoRouter, Moonshot Kimi API, AMD Radeon Cloud); local launch keeps your saved effort
+
 ### Added
 
 - **Three non-NVIDIA dispatch providers: UnoRouter, Moonshot (Kimi API), AMD Radeon Cloud.** free-agents leaned
@@ -21,6 +23,7 @@
 ### Fixed — local sessions use your saved effort again
 
 - A local session started without an effort word now uses the effort you saved for local sessions. Since 0.62.0 the launcher called its effort resolver through a variable it never set, and the shell's strict mode quietly dropped that call. So every such launch fell back to the provider default (medium) and ignored your saved choice. A new test checks that every script path the launcher runs uses a variable it actually sets.
+
 ## [0.105.55] — 2026-12-30 — Model tournament battery runner + csl row; picker shift+letter dispatch fix
 
 ### Added — model tournament battery exam as a first-class instrument
