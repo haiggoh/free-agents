@@ -76,6 +76,62 @@
       "source": "Meta Model API provider-level pick-model row",
       "reason": "provider-level row; catalog ids vary by team access, not probed without a key"
     },
+    "unorouter:SELECT": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "UnoRouter provider-level pick-model row (unorouter.com docs, read 2026-12-30)",
+      "reason": "provider-level row; 108 :free ids of 242, no key on this machine: untested"
+    },
+    "unorouter:gpt-oss-120b:free": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "UnoRouter public /models 2026-12-30 (keyless 200) + quickstart example; free cap 1 req/min per user per model",
+      "reason": "no key on this machine: untested"
+    },
+    "moonshot:SELECT": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "Moonshot Kimi API provider-level pick-model row (platform.kimi.ai docs, read 2026-12-30)",
+      "reason": "provider-level row; paid by design ($1 minimum top-up), no key on this machine: untested"
+    },
+    "moonshot:kimi-k3.1-pro": {
+      "context": 1048576,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "platform.kimi.ai docs (quickstart + pricing), read 2026-12-30: 1M context, $2.00 in / $10.00 out per million tokens",
+      "reason": "paid by design ($1 minimum top-up); max_output not documented; no key on this machine: untested"
+    },
+    "radeon:SELECT": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "AMD Token Factory provider-level pick-model row (amd-aim.github.io/radeon-cloud-docs, read 2026-12-30)",
+      "reason": "provider-level row; /models needs a key, no key on this machine: untested"
+    },
+    "radeon:DeepSeek-V4.1-Flash": {
+      "context": 1048576,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "amd-aim.github.io/radeon-cloud-docs/models/deepseek-v4-1-flash, read 2026-12-30: 1,048,576-token window (prompt plus output)",
+      "reason": "max_output not documented separately; no key on this machine: untested"
+    },
+    "radeon:GLM-5.3-Flash": {
+      "context": null,
+      "max_output": null,
+      "released": null,
+      "broken": null,
+      "source": "amd-aim.github.io/radeon-cloud-docs/models/glm-5-3-flash, read 2026-12-30",
+      "reason": "context not stated on the card (a directory lists 262K, unverified); no key on this machine: untested"
+    },
     "extensa:extensa-qwen4": {
       "context": null,
       "max_output": null,

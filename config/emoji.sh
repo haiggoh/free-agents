@@ -62,6 +62,9 @@ EMOJI_LOADING_DONE="⌛️"    # loading animation frame 2
 EMOJI_PROVIDER_GEMINI="🔍"
 EMOJI_PROVIDER_AGY="🛸"     # Antigravity (Google sign-in) lane — the agy CLI, beside Gemini
 EMOJI_PROVIDER_META="🦙"    # Meta Model API (paid; Muse Ember). Wide single codepoint, not ♾️ (narrow + VS16)
+EMOJI_PROVIDER_UNOROUTER="🔗"  # UnoRouter (:free models, 1 req/min each)
+EMOJI_PROVIDER_MOONSHOT="🌙"   # Moonshot Kimi API (paid; $1 minimum top-up)
+EMOJI_PROVIDER_RADEON="🔴"     # AMD Radeon Cloud Token Factory (free daily cap, AMD GPUs)
 EMOJI_PROVIDER_GROQ="⚡"
 EMOJI_PROVIDER_OPENROUTER="🔀"
 EMOJI_PROVIDER_CLOUDFLARE="☁️"
@@ -88,6 +91,7 @@ EMOJI_SNAPSHOT="🧾"         # save a recreation receipt for an installed versi
 EMOJI_PROMOTE="📌"          # promote repository pins to an installed version
 EMOJI_REMOVE="🗑️"           # remove an installed version (typed confirmation)
 EMOJI_REPAIR="🩹"           # rebuild a broken / keg-fragile installed version in place
+EMOJI_TOURNAMENT="🏆"       # model tournament battery exam row (picker remote `f`)
 EMOJI_BACK="↩️"             # generic Back (to the screen that opened this one); Home uses EMOJI_HOME
 
 # NVIDIA rate limiter emoji
