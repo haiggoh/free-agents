@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.105.58] — 2026-12-31 — Model downloads no longer hang on networks that black-hole IPv6
+
 ### Fixed — model downloads no longer hang on networks that black-hole IPv6
 
 On some networks the Hugging Face CDN's IPv6 addresses never answer, and `hf download` sits at 0
