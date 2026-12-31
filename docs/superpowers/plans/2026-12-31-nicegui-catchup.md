@@ -121,6 +121,7 @@
 
 - [ ] Out-of-family review dispatch (`bin/free-agent-tool.py`, pin a strong lane, NOT the family that resolved the merge) with `files`: the 9 merged files + `bin/picker_core.py` + the Task 2 receipts. Brief: "find any main behaviour from `ca0261a4..origin/main` that the merge dropped or altered". Report `model_used`.
 - [ ] Verify each finding against the code (reviewers invent file names); fix real ones TDD-first, each fix's test RED then GREEN.
+- [ ] *Dated observation 2026-12-31:* `tests/test_launch_agent_path_vars.py` and the `LAUNCH_DIR` fix reach main only with v0.105.56 (its first ship attempt failed). If `git cat-file -e origin/main:tests/test_launch_agent_path_vars.py` fails, run Task 2 after .56 is tagged, or skip that one pin and drill and say so in the receipt.
 - [ ] Mutation drills (one at a time, restore + `cmp`): delete the EOL block → `tests/test_glm53_retired_0493.py` RED; revert `LAUNCH_DIR`→`SCRIPT_DIR` → `tests/test_launch_agent_path_vars.py` RED; drop the tournament route → `tests/test_hotkey_shift_0540.py` RED. A drill that stays green means the test is inert: stop and fix the test.
 
 ### Task 4: Main's suite on the merged tree  `free:session` (after the coordinator's "go")
