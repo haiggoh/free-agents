@@ -54,9 +54,18 @@ class ModelNameModeTests(trs.RemoteSessionTests):
         self.store = self.root / 'menu-store'
         self.store.mkdir()
         self.env['FREE_AGENTS_CONFIG_DIR'] = str(self.store)
+        # The goldens pin roster row 1's spoofed output, captured on 0.83.1; only that row matches
+        # them (another row differs in autocompact, reasoning_effort and fallbacks). Its model was
+        # retired later, and since 0.105.55 the launcher refuses retired ids. Retirement is not
+        # what these tests measure (test_glm53_retired_0493 covers it), so this sandbox's copy of
+        # the end-of-life list forgets that one model. The goldens stay byte-identical.
+        eol = self.root / 'config/broken-nvidia-models.json'
+        data = json.loads(eol.read_text())
+        data['models'] = [m for m in data.get('models', []) if m.get('model_id') != self._row()[2]]
+        eol.write_text(json.dumps(data))
 
     def _row(self):
-        return self.roster()[0]          # nvidia-mistral-large4 (pinned row 1)
+        return self.roster()[0]          # pinned row 1: the row the goldens were captured from
 
     def _dry(self, *extra, csl=False):
         args = (('remote',) if csl else ()) + (self._row()[0], *extra, '--dry-run')

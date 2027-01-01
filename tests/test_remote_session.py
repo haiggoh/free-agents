@@ -176,6 +176,15 @@ exit 0
                                 env=self.env, text=True, capture_output=True, check=True)
         return [row.split('|') for row in result.stdout.splitlines()]
 
+    def live_row(self):
+        """The first roster row the launcher will not refuse as retired: its model id is not
+        failure_mode end_of_life in config/broken-nvidia-models.json (the list _eol_reason reads).
+        Tests that launch "some alias" use this, so a provider retirement cannot turn them red
+        (2026-12-31: row 1, nvidia-mistral-large4, was retired and 8 tests broke)."""
+        broken = json.loads((self.root / 'config/broken-nvidia-models.json').read_text())
+        eol = {m.get('model_id') for m in broken.get('models', []) if m.get('failure_mode') == 'end_of_life'}
+        return next(row for row in self.roster() if row[2] not in eol)
+
     def test_roster_and_all_provider_dry_runs(self):
         rows = self.roster()
         # ROW 1 IS THE ENTER-DEFAULT in every picker that reads this roster in order, so the
