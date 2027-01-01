@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.59] — 2027-01-01 — Broker tests no longer leak API keys; keyless local-only pinned end to end
 
 ### Fixed
 
@@ -14,6 +14,7 @@
   shipped tool with a *missing* keys dir. New `tests/test_keyless_local_only_guard.py`
   does: `--list` exits 0 with honest "no key" rows, a dispatch attempt fails loudly with
   "no keys" and no traceback, and the API-keys screen builds keyless.
+
 ## [0.105.58] — 2026-12-31 — Model downloads no longer hang on networks that black-hole IPv6
 
 ### Fixed — model downloads no longer hang on networks that black-hole IPv6
