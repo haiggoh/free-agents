@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (native execution, standing user decision 2026-11-05): one driving session runs every task, followed by one whole-branch review. A GLM or Mistral Large executor skips every Skill load (they stall on it) and follows these steps directly. Steps use checkbox (`- [ ]`) syntax.
 
-**Status:** draft
+**Status:** completed (0.105.62; smoke blocked by meta.ai's bot challenge — headless AND headed, 2/2 live requests spent, no answer; lane ships smoke_tested false; release via the coordinator queue, tag v0.105.62)
 
 > **Lasting Plans:** when every task below is done, set the Status line to `completed` (shipped version, release commit, tag) as the closing step. For a plan tracked in this repo, that is an in-file edit committed with the release; `lasting-plans complete` only manages its own plan store.
 

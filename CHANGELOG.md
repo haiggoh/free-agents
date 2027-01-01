@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.62] — 2027-01-01 — Experimental meta.ai guest dispatch lane (off by default)
 
 ### Added — experimental, opt-in meta.ai guest dispatch lane (off by default)
 
