@@ -554,7 +554,8 @@ def build() -> None:
         if isinstance(scr, m.HomeScreen) and scr.on_evict is None:
             # csl runs la-evict.sh in a thread and toasts its RESULT line; the GUI runs it as a
             # tool command through the launch hook (FA_GUI_LAUNCH_STUB in tests: never a real sweep)
-            scr.on_evict = lambda _mode, argv: st["launch_req"] and st["launch_req"](
+            # Home never sets st["launch_req"] (lane/catch-all pages do) — fall back to the module hook
+            scr.on_evict = lambda _mode, argv: (st.get("launch_req") or dispatch_launch)(
                 m.LaunchRequest("tool", ["tool", "bash", str(m.EVICT_SH), *argv], {}, ""))
         boxes: dict = {}
         collapsed = st.setdefault("collapsed", {"model": True, "settings": True})
