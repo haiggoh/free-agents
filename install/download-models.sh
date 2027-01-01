@@ -138,6 +138,13 @@ while [[ -h $_lar ]]; do
   [[ $_lar == /* ]] || _lar="$_lard/$_lar"
 done
 LA_ROOT=${LA_ROOT:-"$(cd -P "$(dirname "$_lar")/.." && pwd)"}
+# hf runs with the repo's network shim ON (IPv4-first + Keychain TLS), as install/manage-backend.py
+# does; the shim patches nothing unless these are 1. A user-set 0 opts out; anything else aborts.
+for _sw in FA_HF_IPV4 FA_TLS_INJECT; do
+  case ${!_sw-} in ''|0|1) ;; *) printf '%s=%q is invalid: use 1 (on, the default) or 0 (off)\n' "$_sw" "${!_sw}" >&2; exit 2 ;; esac
+done
+HF_ENV=(env "PYTHONPATH=$LA_ROOT/install/hf-ipv4${PYTHONPATH:+:$PYTHONPATH}"
+        "FA_HF_IPV4=${FA_HF_IPV4:-1}" "FA_TLS_INJECT=${FA_TLS_INJECT:-1}")
 CONFIG_LIB="$LA_ROOT/config/config-lib.sh"
 [[ -r $CONFIG_LIB ]] || { printf 'Missing registry loader: %s\n' "$CONFIG_LIB" >&2; exit 1; }
 # shellcheck source=/dev/null
@@ -600,15 +607,15 @@ for i in "${QUEUE[@]}"; do
   if ((${#SELECTED[@]} || ALL)); then print_entry "$i"; fi
   if (( ! FORCE )) && is_complete "$dest" "$repo" "$rev" "$include"; then printf '[%d/%d] %s: complete; skipping\n' "$c" "$total" "$alias"; continue; fi
   local_dest=$dest; ((DRY_RUN)) && local_dest="$DRY_ROOT/${SUB[i]}"
-  cmd=(hf download "$repo" --revision "$rev" --local-dir "$local_dest")
+  cmd=("${HF_ENV[@]}" hf download "$repo" --revision "$rev" --local-dir "$local_dest")
   if [[ -n $include ]]; then IFS=';' read -r -a patterns <<<"$include"; for pattern in "${patterns[@]}"; do cmd+=(--include "$pattern"); done; fi
   ((FORCE)) && cmd+=(--force-download); ((DRY_RUN)) && cmd+=(--dry-run)
   # Background QoS: macOS throttles sockets the process opens AFTER it goes background, and
   # taskpolicy sets that before exec, so every hf connection gets it. No-op off macOS.
   if [[ $BACKGROUND_QOS != 0 ]] && command -v taskpolicy >/dev/null 2>&1; then cmd=(taskpolicy -b "${cmd[@]}"); fi
   # Field note: on some networks the HF CDN (CloudFront) IPv6 endpoints black-hole and hf hangs in
-  # SYN_SENT. If a download stalls at 0 bytes, force IPv4 (a sitecustomize shim on PYTHONPATH) or
-  # switch network. See the README troubleshooting section.
+  # SYN_SENT. HF_ENV (above) forces IPv4 by default; if a download still stalls at 0 bytes, switch
+  # network. See the README troubleshooting section.
   printf '\n[%d/%d] %s -> %s\n' "$c" "$total" "$repo" "$dest"
   printf 'Command:'; printf ' %q' "${cmd[@]}"; printf '\n'
   if ((DRY_RUN)); then

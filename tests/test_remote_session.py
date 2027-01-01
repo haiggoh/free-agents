@@ -22,6 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 NEW_ROUTES = {
     'mistral': ('MISTRAL_API_KEY', 'https://api.mistral.ai/v1'),
     'meta': ('META_MODEL_API_KEY', 'https://api.meta.ai/v1'),
+    'unorouter': ('UNOROUTER_API_KEY', 'https://api.unorouter.com/v1'),
+    'moonshot': ('MOONSHOT_API_KEY', 'https://api.moonshot.ai/v1'),
+    'radeon': ('RADEON_API_KEY', 'https://developer.amd.com.cn/radeon/api/v1'),
     'zai': ('ZAI_API_KEY', 'https://api.z.ai/api/paas/v4'),
     'siliconflow': ('SILICONFLOW_API_KEY', 'https://api.siliconflow.com/v1'),
     'llm7': ('LLM7_API_KEY', 'https://api.llm7.io/v1'),

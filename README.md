@@ -1900,12 +1900,14 @@ The full suite runs in PARALLEL by default (pytest-xdist, 2026-10-20: 692+ tests
 - **Model won't load / `hotswap` times out** — check the log tail it prints; confirm the model dir
   exists and matches your `la_register` subdir; ensure enough free RAM.
 - **HF downloads hang** — some networks black-hole the CDN's IPv6 and `hf` sits in `SYN_SENT`
-  at 0 bytes. Force IPv4 with the shim that ships here, or switch networks:
+  at 0 bytes. `install/download-models.sh` now runs `hf` with the shipped shim
+  (`install/hf-ipv4/sitecustomize.py`) switched on: IPv4-first resolution (`FA_HF_IPV4=1`) and
+  the macOS Keychain for TLS (`FA_TLS_INJECT=1`). Set either to `0` to turn it off. If a
+  download still stalls, switch networks. For your own `hf` commands, set both switches too.
+  Since 2026-12-22 the shim does nothing on `PYTHONPATH` alone:
   ```sh
-  PYTHONPATH="$CLAUDE_PLUGIN_ROOT/install/hf-ipv4:$PYTHONPATH" ./install/download-models.sh ...
+  PYTHONPATH="$CLAUDE_PLUGIN_ROOT/install/hf-ipv4:$PYTHONPATH" FA_HF_IPV4=1 FA_TLS_INJECT=1 hf download ...
   ```
-  `install/hf-ipv4/sitecustomize.py` is picked up automatically by any Python on that path and
-  pins address resolution to IPv4; it affects only processes you launch with it.
 - **A session edits a long file as if it only saw the top** (a CHANGELOG or README loses most of
   its entries) — two causes, neither visible from the command's exit code. Claude Code caps Bash
   output: a `cat` of a large file returns a short preview plus "Output too large … saved to …".

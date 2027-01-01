@@ -340,7 +340,10 @@ class SetupTests(unittest.TestCase):
     PAID = {"cerebras", "huggingface", "llm7", "mistral", "siliconflow", "vercel",
             # meta: paid BY DESIGN (Meta Model API is pay-as-you-go, user-approved 2026-12-21,
             # Plan A Task 5) — not a probe verdict; no key exists here, so it is never probed.
-            "meta"}   # 0.69.0 measured set + meta
+            "meta",
+            # moonshot: paid BY DESIGN ($1 minimum top-up before any API call, platform.kimi.ai docs
+            # read 2026-12-30) — not a probe verdict; no key exists here.
+            "moonshot"}   # 0.69.0 measured set + meta
 
     def test_paid_flag_matches_the_registry_paid_tier(self):
         import json

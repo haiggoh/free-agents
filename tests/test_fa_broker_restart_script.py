@@ -492,11 +492,13 @@ def test_the_installed_version_is_the_newest_cache_dir_by_version_order(broker, 
 
 
 def test_dry_run_on_a_busy_broker_prints_the_plan_without_waiting(broker):
+    # Two-sided margin: a dry run that WAITED would sit out the 120 s idle wait (past run()'s 60 s timeout),
+    # while a correct one returns in well under 1 s; a 5 s bound failed at 7.8 s under the parallel gate's load.
     broker.set_inflight(2)
     started = time.time()
-    res = broker.run("--dry-run")
+    res = broker.run("--dry-run", extra_env={"FA_BROKER_RESTART_WAIT_IDLE": "120"})
     assert res.returncode == 0 and "would wait" in res.stdout, res.stdout + res.stderr
-    assert time.time() - started < 5 and broker.calls() == []
+    assert time.time() - started < 30 and broker.calls() == []
 
 
 

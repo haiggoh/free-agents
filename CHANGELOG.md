@@ -1,6 +1,64 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.59] — 2027-01-01 — Broker tests no longer leak API keys; keyless local-only pinned end to end
+
+### Fixed
+
+- **Broker tests no longer print real API keys when they fail.** They copied the whole
+  environment into the subprocess env dict, and pytest prints that dict's values in any
+  failing assertion — a real key value reached the transcript. A new `scrub_secrets()`
+  helper in `tests/lib/hermetic_env.py` drops credential-shaped keys (`*_API_KEY`,
+  `*_TOKEN`, `*_SECRET`) at every env-copy site.
+- **The keyless local-only guarantee now has an end-to-end pin.** A machine with no
+  `~/.api_keys` at all already degraded gracefully on each surface, but nothing ran the
+  shipped tool with a *missing* keys dir. New `tests/test_keyless_local_only_guard.py`
+  does: `--list` exits 0 with honest "no key" rows, a dispatch attempt fails loudly with
+  "no keys" and no traceback, and the API-keys screen builds keyless.
+
+## [0.105.58] — 2026-12-31 — Model downloads no longer hang on networks that black-hole IPv6
+
+### Fixed — model downloads no longer hang on networks that black-hole IPv6
+
+On some networks the Hugging Face CDN's IPv6 addresses never answer, and `hf download` sits at 0
+bytes (a 15-file dry run took about 12 minutes). The shipped network shim (`install/hf-ipv4`)
+has only acted when `FA_HF_IPV4=1` / `FA_TLS_INJECT=1` are set, since 2026-12-22, so the
+README's `PYTHONPATH`-only recipe had stopped working. `install/download-models.sh` now runs `hf`
+with the shim switched on: IPv4-first, plus the macOS Keychain for TLS. Set either variable to `0`
+to turn it off; any other value stops the script with a message naming it. The README recipe is
+corrected.
+
+## [0.105.57] — 2026-12-31 — Broker timing tests hold under release-gate load
+
+### Fixed
+
+- **Two broker timing tests no longer fail the release gate under load.** The broker-restart dry-run test asserted
+  under 5 s and took 7.8 s, and the front-respawn test waited 10 s; both failed 0.105.56's ship gate while passing
+  alone. They now use two-sided margins: the dry run pins a 120 s idle wait (a dry run that waited hits the
+  helper's 60 s timeout) and must return within 30 s; the respawn wait is 30 s (renamed
+  `..._within_30_s_...`). Both still go red on their real bug (mutation-checked: a waiting dry run, a respawn
+  delayed 40 s), and 3 runs at `-n 8` with 8 CPU burners passed 43/43 each.
+
+## [0.105.56] — 2026-12-31 — Three non-NVIDIA dispatch providers (UnoRouter, Moonshot Kimi API, AMD Radeon Cloud); local launch keeps your saved effort
+
+### Added
+
+- **Three non-NVIDIA dispatch providers: UnoRouter, Moonshot (Kimi API), AMD Radeon Cloud.** free-agents leaned
+  on NVIDIA for most free lanes, and NVIDIA has not served Kimi K3.1 Pro to anyone since 2026-12-18. Each
+  provider is registered from its own docs (read 2026-12-30), with an API-key setup entry, a pick-model row and
+  dispatch lanes that ship **untested** (no keys on the maintainer machine; they run only with
+  `FA_DISPATCH_INCLUDE_UNTESTED=1` until a real dispatch verifies them):
+  - `unorouter` — `:free` models only (1 request/min per user per model); lane `unorouter-gpt-oss-120b`.
+  - `moonshot` — **paid by design**: a $1 minimum top-up before any call; lane `moonshot-kimi-k3-1-pro`
+    ($2 in / $10 out per million tokens), the maker's own route to Kimi K3.1 Pro.
+  - `radeon` — AMD Token Factory, free with a daily cap, on AMD GPUs (independent of NVIDIA); signup needs
+    phone verification on a China site. Lanes `radeon-deepseek-v4-1-flash` and `radeon-glm-5-3-flash` (the
+    like-for-like stand-in for NVIDIA's GLM 5.3 Flash).
+
+  OpenCode Zen was evaluated and not added: its free models work only inside the OpenCode app.
+
+### Fixed — local sessions use your saved effort again
+
+- A local session started without an effort word now uses the effort you saved for local sessions. Since 0.62.0 the launcher called its effort resolver through a variable it never set, and the shell's strict mode quietly dropped that call. So every such launch fell back to the provider default (medium) and ignored your saved choice. A new test checks that every script path the launcher runs uses a variable it actually sets.
 
 ### Added
 

@@ -18,7 +18,10 @@ CLI = REPO / "bin" / "remote_provider_registry.py"
 PAID = {"cerebras", "huggingface", "llm7", "mistral", "siliconflow", "vercel",
         # meta: NOT a probe verdict — Meta Model API is pay-as-you-go by design (user-approved
         # 2026-12-21, Plan A Task 5). No key exists on this machine, so it can never be probed.
-        "meta"}
+        "meta",
+        # moonshot: paid BY DESIGN ($1 minimum top-up before any API call, platform.kimi.ai docs
+        # read 2026-12-30) — not a probe verdict; no key exists here.
+        "moonshot"}
 
 
 def run(*args, env=None):
