@@ -25,8 +25,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import loadscale  # noqa: E402  tests/ dir, same pattern as test_shell_suites
 
-pytest.importorskip("nicegui", reason="GUI venv only (install/setup-gui.sh --dev)")
-pw = pytest.importorskip("playwright.sync_api", reason="GUI venv --dev only")
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import gui_deps  # noqa: E402  skip in the main gate, fail in pre-flight's GUI lane
+gui_deps.require("nicegui", "GUI venv only (install/setup-gui.sh --dev)")
+pw = gui_deps.require("playwright.sync_api", "GUI venv --dev only")
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "bin/fa_gui/main.py"

@@ -16,7 +16,9 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("nicegui", reason="GUI venv only (install/setup-gui.sh --dev)")
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import gui_deps  # noqa: E402  skip in the main gate, fail in pre-flight's GUI lane
+gui_deps.require("nicegui", "GUI venv only (install/setup-gui.sh --dev)")
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))

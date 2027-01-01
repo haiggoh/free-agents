@@ -185,7 +185,7 @@ pa=$!
 pb=$!
 ( run_live_gate >"$c/out" 2>&1; echo $? >"$c/rc" ) &
 pc=$!
-( run_gate gui     "$GUI_PY"     "$GUI_TESTS"     >"$e/out" 2>&1; echo $? >"$e/rc" ) &
+( FA_REQUIRE_GUI=1 run_gate gui "$GUI_PY" "$GUI_TESTS" >"$e/out" 2>&1; echo $? >"$e/rc" ) &   # missing GUI deps FAIL here, never skip
 pe=$!
 wait "$pa" "$pb" "$pc" "$pe"
 cat "$a/out" "$b/out" "$c/out" "$e/out"

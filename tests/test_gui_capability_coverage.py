@@ -140,6 +140,14 @@ class CapabilityCoverage(unittest.TestCase):
         for sid in ("HomeScreen.x", "APIKeysScreen.f", "APIKeysScreen.g", "APIKeysScreen.p"):
             self.assertIn(sid, seen, f"{sid} is no longer marked run_only")
 
+    def test_tournament_reachable_from_remote(self):
+        # final review finding 3: the crawl asserts tool:tournament, but the crawl never runs in
+        # the gate — pin the reachability here (main-gate interpreter, no nicegui needed)
+        remote = dict(full_matrix())["remote"]
+        x = [a for a in remote.actions() if a.key == "x"]
+        self.assertEqual([a.nav_target for a in x], ["tool:tournament"])
+        self.assertIn("tool:tournament", adapter.TOOL_PAGES)
+
     def test_run_only_marker_does_not_disable_the_barrier(self):
         class FakeScreen(m.Screen):
             def __init__(self):
