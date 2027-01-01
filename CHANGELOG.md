@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added — experimental, opt-in meta.ai guest dispatch lane (off by default)
+
+A new `browser` dispatch kind sends one stateless QC prompt to logged-out meta.ai in a
+throwaway Chrome instance — never the user's own profile, never a remembered Meta, Instagram
+or Facebook login. OFF until the user opts in (csl → API Keys → "🧪 meta.ai guest lane
+(EXPERIMENTAL, no login)"), and the consent warning states plainly that automated use is
+against Meta's terms and that logged out is not anonymous (same IP, same Mac). The lane runs
+last in the free ladder, directly above the self-hosted extensa lane; one request at a time
+machine-wide, at least 30 s apart, at most 100 a day, and it stops for the day at any captcha,
+challenge or rate limit. Guard fails closed before every send: it refuses when the throwaway
+context carries a Meta/Instagram session cookie (names only, never values) or the page does
+not show "Log in". Status: the smoke test could not produce an answer — headless AND headed
+Chrome both hit meta.ai's bot challenge before the logged-out input renders (the 2-request
+budget was spent; no answer) — so the lane ships `smoke_tested: false` and is skipped until a
+real answer exists, exactly like every other untested lane.
+
 ## [0.105.61] — 2027-01-01 — A handover can record a successor you launched yourself
 
 ### Fixed — a handover can record a successor you launched yourself
@@ -56,22 +74,6 @@ and its transcript has passed the start-up bytes. The handover skill's last step
   shipped tool with a *missing* keys dir. New `tests/test_keyless_local_only_guard.py`
   does: `--list` exits 0 with honest "no key" rows, a dispatch attempt fails loudly with
   "no keys" and no traceback, and the API-keys screen builds keyless.
-
-### Added — experimental, opt-in meta.ai guest dispatch lane (off by default)
-
-A new `browser` dispatch kind sends one stateless QC prompt to logged-out meta.ai in a
-throwaway Chrome instance — never the user's own profile, never a remembered Meta, Instagram
-or Facebook login. OFF until the user opts in (csl → API Keys → "🧪 meta.ai guest lane
-(EXPERIMENTAL, no login)"), and the consent warning states plainly that automated use is
-against Meta's terms and that logged out is not anonymous (same IP, same Mac). The lane runs
-last in the free ladder, directly above the self-hosted extensa lane; one request at a time
-machine-wide, at least 30 s apart, at most 100 a day, and it stops for the day at any captcha,
-challenge or rate limit. Guard fails closed before every send: it refuses when the throwaway
-context carries a Meta/Instagram session cookie (names only, never values) or the page does
-not show "Log in". Status: the smoke test could not produce an answer — headless AND headed
-Chrome both hit meta.ai's bot challenge before the logged-out input renders (the 2-request
-budget was spent; no answer) — so the lane ships `smoke_tested: false` and is skipped until a
-real answer exists, exactly like every other untested lane.
 
 ## [0.105.58] — 2026-12-31 — Model downloads no longer hang on networks that black-hole IPv6
 
