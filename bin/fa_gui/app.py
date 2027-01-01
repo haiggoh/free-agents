@@ -129,6 +129,8 @@ def _evict_script():
     seam) is SET but names no file — an explicit override never falls back to the real sweep."""
     raw = os.environ.get("FA_GUI_EVICT_SH")
     if raw is None:
+        if os.environ.get("FA_GUI_LAUNCH_STUB"):
+            return None, None     # test mode: the sweep goes to the launch stub, nothing is counted
         return m.EVICT_SH, None
     p = Path(raw)
     if p.is_file():
@@ -652,13 +654,21 @@ def build() -> None:
             _repaint(msg, "positive" if rc == 0 else "warning")
 
         def _on_evict(mode, argv):
+            if script is None and err is None:
+                # FA_GUI_LAUNCH_STUB mode (every crawl/test server): record the argv, never sweep
+                dispatch_launch(m.LaunchRequest("tool", ["tool", "bash", str(m.EVICT_SH), *argv], {}, ""))
+                return
             if script is None:
                 ui.notify(err, type="negative")
                 return
+            if ev["busy"]:
+                return                # one sweep at a time (M2 QC: a double click)
             ev["busy"] = True
             background_tasks.create(_sweep(mode, argv))
 
         scr.on_evict = _on_evict
+        if script is None and err is None:
+            return
         if err:
             if not ev["warned"]:
                 ev["warned"] = True

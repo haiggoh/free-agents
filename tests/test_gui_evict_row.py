@@ -137,3 +137,38 @@ def test_invalid_override_fails_loudly(browser, tmp_path):
         assert _wait_text(page, "FA_GUI_EVICT_SH"), "a set-but-missing override must be named, not ignored"
     finally:
         assert srv.stop() == []
+
+
+def test_launch_stub_mode_records_the_sweep_instead_of_running_it(browser, tmp_path):
+    # M2 QC: crawl/test servers set only FA_GUI_LAUNCH_STUB — a click on the clean-up row must
+    # land in the stub (as before Task 3), never run the real la-evict.sh or its dry run
+    import json
+    stub = tmp_path / "launch.json"
+    srv = Server(env={"FA_GUI_LAUNCH_STUB": str(stub), "LA_ORPHAN_POLL": "1"})
+    try:
+        page = browser.new_page()
+        page.goto(srv.url)
+        _row(page).click()
+        deadline = time.time() + 10
+        while time.time() < deadline and not stub.exists():
+            time.sleep(0.1)
+        argv = json.loads(stub.read_text())["argv"]
+        assert argv[-2].endswith("la-evict.sh") and argv[-1] == "--orphans", argv
+        assert "working…" not in _row(page).inner_text()
+    finally:
+        assert srv.stop() == []
+
+
+def test_double_click_runs_one_sweep(browser, tmp_path):
+    d = _fake(tmp_path, 3, sleep=1)
+    srv = _server(d)
+    try:
+        page = browser.new_page()
+        page.goto(srv.url)
+        assert _wait_text(page, "(3 found)")
+        _row(page).dblclick()
+        assert _wait_text(page, "none left")
+        calls = (d / "calls.log").read_text().splitlines()
+        assert calls.count("--orphans") == 1, calls
+    finally:
+        assert srv.stop() == []
