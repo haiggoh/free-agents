@@ -17,6 +17,7 @@ NEVER set id on Quasar elements (input/button) — NiceGUI 3.19 drops them from 
 from __future__ import annotations
 
 import asyncio
+import time
 import json
 import os
 import sys
@@ -75,6 +76,19 @@ def prompt_payload(target: str, scr) -> dict | None:
         # csl's ConfirmPanel for the eligibility probe: one small request, asked first
         return {"kind": "confirm-probe",
                 "prompt": "Run the auto-mode free-eligibility probe? (sends one small request)"}
+    if target in ("prompt:paid-fallback", "prompt:meta-ai-guest"):
+        # csl's consent ConfirmPanels (session_picker._confirm): the copy has ONE source per
+        # policy — first line the question, last line the answer row, the middle the detail
+        if target == "prompt:paid-fallback":
+            import paid_lane_policy as _pl
+            text, yes, what = _pl.consent_text(), "Yes, allow paid fallback", "paid fallback"
+        else:
+            import meta_ai_policy as _mag
+            text, yes, what = _mag.warning_text(), "Yes, turn on the meta.ai guest lane", "meta.ai guest lane"
+        lines = text.split("\n")
+        return {"kind": "confirm-consent", "prompt": lines[0],
+                "detail": "\n".join(lines[1:-1]).strip("\n"), "yes": yes,
+                "no_msg": f"{what} stays OFF — nothing was saved"}
     if target.startswith("prompt:keys:key:"):
         # csl's typed key prompt (hidden field); the write goes through the same Store
         slug = target.split(":", 3)[3]
@@ -108,6 +122,29 @@ def dispatch_launch(req) -> None:
     res = terminal_host.open_in_terminal(argv, env, pc.REPO if hasattr(pc, "REPO") else pc.BIN.parent)
     ui.notify(f"launch {'ok' if res.accepted else 'FAILED'}: {res.detail}",
               type="positive" if res.accepted else "negative")
+
+
+def _evict_script():
+    """(script, None) for the clean-up rows, or (None, message) when FA_GUI_EVICT_SH (the test
+    seam) is SET but names no file — an explicit override never falls back to the real sweep."""
+    raw = os.environ.get("FA_GUI_EVICT_SH")
+    if raw is None:
+        return m.EVICT_SH, None
+    p = Path(raw)
+    if p.is_file():
+        return p, None
+    return None, f"FA_GUI_EVICT_SH={raw} does not exist: the clean-up rows are disabled"
+
+
+def _run_evict(script, argv) -> tuple:
+    """Run la-evict.sh (blocking; call off the UI thread) -> (rc, RESULT line) — csl's _evict_async."""
+    import subprocess
+    try:
+        r = subprocess.run(["bash", str(script), *argv], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, f"la-evict.sh failed: {exc}"
+    lines = [ln for ln in (r.stdout or "").splitlines() if ln.startswith("RESULT:")]
+    return r.returncode, (lines[-1] if lines else (r.stderr or "la-evict.sh printed no RESULT").strip())[:300]
 
 
 # Process-global settings holder, hoisted so module-level handlers (prompt dialogs)
@@ -184,6 +221,25 @@ def _confirm_prompt(scr, target: str, st: dict, dlg) -> None:
             import sys as _sys
             probe_py = Path(m.__file__).resolve().parent / "fa-eligibility-probe.py"
             st["launch_req"](m.LaunchRequest("tool", ["tool", _sys.executable, str(probe_py), "--json"], {}, ""))
+    elif target in ("prompt:paid-fallback", "prompt:meta-ai-guest"):
+        # csl's _confirmed: Yes saves the opt-in; meta.ai then installs its browser venv when it
+        # is missing (the same setup script csl runs), through the launch hook
+        from nicegui import ui as _ui
+        if target == "prompt:paid-fallback":
+            import paid_lane_policy as _pl
+            err, what = _pl.set_enabled(True), "paid fallback"
+        else:
+            import meta_ai_policy as _mag
+            err, what = _mag.set_enabled(os.environ, True), "meta.ai guest lane"
+            if not err and _mag.venv_python(os.environ) is None:
+                setup = Path(__file__).resolve().parents[2] / "install" / "setup-meta-ai-browser.sh"
+                (st.get("launch_req") or dispatch_launch)(
+                    m.LaunchRequest("tool", ["tool", "bash", str(setup)], {}, ""))
+        _ui.notify(f"{what} NOT saved: {err}" if err else f"{what} ON",
+                   type="negative" if err else "positive")
+        dlg.close()
+        _ui.navigate.to("/api_keys")      # the row re-reads the saved state
+        return
     elif target.startswith("prompt:missing-cleanup:"):
         alias = target.split(":", 2)[2]
         if st.get("launch_req"):
@@ -204,6 +260,10 @@ def _confirm_prompt(scr, target: str, st: dict, dlg) -> None:
 def _run_action(action, st: dict) -> None:
     # module level since 2026-12-04 (F5) so the key-dispatch logic is unit-testable
     if action is None or action.run is None:
+        return
+    if not action.enabled:
+        from nicegui import ui as _ui
+        _ui.notify("Not available right now", type="info")   # csl ignores a greyed row's key
         return
     if action.key == "e" and isinstance(st.get("scr") or settings_state.get("last_scr"), m.CloudConfigScreen):
         # csl CONFIRMS the eligibility probe before it runs (the model's own docstring),
@@ -556,18 +616,69 @@ def build() -> None:
                 if queued:
                     row.classes(add="queued")
 
+    def _wire_evict(scr, st: dict) -> None:
+        """csl parity for Home's clean-up rows (close-gaps Task 3, GAPS #2). The screen is rebuilt
+        on every render, so the state lives per client in st["evict"]; the orphan count and the
+        sweep run OFF the UI thread (csl: _orphan_poll_async / _evict_async), then repaint."""
+        from nicegui import background_tasks
+        ev = st.setdefault("evict", {"count": None, "at": 0.0, "busy": False, "ran_once": False,
+                                     "next_tier": 1, "counting": False, "warned": False})
+        scr.orphan_count, scr.evict_busy = ev["count"], ev["busy"]
+        scr.evict_ran_once, scr.evict_next_tier = ev["ran_once"], ev["next_tier"]
+        script, err = _evict_script()
+        client = ui.context.client
+
+        def _repaint(msg=None, kind="info"):
+            with client:
+                if msg:
+                    ui.notify(msg, type=kind, multi_line=True)
+                if st.get("rerender"):
+                    st["rerender"]()
+
+        async def _count():
+            n = await asyncio.to_thread(m.count_orphans, script=script)
+            ev.update(counting=False, at=time.time())
+            if n is not None and n != ev["count"]:
+                ev["count"] = n
+                _repaint()
+
+        async def _sweep(mode, argv):
+            rc, msg = await asyncio.to_thread(_run_evict, script, argv)
+            n = await asyncio.to_thread(m.count_orphans, script=script)
+            scr.note_evict_done(mode, rc)
+            ev.update(busy=False, ran_once=scr.evict_ran_once, next_tier=scr.evict_next_tier)
+            if n is not None:
+                ev.update(count=n, at=time.time())
+            _repaint(msg, "positive" if rc == 0 else "warning")
+
+        def _on_evict(mode, argv):
+            if script is None:
+                ui.notify(err, type="negative")
+                return
+            ev["busy"] = True
+            background_tasks.create(_sweep(mode, argv))
+
+        scr.on_evict = _on_evict
+        if err:
+            if not ev["warned"]:
+                ev["warned"] = True
+                ui.notify(err, type="negative", multi_line=True)
+            return
+        # csl re-counts every ORPHAN_POLL_S (15 s); the GUI re-counts on a render at most that
+        # often — LA_ORPHAN_POLL=0 opts out, as in csl (test servers: never the real dry run)
+        stale = ev["count"] is None or time.time() - ev["at"] > 15
+        if stale and not ev["counting"] and os.environ.get("LA_ORPHAN_POLL", "1") != "0":
+            ev["counting"] = True
+            background_tasks.create(_count())
+
     def render_rows(scr, st: dict) -> None:
         # csl parity (m.rendered_actions): lane screens fold model/settings rows under two
         # collapsible headers — "🔩 Model settings" / "🛠️ Advanced", triangle before the name,
         # both folded by default. The GUI keeps the rows in the DOM and folds with display:none.
         st["scr"] = scr   # F5 (2026-12-04): per-client screen for _run_action's key dispatch —
                            # the process-global last_scr is whichever client built a page LAST
-        if isinstance(scr, m.HomeScreen) and scr.on_evict is None:
-            # csl runs la-evict.sh in a thread and toasts its RESULT line; the GUI runs it as a
-            # tool command through the launch hook (FA_GUI_LAUNCH_STUB in tests: never a real sweep)
-            # Home never sets st["launch_req"] (lane/catch-all pages do) — fall back to the module hook
-            scr.on_evict = lambda _mode, argv: (st.get("launch_req") or dispatch_launch)(
-                m.LaunchRequest("tool", ["tool", "bash", str(m.EVICT_SH), *argv], {}, ""))
+        if isinstance(scr, m.HomeScreen):
+            _wire_evict(scr, st)
         boxes: dict = {}
         collapsed = st.setdefault("collapsed", {"model": True, "settings": True})
         plan = render_plan(scr)
@@ -825,6 +936,11 @@ def build() -> None:
                     row = ui.html(_rich_html(lbl)).classes("menu-item action-row")
                 else:
                     row = ui.label(c.label).classes("menu-item action-row")
+                if not getattr(c, "enabled", True):
+                    # csl greys a disabled row and ignores its key; the GUI marks it and
+                    # _run_action refuses it (close-gaps Task 3: a greyed clean-up row ran the sweep)
+                    row.classes(add="disabled-row")
+                    row.props["aria-disabled"] = "true"
                 if action is not None and action.key == "c" and st.get("toggle_list"):
                     row.on("click", lambda: st["toggle_list"]())   # "Choose model" toggles the list
                 else:
@@ -1407,6 +1523,18 @@ def build() -> None:
                 elif payload and payload.get("kind") == "confirm-probe":
                     _ui.label(payload["prompt"])
                     _ui.label("The probe run itself surfaces the verdict.")
+                elif payload and payload.get("kind") == "confirm-consent":
+                    _ui.label(payload["prompt"])
+                    _ui.label(payload["detail"]).classes("whitespace-pre-line text-sm")
+
+                    def _consent_no(msg=payload["no_msg"]):
+                        _ui.notify(msg)       # csl's No: nothing saved, and the screen says so
+                        dlg.close()
+                    with _ui.row():
+                        outline_button("No", _consent_no)       # csl: Enter answers No — it spends
+                        outline_button(payload["yes"], lambda: _confirm_prompt(scr, target, _st, dlg))
+                    dlg.open()
+                    return
                 elif payload and payload.get("kind") == "confirm-launchd":
                     _ui.label(payload["prompt"])
                     _ui.label(payload["detail"])

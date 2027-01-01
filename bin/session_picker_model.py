@@ -1634,11 +1634,12 @@ def _spawn_label(key: str) -> str:
 EVICT_SH = Path(__file__).resolve().parent / "la-evict.sh"
 
 
-def count_orphans(run=subprocess.run) -> int | None:
+def count_orphans(run=subprocess.run, script: "Path | None" = None) -> int | None:
     """How many unattached (orphaned) model servers `la-evict.sh --orphans` would stop right
-    now, read from its --dry-run (which never writes escalation state). None = could not tell."""
+    now, read from its --dry-run (which never writes escalation state). None = could not tell.
+    `script` replaces la-evict.sh (the GUI's FA_GUI_EVICT_SH test seam)."""
     try:
-        r = run(["bash", str(EVICT_SH), "--orphans", "--dry-run"],
+        r = run(["bash", str(script or EVICT_SH), "--orphans", "--dry-run"],
                 capture_output=True, text=True, timeout=90)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -3035,7 +3036,7 @@ class CloudConfigScreen(Screen):
                    step=lambda d: self._cycle_route("agent", d),
                    labels=tuple(cse.ROUTE_LABELS[k] for k in cse.ROUTE_MODES),
                    choices=tuple(cse.ROUTE_MODES), value=lambda: s.routes.get("agent", "free-first"),
-                   put=lambda v: self._put_route("agent", v)),
+                   put=lambda v: self._put_route("agent", str(v))),
             setting("n", f"{ec.EMOJI_SHIELD_STR}  Plan routing check: "
                          f"{cse.PLAN_CHECK_LABELS[cse.plan_check()]}",
                     (False, True), lambda: cse.plan_check(),
@@ -3046,7 +3047,7 @@ class CloudConfigScreen(Screen):
                    lambda: self._cycle_timeout_tier(),
                    step=lambda d: self._cycle_timeout_tier(d),
                    labels=tuple(cse.TIMEOUT_TIER_LABELS[k] for k in cse.TIMEOUT_TIERS),
-                   choices=tuple(cse.TIMEOUT_TIERS), value=cse.timeout_tier, put=self._put_timeout_tier),
+                   choices=tuple(cse.TIMEOUT_TIERS), value=cse.timeout_tier, put=lambda v: self._put_timeout_tier(str(v))),
             setting("p", f"{ec.EMOJI_AUTO_MODE_STR}  Bypass Permissions (blind-trust): "
                         f"{'ON' if s.cloud_bypass_permissions else 'OFF'}",
                     (False, True), lambda: s.cloud_bypass_permissions,
@@ -3057,7 +3058,7 @@ class CloudConfigScreen(Screen):
                    step=lambda d: self._cycle_default_mode(d),
                    labels=("auto", "bypassPermissions"), enabled=bypass_reason is None,
                    choices=self.DEFAULT_MODE_ORDER, value=self._current_default_mode,
-                   put=self._put_default_mode),
+                   put=lambda v: self._put_default_mode(str(v))),
             Action("e", "Check whether auto mode's safety checks are free here "
                         "(sends one small request)", self._run_probe),
             # csl local-only toggles (user 2026-12-06, both opt-in; policy: bin/local_only_policy.py)

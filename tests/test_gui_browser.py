@@ -57,7 +57,10 @@ class Server:
         e.update({"HOME": self.tmp.name, "FREE_AGENTS_CONFIG_DIR": self.tmp.name,
                   # 0.63.2's conftest points CLAUDE_CONFIG_DIR at a per-test temp dir; the server's
                   # Claude config must follow ITS sandboxed HOME, where these tests read it back
-                  "CLAUDE_CONFIG_DIR": str(Path(self.tmp.name) / ".claude")})
+                  "CLAUDE_CONFIG_DIR": str(Path(self.tmp.name) / ".claude"),
+                  # Home's clean-up row would run the REAL la-evict.sh --dry-run (csl's harness
+                  # opts out the same way); tests/test_gui_evict_row.py opts back in with a fake
+                  "LA_ORPHAN_POLL": "0"})
         e.update(env or {})
         self.proc = subprocess.Popen([sys.executable, str(MAIN), "--browser", "--port",
                                       str(self.port), *extra], env=e, cwd=self.tmp.name,
