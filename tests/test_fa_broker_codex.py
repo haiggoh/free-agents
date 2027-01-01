@@ -24,8 +24,13 @@ def broker(tmp_path, monkeypatch):
     monkeypatch.delenv("LA_SESSION_MENU_CONFIG_DIR", raising=False)
     rows = [dict(alias="test", provider="nvidia", model_id="test/large", display="Test",
                  tier="renewing_free", broken="0", has_key="1", local_capable="0")]
-    monkeypatch.setattr(routes, "roster_rows", lambda: list(rows))
-    monkeypatch.setattr(routes, "provider_limits", lambda: {"nvidia:test/large": {"context": 400000}})
+    # Other tests may load a second routes module during collection. Patch the
+    # instance the request handler uses, including on an inventory refresh.
+    from fa_broker_codex import routes as live_routes
+    monkeypatch.setattr(live_routes, "roster_rows", lambda: list(rows))
+    monkeypatch.setattr(live_routes, "provider_limits", lambda: {
+        "nvidia:test/large": {"context": 400000}, "nvidia:test/nemotron": {"context": 400000}})
+    monkeypatch.setattr(live_routes, "load_policy", lambda: {})
     seen, unblock = [], threading.Event()
 
     class Upstream(BaseHTTPRequestHandler):

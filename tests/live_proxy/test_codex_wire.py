@@ -19,7 +19,6 @@ broker_fixture = harness.broker
 def test_codex_wire(broker_fixture, tmp_path, fake_upstream, live_proxy, monkeypatch, model):
     srv, _, _, rows = broker_fixture
     rows[0]["model_id"] = model
-    monkeypatch.setattr(harness.routes, "provider_limits", lambda: {"nvidia:" + model: {"context": 400000}})
     srv.app.routes[FREE] = replace(srv.app.routes[FREE], upstream="nvidia/" + model)
     upstream = fake_upstream("ok")
     state = tmp_path / "state"
