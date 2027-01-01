@@ -41,6 +41,10 @@ def free_port():
         return s.getsockname()[1]
 
 
+import pytest  # noqa: E402
+pytest.importorskip("nicegui", reason="GUI venv only (install/setup-gui.sh --dev)")
+pytest.importorskip("playwright.sync_api", reason="GUI venv --dev only")
+
 class GuiApp:
     """One spawned GUI app in browser mode with stub launchers."""
 

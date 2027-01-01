@@ -23,6 +23,7 @@ THEME_WIDGETS = SRC / "theme" / "widgets.py"
 # Import the FORBIDDEN_DEFAULTS from the theme module
 import sys
 sys.path.insert(0, str(SRC))
+pytest.importorskip("nicegui", reason="GUI venv only (install/setup-gui.sh --dev)")
 from fa_gui.theme.widgets import FORBIDDEN_DEFAULTS, THEMED_BUTTON_CLASSES  # noqa: E402
 
 

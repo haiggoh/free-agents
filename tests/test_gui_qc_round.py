@@ -17,6 +17,9 @@ from pathlib import Path
 
 import pytest
 
+pytest.importorskip("nicegui", reason="GUI venv only (install/setup-gui.sh --dev)")
+pytest.importorskip("playwright.sync_api", reason="GUI venv --dev only")
+
 MAIN = Path(__file__).resolve().parents[1] / "bin/fa_gui/main.py"
 
 

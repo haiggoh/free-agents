@@ -47,7 +47,10 @@ class SharedBodiesMatchCsl(unittest.TestCase):
 
 class EveryDispatchedToolRowHasACommand(unittest.TestCase):
     # tool: targets that open a SCREEN or a typed PROMPT instead of running a command
-    NOT_DISPATCHED = {"tool:download", "tool:lowkey", "tool:rl-reset"}
+    # tool:tournament opens a screen; -results/-docs are shown/opened in-frontend by both csl
+    # (run_tool) and the GUI (_run_action), never through TOOLS
+    NOT_DISPATCHED = {"tool:download", "tool:lowkey", "tool:rl-reset", "tool:tournament",
+                      "tool:tournament-results", "tool:tournament-docs"}
 
     def test_each_tool_nav_target_resolves_to_argv(self):
         # csl imports TOOLS from picker_core (session_picker.py has no copy), so a row whose

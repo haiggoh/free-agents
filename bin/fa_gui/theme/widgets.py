@@ -4,6 +4,8 @@ Liftable: imports only nicegui + stdlib. No app internals.
 Each widget returns the NiceGUI element it builds; callers wire handlers via
 the returned element's .on() or properties.
 """
+from __future__ import annotations   # 3.9 floor: X | Y annotations stay unevaluated
+
 from dataclasses import dataclass
 from typing import Callable
 

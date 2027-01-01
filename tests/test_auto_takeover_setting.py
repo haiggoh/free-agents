@@ -202,9 +202,11 @@ def test_save_with_watch_installs_and_uninstalls(monkeypatch, tmp_path):
 
 
 def test_app_wires_the_callback():
-    """Wiring pin (same shape as test_hooks_json_registers_once): the Picker passes
-    on_auto_takeover_saved=self._save_auto_takeover, which delegates to the tested
-    m.save_auto_takeover_with_watch."""
-    src = (REPO / "bin" / "session_picker.py").read_text()
-    assert "on_auto_takeover_saved=self._save_auto_takeover" in src
-    assert "save_auto_takeover_with_watch" in src
+    """Wiring pin (same shape as test_hooks_json_registers_once). Since the NiceGUI catch-up
+    both frontends build the Home screen through picker_core.build_screen, which passes
+    on_auto_takeover_saved=savers.auto_takeover; Savers.auto_takeover delegates to the tested
+    m.save_auto_takeover_with_watch, and csl builds its screens through that core."""
+    core = (REPO / "bin" / "picker_core.py").read_text()
+    assert "on_auto_takeover_saved=savers.auto_takeover" in core
+    assert "m.save_auto_takeover_with_watch(" in core
+    assert "build_screen(" in (REPO / "bin" / "session_picker.py").read_text()

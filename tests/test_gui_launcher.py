@@ -3,7 +3,7 @@
 
 locate.sh is the platform-neutral launcher contract (the macOS applet and, later, the Linux
 Desktop Entry both call it). It runs from Finder with launchd's minimal environment, so every
-locate test runs under `env -i` with a temp HOME — never the user's plugin cache or config.
+locate test runs with a launchd-minimal environment (finder_env) and a temp HOME — never the user's plugin cache or config.
 Generation tests write into a temp --dest and a temp HOME; nothing touches ~/Applications.
 
 Usage: python3 tests/test_gui_launcher.py [-v]
