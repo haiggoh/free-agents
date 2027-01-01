@@ -3584,32 +3584,8 @@ class Picker(PointerShapeMixin, App):
 
     # --- children ------------------------------------------------------------------------------
     def _show_tournament_results(self):
-        """Print the latest battery receipt summary line."""
-        import json as _json
-        root = Path.home() / ".claude" / "logs"
-        if not root.is_dir():
-            self.state_warnings.append("no tournament receipts yet")
-            self.render_model()
-            return
-        receipts = sorted(list(root.glob("tournament-*/results-*.json")) +
-                          list(root.glob("tournament-*/results.json")),
-                          key=lambda p: p.stat().st_mtime, reverse=True)
-        if not receipts:
-            self.state_warnings.append("no tournament receipts yet")
-            self.render_model()
-            return
-        try:
-            res = _json.loads(receipts[0].read_text())
-        except (OSError, _json.JSONDecodeError):
-            self.state_warnings.append(f"unreadable receipt: {receipts[0]}")
-            self.render_model()
-            return
-        parts = []
-        for r in res.get("tasks", []):
-            if r.get("score") is not None:
-                parts.append(f"{r['id']}={r['score']}")
-        self.state_warnings.append(f"{receipts[0].parent.name}: " + " ".join(parts)
-                                   + f"  sha {res.get('suite_sha','?')[:8]}")
+        """Print the latest battery receipt summary line (shared with the GUI)."""
+        self.state_warnings.append(m.tournament_results_line())
         self.render_model()
 
     def run_child(self, cmd, env=None, pause=False, cwd=None, pause_on_error=False):

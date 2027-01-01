@@ -154,6 +154,8 @@ def crawl_targets() -> list[str]:
 TARGETS = crawl_targets()
 assert len(TARGETS) >= 20, TARGETS
 assert {"home", "lowkey", "download", "api_keys"} <= set(TARGETS), TARGETS
+# catch-up plan Task 5: main's TournamentScreen (RemoteScreen x row) must be crawled too
+assert "tool:tournament" in TARGETS, TARGETS
 
 
 def _prefetch_loader(kind: str):

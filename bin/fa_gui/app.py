@@ -240,6 +240,17 @@ def _run_action(action, st: dict) -> None:
         # csl's run_tool: rl-reset confirms through prompt:rl-reset first
         from nicegui import ui as _ui
         _ui.navigate.to(_go_prompt("rl-reset", st.get("scr") or settings_state.get("last_scr")))
+    elif isinstance(res, m.Nav) and res.target == "tool:tournament-results":
+        # csl shows the newest receipt line as a notice; same shared line here
+        from nicegui import ui as _ui
+        _ui.notify(m.tournament_results_line(), type="info", multi_line=True)
+    elif isinstance(res, m.Nav) and res.target == "tool:tournament-docs":
+        docs = Path(__file__).resolve().parents[2] / "docs" / "tournament-battery.md"
+        if docs.is_file():
+            m.open_url(str(docs))   # LA_URL_OPENER-aware, like csl
+        else:
+            from nicegui import ui as _ui
+            _ui.notify(f"docs not found: {docs}", type="warning")
     elif isinstance(res, m.Nav) and res.target in TOOL_PAGES:
         # 2026-12-01: these two tool panels HAVE GUI pages — navigate, don't dispatch
         from nicegui import ui as _ui

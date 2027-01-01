@@ -2665,7 +2665,7 @@ class RemoteScreen(Screen):
                     *_toggle(s, "enable_mcp"), labels=("DISABLED", "ENABLED")),
         ]
         acts.append(Action("x", f"{ec.EMOJI_TOURNAMENT_STR} Model tournament — battery exams, results, how-to",
-                   lambda: Nav("tool:tournament"), section="settings"))
+                   lambda: Nav("tool:tournament"), section="settings", nav_target="tool:tournament"))
         # Add "Launch last model" if we have a saved last model
         last_remote = s.last_launched_model.get("remote_api_session") if s.last_launched_model else None
         # No visible-row check: the agent list is lazy. The tier needed for --include-trials is
@@ -2937,6 +2937,24 @@ class RemoteFiltersScreen(Screen):
     def groups(self):
         """No accordion for this screen."""
         return []
+
+
+def tournament_results_line(home=None) -> str:
+    """'Show latest results' on the Model tournament screen: the newest battery receipt as one
+    line (task=score pairs + suite sha), or why there is none. csl and the GUI both show it."""
+    import json as _json
+    root = Path(home or Path.home()) / ".claude" / "logs"
+    receipts = (sorted(list(root.glob("tournament-*/results-*.json")) +
+                       list(root.glob("tournament-*/results.json")),
+                       key=lambda p: p.stat().st_mtime, reverse=True) if root.is_dir() else [])
+    if not receipts:
+        return "no tournament receipts yet"
+    try:
+        res = _json.loads(receipts[0].read_text())
+    except (OSError, _json.JSONDecodeError):
+        return f"unreadable receipt: {receipts[0]}"
+    parts = [f"{r['id']}={r['score']}" for r in res.get("tasks", []) if r.get("score") is not None]
+    return f"{receipts[0].parent.name}: " + " ".join(parts) + f"  sha {res.get('suite_sha', '?')[:8]}"
 
 
 class TournamentScreen(Screen):
