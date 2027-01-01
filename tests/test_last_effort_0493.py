@@ -76,6 +76,7 @@ class EffortDefaultLaunchTests(_Harness):
 
     def setUp(self):
         super().setUp()
+        self.alias = self.live_row()[0]   # never a retired alias: the launcher refuses those
         # the fixture root must carry the new store script, like the real repo does
         shutil.copy2(ROOT / "bin/last-effort.py", self.root / "bin/last-effort.py")
         # 0.62.0 C6: an omitted --effort resolves through effort_resolve.py
@@ -104,8 +105,8 @@ class EffortDefaultLaunchTests(_Harness):
     # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
     @pytest.mark.load_sensitive
     def test_dry_run_uses_stored_effort_when_flag_omitted(self):
-        sf = self.state_file({"nvidia-mistral-large4": "max"})
-        r = self.run_env("--dry-run", "nvidia-mistral-large4",
+        sf = self.state_file({self.alias: "max"})
+        r = self.run_env("--dry-run", self.alias,
                          extra={"LA_LAST_EFFORT_FILE": str(sf)})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("effort         : max", r.stdout,
@@ -114,8 +115,8 @@ class EffortDefaultLaunchTests(_Harness):
     # load_sensitive: spawns the real launcher/CLI in subprocesses; timing-bound under shared load
     @pytest.mark.load_sensitive
     def test_explicit_flag_wins_over_stored(self):
-        sf = self.state_file({"nvidia-mistral-large4": "max"})
-        r = self.run_env("--dry-run", "nvidia-mistral-large4", "--effort", "high",
+        sf = self.state_file({self.alias: "max"})
+        r = self.run_env("--dry-run", self.alias, "--effort", "high",
                          extra={"LA_LAST_EFFORT_FILE": str(sf)})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("effort         : high", r.stdout)
@@ -126,7 +127,7 @@ class EffortDefaultLaunchTests(_Harness):
         # planted negative: without the store the old behaviour (provider default) must show,
         # proving the dry-run tests above are driven by the state file, not a hardcoded copy
         sf = self.state_file()  # file absent
-        r = self.run_env("--dry-run", "nvidia-mistral-large4",
+        r = self.run_env("--dry-run", self.alias,
                          extra={"LA_LAST_EFFORT_FILE": str(sf)})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("effort         : <provider default>", r.stdout)
@@ -136,14 +137,14 @@ class EffortDefaultLaunchTests(_Harness):
     def test_real_launch_records_effort_and_next_dry_run_uses_it(self):
         sf = self.state_file()  # empty
         extra = {"LA_LAST_EFFORT_FILE": str(sf)}
-        r = self.run_env("nvidia-mistral-large4", "--effort", "max", extra=extra)
+        r = self.run_env(self.alias, "--effort", "max", extra=extra)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         data = json.loads(sf.read_text())
-        self.assertEqual(data.get("nvidia-mistral-large4"), "max",
+        self.assertEqual(data.get(self.alias), "max",
                          "a real launch must record the effective effort")
         argv = json.loads((self.root / "claude-argv").read_text())
         self.assertIn("max", argv, "claude itself must be launched with --effort max")
-        r2 = self.run_env("--dry-run", "nvidia-mistral-large4", extra=extra)
+        r2 = self.run_env("--dry-run", self.alias, extra=extra)
         self.assertIn("effort         : max", r2.stdout,
                       "the next launch without --effort must pick up the stored max")
 

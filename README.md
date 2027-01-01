@@ -279,6 +279,24 @@ Keep driving with your cloud model. Send bounded sub-tasks to a free model, eith
 session does not change. The `offload` skill teaches the model when and how to do this, and
 the [Usage](#usage) section has the commands.
 
+### Headless free sessions (`fa-headless`)
+
+When a sub-task needs files and commands, not just text in and text out, run a whole free session
+headless. One entry point covers both lanes:
+
+```bash
+bin/fa-headless remote <alias> --prompt-file brief.md --background
+bin/fa-headless local <alias> --prompt "Summarise docs/ROADMAP.md"
+```
+
+Each run gets its own folder, printed as the first stdout line (`run: <dir>`). The folder holds
+`status` (`running`, then `done` or `failed`, taken from Claude Code's real exit code),
+`result.json` (the `--output-format json` result), `log` and `meta.json`. `--background` returns
+at once. The detached run leads its own process group, so it outlives the shell that started it.
+`--resumable` keeps the transcript and prints the reopen command. A finished folder is never
+reused. `bin/fa-headless --list` shows recent runs. This is for offloading only, never for
+handovers: a handover is always an interactive window (see the `free-session-handover` skill).
+
 ### A full remote session: the fastest free lane
 
 `csl remote` launches Claude Code against a free provider. LiteLLM translates Claude Code's

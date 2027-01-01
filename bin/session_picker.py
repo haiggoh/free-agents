@@ -3222,7 +3222,8 @@ class Picker(PointerShapeMixin, App):
     # anything that deletes. Escape is always the safe answer.
     CONFIRMS = ("prompt:download-review", "prompt:rl-reset", "prompt:rt-remove",
                 "prompt:rt-remove-sure", "prompt:rt-launchd-install",
-                "prompt:rt-launchd-uninstall", "prompt:register", "prompt:paid-fallback")
+                "prompt:rt-launchd-uninstall", "prompt:register", "prompt:paid-fallback",
+                "prompt:meta-ai-guest")
 
     def _confirm(self, kind):
         sm = self.screen_model
@@ -3252,6 +3253,12 @@ class Picker(PointerShapeMixin, App):
             lines = paid_lane_policy.consent_text().split("\n")
             q, d = lines[0], "\n".join(lines[1:-1]).strip("\n")
             choices = [("no", "No"), ("yes", "Yes, allow paid fallback")]   # Enter = No: it spends
+        elif kind == "prompt:meta-ai-guest":
+            # Plan B Task 6: the consent copy has ONE source (meta_ai_policy.warning_text).
+            import meta_ai_policy as _mag
+            lines = _mag.warning_text().split("\n")
+            q, d = lines[0], "\n".join(lines[1:-1]).strip("\n")
+            choices = [("no", "No"), ("yes", "Yes, turn on the meta.ai guest lane")]
         elif kind in ("prompt:rt-launchd-install", "prompt:rt-launchd-uninstall"):
             verb = "Install" if kind.endswith("-install") else "Remove"
             q, d = (f"{verb} the weekly LaunchAgent update check?",
@@ -3304,6 +3311,22 @@ class Picker(PointerShapeMixin, App):
                 self.state_warnings.append("paid fallback stays OFF — nothing was saved")
             elif err:
                 self.state_warnings.append(f"paid fallback NOT saved: {err}")
+            self.render_model()
+        elif kind == "prompt:meta-ai-guest":
+            # Plan B Task 6: on Yes, save the opt-in and (when the browser venv is missing)
+            # install Playwright into it through the same suspend/run path as agy sign-in.
+            import meta_ai_policy as _mag
+            from pathlib import Path
+            REPO = Path(__file__).resolve().parent.parent
+            if not yes:
+                self.state_warnings.append("meta.ai guest lane stays OFF — nothing was saved")
+            else:
+                err = _mag.set_enabled(os.environ, True)
+                if err:
+                    self.state_warnings.append(f"meta.ai guest lane NOT saved: {err}")
+                elif _mag.venv_python(os.environ) is None:
+                    self.run_child(["bash", str(REPO / "install" / "setup-meta-ai-browser.sh")],
+                                   pause=True)
             self.render_model()
         elif kind in ("prompt:rt-launchd-install", "prompt:rt-launchd-uninstall"):
             if yes:

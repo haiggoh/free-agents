@@ -68,8 +68,9 @@ class APIKeysScreenTests(unittest.TestCase):
         scr = m.APIKeysScreen(m.Settings(), owner=m.HOME_OWNED)
         nav = [a for a in scr.actions() if a.section == "nav"]
         # 0.70.0 (user 2026-12-04): the paid-providers ON/OFF toggle sits right above Back;
-        # Plan A Task 7's paid-fallback opt-in (f) sits directly above that toggle
-        self.assertEqual([a.key for a in nav], ["f", "p", "b"])
+        # Plan A Task 7's paid-fallback opt-in (f) sits directly above that toggle; Plan B Task 6
+        # adds the meta.ai guest opt-in row (g) between the fallback toggle and the toggle.
+        self.assertEqual([a.key for a in nav], ["f", "g", "p", "b"])
         self.assertIn("Back to Home", nav[-1].label)
         self.assertEqual(scr.handle_key("b"), m.Nav("home", m.HOME_OWNED))
         # no structural rows pollute the provider list

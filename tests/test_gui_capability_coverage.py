@@ -137,7 +137,7 @@ class CapabilityCoverage(unittest.TestCase):
                     self.assertFalse(a.nav_target, f"{sid}: run_only rows carry no nav_target")
                     self.assertIn(plan[sid].kind, ("button", "toggle", "select"))
                     self.assertEqual(plan[sid].target, "")
-        for sid in ("HomeScreen.x", "APIKeysScreen.f", "APIKeysScreen.p"):
+        for sid in ("HomeScreen.x", "APIKeysScreen.f", "APIKeysScreen.g", "APIKeysScreen.p"):
             self.assertIn(sid, seen, f"{sid} is no longer marked run_only")
 
     def test_run_only_marker_does_not_disable_the_barrier(self):
