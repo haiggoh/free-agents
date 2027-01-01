@@ -13,11 +13,12 @@ band 4141-4210 is never bound by a test — --port refusals and URL parsing only
 """
 import os
 import re
-import socket
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+from tests.lib.held_ports import hold_free_ports
 
 ROOT = Path(__file__).resolve().parent.parent
 CODE_PATTERN = re.compile(r"414\[1-9\]\|415\[01\]")
@@ -28,35 +29,25 @@ def bash(script, env=None):
                           capture_output=True, cwd=str(ROOT))
 
 
-def hold_free_ports(count, floor=20000):
-    """-> (lo, sockets): `count` contiguous ports, STILL BOUND. The bind is the claim: a
-    check-then-close probe let two xdist workers derive the same range and the second's
-    re-bind failed EADDRINUSE (measured 2026-11-29, -n 4). Callers listen() on the sockets
-    they need and close the rest."""
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    lo = max(floor, s.getsockname()[1])
-    s.close()
-    while True:
-        held = []
-        blocked = None
-        for p in range(lo, lo + count):
-            sk = socket.socket()
-            try:
-                sk.bind(("127.0.0.1", p))
-                held.append(sk)
-            except OSError:
-                sk.close()
-                blocked = p
-                break
-        if blocked is None:
-            return lo, held
-        for sk in held:
-            sk.close()
-        lo = blocked + 1
-
-
 class BandSingleSourceTests(unittest.TestCase):
+    def test_last_port_wraps_before_binding_a_range(self):
+        from unittest.mock import patch
+        from tests.lib import held_ports
+
+        real = held_ports.socket.socket
+        with patch.object(held_ports.socket, "socket") as factory:
+            probe = factory.return_value
+            probe.getsockname.return_value = ("127.0.0.1", 65535)
+            probes = iter([probe])
+            factory.side_effect = lambda: next(probes, None) or real()
+            lo, held = hold_free_ports(2)
+        try:
+            self.assertLessEqual(lo + 1, 65535)
+            self.assertEqual([s.getsockname()[1] for s in held], [lo, lo + 1])
+        finally:
+            for sock in held:
+                sock.close()
+
     def test_la_in_proxy_band_contract(self):
         base = dict(os.environ)
         r = bash('. config/remote-agents.sh; for p in 4190 4191 abc; do la_in_proxy_band "$p"; echo "$p rc=$?"; done', base)
