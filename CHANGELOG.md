@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Turning the meta.ai guest lane OFF no longer crashes the picker.** In 0.105.62 the
+  API keys screen's toggle called `meta_ai_policy.set_enabled(False)`, but the function takes
+  `(env, on)`, so switching the lane off raised `TypeError` and left it on. A new picker test
+  turns the lane on, then off again, and checks the row shows OFF.
+
 ## [0.105.62] — 2027-01-01 — Experimental meta.ai guest dispatch lane (off by default)
 
 ### Added — experimental, opt-in meta.ai guest dispatch lane (off by default)

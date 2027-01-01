@@ -68,6 +68,22 @@ class OptInPilot(PilotCase):
             self.assertIsNone(h.panel())
         self.run_picker(s)
 
+    def test_on_then_g_turns_it_off_again(self):
+        # 0.105.62 shipped `meta_ai_policy.set_enabled(False)` against set_enabled(env, on):
+        # turning the lane OFF raised TypeError. The OFF press must save OFF and re-render.
+        async def s(app, pilot, h):
+            await self._open_keys(h)
+            await h.press("g")
+            await h.wait_panel("Turn on the meta.ai guest lane? (EXPERIMENTAL)")
+            await h.press("down")
+            await h.press("enter")
+            await h.wait_screen("APIKeysScreen")
+            self.assertIn(ROW.format("ON"), self._actions_text(h))
+            await h.press("g")
+            await h.wait_screen("APIKeysScreen")
+            self.assertIn(ROW.format("OFF"), self._actions_text(h))
+        self.run_picker(s)
+
 
 if __name__ == "__main__":
     unittest.main()

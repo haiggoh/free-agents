@@ -4051,7 +4051,7 @@ class APIKeysScreen(Screen):
         """Turning OFF saves at once; turning ON asks first (prompt:meta-ai-guest) and saves only
         on Yes, so nothing is stored before the answer."""
         if meta_ai_policy.enabled():
-            meta_ai_policy.set_enabled(False)
+            meta_ai_policy.set_enabled(None, False)   # signature is (env, on)
             return None
         return Nav("prompt:meta-ai-guest", self.owner)
 
