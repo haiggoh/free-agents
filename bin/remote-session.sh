@@ -132,6 +132,104 @@ la_mktemp_json() {
     fi
 }
 
+# ---- headless helpers (defined BEFORE the run-dir block that calls them) ---------------
+_hd_status_write() { # _hd_status_write <dir> <value> — atomic (temp + mv, never a partial read)
+    local tmp
+    tmp="$(mktemp "$1/.status.XXXXXX")" || return 1
+    printf '%s\n' "$2" > "$tmp" && mv -f "$tmp" "$1/status"
+}
+
+_hd_mark_failed() { # write `failed` IFF the run is still `running` (idempotent)
+    [[ "${HD_ACTIVE:-0}" == "1" && -n "${HD_RUNDIR:-}" ]] || return 0
+    local s
+    s="$(cat "$HD_RUNDIR/status" 2>/dev/null || true)"
+    [[ "$s" == "running" ]] && _hd_status_write "$HD_RUNDIR" "failed"
+    return 0
+}
+
+_hd_finish() { # _hd_finish <rc> — terminal status, exit_code into meta.json, resumable hand-back
+    local rc="$1"
+    if [[ "$rc" -eq 0 ]]; then
+        _hd_status_write "$HD_RUNDIR" "done"
+    else
+        _hd_status_write "$HD_RUNDIR" "failed"
+    fi
+    # LA_HEADLESS_RESUMABLE=1 opts THIS run in: the session id is read from result.json,
+    # written to <dir>/session_id (atomic), and the reopen command is printed as the LAST
+    # stdout line. Fail-open: missing/unparseable/id-less JSON writes NO session_id file.
+    python3 - "$HD_RUNDIR" "$rc" "${LA_HEADLESS_RESUMABLE:-0}" "${ALIAS:-}" <<'PY' 2>/dev/null || true
+import json, os, sys, tempfile
+rundir, rc, resumable, alias = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1", sys.argv[4]
+path = os.path.join(rundir, "meta.json")
+try:
+    with open(path) as f:
+        meta = json.load(f)
+except Exception:
+    meta = {}
+meta["exit_code"] = rc
+fd, tmp = tempfile.mkstemp(dir=rundir, prefix=".meta.")
+with os.fdopen(fd, "w") as f:
+    json.dump(meta, f)
+os.rename(tmp, path)
+if rc == 0 and resumable:
+    sid = ""
+    try:
+        sid = str(json.load(open(os.path.join(rundir, "result.json"))).get("session_id", "") or "")
+    except Exception:
+        sid = ""
+    if sid:
+        fd, tmp = tempfile.mkstemp(dir=rundir, prefix=".sid.")
+        with os.fdopen(fd, "w") as f:
+            f.write(sid + "\n")
+        os.rename(tmp, os.path.join(rundir, "session_id"))
+        print("launch-remote-window.sh %s -- --resume %s" % (alias, sid))
+PY
+}
+
+_headless_detach() { # _headless_detach <orig args…> — detached copy of "$0", --background stripped
+    # The PARENT prints `run:` and exits at once; the child must lead its OWN session so a
+    # killed caller process group (what a dying Bash-tool job does) cannot reach it.
+    # Why Python: macOS ships no `setsid` command (Linux has one in util-linux), so the
+    # portable route is fork + Python's os.setsid() + execv; os.setsid exists on macOS,
+    # Linux and WSL alike. `nohup … &` is NOT enough: it ignores SIGHUP but stays in the
+    # caller's process group, so a group-wide kill still takes the run down.
+    local -a child_args=()
+    local a
+    for a in "$@"; do
+        [[ "$a" == "--background" ]] && continue
+        child_args+=("$a")
+    done
+    export LA_HEADLESS_RUNDIR="$HD_RUNDIR" LA_HEADLESS_CHILD=1
+    python3 - "$0" "$HD_RUNDIR" ${child_args[@]+"${child_args[@]}"} <<'PY' || exit 1
+import os, sys
+script, rundir, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+pid = os.fork()
+if pid > 0:
+    sys.exit(0)   # parent: do NOT wait — the detached child owns the run now
+try:
+    os.setsid()   # new session + process group (no setsid binary on macOS, see above)
+    log = os.open(os.path.join(rundir, "log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.dup2(log, 1); os.dup2(log, 2)
+    devnull = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(devnull, 0)
+    os.execv(script, [script] + args)
+except Exception as exc:
+    # The parent already returned 0: nobody else can close this run, so the child that
+    # could not start marks it failed itself (never `running` forever).
+    try:
+        with open(os.path.join(rundir, "log"), "a") as fh:
+            fh.write("headless detach: the detached child could not start: %s\n" % exc)
+        tmp = os.path.join(rundir, ".status.detach")
+        with open(tmp, "w") as fh:
+            fh.write("failed\n")
+        os.replace(tmp, os.path.join(rundir, "status"))
+    finally:
+        os._exit(1)
+PY
+    printf 'run: %s\n' "$HD_RUNDIR"
+    exit 0
+}
+
 # Claude Code VERSION PROBE + the spoofed identity it can carry (0.32.0).
 # Nemotron 3 Ultra has 1M actual context, but Claude Code enforces the SPOOFED model's
 # limit. claude-opus-5 has 200k hardcoded; claude-opus-5-5 has 1M support and is the
@@ -225,6 +323,7 @@ BLIND_TRUST_SETTINGS_FILE=""
 TEMPERATURE_CHOICE=""
 # Show paid-only tier models: 0=hidden (default), 1=shown.
 SHOW_PAID_ONLY_MODELS=0
+BACKGROUND=0   # --background detaches a headless run (see the run-dir block below)
 
 usage() {
     sed -n '2,/^set -uo pipefail/{ /^set -uo pipefail/d; s/^# \{0,1\}//; p; }' "$0"
@@ -242,6 +341,12 @@ usage() {
     echo "  --enable-mcp          Enable MCPs for this free-API session (sets LA_REMOTE_ENABLE_MCP=1)"
     echo "  --priority            Register this session in the limiter's priority lane (evals bin/rl-lane-env.sh --priority; sets LA_LIMITER_PRIORITY=1 — queue-jump, share-capped under contention)"
     echo "  --print-spoof         Print the spoofed model id claude will be launched with, then exit"
+    echo "  --background          headless: detach — return at once printing the run dir"
+    echo "                        while a detached child runs the session and owns its proxy teardown"
+    echo "  LA_HEADLESS_RUNDIR    set to an existing dir ⇒ headless run: claude gets"
+    echo "                        -p --output-format json; <dir> gets status / result.json / log /"
+    echo "                        meta.json; first stdout line is 'run: <dir>' (see bin/fa-headless)"
+    echo "  LA_HEADLESS_RESUMABLE=1  keep this run's transcript (omits --no-session-persistence)"
     echo "  --model-names MODE    real: launch + route under the REAL model id; spoofed (default): the claude-* spoof ids"
 }
 
@@ -2202,6 +2307,7 @@ MODEL_NAMES=""   # K6b: real|spoofed; resolved after the arg loop (arg > stored 
 # C0: the launch's first prompt. Deliberately NOT initialised — the ${VAR+set} sentinel
 # in the validation below distinguishes "flag seen" from "flag empty", which a
 # pre-initialised empty string would erase.
+ORIG_ARGS=("$@")   # --background re-execs this script and needs the pre-parse argv
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help)        usage; exit 0 ;;
@@ -2267,6 +2373,7 @@ while [[ $# -gt 0 ]]; do
         --show-old)       SHOW_OLD_MODELS=1; shift ;;
         --enable-mcp)     export LA_REMOTE_ENABLE_MCP=1; shift ;;
         --priority)       eval "$("$SCRIPT_DIR/rl-lane-env.sh" --priority)"; LA_PRIORITY_REQUESTED=1; shift ;;
+        --background)     BACKGROUND=1; shift ;;
         --prompt-file)    [[ $# -ge 2 ]] || { echo 'remote-session: --prompt-file needs a path' >&2; exit 2; }
                           PROMPT_FILE="$2"; shift 2 ;;
         --prompt)         [[ $# -ge 2 ]] || { echo 'remote-session: --prompt needs text' >&2; exit 2; }
@@ -2315,6 +2422,75 @@ if [[ -n "${PROMPT_FILE:-}" || ${PROMPT_TEXT+set} ]]; then
     elif [[ -z "$(printf '%s' "$PROMPT_TEXT" | tr -d '[:space:]')" ]]; then
         echo 'remote-session: --prompt is empty' >&2; exit 2
     fi
+fi
+
+# ---- headless run-dir protocol (the LA_HEADLESS_RUNDIR env contract) -----------------
+# One contract for bin/fa-headless, --background and the tests: when the env var names an
+# existing run dir, this launcher runs HEADLESS — claude gets `-p --output-format json`,
+# its stdout lands in <dir>/result.json, all stderr (the launcher's and claude's) in
+# <dir>/log, and <dir>/status flips running -> done|failed. The FIRST stdout line is
+# `run: <dir>`, printed by the parent only — the detached child (LA_HEADLESS_CHILD=1)
+# stays silent so there is exactly one printer. A set-but-missing dir fails loudly.
+HD_ACTIVE=0
+HD_RUNDIR=""
+if [[ -n "${LA_HEADLESS_RUNDIR:-}" || "${BACKGROUND:-0}" == "1" ]]; then
+    if [[ -n "${LA_HEADLESS_RUNDIR:-}" ]]; then
+        [[ -d "$LA_HEADLESS_RUNDIR" ]] || {
+            echo "remote-session: LA_HEADLESS_RUNDIR is set but is not a directory: $LA_HEADLESS_RUNDIR" >&2
+            exit 2
+        }
+        # A run folder is single-use: never overwrite a finished run's result, and never let
+        # two launches share one folder (meta.json = a launch already claimed it). A fresh
+        # folder from fa-headless / --background has status `running` and no meta.json.
+        case "$(cat "$LA_HEADLESS_RUNDIR/status" 2>/dev/null)" in
+            done|failed)
+                echo "remote-session: run already finished ($(cat "$LA_HEADLESS_RUNDIR/status")): $LA_HEADLESS_RUNDIR — its result is kept; start a new run (fa-headless makes a fresh folder; reopen a --resumable run with the launch-remote-window.sh line it printed)" >&2
+                exit 2 ;;
+        esac
+        if [[ -e "$LA_HEADLESS_RUNDIR/meta.json" ]]; then
+            echo "remote-session: run folder already in use by another launch (meta.json present): $LA_HEADLESS_RUNDIR — give each run its own folder" >&2
+            exit 2
+        fi
+        HD_RUNDIR="$LA_HEADLESS_RUNDIR"
+    else
+        mkdir -p "$RUNDIR/headless"
+        HD_RUNDIR="$(mktemp -d "$RUNDIR/headless/$(date -u +%Y%m%d-%H%M%S)-XXXXXXXX")" || {
+            echo "remote-session: could not create a headless run dir under $RUNDIR/headless" >&2
+            exit 1
+        }
+        _hd_status_write "$HD_RUNDIR" running
+    fi
+    # Claim the folder atomically the moment it is accepted (mkdir is atomic), so a second
+    # launch pointed here is refused at once, long before meta.json exists. The detached
+    # child inherits its parent's claim.
+    if [[ "${LA_HEADLESS_CHILD:-0}" != "1" ]] && ! mkdir "$HD_RUNDIR/.claim" 2>/dev/null; then
+        printf '%s: run folder already in use by another launch (claimed): %s — give each run its own folder\n' "remote-session" "$HD_RUNDIR" >&2
+        exit 2
+    fi
+    if [[ "${BACKGROUND:-0}" == "1" && "${LA_HEADLESS_CHILD:-0}" != "1" ]]; then
+        # The ONLY re-detach guard is LA_HEADLESS_CHILD (keying on LA_HEADLESS_RUNDIR would
+        # make `fa-headless --background` run in the foreground, because the shim always
+        # exports that var). The child re-runs with --background stripped; no fork bomb.
+        _hd_status_write "$HD_RUNDIR" running
+        _headless_detach ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+    fi
+    HD_ACTIVE=1
+    HD_LAUNCHER_START="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    # A bare pre-made dir gets its initial status here so a pre-claude death still flips
+    # running -> failed.
+    if [[ ! -e "$HD_RUNDIR/status" ]]; then
+        _hd_status_write "$HD_RUNDIR" "running" || true
+    fi
+    if [[ "${LA_HEADLESS_CHILD:-0}" != "1" ]]; then
+        printf 'run: %s\n' "$HD_RUNDIR"
+    fi
+    exec 2>>"$HD_RUNDIR/log"   # launcher stderr joins the run log; stdout keeps the `run:` line
+    # Preliminary traps: deaths BEFORE the main trap is installed (validation, key check,
+    # proxy start) must still mark the run failed. The main `trap _teardown` replaces them.
+    trap '_hd_mark_failed' EXIT
+    trap '_hd_mark_failed; exit 130' INT
+    trap '_hd_mark_failed; exit 143' TERM
+    trap '_hd_mark_failed; exit 129' HUP
 fi
 
 if [[ "$ALIAS" == github-models || "$ALIAS" == github ]]; then
@@ -2943,6 +3119,31 @@ if grep -q 'supported_endpoints: \["/v1/messages"\]' "$RUNDIR/proxy-$PORT.yaml" 
 else
     echo "   lane     : chat/completions translation"
 fi
+# headless: meta.json once the port is known (lane, alias, port, launcher pid+start,
+# started, prompt source). exit_code is merged in by _hd_finish on completion.
+if [[ "${HD_ACTIVE:-0}" == "1" ]]; then
+    _hd_prompt_source="-"
+    [[ -n "${PROMPT_FILE:-}" ]] && _hd_prompt_source="$PROMPT_FILE"
+    [[ -n "${PROMPT_TEXT:-}" ]] && _hd_prompt_source="inline"
+    python3 - "$HD_RUNDIR" "$ALIAS" "$PORT" "${HD_LAUNCHER_START:-}" "$_hd_prompt_source" "$$" <<'PY' 2>/dev/null || true
+import json, os, sys, tempfile
+from datetime import datetime, timezone
+rundir, alias, port, launcher_start, prompt_source, launcher_pid = sys.argv[1:7]
+meta = {
+    "lane": "remote",
+    "alias": alias,
+    "port": int(port),
+    "launcher_pid": int(launcher_pid),
+    "launcher_start": launcher_start,
+    "started": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "prompt_source": prompt_source,
+}
+fd, tmp = tempfile.mkstemp(dir=rundir, prefix=".meta.")
+with os.fdopen(fd, "w") as f:
+    json.dump(meta, f)
+os.rename(tmp, os.path.join(rundir, "meta.json"))
+PY
+fi
 echo
 
 
@@ -3203,6 +3404,11 @@ fi
 _teardown() {
     local rc=$?
     trap - EXIT INT TERM HUP
+    # headless: teardown chatter must not follow the `run:` (or reopen) line on stdout.
+    if [[ "${HD_ACTIVE:-0}" == "1" && -n "${HD_RUNDIR:-}" ]]; then
+        exec 1>>"$HD_RUNDIR/log"
+    fi
+    _hd_mark_failed           # headless: a post-proxy death still marks the run failed
     _port_wait_record_rm      # 0.67.0: a port-wait record must not outlive its launcher
     _alloc_unlock_ours        # ...and neither may a lock dir this process still holds
     if [[ "${LA_REMOTE_KEEP_PROXY:-0}" == "1" ]]; then
@@ -3334,6 +3540,14 @@ fi
 if [[ -n "${LA_AUTO_COMPACT_WINDOW:-}" ]]; then
     claude_cmd+=(--autocompact "$LA_AUTO_COMPACT_WINDOW")
 fi
+# headless: -p --output-format json (+ quiet-by-default persistence) ride BEFORE the
+# prompt/passthrough append below, so they are unambiguous claude options, not prompt text.
+if [[ "${HD_ACTIVE:-0}" == "1" ]]; then
+    claude_cmd+=(-p --output-format json)
+    if [[ "${LA_HEADLESS_RESUMABLE:-0}" != "1" ]]; then
+        claude_cmd+=(--no-session-persistence)
+    fi
+fi
 # C0 (v0.46.0): the first prompt rides the launch as claude's positional initial prompt —
 # BEFORE any passthrough options, so it is the first positional claude sees. The FILE PATH
 # never reaches claude; its CONTENT does (read here, once).
@@ -3412,6 +3626,22 @@ _run_final_claude() {
     fi
 }
 
+if [[ "$HD_ACTIVE" == "1" ]]; then
+    # headless: claude's stdout IS result.json (byte for byte); stdin is /dev/null so a
+    # headless session can never block on a TTY read. The obs 0226 envelope check below
+    # reuses la-result-envelope.py (no second result path): a provider stream-closed
+    # result, or a non-zero claude exit, turns status into failed. --result-file, when
+    # given, still gets its envelope; otherwise the envelope copy is scratch.
+    _run_final_claude > "$HD_RUNDIR/result.json" 2>>"$HD_RUNDIR/log" < /dev/null
+    _hd_rc=$?
+    _hd_env="${LA_RESULT_FILE:-$HD_RUNDIR/.envelope.json}"
+    python3 "$SCRIPT_DIR/la-result-envelope.py" --input "$HD_RUNDIR/result.json" \
+        --result-file "$_hd_env" --child-exit "$_hd_rc" 2>>"$HD_RUNDIR/log"
+    _hd_rc=$?
+    [[ -z "${LA_RESULT_FILE:-}" ]] && rm -f "$_hd_env"
+    _hd_finish "$_hd_rc"
+    exit "$_hd_rc"   # rc == claude's (or 1 on a stream-closed envelope); _teardown owns the proxy
+fi
 if [[ -n "${LA_RESULT_FILE:-}" ]]; then
     # obs 0226: capture stdout, keep the human output on stdout, write ONLY the result
     # envelope to --result-file, and exit non-zero when the provider closed the stream

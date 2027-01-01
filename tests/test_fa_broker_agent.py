@@ -12,6 +12,7 @@ import sys
 import time
 from pathlib import Path
 
+from tests.lib.hermetic_env import scrub_secrets  # waypoint free-agents-test-env-key-leak
 from tests.test_fa_broker_cli import BROKER, base_env, proxy_stub, run_cli, stub
 
 LABEL = "com.haiggoh.free-agents.broker"
@@ -153,7 +154,7 @@ def test_bad_overrides_abort_naming_the_variable(tmp_path):
 
 
 def test_help_documents_the_agent_commands_and_variables():
-    proc = run_cli(["--help"], dict(os.environ))
+    proc = run_cli(["--help"], scrub_secrets(dict(os.environ)))
     for word in ("run", "install-agent", "uninstall-agent", "agent-status", "FA_BROKER_LAUNCHAGENTS_DIR", "FA_BROKER_LAUNCHCTL"):
         assert word in proc.stdout, word
     standalone = subprocess.run(["python3", str(BROKER.parent / "fa_broker_agent.py"), "--help"], capture_output=True, text=True)
