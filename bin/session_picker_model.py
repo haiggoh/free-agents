@@ -3157,6 +3157,8 @@ class CloudConfigScreen(Screen):
         return self.settings.default_mode or cse.default_mode() or "auto"
 
     def _cycle_default_mode(self, d: int = 1):
+        if cse.bypass_blocked_by_policy():
+            return                      # before the index: a blocked policy is a no-op, never a crash
         order = self.DEFAULT_MODE_ORDER
         self._put_default_mode(order[(order.index(self._current_default_mode()) + d) % len(order)])
 

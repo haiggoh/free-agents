@@ -75,6 +75,42 @@ class TypedSettingMetadata(unittest.TestCase):
                     a.step(1)
                     self.assertEqual(get(), a.choices[1])
 
+    def test_put_is_what_the_row_label_shows(self):
+        # M1 QC (2026-01-01): a row whose put/step/value all used the WRONG setting key passed
+        # the round trip; the label reads the real key, so a put must show up in a fresh label
+        for scr in all_screens():
+            for a in scr.actions():
+                if a.step is None or not a.enabled or len(a.labels) != len(a.choices):
+                    continue
+                put, get = a.put, a.value
+                assert put is not None and get is not None
+                i = next((i for i, c in enumerate(a.choices)
+                          if c != get() and a.labels[i] not in a.label), None)
+                if i is None:
+                    continue
+                with self.subTest(screen=type(scr).__name__, key=a.key):
+                    put(a.choices[i])
+                    fresh = next((b for b in scr.actions() if b.key == a.key), None)
+                    if fresh is None:
+                        continue      # an earlier row's put hid this dependent row (auto-mode's z)
+                    self.assertIn(a.labels[i], fresh.label)
+
+    def test_default_mode_cycle_under_policy_never_raises(self):
+        # M1 QC: the managed-policy return must come BEFORE the next mode is computed (the old
+        # order) — a blocked policy plus an unknown stored mode used to be a no-op, not a crash
+        import json
+        import os
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "managed-settings.json").write_text(json.dumps(
+                {"permissions": {"disableBypassPermissionsMode": "disable"}}))
+            with mock.patch.dict(os.environ, {"FA_MANAGED_SETTINGS_DIR": d}):
+                s = synthetic_settings()
+                s.default_mode = "plan"
+                m.CloudConfigScreen(s)._cycle_default_mode()
+                self.assertEqual(s.default_mode, "plan")
+
     def test_put_typed_value_equals_step_effect(self):
         s = m.Settings()
         s.telemetry = False

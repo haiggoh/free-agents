@@ -240,6 +240,23 @@ def _sandbox_free_agents_config_dir(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _sandbox_theme_config_dir(tmp_path, monkeypatch):
+    """EVERY test runs with the picker's theme store (ThemeConfigScreen, generate-*-settings.py)
+    in a per-test temp dir seeded from config/. 2027-01-01 incident: a typed-settings test
+    called put() on every stepping row and wrote Fire Red into the user's REAL
+    ~/.claude/free-agents/themes/*.json — that store resolves through Path.home(), which the
+    two config-dir fixtures above never reached. A test that needs its own dir still sets it."""
+    import shutil
+    d = tmp_path / "fa-themes"
+    d.mkdir()
+    for f in ("remote-theme.json", "local-theme.json"):
+        src = Path(__file__).resolve().parents[1] / "config" / f
+        if src.is_file():
+            shutil.copy2(src, d / f)
+    monkeypatch.setenv("LA_THEME_CONFIG_DIR", str(d))
+
+
+@pytest.fixture(autouse=True)
 def _sandbox_joyia_keyswitch(tmp_path_factory, monkeypatch):
     """EVERY test runs with joyia-keyswitch's state and joyia's key store out of reach.
     Measured 2026-12-11: budget-wall tests that did not stub keyswitch spawned the REAL
@@ -334,6 +351,19 @@ def _snapshot_repo_effort():
 
 
 _REPO_EFFORT_BEFORE = _snapshot_repo_effort()
+
+# The user's real theme store (see _sandbox_theme_config_dir): FAIL the run if it changed.
+_REAL_THEMES = Path.home() / ".claude" / "free-agents" / "themes"
+
+
+def _snapshot_themes():
+    try:
+        return {f.name: f.read_bytes() for f in sorted(_REAL_THEMES.glob("*.json"))}
+    except OSError:
+        return None
+
+
+_THEMES_BEFORE = _snapshot_themes()
 _REPO_EFFORT_EXISTED_AT_IMPORT = _REPO_EFFORT_FILE.exists()
 
 
@@ -365,6 +395,13 @@ def pytest_sessionfinish(session, exitstatus):
                   "sandbox (F1.2).")
             if session.exitstatus == 0:
                 session.exitstatus = 1
+    if _snapshot_themes() != _THEMES_BEFORE:
+        # FAIL: only the picker writes this store, and every test is sandboxed from it — a
+        # change is a leak (or a theme edited in a live csl mid-run: rerun to tell them apart)
+        print(f"\nFAILED: the real theme store {_REAL_THEMES} changed during this run — a test "
+              "wrote the user's theme colours; conftest forces LA_THEME_CONFIG_DIR to a sandbox.")
+        if session.exitstatus == 0:
+            session.exitstatus = 1
     shim_log = Path(os.environ.get("FA_NOTIFY_SHIM_DIR", "")) / "calls.log"
     calls = []
     try:
