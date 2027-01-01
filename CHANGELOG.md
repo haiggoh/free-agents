@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.63] — 2027-01-01 — Turning the meta.ai guest lane off no longer crashes the picker
 
 ### Fixed
 
