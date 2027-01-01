@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.105.61] — 2027-01-01 — A handover can record a successor you launched yourself
+
+### Fixed — a handover can record a successor you launched yourself
+
+Handing work to a free session with `launch-remote-window.sh` (the free-session-handover recipe)
+left no entry in the takeover journal. `fa-takeover handover <session>` then refused the
+successor, and the ending session stayed the driver on paper. A later budget wall there could have
+launched a second session for work that was already handed off. `fa-takeover handover <full
+session id> --adopt` now records it, once the successor is proven real and working: it is alive,
+and its transcript has passed the start-up bytes. The handover skill's last step now uses it.
+
 ## [0.105.60] — 2027-01-01 — Headless free sessions on both lanes (fa-headless)
 
 ### Added
@@ -45,15 +56,6 @@
   shipped tool with a *missing* keys dir. New `tests/test_keyless_local_only_guard.py`
   does: `--list` exits 0 with honest "no key" rows, a dispatch attempt fails loudly with
   "no keys" and no traceback, and the API-keys screen builds keyless.
-
-### Fixed — a handover can record a successor you launched yourself
-
-Handing work to a free session with `launch-remote-window.sh` (the free-session-handover recipe)
-left no entry in the takeover journal. `fa-takeover handover <session>` then refused the
-successor, and the ending session stayed the driver on paper. A later budget wall there could have
-launched a second session for work that was already handed off. `fa-takeover handover <full
-session id> --adopt` now records it, once the successor is proven real and working: it is alive,
-and its transcript has passed the start-up bytes. The handover skill's last step now uses it.
 
 ## [0.105.58] — 2026-12-31 — Model downloads no longer hang on networks that black-hole IPv6
 
