@@ -1,6 +1,6 @@
 # csl ↔ NiceGUI parity inventory (2026-11-16, corrected 2026-11-16 after live probing)
 
-Measured on branch `feat/nicegui-frontend` (rebased onto main 0.63.2, commit 3368b20, on 2026-11-25; first inventory was on 0.59.3, b2e581f).
+Re-measured 2027-01-01 on `feat/nicegui-catchup` (the branch merged with main through v0.105.63, commit 3bb8cac7); earlier inventories: `feat/nicegui-frontend` on main 0.63.2 (3368b20, 2026-11-25) and 0.59.3 (b2e581f). Open gaps: `docs/gui/GAPS-2026-12-31.md`.
 Sources: csl screens = `class *Screen` in `bin/session_picker_model.py` + all `nav_target=`
 values; GUI = `bin/fa_gui/app.py`.
 
@@ -19,12 +19,12 @@ the nav target but no `@ui.page` exists for it.
 
 ## Screen parity table
 
-> **Launch boundary (measured 2026-11-25):** every "dispatches" / "launches" below is proven up to
-> the GUI's launch hook (`FA_GUI_LAUNCH_STUB` records the exact argv). In production that hook does
-> NOTHING yet — the launch hand-off (`bin/fa_gui/terminal_host.py`, design plan
-> `2026-11-03-nicegui-frontend-and-thin-app.md` Task 10) was never built, so a model-row click, a
-> tool row or a confirm's Yes runs nothing for a real user. Parity of what csl RUNS is therefore
-> argv-level only until Task 10 lands.
+> **Launch boundary (re-measured 2027-01-01):** every "dispatches" / "launches" below is proven up
+> to the GUI's launch hook: tests set `FA_GUI_LAUNCH_STUB`, which records the exact argv. The
+> production branch of that hook now exists (`dispatch_launch` → `fa_gui.terminal_host.open_in_terminal`,
+> a real Terminal window plus a launch ok/FAILED notice). Its contract is stub-tested
+> (`tests/test_gui_terminal_host.py`, `FA_GUI_TERMINAL_STUB`), but no test opens a real terminal and
+> this catch-up did not try one by hand, so what the GUI RUNS is still proven at the argv level only.
 
 | csl screen / nav target | csl source | GUI status (measured) | Still missing |
 |---|---|---|---|
@@ -42,6 +42,9 @@ the nav target but no `@ui.page` exists for it.
 | remote filters | `RemoteFiltersScreen` | ✅ renders; filter toggles APPLY to the remote list at paint time (csl's visible_agents predicate); main 0.62.0 "Large context only (>256k)" defaults ON, hides rows whose KNOWN context is ≤262144 and persists through the injected saver (browser-proven; also fixes csl's AttributeError on that toggle) | — |
 | runtime manager / backend | `RuntimeManagerScreen` | ✅ renders; version data prefetched; the `runtime_versions:<op>` sub-screens render the version list and a row click dispatches the op (remove confirms via prompt:rt-remove first) | — |
 | runtime + launchd | `RuntimeScreen`, `LaunchdScreen` | ✅ renders; status/run-once rows dispatch; install/uninstall confirm with csl's question + detail line, Yes dispatches `manage-backend.py launchd install|uninstall`, No runs nothing and says "launchd unchanged — nothing was run" (browser-proven) | — |
+| model tournament (main, 12-29) | `TournamentScreen` via Remote's `x` row (`tool:tournament`) | ✅ renders through the catch-all; crawl `[*-tool:tournament]` (both tests); "Show latest results" notifies the shared `tournament_results_line()`, "Open how-to doc" opens `docs/tournament-battery.md` via `open_url`, "Run battery exam" opens the model prompt | the prompt's Yes path (run_battery.py launch) is not proven — see GAPS |
+| home: local server clean-up (main, 12-22) | `HomeScreen` x / e | ◐ the orphan sweep dispatches `la-evict.sh --orphans` through the launch hook (a Terminal) — crawl `[*-home]` | csl runs it inline, toasts the RESULT line, recounts orphans and offers the tier-1/2 escalation row; the GUI does none of that — see GAPS |
+| api keys: paid fallback + meta.ai guest (main, 12-04 / 12-31) | `APIKeysScreen` f / g / p | ◐ render as buttons (`run_only`); OFF saves at once, ON routes to `prompt:paid-fallback` / `prompt:meta-ai-guest` — crawl `[*-api_keys]` | the two consent dialogs' Yes paths are not proven in the GUI — see GAPS |
 | hidden-model report | `tool:report` | ✅ the row dispatches the report CLI (browser-proven) | — |
 | prompts (session name, rt-remove, download review) | `prompt:*` | ✅ browser click-throughs: download queue → review dialog → confirm argv (`test_download_queue_review_confirm_produces_cli_argv`), rt-remove confirm before the op (`test_runtime_versions_rows_dispatch_ops`), session-name dialog (`test_lowkey_chooser_selection_rides_the_launch`), launchd install/uninstall (`test_launchd_*_confirm_*`) | — |
 | settings write path (all screens) | savers | ✅ fixed d33c609: every build_screen call passes savers; browser test clicks /rate_limiter's ▶ and asserts session-menu.local.json changes | — |
@@ -52,13 +55,16 @@ the nav target but no `@ui.page` exists for it.
 
 The ✅ rows above are proven by the csl-parity crawler, `tests/test_gui_parity_crawl.py`:
 it derives every screen reachable from home (BFS over `picker_core` nav_targets +
-`adapter.TOOL_PAGES` — 22 targets), renders each in TWO sandboxes (empty HOME and seeded),
+`adapter.TOOL_PAGES` — 23 targets since 2027-01-01, `tool:tournament` asserted), renders each in TWO sandboxes (empty HOME and seeded),
 and asserts (1) every label csl shows is on the page (emoji + cycle chrome normalised) and
 (2) every clickable row shows an observable effect (url/dialog/dom/stub) with no app-code
 server traceback. Param ids are `[<sandbox>-<target>]`; both sandboxes green per target.
 Final state (B2, commits 85720641..d4840887): **88/88 crawl params passed, 0 xfailed**
 (chunked serial runs `/tmp/b2-crawl-{L,E1a,E1b,E2a,E2b2,E3a,E3b,E4,E5}.log`; the gate
 tables KNOWN_DEAD_B2/KNOWN_MISSING_B2 are empty — no known findings remain).
+Re-run 2027-01-01 on the v0.105.63-merged branch: the whole `tests/test_gui_*.py` set 339 passed,
+0 skipped (`/tmp/ng-gui-all2.log`, GUI venv, -n 4); the tournament crawl params added after it
+4 passed (`/tmp/ng-tour.log`).
 
 | Screen | Proving crawl params (both sandboxes green) |
 |---|---|
@@ -75,6 +81,7 @@ tables KNOWN_DEAD_B2/KNOWN_MISSING_B2 are empty — no known findings remain).
 | remote filters | `[*-remote_filters]` (both tests; SHOWN/HIDDEN value forms) |
 | runtime manager / versions | `[*-runtime_manager]`, `[*-runtime_versions:<op>]` (effect test) |
 | runtime + launchd | `[*-runtime]`, `[*-runtime_launchd]` (effect test) |
+| model tournament | `[*-tool:tournament]` (both tests) |
 | prompts | the `dialog` effects inside the `[*-api_keys]` / `[*-download]` effect params + the browser click-throughs already cited per row |
 
 Not crawl-proven (kept ✅ on browser-test evidence only): the hidden-model report row
