@@ -1,6 +1,6 @@
 # NiceGUI frontend catch-up (merge main + CSL parity audit) Implementation Plan
 
-**Status:** approved
+**Status:** completed
 
 > **Lasting Plans:** when every task below is done, set the Status line to `completed` by running `lasting-plans complete "docs/superpowers/plans/2026-12-31-nicegui-catchup.md"` as the closing step.
 
@@ -211,3 +211,4 @@ What is implemented vs only measured? Which receipts actually ran? Is `feat/nice
 
 `lasting-plans complete "docs/superpowers/plans/2026-12-31-nicegui-catchup.md"`
 - **Final review (2027-01-01, free dispatch nvidia-qwen4-35b / alibaba, out of the M2 family):** 6 findings. (1) Important, FIXED: GUI-lane files could skip green in pre-flight — `tests/lib/gui_deps.require` + `FA_REQUIRE_GUI=1` on the lane; `tests/test_gui_require_deps.py` RED (5 failed) → GREEN 5/5, lane 42 passed. (2) Important, Ruling: heavy GUI suites stay out of the gate — GAPS #7, a gate GUI lane is the user's cost call. (3) Important, FIXED: `test_tournament_reachable_from_remote` pins reachability in the gate (mutation drill RED). (4) Important, Ruling: evict orphan count/escalation not wired in the GUI — recorded in GAPS #2, closing it is parity work under G-adopt (a). (5) Minor, REJECTED: `dispatch_argv` strips the "tool" lane token. (6) Minor, deferred: `acts[-1].run_only` is positional in APIKeysScreen. Focus 1–2 not reviewable from --cc diffs; covered by main's own suite in the gate (only the 21 pre-existing typed-settings subtests red, GAPS #5).
+- **G-adopt (2027-01-01 ~19:10 CET):** user chose "Close gaps first (Recommended)" — a follow-up plan on feat/nicegui-catchup closes the 21 typed-settings rows (GAPS #5) and the 3 on-par blockers (GAPS #1 real launch, #2 evict count/escalation, #3 meta.ai consent install) before adoption. Receipts re-verified: origin feat/nicegui-frontend = 1835d4ff (untouched), origin feat/nicegui-catchup = local HEAD cb66a0e5, no GUI server listening.
