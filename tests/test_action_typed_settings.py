@@ -59,6 +59,22 @@ class TypedSettingMetadata(unittest.TestCase):
                         self.assertIsNotNone(a.put, "put missing")
                         self.assertTrue(callable(a.value) and callable(a.put))
 
+    def test_put_then_step_round_trip(self):
+        # close-gaps Task 2 (Review Focus 1): put() stores a value step() cycles FROM, so the
+        # GUI's select and csl's arrows agree — put(choices[0]) then step(+1) reads choices[1]
+        for scr in all_screens():
+            for a in scr.actions():
+                if a.step is None or not a.enabled:
+                    continue
+                with self.subTest(screen=type(scr).__name__, key=a.key):
+                    put, get = a.put, a.value
+                    assert put is not None and get is not None, "put/value missing"
+                    self.assertGreaterEqual(len(a.choices), 2)
+                    put(a.choices[0])
+                    self.assertEqual(get(), a.choices[0])
+                    a.step(1)
+                    self.assertEqual(get(), a.choices[1])
+
     def test_put_typed_value_equals_step_effect(self):
         s = m.Settings()
         s.telemetry = False

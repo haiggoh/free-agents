@@ -111,3 +111,7 @@ Task 2 is the one mechanical, checkable transformation (21 near-identical rows),
 ## Receipts
 
 (append per task: command, expected, observed, exit)
+
+- **Status:** approved by the user 2027-01-01 22:25 CET ("Approve, execute").
+- **Phase 0** (21:26 UTC): status clean; HEAD = origin `feat/nicegui-catchup` = 64d5b6d0; `feat/nicegui-frontend` = 1835d4ff. Baseline `tests/test_action_typed_settings.py`: 21 failed, 3 passed (rc 1, gap #5). `tests/test_gui_capability_coverage.py`: 11 passed (rc 0). Three sentences: typed rows are the last gate red; a green gate is the precondition for adoption; adoption is the question Task 5 asks.
+- **Task 1** (user answered "Yes, run it now"): `/tmp/ng-t1/real_launch.py` started `bin/fa_gui/main.py --browser --port 8791` under an env of HOME/PATH/USER/LANG/TMPDIR only (asserted: no `*_STUB`). It opened `/remote` (15 model rows) and clicked `.model-row[data-model="z-ai/glm-5.3-flash"]`. Notice: `launch ok: opened in terminal: …/bin/remote-session.sh --model z-ai/glm-5.3-flash`. Terminal windows 0 → 1 (`osascript … count windows`). rc 0. The GUI server was stopped by the script. Gap #1 CLOSED.

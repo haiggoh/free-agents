@@ -3033,7 +3033,9 @@ class CloudConfigScreen(Screen):
                         f"{cse.ROUTE_LABELS[s.routes.get('agent', 'free-first')]}",
                    lambda: self._cycle_route("agent"),
                    step=lambda d: self._cycle_route("agent", d),
-                   labels=tuple(cse.ROUTE_LABELS[k] for k in cse.ROUTE_MODES)),
+                   labels=tuple(cse.ROUTE_LABELS[k] for k in cse.ROUTE_MODES),
+                   choices=tuple(cse.ROUTE_MODES), value=lambda: s.routes.get("agent", "free-first"),
+                   put=lambda v: self._put_route("agent", v)),
             setting("n", f"{ec.EMOJI_SHIELD_STR}  Plan routing check: "
                          f"{cse.PLAN_CHECK_LABELS[cse.plan_check()]}",
                     (False, True), lambda: cse.plan_check(),
@@ -3043,7 +3045,8 @@ class CloudConfigScreen(Screen):
                         f"{cse.TIMEOUT_TIER_LABELS[cse.timeout_tier()]}",
                    lambda: self._cycle_timeout_tier(),
                    step=lambda d: self._cycle_timeout_tier(d),
-                   labels=tuple(cse.TIMEOUT_TIER_LABELS[k] for k in cse.TIMEOUT_TIERS)),
+                   labels=tuple(cse.TIMEOUT_TIER_LABELS[k] for k in cse.TIMEOUT_TIERS),
+                   choices=tuple(cse.TIMEOUT_TIERS), value=cse.timeout_tier, put=self._put_timeout_tier),
             setting("p", f"{ec.EMOJI_AUTO_MODE_STR}  Bypass Permissions (blind-trust): "
                         f"{'ON' if s.cloud_bypass_permissions else 'OFF'}",
                     (False, True), lambda: s.cloud_bypass_permissions,
@@ -3052,7 +3055,9 @@ class CloudConfigScreen(Screen):
             Action("d", self._bypass_default_label(bypass_reason),
                    lambda: self._cycle_default_mode(),
                    step=lambda d: self._cycle_default_mode(d),
-                   labels=("auto", "bypassPermissions"), enabled=bypass_reason is None),
+                   labels=("auto", "bypassPermissions"), enabled=bypass_reason is None,
+                   choices=self.DEFAULT_MODE_ORDER, value=self._current_default_mode,
+                   put=self._put_default_mode),
             Action("e", "Check whether auto mode's safety checks are free here "
                         "(sends one small request)", self._run_probe),
             # csl local-only toggles (user 2026-12-06, both opt-in; policy: bin/local_only_policy.py)
@@ -3084,9 +3089,13 @@ class CloudConfigScreen(Screen):
         s = self.settings
         order = list(cse.ROUTE_MODES)
         current = s.routes.get(path, "free-first")
-        s.routes[path] = order[(order.index(current) + d) % len(order)] if current in order else "free-only"
+        self._put_route(path, order[(order.index(current) + d) % len(order)] if current in order else "free-only")
+
+    def _put_route(self, path: str, mode: str):
+        s = self.settings
+        s.routes[path] = mode
         if s.on_cloud_saved:
-            s.on_cloud_saved({"route": (path, s.routes[path])})
+            s.on_cloud_saved({"route": (path, mode)})
 
     def _put_local_registry_flag(self, key: str, v):
         """A csl local-only toggle — stored in the local_registry section (free-form dict, no
@@ -3099,10 +3108,12 @@ class CloudConfigScreen(Screen):
         """Cycle the dispatch timeout tier snappy -> balanced -> patient (key t) and persist."""
         order = list(cse.TIMEOUT_TIERS)
         current = cse.timeout_tier()
-        nxt = order[(order.index(current) + d) % len(order)] if current in order else "balanced"
-        cse.save_timeout_tier(nxt)
+        self._put_timeout_tier(order[(order.index(current) + d) % len(order)] if current in order else "balanced")
+
+    def _put_timeout_tier(self, tier: str):
+        cse.save_timeout_tier(tier)
         if self.settings.on_cloud_saved:
-            self.settings.on_cloud_saved({"timeout_tier": nxt})
+            self.settings.on_cloud_saved({"timeout_tier": tier})
 
     def _timeout_tier_help(self) -> str:
         """The tier pros/cons for the infobox, derived from config/dispatch-preferences.json
@@ -3139,16 +3150,22 @@ class CloudConfigScreen(Screen):
         # Release 2 registers the cloud profile; in Release 1 this reads a fixture store value.
         return bool(getattr(self.settings, "cloud_profile_default_mode", None))
 
+    DEFAULT_MODE_ORDER = ("auto", "bypassPermissions")
+
+    def _current_default_mode(self) -> str:
+        return self.settings.default_mode or cse.default_mode() or "auto"
+
     def _cycle_default_mode(self, d: int = 1):
+        order = self.DEFAULT_MODE_ORDER
+        self._put_default_mode(order[(order.index(self._current_default_mode()) + d) % len(order)])
+
+    def _put_default_mode(self, mode: str):
         if cse.bypass_blocked_by_policy():
             return                      # csl never works around a managed policy (spec A2)
-        order = ["auto", "bypassPermissions"]
-        cur = self.settings.default_mode or cse.default_mode() or "auto"
-        nxt = order[(order.index(cur) + d) % len(order)]
-        self.settings.default_mode = nxt
-        cse.save_default_mode(nxt)
+        self.settings.default_mode = mode
+        cse.save_default_mode(mode)
         if self.settings.on_cloud_saved:
-            self.settings.on_cloud_saved({"default_mode": nxt})
+            self.settings.on_cloud_saved({"default_mode": mode})
 
     def _run_probe(self):
         """Row e: the user CONFIRMED the small request (the ConfirmPanel path asks before this
@@ -3451,91 +3468,64 @@ class RateLimiterScreen(Screen):
     def _cycle(self, key, steps, default, d: int = 1):
         self._set(key, _next(steps, self.value(key, default), d))
 
-    def _cycle_choice(self, key, choices, default, d: int = 1):
-        self._set(key, _next(choices, self.value(key, default), d))
+    def _row(self, key, label, skey, steps, default, labels, **kw):
+        """A stepper row over `steps` with the typed metadata (close-gaps Task 2): value/put
+        read and store the same setting the step cycles, so the GUI select and csl agree."""
+        return Action(key, label, lambda: self._cycle(skey, steps, default),
+                      step=lambda d: self._cycle(skey, steps, default, d), labels=labels,
+                      choices=tuple(steps), value=lambda: self.value(skey, default),
+                      put=lambda v: self._set(skey, v), **kw)
 
     def actions(self):
         mode = self.value("mode", "sliding_window")
         D = sms.RATE_LIMITER_DEFAULTS
+        C = sms._RL_CHOICES
+        row = self._row
         acts = [
-            Action("o", f"Mode: {mode}",
-                   lambda: self._set("mode", _next(sms.RATE_LIMITER_MODES, mode)),
-                   step=lambda d: self._set("mode", _next(sms.RATE_LIMITER_MODES,
-                                                          self.value("mode", "sliding_window"), d)),
-                   labels=tuple(sms.RATE_LIMITER_MODES)),
-            Action("r", f"Requests per minute: {self.value('rpm', 40)}",
-                   lambda: self._cycle("rpm", self.RPM_STEPS, 40),
-                   step=lambda d: self._cycle("rpm", self.RPM_STEPS, 40, d),
-                   labels=tuple(str(v) for v in self.RPM_STEPS)),
-            Action("c", (f"Bucket capacity: {self.value('bucket_capacity', 6)}"
-                         if mode == "smooth_bucket" else "Bucket capacity: unavailable (smooth_bucket only)"),
-                   lambda: self._cycle("bucket_capacity", self.CAP_STEPS, 6),
-                   step=lambda d: self._cycle("bucket_capacity", self.CAP_STEPS, 6, d),
-                   labels=tuple(str(v) for v in self.CAP_STEPS),
-                   enabled=mode == "smooth_bucket"),
-            Action("w", f"Max wait: {self.value('max_wait', 300)}s",
-                   lambda: self._cycle("max_wait", self.WAIT_STEPS, 300),
-                   step=lambda d: self._cycle("max_wait", self.WAIT_STEPS, 300, d),
-                   labels=tuple(f"{v}s" for v in self.WAIT_STEPS)),
-            Action("d", f"429 base cooldown: {self.value('cooldown', 30)}s",
-                   lambda: self._cycle("cooldown", self.COOLDOWN_STEPS, 30),
-                   step=lambda d: self._cycle("cooldown", self.COOLDOWN_STEPS, 30, d),
-                   labels=tuple(f"{v}s" for v in self.COOLDOWN_STEPS)),
-            Action("u", f"429 max cooldown: {self.value('max_cooldown', 300)}s",
-                   lambda: self._cycle("max_cooldown", self.MAX_COOLDOWN_STEPS, 300),
-                   step=lambda d: self._cycle("max_cooldown", self.MAX_COOLDOWN_STEPS, 300, d),
-                   labels=tuple(f"{v}s" for v in self.MAX_COOLDOWN_STEPS)),
-            Action("y", f"429 backoff multiplier: ×{self.value('backoff_multiplier', 2.0)}",
-                   lambda: self._cycle("backoff_multiplier", self.MULTIPLIER_STEPS, 2.0),
-                   step=lambda d: self._cycle("backoff_multiplier", self.MULTIPLIER_STEPS, 2.0, d),
-                   labels=tuple(f"×{v}" for v in self.MULTIPLIER_STEPS)),
-            Action("z", f"429 max retries: {self.value('max_retries', 5)}",
-                   lambda: self._cycle("max_retries", self.RETRY_STEPS, 5),
-                   step=lambda d: self._cycle("max_retries", self.RETRY_STEPS, 5, d),
-                   labels=tuple(str(v) for v in self.RETRY_STEPS)),
-            Action("p", f"Grant policy: {self.value('policy', D['policy'])}",
-                   lambda: self._cycle_choice("policy", sms._RL_CHOICES["policy"], D["policy"]),
-                   step=lambda d: self._cycle_choice("policy", sms._RL_CHOICES["policy"], D["policy"], d),
-                   labels=tuple(sms._RL_CHOICES["policy"])),
-            Action("t", f"Aging tier 1: {self.value('tier1_seconds', D['tier1_seconds'])}s",
-                   lambda: self._cycle("tier1_seconds", self.TIER1_STEPS, D["tier1_seconds"]),
-                   step=lambda d: self._cycle("tier1_seconds", self.TIER1_STEPS, D["tier1_seconds"], d),
-                   labels=tuple(f"{v}s" for v in self.TIER1_STEPS)),
-            Action("e", f"Aging tier 2: {self.value('tier2_seconds', D['tier2_seconds'])}s",
-                   lambda: self._cycle("tier2_seconds", self.TIER2_STEPS, D["tier2_seconds"]),
-                   step=lambda d: self._cycle("tier2_seconds", self.TIER2_STEPS, D["tier2_seconds"], d),
-                   labels=tuple(f"{v}s" for v in self.TIER2_STEPS)),
-            Action("g", f"Waiter TTL: {self.value('waiter_ttl_seconds', D['waiter_ttl_seconds'])}s",
-                   lambda: self._cycle("waiter_ttl_seconds", self.TTL_STEPS, D["waiter_ttl_seconds"]),
-                   step=lambda d: self._cycle("waiter_ttl_seconds", self.TTL_STEPS, D["waiter_ttl_seconds"], d),
-                   labels=tuple(f"{v}s" for v in self.TTL_STEPS)),
-            Action("h", f"Waiter poll: {self.value('waiter_poll_seconds', D['waiter_poll_seconds'])}s",
-                   lambda: self._cycle("waiter_poll_seconds", self.POLL_STEPS, D["waiter_poll_seconds"]),
-                   step=lambda d: self._cycle("waiter_poll_seconds", self.POLL_STEPS, D["waiter_poll_seconds"], d),
-                   labels=tuple(f"{v}s" for v in self.POLL_STEPS)),
-            Action("j", f"Deficit rate: ×{self.value('deficit_rate', D['deficit_rate'])}",
-                   lambda: self._cycle("deficit_rate", self.DEFICIT_RATE_STEPS, D["deficit_rate"]),
-                   step=lambda d: self._cycle("deficit_rate", self.DEFICIT_RATE_STEPS, D["deficit_rate"], d),
-                   labels=tuple(f"×{v:g}" for v in self.DEFICIT_RATE_STEPS)),
-            Action("k", f"Deficit cap: {self.value('deficit_cap_seconds', D['deficit_cap_seconds'])}s",
-                   lambda: self._cycle("deficit_cap_seconds", self.DEFICIT_CAP_STEPS, D["deficit_cap_seconds"]),
-                   step=lambda d: self._cycle("deficit_cap_seconds", self.DEFICIT_CAP_STEPS, D["deficit_cap_seconds"], d),
-                   labels=tuple(f"{v}s" for v in self.DEFICIT_CAP_STEPS)),
-            Action("l", f"Lane share cap: {self.value('lane_share_cap', D['lane_share_cap'])}",
-                   lambda: self._cycle("lane_share_cap", self.LANE_CAP_STEPS, D["lane_share_cap"]),
-                   step=lambda d: self._cycle("lane_share_cap", self.LANE_CAP_STEPS, D["lane_share_cap"], d),
-                   labels=tuple(f"{v:g}" for v in self.LANE_CAP_STEPS)),
+            row("o", f"Mode: {mode}", "mode", tuple(sms.RATE_LIMITER_MODES), "sliding_window",
+                tuple(sms.RATE_LIMITER_MODES)),
+            row("r", f"Requests per minute: {self.value('rpm', 40)}", "rpm", self.RPM_STEPS, 40,
+                tuple(str(v) for v in self.RPM_STEPS)),
+            row("c", (f"Bucket capacity: {self.value('bucket_capacity', 6)}"
+                      if mode == "smooth_bucket" else "Bucket capacity: unavailable (smooth_bucket only)"),
+                "bucket_capacity", self.CAP_STEPS, 6, tuple(str(v) for v in self.CAP_STEPS),
+                enabled=mode == "smooth_bucket"),
+            row("w", f"Max wait: {self.value('max_wait', 300)}s", "max_wait", self.WAIT_STEPS, 300,
+                tuple(f"{v}s" for v in self.WAIT_STEPS)),
+            row("d", f"429 base cooldown: {self.value('cooldown', 30)}s", "cooldown", self.COOLDOWN_STEPS, 30,
+                tuple(f"{v}s" for v in self.COOLDOWN_STEPS)),
+            row("u", f"429 max cooldown: {self.value('max_cooldown', 300)}s", "max_cooldown",
+                self.MAX_COOLDOWN_STEPS, 300, tuple(f"{v}s" for v in self.MAX_COOLDOWN_STEPS)),
+            row("y", f"429 backoff multiplier: ×{self.value('backoff_multiplier', 2.0)}", "backoff_multiplier",
+                self.MULTIPLIER_STEPS, 2.0, tuple(f"×{v}" for v in self.MULTIPLIER_STEPS)),
+            row("z", f"429 max retries: {self.value('max_retries', 5)}", "max_retries", self.RETRY_STEPS, 5,
+                tuple(str(v) for v in self.RETRY_STEPS)),
+            row("p", f"Grant policy: {self.value('policy', D['policy'])}", "policy",
+                tuple(C["policy"]), D["policy"], tuple(C["policy"])),
+            row("t", f"Aging tier 1: {self.value('tier1_seconds', D['tier1_seconds'])}s", "tier1_seconds",
+                self.TIER1_STEPS, D["tier1_seconds"], tuple(f"{v}s" for v in self.TIER1_STEPS)),
+            row("e", f"Aging tier 2: {self.value('tier2_seconds', D['tier2_seconds'])}s", "tier2_seconds",
+                self.TIER2_STEPS, D["tier2_seconds"], tuple(f"{v}s" for v in self.TIER2_STEPS)),
+            row("g", f"Waiter TTL: {self.value('waiter_ttl_seconds', D['waiter_ttl_seconds'])}s",
+                "waiter_ttl_seconds", self.TTL_STEPS, D["waiter_ttl_seconds"],
+                tuple(f"{v}s" for v in self.TTL_STEPS)),
+            row("h", f"Waiter poll: {self.value('waiter_poll_seconds', D['waiter_poll_seconds'])}s",
+                "waiter_poll_seconds", self.POLL_STEPS, D["waiter_poll_seconds"],
+                tuple(f"{v}s" for v in self.POLL_STEPS)),
+            row("j", f"Deficit rate: ×{self.value('deficit_rate', D['deficit_rate'])}", "deficit_rate",
+                self.DEFICIT_RATE_STEPS, D["deficit_rate"], tuple(f"×{v:g}" for v in self.DEFICIT_RATE_STEPS)),
+            row("k", f"Deficit cap: {self.value('deficit_cap_seconds', D['deficit_cap_seconds'])}s",
+                "deficit_cap_seconds", self.DEFICIT_CAP_STEPS, D["deficit_cap_seconds"],
+                tuple(f"{v}s" for v in self.DEFICIT_CAP_STEPS)),
+            row("l", f"Lane share cap: {self.value('lane_share_cap', D['lane_share_cap'])}", "lane_share_cap",
+                self.LANE_CAP_STEPS, D["lane_share_cap"], tuple(f"{v:g}" for v in self.LANE_CAP_STEPS)),
             Action("m", f"Dispatch boost: {'on' if self.value('dispatch_boost', D['dispatch_boost']) else 'off'}",
                    lambda: self._set("dispatch_boost", not self.value("dispatch_boost", D["dispatch_boost"])),
                    labels=("on", "off")),
-            Action("n", f"Fast lane (agents/offloads): {self.value('fast_lane', D['fast_lane'])}",
-                   lambda: self._cycle_choice("fast_lane", sms._RL_CHOICES["fast_lane"], D["fast_lane"]),
-                   step=lambda d: self._cycle_choice("fast_lane", sms._RL_CHOICES["fast_lane"], D["fast_lane"], d),
-                   labels=tuple(sms._RL_CHOICES["fast_lane"])),
-            Action("a", f"Lane approval: {self.value('lane_approval', D['lane_approval'])}",
-                   lambda: self._cycle_choice("lane_approval", sms._RL_CHOICES["lane_approval"], D["lane_approval"]),
-                   step=lambda d: self._cycle_choice("lane_approval", sms._RL_CHOICES["lane_approval"], D["lane_approval"], d),
-                   labels=tuple(sms._RL_CHOICES["lane_approval"])),
+            row("n", f"Fast lane (agents/offloads): {self.value('fast_lane', D['fast_lane'])}", "fast_lane",
+                tuple(C["fast_lane"]), D["fast_lane"], tuple(C["fast_lane"])),
+            row("a", f"Lane approval: {self.value('lane_approval', D['lane_approval'])}", "lane_approval",
+                tuple(C["lane_approval"]), D["lane_approval"], tuple(C["lane_approval"])),
             Action("v", "Toggle priority lane for THIS session", lambda: Nav("tool:rl-lane"), section="tools", nav_target="tool:rl-lane"),
             Action("i", "Show live limiter status", lambda: Nav("tool:rl-status"), section="tools", nav_target="tool:rl-status"),
             Action("x", "Reset shared limiter state file", lambda: Nav("tool:rl-reset"), section="tools", nav_target="tool:rl-reset"),
