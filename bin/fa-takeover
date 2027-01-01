@@ -22,6 +22,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -1184,6 +1185,34 @@ def cmd_takeback(args) -> int:
     return EXIT_OK
 
 
+ADOPT_MIN_TRANSCRIPT_BYTES = 4000  # same "it started working" bar as the handover skill's launch check
+_FULL_SID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _adoption_refused(sid: str) -> int:
+    """0 when a non-member may be adopted as the new driver, else the exit code (reason on stderr).
+    Proof that it is a real, working session: its full id, a live registry entry (adopting a dead
+    session would leave nobody driving) and a transcript past the start-up bytes."""
+    if not _FULL_SID.fullmatch(sid):
+        print(f"fa-takeover: --adopt needs the full session id, not {sid!r}", file=sys.stderr)
+        return EXIT_USAGE
+    t = fa_lineage.transcript_for(sid)
+    if not t:
+        print(f"fa-takeover: no transcript for {sid[:8]} under ~/.claude/projects — nothing to adopt",
+              file=sys.stderr)
+        return EXIT_NOT_FOUND
+    size = Path(t).stat().st_size
+    if size < ADOPT_MIN_TRANSCRIPT_BYTES:
+        print(f"fa-takeover: {sid[:8]}'s transcript is {size} bytes — it has not started work yet "
+              "(run handover-verify first)", file=sys.stderr)
+        return EXIT_REFUSED
+    if fa_lineage.live_name(sid, _home() / ".claude" / "sessions") is None:
+        print(f"fa-takeover: {sid[:8]} is not alive (no live session registry entry) — adopting it "
+              "would leave nobody driving", file=sys.stderr)
+        return EXIT_REFUSED
+    return EXIT_OK
+
+
 def cmd_handover(args) -> int:
     """0.82.0: manual hand-over — append launch{route:"handover"} so the driver moves to the named
     successor (the fold already moves on any launch); the successor gets an inbox role notice."""
@@ -1206,14 +1235,26 @@ def cmd_handover(args) -> int:
         return EXIT_REFUSED
     members = fa_lineage.members(events)
     matches = [m for m in members if m.startswith(args.successor)]
+    adopted = False
+    if not matches and args.adopt:
+        rc = _adoption_refused(args.successor)
+        if rc:
+            return rc
+        matches, adopted = [args.successor], True
     if len(matches) != 1 or matches[0] == from_sid:
+        hint = ("; a session you launched yourself (e.g. launch-remote-window.sh) is in no journal — "
+                "once handover-verify has passed, re-run with --adopt and its FULL session id"
+                if not matches else "")
         print(f"fa-takeover: successor {args.successor!r} matches "
               f"{[m[:8] for m in matches] or 'no member'} of lineage {lineage[:8]} "
-              f"(members: {[m[:8] for m in members]})", file=sys.stderr)
+              f"(members: {[m[:8] for m in members]}){hint}", file=sys.stderr)
         return EXIT_NOT_FOUND
     succ = matches[0]
-    fa_lineage.append(root, lineage, {"kind": "launch", "successor": succ, "route": "handover",
-                                      "by": from_sid, "tk": fa_lineage.newest_tk(events) or ""})
+    rec = {"kind": "launch", "successor": succ, "route": "handover",
+           "by": from_sid, "tk": fa_lineage.newest_tk(events) or ""}
+    if adopted:
+        rec["adopted"] = True
+    fa_lineage.append(root, lineage, rec)
     fa_lineage.deliver(root, lineage, succ, "handover",
                        fa_lineage.handover_text(from_sid[:8], fa_lineage.arm_command(succ)))
     print(f"fa-takeover: driver handed over {from_sid[:8]} -> {succ[:8]}; handover notice "
@@ -1296,6 +1337,10 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("successor", help="successor session id or a unique prefix of one")
     h.add_argument("--from", default=None,
                    help="the handing-over session (default: $CLAUDE_CODE_SESSION_ID)")
+    h.add_argument("--adopt", action="store_true",
+                   help="the successor is in no journal (you launched it yourself, e.g. with "
+                        "launch-remote-window.sh): adopt it, given its FULL id, a live session and a "
+                        f"transcript of at least {ADOPT_MIN_TRANSCRIPT_BYTES} bytes")
     h.set_defaults(func=cmd_handover)
     return p
 

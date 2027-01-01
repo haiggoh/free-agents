@@ -14,6 +14,105 @@
 #   --dry-run    Validate configuration and show what would launch, without starting a session
 set -uo pipefail
 
+# ---- headless helpers (same LA_HEADLESS_RUNDIR contract as bin/remote-session.sh) ------
+_hd_status_write() { # _hd_status_write <dir> <value> — atomic (temp + mv)
+    local tmp
+    tmp="$(mktemp "$1/.status.XXXXXX")" || return 1
+    printf '%s\n' "$2" > "$tmp" && mv -f "$tmp" "$1/status"
+}
+
+_hd_mark_failed() { # write `failed` IFF the run is still `running` (idempotent)
+    [[ "${HD_ACTIVE:-0}" == "1" && -n "${HD_RUNDIR:-}" ]] || return 0
+    local s
+    s="$(cat "$HD_RUNDIR/status" 2>/dev/null || true)"
+    [[ "$s" == "running" ]] && _hd_status_write "$HD_RUNDIR" "failed"
+    return 0
+}
+
+_hd_finish() { # _hd_finish <rc> — terminal status, exit_code into meta.json, resumable hand-back
+    local rc="$1"
+    if [[ "$rc" -eq 0 ]]; then
+        _hd_status_write "$HD_RUNDIR" "done"
+    else
+        _hd_status_write "$HD_RUNDIR" "failed"
+    fi
+    # Fail-open: missing/unparseable/id-less result.json writes NO session_id, never crashes.
+    python3 - "$HD_RUNDIR" "$rc" "${LA_HEADLESS_RESUMABLE:-0}" "${MODEL_ALIAS:-}" <<'PY' 2>/dev/null || true
+import json, os, sys, tempfile
+rundir, rc, resumable, alias = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1", sys.argv[4]
+path = os.path.join(rundir, "meta.json")
+try:
+    with open(path) as f:
+        meta = json.load(f)
+except Exception:
+    meta = {}
+meta["exit_code"] = rc
+fd, tmp = tempfile.mkstemp(dir=rundir, prefix=".meta.")
+with os.fdopen(fd, "w") as f:
+    json.dump(meta, f)
+os.rename(tmp, path)
+if rc == 0 and resumable:
+    sid = ""
+    try:
+        sid = str(json.load(open(os.path.join(rundir, "result.json"))).get("session_id", "") or "")
+    except Exception:
+        sid = ""
+    if sid:
+        fd, tmp = tempfile.mkstemp(dir=rundir, prefix=".sid.")
+        with os.fdopen(fd, "w") as f:
+            f.write(sid + "\n")
+        os.rename(tmp, os.path.join(rundir, "session_id"))
+        print("new-local-window.sh %s -- --resume %s" % (alias, sid))
+PY
+}
+
+_headless_detach() { # _headless_detach <orig args…> — detached copy of "$0", --background stripped
+    # The PARENT prints `run:` and exits at once; the child must lead its OWN session so a
+    # killed caller process group (what a dying Bash-tool job does) cannot reach it.
+    # Why Python: macOS ships no `setsid` command (Linux has one in util-linux), so the
+    # portable route is fork + Python's os.setsid() + execv; os.setsid exists on macOS,
+    # Linux and WSL alike. `nohup … &` is NOT enough: it ignores SIGHUP but stays in the
+    # caller's process group, so a group-wide kill still takes the run down. The child's
+    # server hold is released by the normal R3 exit trap; no extra teardown is added.
+    local -a child_args=()
+    local a
+    for a in "$@"; do
+        [[ "$a" == "--background" ]] && continue
+        child_args+=("$a")
+    done
+    export LA_HEADLESS_RUNDIR="$HD_RUNDIR" LA_HEADLESS_CHILD=1
+    python3 - "$0" "$HD_RUNDIR" ${child_args[@]+"${child_args[@]}"} <<'PY' || exit 1
+import os, sys
+script, rundir, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+pid = os.fork()
+if pid > 0:
+    sys.exit(0)   # parent: do NOT wait — the detached child owns the run now
+try:
+    os.setsid()   # new session + process group (no setsid binary on macOS, see above)
+    log = os.open(os.path.join(rundir, "log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.dup2(log, 1); os.dup2(log, 2)
+    devnull = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(devnull, 0)
+    os.execv(script, [script] + args)
+except Exception as exc:
+    # The parent already returned 0: nobody else can close this run, so the child that
+    # could not start marks it failed itself (never `running` forever).
+    try:
+        with open(os.path.join(rundir, "log"), "a") as fh:
+            fh.write("headless detach: the detached child could not start: %s\n" % exc)
+        tmp = os.path.join(rundir, ".status.detach")
+        with open(tmp, "w") as fh:
+            fh.write("failed\n")
+        os.replace(tmp, os.path.join(rundir, "status"))
+    finally:
+        os._exit(1)
+PY
+    printf 'run: %s\n' "$HD_RUNDIR"
+    exit 0
+}
+
+ORIG_ARGS=("$@")   # --background re-execs this script and needs the pre-parse argv
+
 # Argument parsing BEFORE any work (must support --help without side effects)
 case "${1:-}" in
   -h|--help)
@@ -48,6 +147,15 @@ Flags:
   --enable-mcp            Enable MCP tools in blind-trust auto mode (sets LA_ENABLE_MCP=1)
   --temperature VALUE     Set sampling temperature 0.0-2.0 (passed to Rapid-MLX as --default-temperature)
   --priority              Register this session in the NVIDIA limiter's priority lane (sets LA_LIMITER_PRIORITY=1; queue-jump, share-capped under contention)
+
+Launch flags (after the alias / effort word, before any claude flags):
+  --prompt-file PATH      The launch's first prompt, from a file (its CONTENT reaches claude)
+  --prompt TEXT           The launch's first prompt, inline (mutually exclusive with --prompt-file)
+  --background            Headless: detach — return at once printing the run dir
+  LA_HEADLESS_RUNDIR      Set to an existing dir ⇒ headless run: claude gets
+                          -p --output-format json; <dir> gets status / result.json / log /
+                          meta.json; first stdout line is 'run: <dir>' (see bin/fa-headless)
+  LA_HEADLESS_RESUMABLE=1 Keep this run's transcript (omits --no-session-persistence)
 
 Environment (set by csl or caller):
   LA_AUTO_MODE=1                    Enable auto mode (permission-mode=auto)
@@ -187,6 +295,19 @@ if [ $# -gt 0 ]; then
         low|medium|high|xhigh|max) EFFORT_OVERRIDE="$1"; shift ;;
     esac
 fi
+# Launcher-owned launch flags (first prompt, --background) come before any claude flags.
+PROMPT_FILE=""
+BACKGROUND=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --prompt-file) [ $# -ge 2 ] || { printf 'launch-claude-agent.sh: --prompt-file needs a path\n' >&2; exit 2; }
+                       PROMPT_FILE="$2"; shift 2 ;;
+        --prompt)      [ $# -ge 2 ] || { printf 'launch-claude-agent.sh: --prompt needs text\n' >&2; exit 2; }
+                       PROMPT_TEXT="$2"; shift 2 ;;
+        --background)  BACKGROUND=1; shift ;;
+        *) break ;;
+    esac
+done
 if [ "${1:-}" = "--" ]; then
     shift
 fi
@@ -194,6 +315,82 @@ if [ $# -gt 0 ]; then
     CLAUDE_PASSTHRU=("$@")
     . "$LAUNCH_DIR/fa-claude-flags.sh"
     fa_claude_flags_check launch-claude-agent ${CLAUDE_PASSTHRU[@]+"${CLAUDE_PASSTHRU[@]}"} || exit $?
+fi
+
+# C0-mirrored first-prompt validation, BEFORE any work — a bad prompt never costs a hotswap.
+if [[ -n "${PROMPT_FILE:-}" || ${PROMPT_TEXT+set} ]]; then
+    if [[ -n "${PROMPT_FILE:-}" && ${PROMPT_TEXT+set} ]]; then
+        printf 'launch-claude-agent.sh: --prompt-file and --prompt are mutually exclusive\n' >&2; exit 2
+    fi
+    if [[ -n "${PROMPT_FILE:-}" ]]; then
+        if [[ ! -f "$PROMPT_FILE" ]]; then
+            printf 'launch-claude-agent.sh: --prompt-file: no such file: %s\n' "$PROMPT_FILE" >&2; exit 2
+        fi
+        if [[ ! -s "$PROMPT_FILE" ]] || [[ -z "$(tr -d '[:space:]' < "$PROMPT_FILE")" ]]; then
+            printf 'launch-claude-agent.sh: --prompt-file is empty or whitespace-only: %s\n' "$PROMPT_FILE" >&2; exit 2
+        fi
+    elif [[ -z "$(printf '%s' "$PROMPT_TEXT" | tr -d '[:space:]')" ]]; then
+        printf 'launch-claude-agent.sh: --prompt is empty\n' >&2; exit 2
+    fi
+fi
+
+# ---- headless run-dir protocol (the LA_HEADLESS_RUNDIR env contract) -----------------
+# Same contract as remote-session.sh. Run dirs live under the same base the shim resolves.
+HD_ACTIVE=0
+HD_RUNDIR=""
+if [[ -n "${LA_HEADLESS_RUNDIR:-}" || "$BACKGROUND" == "1" ]]; then
+    if [[ -n "${LA_HEADLESS_RUNDIR:-}" ]]; then
+        [[ -d "$LA_HEADLESS_RUNDIR" ]] || {
+            printf 'launch-claude-agent.sh: LA_HEADLESS_RUNDIR is set but is not a directory: %s\n' "$LA_HEADLESS_RUNDIR" >&2
+            exit 2
+        }
+        # A run folder is single-use (same rule as remote-session.sh): a finished run keeps its
+        # result, and a folder another launch claimed (meta.json present) is never shared.
+        case "$(cat "$LA_HEADLESS_RUNDIR/status" 2>/dev/null)" in
+            done|failed)
+                printf 'launch-claude-agent.sh: run already finished (%s): %s — its result is kept; start a new run (fa-headless makes a fresh folder; reopen a --resumable run with the new-local-window.sh line it printed)\n' "$(cat "$LA_HEADLESS_RUNDIR/status")" "$LA_HEADLESS_RUNDIR" >&2
+                exit 2 ;;
+        esac
+        if [[ -e "$LA_HEADLESS_RUNDIR/meta.json" ]]; then
+            printf 'launch-claude-agent.sh: run folder already in use by another launch (meta.json present): %s — give each run its own folder\n' "$LA_HEADLESS_RUNDIR" >&2
+            exit 2
+        fi
+        HD_RUNDIR="$LA_HEADLESS_RUNDIR"
+    else
+        _hd_base="${LA_REMOTE_RUNDIR:-${TMPDIR:-/tmp}/local-agents-remote}"
+        mkdir -p "$_hd_base/headless"
+        HD_RUNDIR="$(mktemp -d "$_hd_base/headless/$(date -u +%Y%m%d-%H%M%S)-XXXXXXXX")" || {
+            printf 'launch-claude-agent.sh: could not create a headless run dir under %s/headless\n' "$_hd_base" >&2
+            exit 1
+        }
+        unset _hd_base
+    fi
+    # Claim the folder atomically the moment it is accepted (mkdir is atomic), so a second
+    # launch pointed here is refused at once, long before meta.json exists. The detached
+    # child inherits its parent's claim.
+    if [[ "${LA_HEADLESS_CHILD:-0}" != "1" ]] && ! mkdir "$HD_RUNDIR/.claim" 2>/dev/null; then
+        printf '%s: run folder already in use by another launch (claimed): %s — give each run its own folder\n' "launch-claude-agent.sh" "$HD_RUNDIR" >&2
+        exit 2
+    fi
+    if [[ "$BACKGROUND" == "1" && "${LA_HEADLESS_CHILD:-0}" != "1" ]]; then
+        _hd_status_write "$HD_RUNDIR" "running"
+        _headless_detach ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+    fi
+    HD_ACTIVE=1
+    export LA_MEMGUARD=0   # headless: plain `claude` child (stdout is result.json, no TTY)
+    HD_LAUNCHER_START="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    if [[ ! -e "$HD_RUNDIR/status" ]]; then
+        _hd_status_write "$HD_RUNDIR" "running" || true
+    fi
+    if [[ "${LA_HEADLESS_CHILD:-0}" != "1" ]]; then
+        printf 'run: %s\n' "$HD_RUNDIR"
+    fi
+    exec 2>>"$HD_RUNDIR/log"   # launcher stderr joins the run log; stdout keeps the `run:` line
+    # Preliminary traps until the R3 holder trap (_la_on_exit, which also marks failed) is set.
+    trap '_hd_mark_failed' EXIT
+    trap '_hd_mark_failed; exit 130' INT
+    trap '_hd_mark_failed; exit 143' TERM
+    trap '_hd_mark_failed; exit 129' HUP
 fi
 : "${LA_AUTO_MODE:=0}"
 : "${LA_BLIND_AUTO:=0}"
@@ -606,10 +803,38 @@ LA_HOLDER_ID=$(la_holder_id "$LAUNCH_OUTPUT")
 _la_on_exit() {
     _la_status=$?
     trap - EXIT INT TERM HUP
+    # headless: release chatter must not follow the `run:` (or reopen) line on stdout.
+    if [[ "$HD_ACTIVE" == "1" ]]; then exec 1>>"$HD_RUNDIR/log"; fi
+    _hd_mark_failed   # headless: a post-hotswap death still marks the run failed
     la_hold_release "$VLLM_PORT" "$LA_HOLDER_ID"
     exit "$_la_status"
 }
 trap _la_on_exit EXIT INT TERM HUP
+
+# headless: meta.json once the port is known (lane=local; exit_code lands via _hd_finish)
+if [[ "$HD_ACTIVE" == "1" ]]; then
+    _hd_prompt_source="-"
+    [[ -n "${PROMPT_FILE:-}" ]] && _hd_prompt_source="$PROMPT_FILE"
+    [[ -n "${PROMPT_TEXT:-}" ]] && _hd_prompt_source="inline"
+    python3 - "$HD_RUNDIR" "$MODEL_ALIAS" "$VLLM_PORT" "${HD_LAUNCHER_START:-}" "$_hd_prompt_source" "$$" <<'PY' 2>/dev/null || true
+import json, os, sys, tempfile
+from datetime import datetime, timezone
+rundir, alias, port, launcher_start, prompt_source, launcher_pid = sys.argv[1:7]
+meta = {
+    "lane": "local",
+    "alias": alias,
+    "port": int(port),
+    "launcher_pid": int(launcher_pid),
+    "launcher_start": launcher_start,
+    "started": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "prompt_source": prompt_source,
+}
+fd, tmp = tempfile.mkstemp(dir=rundir, prefix=".meta.")
+with os.fdopen(fd, "w") as f:
+    json.dump(meta, f)
+os.rename(tmp, os.path.join(rundir, "meta.json"))
+PY
+fi
 
 # Parse DISPATCH_MODEL from hotswap output (new contract: tells caller which model ID
 # the server actually serves for dispatch). This is the primary source of truth.
@@ -1089,4 +1314,28 @@ for _layer in ${LA_SETTINGS_LAYERS[@]+"${LA_SETTINGS_LAYERS[@]}"}; do
 done
 [ -n "$LA_SETTINGS_FINAL" ] && CLAUDE_EXTRA_ARGS+=(--settings "$LA_SETTINGS_FINAL")
 
+# headless: -p --output-format json (+ quiet-by-default persistence) ride before the prompt.
+if [[ "$HD_ACTIVE" == "1" ]]; then
+    CLAUDE_EXTRA_ARGS+=(-p --output-format json)
+    if [[ "${LA_HEADLESS_RESUMABLE:-0}" != "1" ]]; then
+        CLAUDE_EXTRA_ARGS+=(--no-session-persistence)
+    fi
+fi
+# The first prompt rides as claude's positional initial prompt, BEFORE the claude-flag
+# passthrough; its CONTENT reaches claude, never the file path (C0 rule).
+if [[ -n "${PROMPT_FILE:-}" ]]; then
+    CLAUDE_EXTRA_ARGS+=("$(<"$PROMPT_FILE")")
+elif [[ -n "${PROMPT_TEXT:-}" ]]; then
+    CLAUDE_EXTRA_ARGS+=("$PROMPT_TEXT")
+fi
+
+if [[ "$HD_ACTIVE" == "1" ]]; then
+    # headless: claude's stdout IS result.json; stdin is /dev/null so the run never blocks
+    # on a TTY read. rc is captured IMMEDIATELY after the launch.
+    la_memguard_claude "$BACKEND" "$VLLM_PORT" "$MODEL_ALIAS" -- --model "$MODEL_SPOOF" $EFFORT_FLAG $STRICT_FLAG $DENY_FLAG --permission-mode "$_PERM_MODE" --append-system-prompt "$AGENT_PROMPT" "${CLAUDE_EXTRA_ARGS[@]}" ${CLAUDE_PASSTHRU[@]+"${CLAUDE_PASSTHRU[@]}"} \
+        > "$HD_RUNDIR/result.json" 2>>"$HD_RUNDIR/log" < /dev/null
+    _hd_launch_rc=$?
+    _hd_finish "$_hd_launch_rc"
+    exit "$_hd_launch_rc"   # the R3 exit trap still releases the server hold
+fi
 la_memguard_claude "$BACKEND" "$VLLM_PORT" "$MODEL_ALIAS" -- --model "$MODEL_SPOOF" $EFFORT_FLAG $STRICT_FLAG $DENY_FLAG --permission-mode "$_PERM_MODE" --append-system-prompt "$AGENT_PROMPT" "${CLAUDE_EXTRA_ARGS[@]}" ${CLAUDE_PASSTHRU[@]+"${CLAUDE_PASSTHRU[@]}"}

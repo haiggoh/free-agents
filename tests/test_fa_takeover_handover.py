@@ -11,6 +11,7 @@ or touches the live root.
 
 Run: pytest tests/test_fa_takeover_handover.py -q
 """
+import json
 import os
 import subprocess
 import sys
@@ -139,9 +140,69 @@ def test_true_recovery_notice_names_handover(tmp_path):
     assert f"fa-takeover handover {SUCC[:8]}" in text
 
 
+# --adopt: a successor launched outside fa-takeover (launch-remote-window.sh, the
+# free-session-handover recipe) is in no journal, so plain handover refused it (2026-12-31).
+NEW = "9a9a9a9a-1111-4222-8333-444455556666"
+
+
+def _live(tmp_path, sid):
+    d = tmp_path / "home" / ".claude" / "sessions"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": sid,
+                                                       "name": "📡 Z.ai GLM 5.3 Flash · plan-b"}))
+
+
+def _transcript(tmp_path, sid, size):
+    d = tmp_path / "home" / ".claude" / "projects" / "-wt-plan-b"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{sid}.jsonl").write_text("x" * size)
+
+
+def test_adopt_verified_non_member_moves_driver(tmp_path, monkeypatch):
+    root = _plant(tmp_path, monkeypatch)           # driver SRC
+    _live(tmp_path, NEW)
+    _transcript(tmp_path, NEW, 5000)
+    assert ft.main(["handover", NEW, "--adopt", "--from", SRC]) == 0
+    evs = fl.read(root, SRC)
+    (rec,) = [e for e in evs if e.get("kind") == "launch" and e.get("successor") == NEW]
+    assert rec["route"] == "handover" and rec["by"] == SRC and rec["adopted"] is True
+    assert fl.driver(evs) == NEW and NEW in fl.members(evs)
+    assert _inbox(root, NEW)                        # the role notice reached it
+
+
+def test_non_member_without_adopt_names_the_flag(tmp_path, monkeypatch, capsys):
+    root = _plant(tmp_path, monkeypatch)
+    _live(tmp_path, NEW)
+    _transcript(tmp_path, NEW, 5000)
+    n0 = len(fl.read(root, SRC))
+    assert ft.main(["handover", NEW, "--from", SRC]) == 4
+    assert "--adopt" in capsys.readouterr().err
+    assert len(fl.read(root, SRC)) == n0
+
+
+@pytest.mark.parametrize("live, size, sid, rc, words", [
+    (True, None, NEW, 4, "transcript"),               # no transcript at all
+    (True, 1000, NEW, 3, "not started"),              # transcript too small: it never worked
+    (False, 5000, NEW, 3, "not alive"),               # dead session: nobody would drive
+    (True, 5000, NEW[:8], 2, "full session id"),      # a prefix cannot be proven
+])
+def test_adopt_refuses_without_proof(tmp_path, monkeypatch, capsys, live, size, sid, rc, words):
+    root = _plant(tmp_path, monkeypatch)
+    if live:
+        _live(tmp_path, NEW)
+    if size is not None:
+        _transcript(tmp_path, NEW, size)
+    n0 = len(fl.read(root, SRC))
+    assert ft.main(["handover", sid, "--adopt", "--from", SRC]) == rc
+    assert words in capsys.readouterr().err
+    evs = fl.read(root, SRC)
+    assert len(evs) == n0 and fl.driver(evs) == SRC
+
+
 def test_parser_has_handover(capsys):
     ns = ft.build_parser().parse_args(["handover", "x", "--from", "y"])
     assert ns.command == "handover" and ns.successor == "x" and getattr(ns, "from") == "y"
+    assert ns.adopt is False
     with pytest.raises(SystemExit) as ei:
         ft.build_parser().parse_args(["--help"])
     assert ei.value.code == 0
