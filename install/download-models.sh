@@ -122,14 +122,9 @@ check_hf_auth() {
       printf 'Warning: HF_HUB_DISABLE_IMPLICIT_TOKEN is enabled; downloads may remain anonymous.\n' >&2
       ;;
   esac
-  if auth_output=$(hf auth whoami 2>&1); then printf 'Hugging Face authentication: active\n%s\n' "$auth_output"; return 0; fi
+  if auth_output=$("${HF_ENV[@]}" hf auth whoami 2>&1); then printf 'Hugging Face authentication: active\n%s\n' "$auth_output"; return 0; fi
   printf 'Hugging Face authentication: unavailable\n%s\n' "$auth_output" >&2; return 1
 }
-if ((CHECK_AUTH)); then
-  auth_ok=0; check_hf_auth || auth_ok=$?
-  if ((!NON_AUTH_ACTION)); then exit "$auth_ok"; fi
-  ((auth_ok == 0)) || printf 'Continuing; public repositories may still be accessible anonymously.\n' >&2
-fi
 # Derive the repo root from THIS script's real location (symlink-safe), so a clone works at any
 # path and an install/ symlink on $PATH still finds the repo's config. $LA_ROOT still wins if set.
 _lar="${BASH_SOURCE[0]}"
@@ -145,6 +140,12 @@ for _sw in FA_HF_IPV4 FA_TLS_INJECT; do
 done
 HF_ENV=(env "PYTHONPATH=$LA_ROOT/install/hf-ipv4${PYTHONPATH:+:$PYTHONPATH}"
         "FA_HF_IPV4=${FA_HF_IPV4:-1}" "FA_TLS_INJECT=${FA_TLS_INJECT:-1}")
+# After HF_ENV: `hf auth whoami` can stall on IPv6 exactly like a download, so it gets the shim too.
+if ((CHECK_AUTH)); then
+  auth_ok=0; check_hf_auth || auth_ok=$?
+  if ((!NON_AUTH_ACTION)); then exit "$auth_ok"; fi
+  ((auth_ok == 0)) || printf 'Continuing; public repositories may still be accessible anonymously.\n' >&2
+fi
 CONFIG_LIB="$LA_ROOT/config/config-lib.sh"
 [[ -r $CONFIG_LIB ]] || { printf 'Missing registry loader: %s\n' "$CONFIG_LIB" >&2; exit 1; }
 # shellcheck source=/dev/null

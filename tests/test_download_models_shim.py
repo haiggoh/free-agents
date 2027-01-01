@@ -71,6 +71,30 @@ class HfGetsNetworkShim(unittest.TestCase):
         self.assertIn("FA_HF_IPV4", r.stderr)
         self.assertFalse(self.record.exists(), "hf must not run on an invalid override")
 
+    # --check-auth runs `hf auth whoami`, which can hit the same IPv6 stall as a download, so it
+    # gets the same shim (2027-01-01: it ran before HF_ENV existed, with no shim at all).
+    def run_auth(self, **extra):
+        return subprocess.run(["bash", str(SCRIPT), "--check-auth"], env=dict(self.env, **extra),
+                              capture_output=True, text=True, timeout=120)
+
+    def test_auth_check_gets_the_shim(self):
+        r = self.run_auth()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        env = self.seen()
+        self.assertEqual(env["PYTHONPATH"].split(":")[0], SHIM)
+        self.assertEqual(env["FA_HF_IPV4"], "1")
+        self.assertEqual(env["FA_TLS_INJECT"], "1")
+
+    def test_auth_check_respects_opt_out(self):
+        self.run_auth(FA_HF_IPV4="0")
+        self.assertEqual(self.seen()["FA_HF_IPV4"], "0")
+
+    def test_auth_check_aborts_on_invalid_switch_before_hf_runs(self):
+        r = self.run_auth(FA_TLS_INJECT="on")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("FA_TLS_INJECT", r.stderr)
+        self.assertFalse(self.record.exists(), "hf must not run on an invalid override")
+
 
 if __name__ == "__main__":
     unittest.main()
