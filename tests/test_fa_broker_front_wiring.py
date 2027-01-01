@@ -66,7 +66,9 @@ def test_start_runs_the_front_on_the_broker_port_and_litellm_on_an_internal_port
     assert not (tmp_path / "state" / "state.json").exists()
 
 
-def test_run_respawns_a_killed_front_within_10_s_and_keeps_litellm(tmp_path):
+def test_run_respawns_a_killed_front_within_30_s_and_keeps_litellm(tmp_path):
+    # Two-sided margin: `run` polls every 0.5 s and a respawn takes ~1-2 s idle; a front that is never respawned
+    # still fails at 30 s. A 10 s bound failed under the parallel gate's load (0.105.56 ship attempt 3).
     env = base_env(tmp_path)
     sup = spawn_run(env, tmp_path)
     try:
@@ -74,7 +76,7 @@ def test_run_respawns_a_killed_front_within_10_s_and_keeps_litellm(tmp_path):
         st = _state(tmp_path)
         lit_pid, port = st["litellm"]["pid"], st["port"]
         os.kill(old, signal.SIGKILL)
-        assert _wait(lambda: _state(tmp_path)["pid"] != old and _healthy(port), 10), run_err(tmp_path)
+        assert _wait(lambda: _state(tmp_path)["pid"] != old and _healthy(port), 30), run_err(tmp_path)
         assert _state(tmp_path)["litellm"]["pid"] == lit_pid, "a front crash must not restart LiteLLM"
         assert sup.poll() is None, "run exited instead of respawning the front"
         new = _state(tmp_path)["pid"]

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (native execution, standing user decision 2026-11-05): one driving session runs every task, followed by one whole-branch review. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** draft
+**Status:** completed (shipped in free-agents 0.104.4, release commit 382a1ca5, tag v0.104.4; closed out 2026-12-30)
 
 > **Lasting Plans:** when every task below is done, set the Status line to `completed` by running `lasting-plans complete "docs/superpowers/plans/2026-12-21-muse-google-lanes-plan-a.md"` as the closing step.
 
