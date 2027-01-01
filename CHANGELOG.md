@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.105.60] — 2027-01-01 — Headless free sessions on both lanes (fa-headless)
+
+### Added
+
+- **Headless free sessions on both lanes (`bin/fa-headless`):** `fa-headless <remote|local> <alias>
+  --prompt-file F` (or `--prompt T`) runs a whole free Claude Code session without a window. Each
+  run gets its own folder, printed as the first line (`run: <dir>`): `status` goes from `running`
+  to `done` or `failed`, taken from Claude Code's real exit; `result.json` is its JSON result;
+  `log` and `meta.json` hold the rest. On the remote lane, a result the provider cut off
+  mid-stream counts as `failed`. `--background` returns at once, and the run leads its own
+  process group, so it survives the shell that started it, even a `kill -9` of that shell's whole
+  group. macOS has no `setsid` command, so the detach is a fork plus Python's `os.setsid()`, which
+  works the same on Linux and WSL. `--resumable` keeps the transcript and prints the reopen
+  command. `fa-headless --list` shows recent runs. A finished or claimed run folder is refused,
+  so an old result is never overwritten. Offload only, never for handovers.
+- **The two launchers speak the same contract:** set `LA_HEADLESS_RUNDIR=<dir>` on
+  `remote-session.sh` or `launch-claude-agent.sh`, or pass `--background`. The local launcher now
+  takes `--prompt-file` / `--prompt` after the alias, checked before any model server starts.
+  The `offload`, `free-session-handover` and `brief-the-delegate` skills and the README point to
+  `fa-headless`.
+
+### Known limits
+
+- **The local lane is proven by stubs only.** Its tests run the real launcher against a stub
+  `claude` and a stub model server. The real-model runs before this release never reached an answer:
+  one model was refused by the RAM preflight, one loaded but did not reply within 8 minutes. Both
+  runs were correctly marked `failed`. The remote lane is proven live: a foreground run and a
+  `--background` run both reached `done`.
+- **The offload routing nudge has 1 byte of headroom** (3999 of its 4000-byte cap). The next
+  wording added to the routing block in `skills/offload/SKILL.md` must remove as much as it adds.
+
 ## [0.105.59] — 2027-01-01 — Broker tests no longer leak API keys; keyless local-only pinned end to end
 
 ### Fixed
@@ -60,24 +91,6 @@ corrected.
 
 - A local session started without an effort word now uses the effort you saved for local sessions. Since 0.62.0 the launcher called its effort resolver through a variable it never set, and the shell's strict mode quietly dropped that call. So every such launch fell back to the provider default (medium) and ignored your saved choice. A new test checks that every script path the launcher runs uses a variable it actually sets.
 
-### Added
-
-- **Headless free sessions on both lanes (`bin/fa-headless`):** `fa-headless <remote|local> <alias>
-  --prompt-file F` (or `--prompt T`) runs a whole free Claude Code session without a window. Each
-  run gets its own folder, printed as the first line (`run: <dir>`): `status` goes from `running`
-  to `done` or `failed`, taken from Claude Code's real exit; `result.json` is its JSON result;
-  `log` and `meta.json` hold the rest. On the remote lane, a result the provider cut off
-  mid-stream counts as `failed`. `--background` returns at once, and the run leads its own
-  process group, so it survives the shell that started it, even a `kill -9` of that shell's whole
-  group. macOS has no `setsid` command, so the detach is a fork plus Python's `os.setsid()`, which
-  works the same on Linux and WSL. `--resumable` keeps the transcript and prints the reopen
-  command. `fa-headless --list` shows recent runs. A finished or claimed run folder is refused,
-  so an old result is never overwritten. Offload only, never for handovers.
-- **The two launchers speak the same contract:** set `LA_HEADLESS_RUNDIR=<dir>` on
-  `remote-session.sh` or `launch-claude-agent.sh`, or pass `--background`. The local launcher now
-  takes `--prompt-file` / `--prompt` after the alias, checked before any model server starts.
-  The `offload`, `free-session-handover` and `brief-the-delegate` skills and the README point to
-  `fa-headless`.
 ## [0.105.55] — 2026-12-30 — Model tournament battery runner + csl row; picker shift+letter dispatch fix
 
 ### Added — model tournament battery exam as a first-class instrument
