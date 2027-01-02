@@ -176,7 +176,9 @@ fi
 # --- Phase 3b (2027-01-02 WSL dogfood): a CUDA box with no toolkit is OFFERED the toolkit install ---
 # The engine build refuses "no CUDA toolkit found"; the installer must chain the setup script that
 # installs it (and builds), not just print a re-run line that fails the same way.
-out3b="$(env HOME="$SB/home3b" PATH="$SHIM3:/usr/bin:/bin" CLAUDE_LOG="$SB/claude3b.log" \
+# Own CLAUDE_CONFIG_DIR: under pytest a conftest fixture points it at ONE shared dir, so this phase
+# would otherwise reuse an earlier phase's plugin cache (and its always-succeeding build stub).
+out3b="$(env HOME="$SB/home3b" CLAUDE_CONFIG_DIR="$SB/home3b/.claude" PATH="$SHIM3:/usr/bin:/bin" CLAUDE_LOG="$SB/claude3b.log" \
   BACKEND_LOG="$SB/backend3b.log" FA_TEST_REPO="$REPO" FA_INSTALLER_REPLY=y FA_TEST_NO_TOOLKIT=1 \
   bash "$REPO/scripts/install-free-agents.sh" --local --no-wrappers 2>&1)"
 if grep -q "^SETUP --skip-models" "$SB/backend3b.log" 2>/dev/null && grep -q "no CUDA toolkit found" <<<"$out3b"; then
