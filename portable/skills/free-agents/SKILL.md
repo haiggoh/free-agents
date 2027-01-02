@@ -135,6 +135,10 @@ curl -s http://localhost:$PORT/v1/chat/completions -H 'Content-Type: application
 ```
 For long generations use `./bin/librarian-dispatch.py` (SSE + stall watchdog).
 
+## Codex desktop
+
+Use the installed bin/fa-broker codex status and codex refresh commands. Read the README Codex desktop section for opt-in provider setup. Preserve the active provider and derive choices from CSL. Never display the auth command output.
+
 ## Diagnostics
 - `./bin/direct-route-acceptance.py --port <p>` — validate the fork patches (system-msg normalization, output-limit, KV-cache hit) on a live server.
 - `./bin/tournament-dispatch.py` — Stage-A smoke test across your registered models (edit its MODELS list).

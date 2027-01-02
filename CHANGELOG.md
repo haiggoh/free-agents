@@ -1,13 +1,12 @@
 # Changelog
 
-## [0.105.64] — 2027-01-02 — download-models.sh --check-auth gets the same network fix as downloads
+## [0.105.64] — 2027-01-02 — CSL-managed free Codex sessions and NVIDIA effort delivery
 
-### Fixed — `download-models.sh --check-auth` gets the same network fix as downloads
-
-0.105.58 switched on the IPv4-first network shim for `hf download`, so downloads stopped hanging on
-networks that black-hole IPv6. The `--check-auth` step ran `hf auth whoami` earlier in the script,
-before that setting existed, so it could still hang there. It now runs with the same shim, and an
-invalid `FA_HF_IPV4` / `FA_TLS_INJECT` value now stops the script before any `hf` call.
+- Add a free-only Codex provider on the desktop broker. Its authenticated catalog follows CSL visibility, ordering and served routes. Run `bin/fa-broker codex --help` for setup and refresh commands.
+- Count Responses instructions and replayed tool results for admission. Forward SSE events incrementally and refuse stale selections without switching to a paid model.
+- Preserve NVIDIA reasoning effort through LiteLLM for Codex, primary Claude sessions and fallback deployments. Verify delivery with a recording upstream.
+- Prefer eligible Gemini sign-in dispatches before the Gemini API key, retaining the role and quota checks.
+- Isolate broker test imports and reserve contiguous test ports without crossing the maximum port number.
 
 ## [0.105.63] — 2027-01-01 — Turning the meta.ai guest lane off no longer crashes the picker
 

@@ -128,6 +128,8 @@ class LiveProxy:
         hook_target = tmp / "la_proxy_hooks.py"
         if not hook_target.exists():
             hook_target.symlink_to(BIN / "la_proxy_hooks.py")
+        if "fa_broker.broker_hooks" in config_yaml:
+            (tmp / "fa_broker.py").symlink_to(BIN / "fa_broker.py")
         env = dict(os.environ)
         env.update({
             "LITELLM_LOCAL_MODEL_COST_MAP": "True",
@@ -149,7 +151,7 @@ class LiveProxy:
             self._logf = open(self.log_path, "wb")
             self.proc = subprocess.Popen(
                 [LITELLM_PY, str(BIN / "litellm-with-trust.py"),
-                 "--config", str(self.cfg), "--port", str(self.port)],
+                 "--config", str(self.cfg), "--host", "127.0.0.1", "--port", str(self.port)],
                 cwd=tmp, env=env, stdout=self._logf, stderr=subprocess.STDOUT)
             try:
                 self._wait_ready(ready_cap, ready_window, port_retry=attempt < PORT_ATTEMPTS)
@@ -161,10 +163,19 @@ class LiveProxy:
     # -- readiness -------------------------------------------------------------
     def _health_ok(self) -> bool:
         try:
+            # Another test may win the bind and serve an identical health route.
+            # Require our child to own the listener before sending even a probe.
+            result = subprocess.run(
+                ["lsof", "-nP", "-a", "-p", str(self.proc.pid), f"-iTCP:{self.port}",
+                 "-sTCP:LISTEN", "-t"], capture_output=True, text=True, timeout=10)
+            if result.returncode or str(self.proc.pid) not in result.stdout.splitlines():
+                return False
             with urllib.request.urlopen(
                     f"http://127.0.0.1:{self.port}/health/liveliness", timeout=3) as r:
                 return r.status == 200
-        except (urllib.error.URLError, OSError):
+        except FileNotFoundError as exc:
+            raise RuntimeError("live proxy tests require lsof to verify listener ownership") from exc
+        except (urllib.error.URLError, OSError, subprocess.TimeoutExpired):
             return False
 
     def _cpu_seconds(self) -> float:

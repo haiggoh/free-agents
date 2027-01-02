@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 MODULE_PATH = Path(__file__).resolve().parent.parent / "bin" / "fa_broker_routes.py"
-spec = importlib.util.spec_from_file_location("fa_broker_routes", MODULE_PATH)
+spec = importlib.util.spec_from_file_location("fa_broker_routes_unit", MODULE_PATH)
 assert spec and spec.loader
 fa_broker_routes = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = fa_broker_routes

@@ -28,7 +28,7 @@ def input_tokens(body: Mapping) -> int:
     max_tokens=128000 on every main request (U7), so counting the completion cap as input
     would refuse a 131072-token route on nearly every call; the cap is deliberately left out.
     """
-    parts = [body.get(k) for k in ("system", "tools", "messages") if body.get(k)]
+    parts = [body.get(k) for k in ("system", "tools", "messages", "instructions", "input") if body.get(k)]
     return _estimate_tokens({"messages": parts})
 
 

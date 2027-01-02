@@ -1309,7 +1309,7 @@ class BrokerHooks(CustomLogger):  # wired via callbacks: [fa_broker.broker_hooks
         routes, strict_free, key, ledger = self._runtime()
         request = data.get("proxy_server_request") or {}
         headers = {str(k).lower(): str(v) for k, v in (request.get("headers") or {}).items()}
-        body = {k: data[k] for k in ("model", "messages", "max_tokens", "stream", "tools") if k in data}
+        body = {k: data[k] for k in ("model", "messages", "max_tokens", "stream", "tools", "input", "instructions") if k in data}
         # LiteLLM's master_key layer (FA_BROKER_KEY) authenticated this request before the hook runs
         result = handle_request(headers, body, str(request.get("url", "")), routes=routes, binder=self._binder,
                                 strict_free=strict_free, broker_key=key, ledger_path=ledger, credential_verified=True)
@@ -1500,6 +1500,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("agent-status", help="print whether the keep-alive agent is installed and loaded")
     sub.add_parser("stop", help="stop the broker by its recorded pid + procStart only")
     sub.add_parser("status", help="print broker state")
+    import fa_codex_provider
+    fa_codex_provider.parser(sub)
     p_re = sub.add_parser("render-entry", help="render the configLibrary entry")
     p_re.add_argument("--out", required=True)
     p_re.add_argument("--base-url", default=None, help="the broker's loopback URL; default: the port recorded by the running broker, else 4135")
@@ -1524,6 +1526,8 @@ def main(argv: list[str] | None = None) -> int:
         return fa_broker_agent.main(args.command, getattr(args, "dry_run", False))
     if args.command == "stop":
         return cmd_stop(args)
+    if args.command == "codex":
+        return fa_codex_provider.run(args, state_dir(), _live_broker)
     if args.command == "status":
         return cmd_status(args)
     if args.command == "render-entry":

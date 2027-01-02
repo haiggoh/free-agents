@@ -18,12 +18,13 @@ import re
 import shlex
 import shutil
 import signal
-import socket
 import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
+
+from tests.lib.held_ports import hold_free_ports
 
 import pytest
 
@@ -70,34 +71,6 @@ export RUNDIR="$2"
 # winner must not exit instantly or its owner claim reads dead and the port is re-claimed
 port="$(free_port)" && { echo "PORT=$port"; sleep 10; } || echo "FAIL rc=$?"
 '''
-
-
-def hold_free_ports(count, floor=20000):
-    """-> (lo, sockets): `count` contiguous ports, STILL BOUND. The bind is the claim: a
-    check-then-close probe let two xdist workers derive the same range and the second's
-    re-bind failed EADDRINUSE (measured 2026-11-29, -n 4). Callers listen() on the sockets
-    they need and close the rest."""
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    lo = max(floor, s.getsockname()[1])
-    s.close()
-    while True:
-        held = []
-        blocked = None
-        for p in range(lo, lo + count):
-            sk = socket.socket()
-            try:
-                sk.bind(("127.0.0.1", p))
-                held.append(sk)
-            except OSError:
-                sk.close()
-                blocked = p
-                break
-        if blocked is None:
-            return lo, held
-        for sk in held:
-            sk.close()
-        lo = blocked + 1
 
 
 class PortQueueWaitTests(unittest.TestCase):
