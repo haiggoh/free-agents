@@ -90,6 +90,11 @@ class ModelFactsDrift(unittest.TestCase):
             if not (ROOT / prog).is_file():
                 return f"{prog}: the cli dispatch program is missing"
             return None if e.get("model") else f"{e.get('id')}: cli entry names no model"
+        if kind == "browser":
+            # Plan B: browser lanes drive logged-out meta.ai in a throwaway Chrome,
+            # not an HTTP provider, so there is no remote-registry.yaml entry to agree
+            # with offline (the model/catalogue is only learnable live at Task 5).
+            return None
         if e["provider"] not in self.providers:
             return f"{e['provider']}: provider not in the YAML"
         if (e["provider"], e["model"]) not in self.ids:
@@ -112,7 +117,7 @@ class ModelFactsDrift(unittest.TestCase):
         broken = {m["model_id"] for m in load("config/broken-nvidia-models.json")["models"]}
         prefs = load("config/dispatch-preferences.json")
         for e in prefs["order"] + prefs.get("session_fallbacks", {}).get("order", []):
-            if e.get("kind") != "local":
+            if e.get("kind") != "local" and e.get("model"):
                 with self.subTest(model=e["model"]):
                     self.assertFalse(e["model"] in broken, f"{e['model']}: hidden as broken but recommended")
 

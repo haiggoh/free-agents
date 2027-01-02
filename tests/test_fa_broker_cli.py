@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.lib.hermetic_env import scrub_secrets  # waypoint free-agents-test-env-key-leak
+
 def _route_name(alias: str) -> str:  # names come from the shipped function, never retyped
     import importlib.util as _u
     _s = _u.spec_from_file_location("_fa_broker_routes_t", Path(__file__).resolve().parent.parent / "bin" / "fa_broker_routes.py")
@@ -98,7 +100,7 @@ def proxy_stub(tmp: Path, mode: str = "serve") -> Path:
 
 
 def base_env(tmp: Path) -> dict:
-    env = dict(os.environ)
+    env = scrub_secrets(dict(os.environ))
     env["FA_BROKER_STATE_DIR"] = str(tmp / "state")
     # hermetic: never run the user's real credential helper or read their real provider keys
     env["FA_BROKER_HELPER"] = str(stub(tmp, "helper.sh", "echo STUB-KEY\n"))
@@ -124,7 +126,7 @@ def base_env(tmp: Path) -> dict:
 
 
 def test_help_names_subcommands_and_env_vars():
-    env = dict(os.environ)
+    env = scrub_secrets(dict(os.environ))
     proc = run_cli(["--help"], env)
     assert proc.returncode == 0
     for word in ("start", "stop", "status", "render-entry", "FA_BROKER_STATE_DIR", "FA_BROKER_LITELLM_CMD", "FA_BROKER_HOTSWAP",
@@ -133,7 +135,7 @@ def test_help_names_subcommands_and_env_vars():
 
 
 def test_unknown_flag_exits_2_with_usage():
-    proc = run_cli(["--definitely-not-a-flag"], dict(os.environ))
+    proc = run_cli(["--definitely-not-a-flag"], scrub_secrets(dict(os.environ)))
     assert proc.returncode == 2
     assert "usage" in proc.stderr.lower()
 
@@ -532,12 +534,12 @@ def test_a_malformed_reused_key_is_refused_never_overwritten_and_a_padded_valid_
 
 
 def test_help_documents_key_reuse_default_port_default_entry_and_the_new_variables():
-    out = run_cli(["--help"], dict(os.environ)).stdout
+    out = run_cli(["--help"], scrub_secrets(dict(os.environ))).stdout
     for word in ("broker.key", "4135", "configLibrary", "FA_BROKER_READY_S", "FA_BROKER_CONFIG_LIBRARY",
                  "FA_BROKER_DEFAULT_ENTRY", "api.anthropic.com"):
         assert word in out, word
     assert "rotation" in out.lower()  # the help says "Rotation = delete broker.key"; compare case-insensitively
-    sub = run_cli(["start", "--help"], dict(os.environ)).stdout
+    sub = run_cli(["start", "--help"], scrub_secrets(dict(os.environ))).stdout
     assert "4135" in sub and "--default" in sub
 
 

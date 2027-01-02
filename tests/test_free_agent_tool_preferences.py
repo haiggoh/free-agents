@@ -78,7 +78,7 @@ class LoadingTests(Base):
         tail = entries[last_local + 1:]
         self.assertGreater(len(tail), 0, "the remote tail must not be empty")
         for e in tail:
-            self.assertEqual(e["kind"], "remote", e["id"])
+            self.assertIn(e["kind"], ("remote", "browser"), e["id"])
 
     def test_every_shipped_entry_has_a_family_and_known_roles(self):
         # Council routing only works when the roster is fully annotated: a new entry without

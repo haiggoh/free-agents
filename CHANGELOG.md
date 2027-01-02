@@ -1,13 +1,88 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.63] — 2027-01-01 — Turning the meta.ai guest lane off no longer crashes the picker
 
-## [0.105.59] — 2027-01-01 — CSL-managed free Codex sessions and NVIDIA effort delivery
+### Fixed
 
-- Add a free-only Codex provider on the desktop broker. Its authenticated catalog follows CSL visibility, ordering and served routes. Run `bin/fa-broker codex --help` for setup and refresh commands.
-- Count Responses instructions and replayed tool results for admission. Forward SSE events incrementally and refuse stale selections without switching to a paid model.
-- Preserve NVIDIA reasoning effort through LiteLLM for Codex, primary Claude sessions and fallback deployments. Verify delivery with a recording upstream.
-- Prefer eligible Gemini sign-in dispatches before the Gemini API key, retaining the role and quota checks.
+- **Turning the meta.ai guest lane OFF no longer crashes the picker.** In 0.105.62 the
+  API keys screen's toggle called `meta_ai_policy.set_enabled(False)`, but the function takes
+  `(env, on)`, so switching the lane off raised `TypeError` and left it on. A new picker test
+  turns the lane on, then off again, and checks the row shows OFF.
+
+## [0.105.62] — 2027-01-01 — Experimental meta.ai guest dispatch lane (off by default)
+
+### Added — experimental, opt-in meta.ai guest dispatch lane (off by default)
+
+A new `browser` dispatch kind sends one stateless QC prompt to logged-out meta.ai in a
+throwaway Chrome instance — never the user's own profile, never a remembered Meta, Instagram
+or Facebook login. OFF until the user opts in (csl → API Keys → "🧪 meta.ai guest lane
+(EXPERIMENTAL, no login)"), and the consent warning states plainly that automated use is
+against Meta's terms and that logged out is not anonymous (same IP, same Mac). The lane runs
+last in the free ladder, directly above the self-hosted extensa lane; one request at a time
+machine-wide, at least 30 s apart, at most 100 a day, and it stops for the day at any captcha,
+challenge or rate limit. Guard fails closed before every send: it refuses when the throwaway
+context carries a Meta/Instagram session cookie (names only, never values) or the page does
+not show "Log in". Status: the smoke test could not produce an answer — headless AND headed
+Chrome both hit meta.ai's bot challenge before the logged-out input renders (the 2-request
+budget was spent; no answer) — so the lane ships `smoke_tested: false` and is skipped until a
+real answer exists, exactly like every other untested lane.
+
+## [0.105.61] — 2027-01-01 — A handover can record a successor you launched yourself
+
+### Fixed — a handover can record a successor you launched yourself
+
+Handing work to a free session with `launch-remote-window.sh` (the free-session-handover recipe)
+left no entry in the takeover journal. `fa-takeover handover <session>` then refused the
+successor, and the ending session stayed the driver on paper. A later budget wall there could have
+launched a second session for work that was already handed off. `fa-takeover handover <full
+session id> --adopt` now records it, once the successor is proven real and working: it is alive,
+and its transcript has passed the start-up bytes. The handover skill's last step now uses it.
+
+## [0.105.60] — 2027-01-01 — Headless free sessions on both lanes (fa-headless)
+
+### Added
+
+- **Headless free sessions on both lanes (`bin/fa-headless`):** `fa-headless <remote|local> <alias>
+  --prompt-file F` (or `--prompt T`) runs a whole free Claude Code session without a window. Each
+  run gets its own folder, printed as the first line (`run: <dir>`): `status` goes from `running`
+  to `done` or `failed`, taken from Claude Code's real exit; `result.json` is its JSON result;
+  `log` and `meta.json` hold the rest. On the remote lane, a result the provider cut off
+  mid-stream counts as `failed`. `--background` returns at once, and the run leads its own
+  process group, so it survives the shell that started it, even a `kill -9` of that shell's whole
+  group. macOS has no `setsid` command, so the detach is a fork plus Python's `os.setsid()`, which
+  works the same on Linux and WSL. `--resumable` keeps the transcript and prints the reopen
+  command. `fa-headless --list` shows recent runs. A finished or claimed run folder is refused,
+  so an old result is never overwritten. Offload only, never for handovers.
+- **The two launchers speak the same contract:** set `LA_HEADLESS_RUNDIR=<dir>` on
+  `remote-session.sh` or `launch-claude-agent.sh`, or pass `--background`. The local launcher now
+  takes `--prompt-file` / `--prompt` after the alias, checked before any model server starts.
+  The `offload`, `free-session-handover` and `brief-the-delegate` skills and the README point to
+  `fa-headless`.
+
+### Known limits
+
+- **The local lane is proven by stubs only.** Its tests run the real launcher against a stub
+  `claude` and a stub model server. The real-model runs before this release never reached an answer:
+  one model was refused by the RAM preflight, one loaded but did not reply within 8 minutes. Both
+  runs were correctly marked `failed`. The remote lane is proven live: a foreground run and a
+  `--background` run both reached `done`.
+- **The offload routing nudge has 1 byte of headroom** (3999 of its 4000-byte cap). The next
+  wording added to the routing block in `skills/offload/SKILL.md` must remove as much as it adds.
+
+## [0.105.59] — 2027-01-01 — Broker tests no longer leak API keys; keyless local-only pinned end to end
+
+### Fixed
+
+- **Broker tests no longer print real API keys when they fail.** They copied the whole
+  environment into the subprocess env dict, and pytest prints that dict's values in any
+  failing assertion — a real key value reached the transcript. A new `scrub_secrets()`
+  helper in `tests/lib/hermetic_env.py` drops credential-shaped keys (`*_API_KEY`,
+  `*_TOKEN`, `*_SECRET`) at every env-copy site.
+- **The keyless local-only guarantee now has an end-to-end pin.** A machine with no
+  `~/.api_keys` at all already degraded gracefully on each surface, but nothing ran the
+  shipped tool with a *missing* keys dir. New `tests/test_keyless_local_only_guard.py`
+  does: `--list` exits 0 with honest "no key" rows, a dispatch attempt fails loudly with
+  "no keys" and no traceback, and the API-keys screen builds keyless.
 
 ## [0.105.58] — 2026-12-31 — Model downloads no longer hang on networks that black-hole IPv6
 
