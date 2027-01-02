@@ -1236,7 +1236,11 @@ class ThemeStoreLayering(unittest.TestCase):
             user = json.loads(json.dumps(shipped))
             user["theme"]["accent_color"] = "#123456"
             (user_dir / "local-theme.json").write_text(json.dumps(user))
-            with mock.patch("pathlib.Path.home", return_value=Path(tmp)):
+            # this test IS the default resolution: drop conftest's LA_THEME_CONFIG_DIR sandbox
+            # (HOME is sandboxed right here instead — the conftest rule for default-path tests)
+            env = {k: v for k, v in os.environ.items() if k != "LA_THEME_CONFIG_DIR"}
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch("pathlib.Path.home", return_value=Path(tmp)):
                 scr = m.ThemeConfigScreen(m.Settings())
                 self.assertEqual(scr.local_theme["theme"]["accent_color"], "#123456")
                 # a step (the real write path — setting() put) must land in the USER store
