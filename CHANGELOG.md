@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Tournament → Run battery in the picker starts the battery again.** Since 0.105.55 the picker
+  pointed at `bin/harness/tournament/run_battery.py`, which does not exist, so the run failed at
+  once. It now runs `harness/tournament/run_battery.py` from the repo root and writes to
+  `~/.claude/logs/tournament-<stamp>`.
+
 ## [0.105.64] — 2027-01-02 — CSL-managed free Codex sessions and NVIDIA effort delivery
 
 - Add a free-only Codex provider on the desktop broker. Its authenticated catalog follows CSL visibility, ordering and served routes. Run `bin/fa-broker codex --help` for setup and refresh commands.
