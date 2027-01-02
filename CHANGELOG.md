@@ -8,7 +8,7 @@
   `http://127.0.0.1:4135`. `budget-wall-capture`'s loopback guard — built to refuse test
   probes — classified that endpoint as a fake upstream and silently skipped EVERY real
   Desktop budget wall: the spool was consumed, but no package was built, no successor
-  launched, nothing logged. On 2027-01-02 all five Joyia keys hit their caps and not one
+  launched, nothing logged. On 2027-01-02 all five paid-gateway keys hit their caps and not one
   walled session got a free-session takeover (keyswitch's own swaps worked; the capture
   never ran — `hook.log` silent since 2026-12-30 09:37).
 - The guard now checks the local-proxy descriptor contract (`~/.local/state/llm-proxies/
