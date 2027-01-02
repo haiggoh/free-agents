@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.105.65] — 2027-01-02 — download-models.sh --check-auth gets the same network fix as downloads
+
+### Fixed — `download-models.sh --check-auth` gets the same network fix as downloads
+
+0.105.58 switched on the IPv4-first network shim for `hf download`, so downloads stopped hanging on
+networks that black-hole IPv6. The `--check-auth` step ran `hf auth whoami` earlier in the script,
+before that setting existed, so it could still hang there. It now runs with the same shim, and an
+invalid `FA_HF_IPV4` / `FA_TLS_INJECT` value now stops the script before any `hf` call.
+
 ## [0.105.64] — 2027-01-02 — CSL-managed free Codex sessions and NVIDIA effort delivery
 
 - Add a free-only Codex provider on the desktop broker. Its authenticated catalog follows CSL visibility, ordering and served routes. Run `bin/fa-broker codex --help` for setup and refresh commands.
