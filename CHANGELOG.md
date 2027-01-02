@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.106.0] — 2027-01-02 — extensa installer route: unattended installs take the tested 0.7.0 pin; a missing CUDA toolkit is offered its installer
+
+### Fixed — two installer gaps found on the WSL2 RTX 5070 laptop
+
+- Unattended installs (`curl … | bash`, no TTY) built the NEWEST cuda-extensa release (1.2.0),
+  untested with our configure flags and serve contract and outside `TAG_COMMITS`, so the clone
+  skipped the moved-tag commit check. Managers may now declare `UNATTENDED_PIN`; a no-TTY install
+  then takes `DEFAULT_VERSION` (cuda-extensa: 0.7.0) and says which newer release it passed over.
+  Interactive lists and explicit versions are unchanged; every other backend still takes latest.
+- `install-free-agents.sh` on a CUDA machine without the CUDA toolkit stopped with a re-run line
+  that failed the same way. It now reads the build's own "no CUDA toolkit found" refusal and offers
+  `install/setup-wsl-extensa.sh --skip-models`, which installs the toolkit from NVIDIA's apt repo
+  (toolkit only, never a Linux driver), the build prerequisites, and builds the 0.7.0 engine.
+- `install-backend.sh --help`: `--extensa-version` now states the tested-pin default.
+
 ## [0.105.64] — 2027-01-02 — CSL-managed free Codex sessions and NVIDIA effort delivery
 
 - Add a free-only Codex provider on the desktop broker. Its authenticated catalog follows CSL visibility, ordering and served routes. Run `bin/fa-broker codex --help` for setup and refresh commands.
