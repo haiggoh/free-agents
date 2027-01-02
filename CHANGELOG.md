@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.105.64] — 2027-01-02 — download-models.sh --check-auth gets the same network fix as downloads
 
 ### Fixed — `download-models.sh --check-auth` gets the same network fix as downloads
 
