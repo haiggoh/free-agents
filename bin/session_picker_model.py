@@ -2882,6 +2882,15 @@ class RemoteFiltersScreen(Screen):
         return []
 
 
+def tournament_battery_argv(model: str, stamp: str, home: "Path | None" = None) -> list:
+    """The battery-exam child argv (TournamentScreen r → prompt:tournament-model), ONE source
+    for csl and the NiceGUI front-end. The script lives at the REPO root's harness/, not under
+    bin/ (2027-01-02: csl's BIN/"harness/…" path never existed, so every run failed to start)."""
+    script = Path(__file__).resolve().parent.parent / "harness" / "tournament" / "run_battery.py"
+    out = Path(home or Path.home()) / ".claude" / "logs" / f"tournament-{stamp}"
+    return ["python3", str(script), "--model", model, "--out", str(out)]
+
+
 class TournamentScreen(Screen):
     """Model tournament — battery exams, results, how-to.
 

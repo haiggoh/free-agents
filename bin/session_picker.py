@@ -3452,9 +3452,7 @@ class Picker(PointerShapeMixin, App):
             if value:
                 from datetime import datetime, timezone
                 stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-                out = Path.home() / ".claude" / "logs" / f"tournament-{stamp}"
-                self.run_child(["python3", str(BIN / "harness/tournament/run_battery.py"),
-                                "--model", value, "--out", str(out)], pause=True)
+                self.run_child(m.tournament_battery_argv(value, stamp), pause=True)
             else:
                 self.state_warnings.append("model id required")
                 self.render_model()
