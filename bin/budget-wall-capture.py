@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 import emoji_constants
 import fa_capture
 import fa_lineage
+import fa_local_proxy
 import fa_transcript
 
 # D2: every notice line carries the free-agents mark (📡), never cost-tracker's 💸.
@@ -614,7 +615,12 @@ def _capture_from(raw: str, endpoint: str, spool_path=None, no_takeover=None,
         err_line = walls[-1].line  # ref the wall record in the manifest reason
 
     if _is_loopback(endpoint) and os.environ.get("FA_TAKEOVER_ALLOW_LOOPBACK") != "1":
-        return "skip"  # the WALLED session ran on a probe/fake upstream: never package
+        if fa_local_proxy.paid_proxy(endpoint):
+            pass  # a live local-proxy descriptor: this loopback IS the fa-broker proxying a
+                  # paid gateway — a wall there is real, package it (the broker went live
+                  # 2026-12-29 and every Desktop wall since was silently skipped)
+        else:
+            return "skip"  # the WALLED session ran on a probe/fake upstream: never package
 
     try:
         root = fa_capture.default_root()

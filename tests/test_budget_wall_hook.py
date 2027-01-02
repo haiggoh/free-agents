@@ -330,6 +330,72 @@ def test_claim_in_progress_is_not_doubled(tmp_path, monkeypatch):
     assert rc == 0 and out == "" and packages(tmp_path) == []
 
 
+# --- broker loopback (the fix): Desktop walls go through 127.0.0.1:4135 via fa-broker,
+#     which publishes a live llm-proxies/<port>.json. A live descriptor means the loopback
+#     IS a paid gateway, so its budget wall is real — package it. Plain probes stay skipped.
+def _load_local_proxy(monkeypatch):
+    spec = importlib.util.spec_from_file_location("fa_local_proxy_capture_fix",
+                                                  REPO / "bin" / "fa_local_proxy.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["fa_local_proxy_capture_fix"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _live_descriptor(ddir, port=4135, **over):
+    out = subprocess.run(["ps", "-o", "lstart=", "-p", str(os.getpid())],
+                         capture_output=True, text=True,
+                         env={**os.environ, "LC_ALL": "C"}).stdout
+    desc = {"schema": 1, "name": "free-agents broker", "port": port, "pid": os.getpid(),
+            "proc_start": "_".join(out.split()),
+            "upstream": {"base_url": "https://llmgw.example.invalid"},
+            "credential": {"kind": "keyswitch", "profile": "desktop"},
+            "free_models": ["claude-free-x"]}
+    desc.update(over)
+    (ddir / f"{port}.json").write_text(json.dumps(desc))
+
+
+def test_broker_loopback_endpoint_is_packaged(tmp_path, monkeypatch):
+    """Regression: the broker went live 2026-12-29 and every Desktop budget wall since then
+    was silently skipped because its endpoint is loopback. A LIVE descriptor reverses it."""
+    env = base_env(tmp_path)
+    env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:4135"
+    ddir = tmp_path / "llm-proxies"; ddir.mkdir()
+    monkeypatch.setenv("FA_PROXY_DESCRIPTOR_DIR", str(ddir))
+    _live_descriptor(ddir)
+    _load_local_proxy(monkeypatch)
+    rc, out = run_hook(payload(), env, monkeypatch)
+    assert rc == 0
+    assert len(packages(tmp_path)) == 1, out
+
+
+def test_plain_loopback_still_skipped(tmp_path, monkeypatch):
+    """A loopback endpoint with NO live descriptor stays a probe: nothing packaged."""
+    env = base_env(tmp_path)
+    env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:9999"
+    rc, out = run_hook(payload(), env, monkeypatch)
+    assert rc == 0
+    assert packages(tmp_path) == []
+    assert out == ""
+
+
+def test_pending_broker_loopback_is_packaged(tmp_path, monkeypatch):
+    """--pending path: a spool whose recorded endpoint is the live broker port gets packaged."""
+    pend = tmp_path / "takeovers" / ".pending"
+    pend.mkdir(parents=True)
+    pl = payload()
+    pl["hook_event_name"] = "StopFailure"
+    (pend / "1.json").write_text("#fa-endpoint http://127.0.0.1:4135\n" + json.dumps(pl) + "\n")
+    env = base_env(tmp_path)
+    ddir = tmp_path / "llm-proxies"; ddir.mkdir()
+    monkeypatch.setenv("FA_PROXY_DESCRIPTOR_DIR", str(ddir))
+    _live_descriptor(ddir)
+    _load_local_proxy(monkeypatch)
+    out = _run_pending(tmp_path, monkeypatch, env)
+    assert len(packages(tmp_path)) == 1, out
+
+
 # --- 0.71.0 Task 1: consult the key-switch helper BEFORE the .seen claim ----------------
 
 def _stub_keyswitch(tmp_path, monkeypatch, body):
