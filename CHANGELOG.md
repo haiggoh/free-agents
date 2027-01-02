@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.106.1] — 2027-01-02 — takeover: package walls behind the fa-broker loopback endpoint
+
+### Fixed — every Desktop budget wall since 2026-12-29 was silently dropped
+
+- When the fa-broker went live (2026-12-29), Desktop sessions' endpoint became
+  `http://127.0.0.1:4135`. `budget-wall-capture`'s loopback guard — built to refuse test
+  probes — classified that endpoint as a fake upstream and silently skipped EVERY real
+  Desktop budget wall: the spool was consumed, but no package was built, no successor
+  launched, nothing logged. On 2027-01-02 all five Joyia keys hit their caps and not one
+  walled session got a free-session takeover (keyswitch's own swaps worked; the capture
+  never ran — `hook.log` silent since 2026-12-30 09:37).
+- The guard now checks the local-proxy descriptor contract (`~/.local/state/llm-proxies/
+  <port>.json`, live pid + matching proc_start, non-loopback paid upstream): a live
+  descriptor proves the loopback endpoint is the broker proxying a paid gateway, so its
+  wall is real and gets packaged. Plain probes (no descriptor) stay skipped; the
+  `FA_TAKEOVER_ALLOW_LOOPBACK` override is unchanged.
+- Regression tests cover both capture paths (stdin and `--pending` spool) with a live
+  descriptor packaged and a descriptor-less loopback still skipped; mutation-drilled.
+
 ## [0.106.0] — 2027-01-02 — extensa installer route: unattended installs take the tested 0.7.0 pin; a missing CUDA toolkit is offered its installer
 
 ### Fixed — two installer gaps found on the WSL2 RTX 5070 laptop
