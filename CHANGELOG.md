@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.105.64] — 2027-01-02 — CSL-managed free Codex sessions and NVIDIA effort delivery
+
+- Add a free-only Codex provider on the desktop broker. Its authenticated catalog follows CSL visibility, ordering and served routes. Run `bin/fa-broker codex --help` for setup and refresh commands.
+- Count Responses instructions and replayed tool results for admission. Forward SSE events incrementally and refuse stale selections without switching to a paid model.
+- Preserve NVIDIA reasoning effort through LiteLLM for Codex, primary Claude sessions and fallback deployments. Verify delivery with a recording upstream.
+- Prefer eligible Gemini sign-in dispatches before the Gemini API key, retaining the role and quota checks.
+- Isolate broker test imports and reserve contiguous test ports without crossing the maximum port number.
+
 ## [0.105.63] — 2027-01-01 — Turning the meta.ai guest lane off no longer crashes the picker
 
 ### Fixed
