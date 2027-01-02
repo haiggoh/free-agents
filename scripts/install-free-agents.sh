@@ -271,8 +271,18 @@ setup_local() {
     case "${LA_HARDWARE:-}" in
         cuda)
             cuda=1
-            if "$FA/install/install-backend.sh" --backend cuda-extensa; then ok "CUDA engine installed"
-            else fail_step "CUDA engine build" "$FA/install/install-backend.sh --backend cuda-extensa"; return 0; fi ;;
+            # stderr is teed (stdout keeps the terminal) so the build's own refusal can be read back
+            local blog rc; blog=$(mktemp)
+            { "$FA/install/install-backend.sh" --backend cuda-extensa 2>&1 1>&3 | tee "$blog" >&2; } 3>&1
+            rc=${PIPESTATUS[0]}
+            if [ "$rc" = 0 ]; then ok "CUDA engine installed"
+            elif grep -q 'no CUDA toolkit found' "$blog" && [ -x "$FA/install/setup-wsl-extensa.sh" ] \
+                 && ask "The CUDA toolkit is missing. Install it now (NVIDIA's apt repo, needs sudo), then build the engine?" y; then
+                # </dev/null: under curl | bash, stdin is the rest of this installer
+                if "$FA/install/setup-wsl-extensa.sh" --skip-models </dev/null; then ok "CUDA toolkit + engine installed"
+                else fail_step "CUDA toolkit + engine" "$FA/install/setup-wsl-extensa.sh --skip-models"; rm -f "$blog"; return 0; fi
+            else fail_step "CUDA engine build" "$FA/install/install-backend.sh --backend cuda-extensa"; rm -f "$blog"; return 0; fi
+            rm -f "$blog" ;;
         mlx)
             if "$FA/install/install-backend.sh"; then ok "backends installed"
             else fail_step "local backend install" "$FA/install/install-backend.sh"; return 0; fi ;;

@@ -40,7 +40,7 @@ Options:
   --omlx-version VER    oMLX version to install (default: latest via brew)
   --llama-version VER   llama.cpp version to install (default: latest stable)
   --litellm-version VER litellm version to install (default: latest stable)
-  --extensa-version VER extensa (cuda-extensa) version to install (default: latest stable)
+  --extensa-version VER extensa (cuda-extensa) version to install (default: the tested pin, 0.7.0)
   --help                Show this help and exit
 
 Examples:

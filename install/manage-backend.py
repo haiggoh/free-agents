@@ -275,7 +275,13 @@ def cmd_install(args: argparse.Namespace) -> int:
             if not available:
                 print(f"ERROR: no {mgr.BACKEND_NAME} releases found; pass a version explicitly", file=sys.stderr)
                 return 2
-            if not sys.stdin.isatty():
+            if not sys.stdin.isatty() and getattr(mgr, "UNATTENDED_PIN", False) and mgr.DEFAULT_VERSION:
+                # A manager whose newer releases are untested (cuda-extensa: build flags + serve
+                # contract verified on one tag only) installs that tested tag unattended.
+                version = mgr.DEFAULT_VERSION
+                print(f"No terminal to choose from: installing the tested {mgr.BACKEND_NAME} release, {version}"
+                      f" (newest is {available[0]}; pass a version to override)", file=sys.stderr)
+            elif not sys.stdin.isatty():
                 # No terminal (e.g. `curl … | bash`): the documented default, latest stable.
                 version = available[0]
                 print(f"No terminal to choose from: installing the latest {mgr.BACKEND_NAME} release, {version}",

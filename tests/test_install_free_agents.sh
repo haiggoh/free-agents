@@ -143,7 +143,8 @@ case "$*" in
     mkdir -p "$d/.claude-plugin" "$d/install" "$d/config" "$d/bin"
     printf '{"name":"free-agents","version":"1.0.0"}\n' > "$d/.claude-plugin/plugin.json"
     printf '1.0.0\n' > "$d/VERSION"
-    printf '%s\n' '#!/usr/bin/env bash' 'echo "BACKEND $*" >> "${BACKEND_LOG:?}"' 'exit 0' > "$d/install/install-backend.sh"
+    printf '%s\n' '#!/usr/bin/env bash' 'echo "BACKEND $*" >> "${BACKEND_LOG:?}"' '[ "${FA_TEST_NO_TOOLKIT:-0}" = 1 ] && { echo "ERROR: no CUDA toolkit found (stub)" >&2; exit 1; }' 'exit 0' > "$d/install/install-backend.sh"
+    printf '%s\n' '#!/usr/bin/env bash' 'echo "SETUP $*" >> "${BACKEND_LOG:?}"' 'exit 0' > "$d/install/setup-wsl-extensa.sh"
     printf '%s\n' '#!/usr/bin/env bash' 'echo "DOWNLOAD --select extensa-qwen4-35b --select extensa-qwen4-35b-dflash2" >> "${BACKEND_LOG:?}"' 'exit 0' > "$d/install/download-models.sh"
     chmod +x "$d/install/"*.sh
     mkdir -p "$d/bin"
@@ -172,6 +173,23 @@ if grep -q "^DOWNLOAD " "$SB/backend.log" 2>/dev/null; then
 else
   bad "the model download step did not chain"
 fi
+# --- Phase 3b (2027-01-02 WSL dogfood): a CUDA box with no toolkit is OFFERED the toolkit install ---
+# The engine build refuses "no CUDA toolkit found"; the installer must chain the setup script that
+# installs it (and builds), not just print a re-run line that fails the same way.
+out3b="$(env HOME="$SB/home3b" PATH="$SHIM3:/usr/bin:/bin" CLAUDE_LOG="$SB/claude3b.log" \
+  BACKEND_LOG="$SB/backend3b.log" FA_TEST_REPO="$REPO" FA_INSTALLER_REPLY=y FA_TEST_NO_TOOLKIT=1 \
+  bash "$REPO/scripts/install-free-agents.sh" --local --no-wrappers 2>&1)"
+if grep -q "^SETUP --skip-models" "$SB/backend3b.log" 2>/dev/null && grep -q "no CUDA toolkit found" <<<"$out3b"; then
+  ok "a missing CUDA toolkit chains setup-wsl-extensa.sh --skip-models (the toolkit installer)"
+else
+  bad "missing toolkit was not offered the setup script: $(tail -3 "$SB/backend3b.log" 2>/dev/null | tr '\n' ' ') / $(grep -E 'toolkit|INCOMPLETE' <<<"$out3b" | head -2 | tr '\n' ' ')"
+fi
+if ! grep -q "CUDA engine build failed" <<<"$out3b"; then
+  ok "a successful toolkit+engine setup does not report the engine build as failed"
+else
+  bad "engine reported failed although the setup script succeeded"
+fi
+
 # Fresh-install alias proof: every alias the installer hands download-models.sh --select must
 # resolve through the shipped config, with no live config.local.sh (an empty HOME). An empty
 # extraction is a failure, never a pass.

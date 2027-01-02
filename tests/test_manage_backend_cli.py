@@ -126,3 +126,47 @@ def test_install_without_version_and_without_tty_takes_latest_stable(monkeypatch
     cap = capsys.readouterr()
     assert json.loads(cap.out)["version"] == "0.9.1", "stdout stays pure JSON (QC 2026-12-29)"
     assert "latest cuda-extensa release, 0.9.1" in cap.err
+
+
+def test_install_without_tty_takes_the_tested_pin_when_the_manager_declares_one(monkeypatch, capsys):
+    """WSL2 dogfood 2027-01-02: the unattended installer built cuda-extensa 1.2.0 (latest) while
+    only 0.7.0 is tested and commit-pinned (TAG_COMMITS). A manager that sets UNATTENDED_PIN
+    installs its DEFAULT_VERSION without a TTY; the interactive list still offers every release."""
+    import argparse
+    import importlib.util
+    import io
+    import json
+    spec = importlib.util.spec_from_file_location(
+        "manage_backend_cli", Path(__file__).parent.parent / "install" / "manage-backend.py")
+    mb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mb)
+
+    class PinnedMgr:
+        BACKEND_NAME = "cuda-extensa"
+        DEFAULT_VERSION = "0.7.0"
+        UNATTENDED_PIN = True
+        def get_available_versions(self, include_prereleases=False):
+            return ["1.2.0", "1.1.0", "0.7.0"]
+        def installed_versions(self):
+            return []
+        def require_version(self, v):
+            pass
+        def locked_requirements(self, v):
+            return None
+        def target_for(self, v):
+            return Path("/nonexistent") / v
+
+    monkeypatch.setattr(mb, "_require_backend", lambda args: PinnedMgr())
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))   # a pipe, not a TTY
+    args = argparse.Namespace(version=None, pre=False, dry_run=True, refresh_deps=False)
+    assert mb.cmd_install(args) == 0
+    cap = capsys.readouterr()
+    assert json.loads(cap.out)["version"] == "0.7.0"
+    assert "tested cuda-extensa release, 0.7.0" in cap.err
+
+    # The REAL manager must carry the pin, or the logic above never reaches the extensa route.
+    sys.path.insert(0, str(Path(__file__).parent.parent / "install"))
+    from managers._cuda import CudaExtensaManager
+    assert CudaExtensaManager.UNATTENDED_PIN is True
+    assert CudaExtensaManager.DEFAULT_VERSION in CudaExtensaManager.TAG_COMMITS, \
+        "the unattended pin must be a commit-verified tag"
