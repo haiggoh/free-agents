@@ -136,12 +136,17 @@ def test_rig_retries_when_its_port_is_taken_before_bind(fake_upstream, live_prox
     """2026-12-05 ship of 0.70.2: free_port() releases its probe socket, and on a busy box another
     process bound the number before the proxy did (Errno 48 on 0.0.0.0:62097). The rig must
     pick a fresh port and retry instead of failing the gate."""
-    import socket
-    squat = socket.socket()
-    squat.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
-    squat.bind(("0.0.0.0", 0))
-    squat.listen(1)
-    taken = squat.getsockname()[1]
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class OtherService(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+
+    squat = ThreadingHTTPServer(("127.0.0.1", 0), OtherService)
+    threading.Thread(target=squat.serve_forever, daemon=True).start()
+    taken = squat.server_port
     real_free_port = live_proxy.__globals__["free_port"]
     picks = iter([taken])
     monkeypatch.setitem(live_proxy.__globals__, "free_port", lambda: next(picks, None) or real_free_port())
@@ -154,4 +159,5 @@ def test_rig_retries_when_its_port_is_taken_before_bind(fake_upstream, live_prox
         finally:
             proxy.stop()
     finally:
-        squat.close()
+        squat.shutdown()
+        squat.server_close()
